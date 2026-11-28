@@ -44,6 +44,8 @@ export type Settings = {
   'editor.fontSize': number
   /** Line height as a multiple of the font size. */
   'editor.lineHeight': number
+  /** What the editor's gutter marks lines as changed against, or off. */
+  'editor.changeMarkers': ChangeMarkers
   'workbench.iconTheme': IconTheme
   /** The UI chrome's colours, text styles and shapes. */
   'workbench.colorTheme': AppThemeId
@@ -79,6 +81,16 @@ export const COMMIT_MESSAGE_EFFORTS: readonly { value: string; name: string }[] 
 
 /** Room for a page of rules, not a document. */
 export const COMMIT_MESSAGE_INSTRUCTIONS_LIMIT = 4000
+
+/** HEAD shows uncommitted changes; the branch base, everything the branch changed (as its pull request would). */
+export type ChangeMarkerBase = 'head' | 'branch'
+export type ChangeMarkers = ChangeMarkerBase | 'off'
+
+export const CHANGE_MARKERS: readonly { value: ChangeMarkers; name: string }[] = [
+  { value: 'head', name: 'Uncommitted changes (HEAD)' },
+  { value: 'branch', name: 'Branch changes (since its base)' },
+  { value: 'off', name: 'Off' }
+]
 
 export type IconTheme = 'catppuccin' | 'lucide'
 
@@ -129,6 +141,7 @@ export const DEFAULT_SETTINGS: Settings = {
   'editor.fontSize': 13,
   // JetBrains IDEs' default line spacing.
   'editor.lineHeight': 1.2,
+  'editor.changeMarkers': 'head',
   'workbench.iconTheme': 'catppuccin',
   'workbench.colorTheme': 'islands-dark',
   'editor.colorTheme': 'islands-dark',

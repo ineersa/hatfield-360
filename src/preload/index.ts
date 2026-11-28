@@ -149,6 +149,7 @@ const desktopApi: DesktopApi = {
     return () => ipcRenderer.removeListener(SEARCH_CHANNELS.event, listener)
   },
   readTextFile: (path) => ipcRenderer.invoke(EDITOR_CHANNELS.read, path),
+  readBaseText: (path, base) => ipcRenderer.invoke(EDITOR_CHANNELS.baseText, path, base),
   writeTextFile: (path, contents, base) =>
     ipcRenderer.invoke(EDITOR_CHANNELS.write, path, contents, base),
   releaseTextFile: (path) => ipcRenderer.invoke(EDITOR_CHANNELS.release, path),
