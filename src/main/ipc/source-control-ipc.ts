@@ -13,7 +13,7 @@ import {
   previewSwitch,
   switchBranch
 } from '../git/branches'
-import { sourceControlStatus, workingTreeOf } from '../git/source-control-groups'
+import { sourceControlStatus, workingTreeOf, workspaceTreeOf } from '../git/source-control-groups'
 import {
   abortOperation,
   addUntrackedFiles,
@@ -152,9 +152,12 @@ export function registerSourceControlIpc(): void {
     return cancellable(event.sender, root, (signal) => abortOperation(root, operation, signal))
   })
 
-  handleTrusted(REVIEW_CHANNELS.repository, async (_event, root) =>
-    repositoryReview((await workingTree(root)).root)
-  )
+  // The panel asks on its own for every row it shows, so a row that just left the workspace isn't an error.
+  handleTrusted(REVIEW_CHANNELS.repository, async (_event, root) => {
+    await worktreesListed()
+    const tree = workspaceTreeOf(worktreeStore.view(), root)
+    return tree === null ? null : repositoryReview(tree.root)
+  })
 
   handleTrusted(REVIEW_CHANNELS.pullRequests, async (_event, root) =>
     listPullRequests((await workingTree(root)).root)

@@ -125,3 +125,30 @@ test('without gh, Review Pull Request… on a GitHub repository says what to ins
     await fixture.cleanup()
   }
 })
+
+test('asking about a repository the workspace no longer has answers nothing instead of failing', async () => {
+  const fixture = await commitFixture()
+  const { repo } = fixture
+  try {
+    await withApp(
+      async (app, page) => {
+        const handlerErrors: string[] = []
+        app.process().stderr?.on('data', (chunk: Buffer) => {
+          if (chunk.toString().includes("handler for 'review:repository'"))
+            handlerErrors.push(chunk.toString())
+        })
+        await showGit(page)
+        await expect(row(page, 'app')).toBeVisible()
+        const ask = (root: string) =>
+          page.evaluate<unknown>(`window.desktop.repositoryReview(${JSON.stringify(root)})`)
+        expect(await ask(repo)).toMatchObject({ base: 'origin/main' })
+        // As the panel asks for a worktree removed a moment ago, before its row is gone.
+        expect(await ask(`${repo}-removed-tree`)).toBeNull()
+        expect(handlerErrors).toEqual([])
+      },
+      { userDataDir: fixture.userData, env: fixture.env }
+    )
+  } finally {
+    await fixture.cleanup()
+  }
+})
