@@ -114,8 +114,20 @@ if (marker === 'resume-proof') {
 }
 if (marker === 'catalog-resume') {
   const [flag, requested, ...extra] = process.argv.slice(5)
-  if (flag !== '--resume' || !/^[a-f0-9-]{36}$/.test(requested ?? '') || extra.length)
-    throw new Error('Expected exactly --resume followed by one Claude session ID')
+  if (flag !== '--resume' || !/^[a-f0-9-]{36}$/.test(requested ?? ''))
+    throw new Error('Expected --resume followed by one Claude session ID')
+  // Claude launches end with the app's h360 messaging channel.
+  const [mcpFlag, mcpConfig = '{}', channelFlag, channel, ...rest] = extra
+  const server = JSON.parse(mcpConfig).mcpServers?.h360
+  if (
+    mcpFlag !== '--mcp-config' ||
+    !server?.args?.[0]?.endsWith('agent-channel.js') ||
+    channelFlag !== '--dangerously-load-development-channels' ||
+    channel !== 'server:h360' ||
+    rest.length ||
+    !process.env.H360_MAIL_ENDPOINT
+  )
+    throw new Error('Expected only the h360 channel arguments after the session ID')
   sessionId = requested === initialSessionId ? 'ffffffff-ffff-4fff-8fff-ffffffffffff' : requested
   snapshot.title = `Catalog resume ${requested.slice(-3)}`
   await report()
