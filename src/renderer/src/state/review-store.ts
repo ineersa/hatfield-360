@@ -91,8 +91,16 @@ export const useReviewStore = create<ReviewState>((set, get) => {
         }
       }
       read.done = true
-      if (next !== null && latest.get(root) === read)
+      if (latest.get(root) !== read) return
+      if (next !== null) {
         set((state) => ({ reviews: { ...state.reviews, [root]: next } }))
+        return
+      }
+      // Nothing kept for it, so a row that comes back at that root is read afresh.
+      latest.delete(root)
+      set((state) => ({
+        reviews: Object.fromEntries(Object.entries(state.reviews).filter(([key]) => key !== root))
+      }))
     },
     keepOnly: (roots) => {
       const kept = new Set(roots)
