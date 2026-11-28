@@ -9,6 +9,8 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { HunkActionBar } from '@/components/git/HunkActionBar'
+import { useHunkShortcuts } from '@/components/git/use-hunk-shortcuts'
 import { Button } from '@/components/ui/button'
 import { ScrollingTabList } from '@/components/shell/ScrollingTabList'
 import {
@@ -27,7 +29,7 @@ import {
   currentTerminalOptions,
   useTerminalAppearance
 } from '@/components/terminal/terminal-appearance'
-import { bindClipboardKeys } from '@/components/terminal/terminal-clipboard'
+import { bindClipboardKeys, bindProgramCopy } from '@/components/terminal/terminal-clipboard'
 import { openTerminalLink } from '@/components/terminal/terminal-link'
 import { cn } from '@/lib/class-names'
 import { countedNoun } from '@/lib/counted-noun'
@@ -62,6 +64,9 @@ function HunkTabBody({
 }): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null)
   const manager = useRef<PaneManager | null>(null)
+  // Bumped by a key or click in hunk, which may move its selection: the bar reads it again.
+  const [nudge, setNudge] = useState(0)
+  const moved = () => setNudge((count) => count + 1)
   useTerminalAppearance(manager)
 
   useEffect(() => {
@@ -76,7 +81,9 @@ function HunkTabBody({
         terminalOptions: currentTerminalOptions,
         gpuAcceleration: currentGpuAcceleration,
         onPaneCreated: (pane) => {
-          bindClipboardKeys(pane.terminal)
+          // hunk quits on Ctrl+C, a key reached for to copy hunk's selection (its copy is `y`).
+          bindClipboardKeys(pane.terminal, { interrupt: false })
+          bindProgramCopy(pane.terminal)
           program = startPaneProgram(pane, {
             start: async (size) => {
               const launch = await window.desktop.launchHunk({
@@ -132,9 +139,16 @@ function HunkTabBody({
       )}
       hidden={!active && !pending}
     >
-      {tab.kind === 'pull-request' && <PullRequestBar tab={tab} />}
+      <HunkActionBar tab={tab} started={!pending} nudge={nudge}>
+        {tab.kind === 'pull-request' && <PullRequestActions tab={tab} />}
+      </HunkActionBar>
       {/* The panes' own root: the pane manager positions it, which would undo `absolute` above. */}
-      <div ref={root} className="min-h-0 flex-1 rounded-b-island" />
+      <div
+        ref={root}
+        className="min-h-0 flex-1 rounded-b-island"
+        onKeyUpCapture={moved}
+        onMouseUpCapture={moved}
+      />
     </div>
   )
 }
@@ -160,8 +174,8 @@ function gitHubSummary(comments: TabGitHub['comments'] | undefined): {
   return { text: shown + hidden, failed: false }
 }
 
-/** Over a pull request tab's hunk: its GitHub comments, reloading them, and publishing notes. */
-function PullRequestBar({ tab }: { tab: HunkTab }): React.JSX.Element {
+/** A pull request tab's part of the bar: its GitHub comments, reloading them, publishing notes. */
+function PullRequestActions({ tab }: { tab: HunkTab }): React.JSX.Element {
   const gitHub = useHunkTabStore((state) => state.gitHub[tab.id])
   const [asking, setAsking] = useState<number | null>(null)
   const busy = gitHub === undefined || gitHub.publishing || gitHub.comments.status === 'loading'
@@ -173,10 +187,10 @@ function PullRequestBar({ tab }: { tab: HunkTab }): React.JSX.Element {
     else setAsking(count)
   }
   return (
-    <div className="flex h-status-bar shrink-0 items-center gap-1 bg-island px-2">
+    <>
       <span
         className={cn(
-          'min-w-0 flex-1 truncate type-hint',
+          'min-w-0 truncate type-hint',
           failed ? 'text-error' : 'text-muted-foreground'
         )}
         title={text}
@@ -216,7 +230,7 @@ function PullRequestBar({ tab }: { tab: HunkTab }): React.JSX.Element {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   )
 }
 
@@ -238,6 +252,7 @@ export function HunkTabs({
   const settleNotes = useHunkTabStore((state) => state.settleNotes)
   const publishAndClose = useHunkTabStore((state) => state.publishAndClose)
   const shownIds = tabs.filter((tab) => !pending.has(tab.id)).map((tab) => tab.id)
+  useHunkShortcuts(placement === 'shown' ? activeTabId : null)
 
   return (
     <div
@@ -258,7 +273,10 @@ export function HunkTabs({
                 <StripTab
                   key={tab.id}
                   id={tab.id}
-                  menu={{ tabs: shownIds, close: (ids) => void requestClose(ids) }}
+                  menu={{
+                    tabs: shownIds,
+                    close: (ids) => void requestClose(ids)
+                  }}
                   title={tab.title}
                   label={tab.title}
                   active={tab.id === activeTabId}

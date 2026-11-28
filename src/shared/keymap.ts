@@ -498,7 +498,9 @@ export const APP_COMMANDS = [
   'go-to-class',
   'go-to-symbol',
   'new-chat',
-  'search-memory'
+  'search-memory',
+  'hunk-ask-agent',
+  'hunk-copy-session-id'
 ] as const
 export type AppCommand = (typeof APP_COMMANDS)[number]
 
@@ -602,6 +604,19 @@ const APP_KEYMAP: Record<AppCommand, ShellAction> = {
     label: 'Search Memory',
     mac: 'Command+K',
     other: 'Ctrl+K'
+  },
+  // Taken from a focused hunk tab, which never receives them; elsewhere they do nothing.
+  'hunk-ask-agent': {
+    id: 'hatfield.hunk.askAgent',
+    label: 'Ask Agent About This Hunk',
+    mac: 'Command+Alt+A',
+    other: 'Ctrl+Alt+A'
+  },
+  'hunk-copy-session-id': {
+    id: 'hatfield.hunk.copySessionId',
+    label: 'Copy Hunk Session ID',
+    mac: 'Command+Alt+C',
+    other: 'Ctrl+Alt+C'
   }
 }
 

@@ -152,6 +152,27 @@ export type PullRequestPublish =
   | { status: 'nothing'; unplaced: number }
   /** Some or all posts failed; `posted` went through and are out of hunk. */
   | { status: 'failed'; message: string; posted: number; comments: PullRequestComments | null }
+/** A hunk tab's live session, and the unanswered `?` questions in the hunk selected in it. */
+export type HunkSessionView =
+  | { session: null }
+  | { session: string; hunk: HunkPlace | null; questions: number; reason: string | null }
+
+/** The hunk selected in hunk's view: where Ask in Chat looks for questions. */
+export type HunkPlace = {
+  /** As hunk shows it: relative to the tab's repository. */
+  filePath: string
+  hunkIndex: number
+  /** How many hunks the file has; null when hunk didn't say. */
+  hunkCount: number | null
+  /** Its lines in the new version, or in the old one for a deletion. */
+  lines: readonly [number, number] | null
+}
+
+/** Ask Agent: how many of the selected hunk's questions got an answer in hunk, or why none. */
+export type HunkAnswers =
+  | { status: 'answered'; count: number; asked: number }
+  | { status: 'none'; reason: string }
+  | { status: 'failed'; message: string }
 
 export const SOURCE_CONTROL_CHANNELS = {
   status: 'source-control:status',
@@ -169,6 +190,8 @@ export const SOURCE_CONTROL_CHANNELS = {
   hunkNoteCount: 'source-control:hunk-note-count',
   loadPullRequestComments: 'source-control:load-pull-request-comments',
   publishPullRequestNotes: 'source-control:publish-pull-request-notes',
+  hunkSession: 'source-control:hunk-session',
+  answerHunkQuestions: 'source-control:answer-hunk-questions',
   cancel: 'source-control:cancel'
 } as const
 
@@ -231,4 +254,8 @@ export type SourceControlApi = {
   loadPullRequestComments: (terminalId: string) => Promise<PullRequestComments>
   /** Posts a pull request tab's notes typed in hunk to GitHub, as the signed-in gh user. */
   publishPullRequestNotes: (terminalId: string) => Promise<PullRequestPublish>
+  /** The hunk session in that terminal (null before hunk starts or after it quits). */
+  hunkSession: (terminalId: string) => Promise<HunkSessionView>
+  /** Has an agent answer the questions in the hunk selected in that terminal's hunk, in hunk. */
+  answerHunkQuestions: (terminalId: string) => Promise<HunkAnswers>
 }

@@ -33,7 +33,9 @@ import { REVIEW_CHANNELS } from '../../shared/review-api'
 import { listPullRequests, repositoryReview } from '../git/review'
 import { worktreeStore } from '../git/worktree-store'
 import {
+  answerHunkQuestionsIn,
   hunkNotesIn,
+  hunkSessionIn,
   launchHunk,
   loadPullRequestComments,
   publishPullRequestNotes
@@ -253,5 +255,15 @@ export function registerSourceControlIpc(): void {
   handleTrusted(SOURCE_CONTROL_CHANNELS.publishPullRequestNotes, (event, terminalId) => {
     if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
     return publishPullRequestNotes(event.sender, terminalId)
+  })
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.hunkSession, (event, terminalId) => {
+    if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
+    return hunkSessionIn(event.sender, terminalId)
+  })
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.answerHunkQuestions, (event, terminalId) => {
+    if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
+    return answerHunkQuestionsIn(event.sender, terminalId)
   })
 }
