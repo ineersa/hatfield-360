@@ -69,7 +69,7 @@ test('Ctrl/Cmd+Shift+L opens a new chat on Haiku whose answer links to the code 
         await message.press('Enter')
         await expect(chat.getByLabel('Your message')).toContainText('Where is the greeting')
         const reply = chat.getByLabel("Claude's reply")
-        await expect(reply).toContainText('is called from')
+        await expect(reply).toContainText('src/main.js:3 prints it')
         await expect(chat.getByRole('group', { name: /^Tool: / })).toContainText('Completed')
         await expect(chat.getByRole('button', { name: 'Send (Enter)' })).toBeVisible()
         await saveScreenshot(page, 'chat-answer')
@@ -206,7 +206,7 @@ test('a permission request waits for the user, and Yes lets the tool run', async
         await request.getByRole('button', { name: 'Yes', exact: true }).click()
         await expect(request.getByRole('button')).toHaveCount(0)
         await expect(request).toContainText('Yes')
-        await expect(chat.getByLabel("Claude's reply")).toContainText('Created')
+        await expect(chat.getByLabel("Claude's reply")).toContainText('created notes.txt')
         await expect(chat.getByRole('button', { name: 'Send (Enter)' })).toBeVisible()
       },
       { userDataDir: userData, env: replaying('permission') }
