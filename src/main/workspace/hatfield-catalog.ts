@@ -13,8 +13,8 @@ import {
   type RecentConversation
 } from '../../shared/recent-conversation'
 import type { WorkspaceView } from '../../shared/workspace-api'
-import type { ProjectWorktrees } from '../../shared/worktree-api'
 import { catalogScopes } from './catalog-scopes'
+import type { ProjectWorktrees } from '../../shared/worktree-api'
 
 /** A failed run, with the fields execFile would set, which the catalog notice reads. */
 class CatalogRunError extends Error {
@@ -23,7 +23,8 @@ class CatalogRunError extends Error {
     readonly code: number | string | null,
     readonly signal: NodeJS.Signals | null,
     readonly killed: boolean,
-    readonly stderr: string
+    readonly stderr: string,
+    readonly stdout: string
   ) {
     super(message)
   }
@@ -67,7 +68,7 @@ function execute(command: ShellCommand, env: NodeJS.ProcessEnv): Promise<string>
       clearTimeout(timer)
       if (code === 0 && !killed) resolve(stdout)
       else if (overflow) reject(new Error('session:list printed more than 2 MB.'))
-      else reject(new CatalogRunError('session:list failed.', code, signal, killed, stderr))
+      else reject(new CatalogRunError('session:list failed.', code, signal, killed, stderr, stdout))
     })
   })
 }
@@ -96,19 +97,57 @@ function catalogJson(stdout: string): unknown {
   }
 }
 
-/** The last line of a failed command's stderr, as plain text short enough for a notice. */
-function stderrTail(stderr: unknown): string {
-  if (typeof stderr !== 'string') return ''
+/** Lines an interactive shell started without a terminal always writes; they never say why a run failed. */
+const SHELL_NOISE =
+  /^(?:\S+: )?(?:cannot set terminal process group|no job control in this shell)\b/
+
+/** What follows ESC in a colour or cursor code (CSI), dropped with it so its parameters don't remain. */
+const ESCAPE_PARAMETERS = /^\[[0-9;?]*[ -/]*[@-~]/
+
+const withoutEscapeCodes = (output: string): string =>
+  output
+    .split('\x1b')
+    .map((part, index) => (index === 0 ? part : part.replace(ESCAPE_PARAMETERS, '')))
+    .join('')
+
+/** Each non-blank line as plain text: escape sequences and control characters dropped, trimmed. */
+function plainLines(output: unknown): string[] {
+  if (typeof output !== 'string') return []
+  return withoutEscapeCodes(output)
+    .split('\n')
+    .map((text) =>
+      Array.from(text)
+        .filter((character) => character >= ' ' && character !== '\x7f')
+        .join('')
+        .trim()
+    )
+    .filter((text) => text !== '')
+}
+
+/** The `#message:` of an exception Hatfield dumped (Symfony VarDumper), one line or a `"""` block. */
+function dumpedMessage(lines: readonly string[]): string | undefined {
+  const start = lines.findIndex((text) => text.startsWith('#message: "'))
+  const first = lines[start]
+  if (first === undefined) return undefined
+  if (first !== '#message: """')
+    return /^#message: "(?<message>.*)"$/.exec(first)?.groups?.['message']
+  const end = lines.indexOf('"""', start + 1)
+  const block = lines.slice(start + 1, end === -1 ? undefined : end)
+  return block.length > 0 ? block.join(' ') : undefined
+}
+
+/**
+ * Why a failed command failed, short enough for a notice: the exception Hatfield dumped to stdout,
+ * else the last line of stderr other than an interactive shell's job-control lines, else stdout's
+ * first line unless it is JSON.
+ */
+function failureReason(stderr: unknown, stdout: unknown): string {
+  const output = plainLines(stdout)
+  const printed = output[0]
   const line =
-    stderr
-      .split('\n')
-      .map((text) =>
-        Array.from(text)
-          .filter((character) => character >= ' ' && character !== '\x7f')
-          .join('')
-          .trim()
-      )
-      .findLast((text) => text !== '') ?? ''
+    dumpedMessage(output) ??
+    plainLines(stderr).findLast((text) => !SHELL_NOISE.test(text)) ??
+    (printed !== undefined && !/^[[{]/.test(printed) ? printed : '')
   return line.length > 200 ? `${line.slice(0, 199)}…` : line
 }
 
@@ -119,7 +158,7 @@ function catalogFailure(error: unknown): string {
   const fields = new Map<string, unknown>(Object.entries(error))
   const code = fields.get('code')
   const signal = fields.get('signal')
-  const tail = stderrTail(fields.get('stderr'))
+  const tail = failureReason(fields.get('stderr'), fields.get('stdout'))
   const detail = tail ? `: ${tail}` : ''
   if (fields.get('killed') === true && signal === 'SIGTERM')
     return `no answer within ${CATALOG_TIMEOUT_MS / 1000} seconds`

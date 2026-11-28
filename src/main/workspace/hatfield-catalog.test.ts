@@ -280,6 +280,40 @@ console.log(JSON.stringify({ version: 1, scope: { cwd }, nextOffset: null, sessi
       expect(failed.errors).toEqual([
         `Hatfield: could not read the ${basename(project)} catalog (exit 3: database is locked).`
       ])
+      // Hatfield dumps an uncaught exception to stdout; stderr has only the interactive shell's lines.
+      const dumping = join(project, 'dumping.mjs')
+      await writeFile(
+        dumping,
+        `console.log('InvalidArgumentException {#508')
+console.log('  #message: "Invalid key for forks.extensions: \\u0022always_on\\u0022 is not supported."')
+console.log('  #code: 0')
+console.log('}')
+process.exit(255)\n`
+      )
+      const dumped = await read(folders, { executable: process.execPath, args: [dumping], env: {} })
+      expect(dumped.errors).toEqual([
+        `Hatfield: could not read the ${basename(project)} catalog (exit 255: Invalid key for forks.extensions: "always_on" is not supported.).`
+      ])
+      // A shell startup line on stderr and colour codes don't hide it; a multi-line message is joined.
+      const multiline = join(project, 'multiline.mjs')
+      await writeFile(
+        multiline,
+        `console.error('direnv: loading .envrc')
+console.log('\\u001b[33mRuntimeException {#12\\u001b[0m')
+console.log('  \\u001b[33m#message: \\u0022\\u0022\\u0022\\u001b[0m')
+console.log('    Config is invalid:')
+console.log('    forks.extensions is not supported.')
+console.log('    \\u0022\\u0022\\u0022')
+process.exit(255)\n`
+      )
+      const joined = await read(folders, {
+        executable: process.execPath,
+        args: [multiline],
+        env: {}
+      })
+      expect(joined.errors).toEqual([
+        `Hatfield: could not read the ${basename(project)} catalog (exit 255: Config is invalid: forks.extensions is not supported.).`
+      ])
     })
   })
 })

@@ -1,7 +1,11 @@
 import type { WorkspaceView } from '../../shared/workspace-api'
-import { projectRepositories } from '../../shared/project-repositories'
 import type { ProjectWorktrees } from '../../shared/worktree-api'
 
+/**
+ * The folders whose sessions Recent lists, each with the project it belongs to: every project
+ * folder that exists, and the repositories inside a multi-repo one. Linked worktrees aren't read;
+ * a session run in one is listed once that worktree is opened as a project.
+ */
 export function catalogScopes(
   folders: WorkspaceView['folders'],
   projects: ProjectWorktrees[]
@@ -11,12 +15,8 @@ export function catalogScopes(
     if (folder.missing || folder.kind !== 'project') continue
     scopes.set(folder.path, folder.path)
     const project = projects.find((entry) => entry.folder === folder.path)
-    // Every working tree of the project's repositories, also those inside a multi-repo folder.
-    for (const repository of projectRepositories(project)) {
-      if (repository.status !== 'git') continue
-      for (const tree of repository.worktrees) {
-        if (!tree.prunable && !scopes.has(tree.path)) scopes.set(tree.path, folder.path)
-      }
+    for (const repository of project?.repositories ?? []) {
+      if (!scopes.has(repository.folder)) scopes.set(repository.folder, folder.path)
     }
   }
   return scopes
