@@ -13,7 +13,7 @@ import {
   previewSwitch,
   switchBranch
 } from '../git/branches'
-import { sourceControlStatus, workingTreeOf } from '../git/source-control-groups'
+import { sourceControlStatus, workingTreeOf, workspaceTreeOf } from '../git/source-control-groups'
 import {
   abortOperation,
   addUntrackedFiles,
@@ -39,10 +39,17 @@ import {
 } from '../terminal/hunk-terminal'
 import { gridSize } from '../terminal/terminal-request'
 import { existingDirectory } from './terminal-ipc'
+import { stat } from 'node:fs/promises'
 import { handleTrusted } from './trusted-ipc'
 import { worktreesListed } from './worktree-ipc'
 
 /** The workspace working tree a request names, once the worktrees have been listed. */
+const isDirectory = (path: string): Promise<boolean> =>
+  stat(path).then(
+    (info) => info.isDirectory(),
+    () => false
+  )
+
 export async function workingTree(root: unknown) {
   await worktreesListed()
   return workingTreeOf(worktreeStore.view(), root)
@@ -152,9 +159,14 @@ export function registerSourceControlIpc(): void {
     return cancellable(event.sender, root, (signal) => abortOperation(root, operation, signal))
   })
 
-  handleTrusted(REVIEW_CHANNELS.repository, async (_event, root) =>
-    repositoryReview((await workingTree(root)).root)
-  )
+  // The panel asks on its own for every row it shows, so a row that just left the workspace isn't an error.
+  handleTrusted(REVIEW_CHANNELS.repository, async (_event, root) => {
+    await worktreesListed()
+    const tree = workspaceTreeOf(worktreeStore.view(), root)
+    // Deleted before main's worktree list caught up: as good as gone.
+    if (tree === null || !(await isDirectory(tree.root))) return null
+    return repositoryReview(tree.root)
+  })
 
   handleTrusted(REVIEW_CHANNELS.pullRequests, async (_event, root) =>
     listPullRequests((await workingTree(root)).root)

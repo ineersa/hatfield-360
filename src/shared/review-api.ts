@@ -38,8 +38,11 @@ export const REVIEW_CHANNELS = {
 } as const
 
 export type ReviewApi = {
-  /** The review base, GitHub remote and current pull request of the repository at `root`, read now. */
-  repositoryReview: (root: string) => Promise<RepositoryReview>
+  /**
+   * The review base, GitHub remote and current pull request of the repository at `root`, read now;
+   * null once the workspace has no repository there (a worktree just removed).
+   */
+  repositoryReview: (root: string) => Promise<RepositoryReview | null>
   /** The open pull requests of the repository's GitHub remote, through the user's `gh`. */
   listPullRequests: (root: string) => Promise<PullRequestList>
 }

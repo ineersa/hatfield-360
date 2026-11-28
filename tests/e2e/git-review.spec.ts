@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chmod, symlink, writeFile } from 'node:fs/promises'
+import { chmod, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { commitFixture, git, row, showGit } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
@@ -122,6 +122,33 @@ test('without gh, Review Pull Request… on a GitHub repository says what to ins
   } finally {
     await cleanHome()
     await cleanBin()
+    await fixture.cleanup()
+  }
+})
+
+test('asking about a worktree whose folder was just deleted answers nothing instead of failing', async () => {
+  const fixture = await commitFixture()
+  const { repo } = fixture
+  const tree = `${repo}-tree`
+  git(repo, 'worktree', 'add', '-q', '-b', 'topic', tree)
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showGit(page)
+        await expect(row(page, 'app-tree')).toBeVisible()
+        const ask = (root: unknown) =>
+          page.evaluate<unknown>(`window.desktop.repositoryReview(${JSON.stringify(root)})`)
+        expect(await ask(tree)).toMatchObject({ base: 'origin/main' })
+        // Gone from disk; main's worktree list may still have it or not: either way there's nothing to read.
+        await rm(tree, { recursive: true, force: true })
+        expect(await ask(tree)).toBeNull()
+        expect(await ask(`${repo}-never-listed`)).toBeNull()
+        // Only a bad caller sends something that isn't a path, and that is still refused.
+        await expect(ask(42)).rejects.toThrow('Choose a git repository in the current workspace.')
+      },
+      { userDataDir: fixture.userData, env: fixture.env }
+    )
+  } finally {
     await fixture.cleanup()
   }
 })
