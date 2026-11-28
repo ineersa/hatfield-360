@@ -17,6 +17,8 @@ The status filters are **Working**, **Needs input**, **Idle**, and **Stopped**. 
 
 Agent notification sounds are enabled by default. In Settings, choose a preset independently for completion, needs input, and failure. **Preview** plays the selected preset even when **Agent notification sounds** is off. System or device muting still applies. Explicit provider messages are silent. Automatic sounds follow the toast policy: if the app is focused and the owning terminal is visible, the notification is kept in the panel without a toast or sound. If the notification panel is open, it replaces the toast visually, but an otherwise eligible cue still plays.
 
+Claude agents launched this way can list and message each other: see [Agent messaging](agent-messaging.md).
+
 ## Memory search
 
 **Search Memory** (Ctrl+K, ⌘K on macOS, also while a terminal has focus) opens a popup over the terminals that searches one project's memories in Librarian's `memory_search`: the observations and reflections agents kept, most relevant first, not every transcript. It opens for the active terminal's project, or from a project row's search button or context menu. The Librarian MCP endpoint in Settings → Memory search defaults to `http://127.0.0.1:8093/_mcp`. Clear it to turn memory search off: the popup then explains what is missing, and the rest of the app works as usual. An optional token is read from the named environment variable in the main process and sent as a bearer token; the token itself is never stored in settings. Requests carry the project's real path in `X-Librarian-Project`, so linked worktrees are searched as their main project.

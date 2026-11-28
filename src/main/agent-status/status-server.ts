@@ -22,7 +22,12 @@ const requestDeadlineMs = 2_000
 const maxLaunches = 64
 const maxRequestsPerSecond = 128
 
-type Placement = { terminalId: string; cwd: string }
+type Placement = {
+  terminalId: string
+  cwd: string
+  /** Set for agents the app launched itself; other agents' messages show them by it. */
+  agent?: { provider: Registration['provider']; project: string | null }
+}
 type Launch = {
   placement: Placement
   provider?: Registration['provider']
@@ -268,6 +273,17 @@ export class AgentStatusServer {
     const endpoint = this.#endpoint.path
     this.#emit({ launchId, kind: 'registered' })
     return { launchId, token, endpoint }
+  }
+
+  /** Whether these are a live launch's credentials, for the agent mail connection. */
+  verifyLaunch(launchId: string, token: string): boolean {
+    const expected = this.#launches.get(launchId)?.token
+    const credential = Buffer.from(token)
+    return (
+      expected !== undefined &&
+      credential.length === expected.length &&
+      timingSafeEqual(credential, expected)
+    )
   }
 
   revokeLaunch(launchId: string): void {

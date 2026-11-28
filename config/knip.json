@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["config/*.mts", "tests/e2e/**/*.spec.ts"],
+  "entry": ["config/*.mts", "tests/e2e/**/*.spec.ts", "src/main/agent-mail/agent-channel.ts"],
   "project": ["src/**/*.{ts,tsx,css}", "tests/**/*.ts", "config/*.mts"],
   "ignoreBinaries": ["update-desktop-database", "mkfifo"],
   "ignoreIssues": {

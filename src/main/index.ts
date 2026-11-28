@@ -6,6 +6,7 @@ import { registerChatAgentIpc } from './ipc/chat-agent-ipc'
 import { endCommitMessageAgents, registerCommitMessageIpc } from './ipc/commit-message-ipc'
 import { chatAgentHost } from './chat/chat-agent-host'
 import { app, BrowserWindow } from 'electron'
+import { agentMailServer } from './agent-mail/agent-mail-server'
 import { agentStatusServer } from './agent-status/status-server'
 import { separateDevAppData } from './app-data-folder'
 import { registerAppInfoIpc } from './ipc/app-info-ipc'
@@ -96,6 +97,9 @@ app.on('before-quit', (event) => {
       Promise.allSettled([
         agentStatusServer.stop().catch((error: unknown) => {
           console.error('Stopping agent status server failed:', error)
+        }),
+        agentMailServer.stop().catch((error: unknown) => {
+          console.error('Stopping agent mail server failed:', error)
         }),
         windowStateStore
           .flush()

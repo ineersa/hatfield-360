@@ -16,6 +16,8 @@ import { UnsupportedAgentShell } from '../terminal/agent-shell-command'
 import { terminalSessions } from '../terminal/terminal-sessions'
 import { AgentNotificationPolicy } from './agent-notifications'
 import { agentStatusServer } from './status-server'
+import { agentMailServer } from '../agent-mail/agent-mail-server'
+import { CHANNEL_WARNING_OPTION, claudeChannelArgs } from '../agent-mail/agent-channel-launch'
 
 const records = new Map<
   string,
@@ -316,8 +318,15 @@ export function trackAgentSessions(
     const terminalId = randomUUID()
     const endpoint = await agentStatusServer.start().catch(() => undefined)
     const credential = endpoint
-      ? agentStatusServer.registerLaunch({ terminalId, cwd: request.cwd })
+      ? agentStatusServer.registerLaunch({
+          terminalId,
+          cwd: request.cwd,
+          agent: { provider, project }
+        })
       : undefined
+    // Claude agents get the `h360` channel for messages between agents; it needs the launch credentials.
+    const mailEndpoint =
+      credential && provider === 'claude' ? await agentMailServer.start() : undefined
     const session = newSession(terminalId, provider, request.cwd, project)
     const policy = new AgentNotificationPolicy()
     const tracked: TrackedLaunch = {
@@ -339,6 +348,8 @@ export function trackAgentSessions(
         id: terminalId,
         project,
         ...profile,
+        args: mailEndpoint ? [...profile.args, ...claudeChannelArgs()] : profile.args,
+        ...(mailEndpoint ? { confirm: CHANNEL_WARNING_OPTION } : {}),
         env: {
           ...profile.env,
           ...(credential
@@ -347,7 +358,8 @@ export function trackAgentSessions(
                 H360_STATUS_TOKEN: credential.token,
                 H360_STATUS_LAUNCH_ID: credential.launchId
               }
-            : {})
+            : {}),
+          ...(mailEndpoint ? { H360_MAIL_ENDPOINT: mailEndpoint } : {})
         },
         onClosing: () => policy.beginClosing(),
         onExit: () => {

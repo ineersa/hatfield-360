@@ -10,6 +10,13 @@ export default defineConfig({
     build: {
       externalizeDeps: {
         exclude: ['@agentclientprotocol/sdk', '@modelcontextprotocol/server', 'zod']
+      },
+      // The `h360` channel Claude agents start: its own entry, run by Electron as Node.
+      rollupOptions: {
+        input: {
+          index: resolve(import.meta.dirname, 'src/main/index.ts'),
+          'agent-channel': resolve(import.meta.dirname, 'src/main/agent-mail/agent-channel.ts')
+        }
       }
     }
   },
