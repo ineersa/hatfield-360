@@ -24,12 +24,14 @@ import {
   ignoreUntrackedFile,
   lastCommitMessage,
   leftoverIndexLock,
+  listUntrackedFolder,
   MAX_PATHS,
   pullBranch,
   pushBranch,
   readWorkingTreeStatus,
   rollbackChanges
 } from './source-control'
+import { UNTRACKED_LISTING_LIMIT } from '../../shared/source-control-api'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'hatfield-source-control-')))
 const saved = { global: process.env.GIT_CONFIG_GLOBAL, system: process.env.GIT_CONFIG_NOSYSTEM }
@@ -97,15 +99,15 @@ function cloneThroughRemote(repo: string, name: string): string {
   return clone
 }
 
-/** `kind path` for each changed file, sorted. */
+/** `kind path` for each changed file, sorted; an untracked folder's path ends in `/`. */
 async function changes(repo: string): Promise<string[]> {
   const { files } = await readWorkingTreeStatus(repo)
-  return files.map((file) => `${file.kind} ${file.path}`).toSorted()
+  return files.map((file) => `${file.kind} ${file.path}${file.folder ? '/' : ''}`).toSorted()
 }
 
 describe('readWorkingTreeStatus', () => {
-  it('lists every kind of change, untracked files one by one', async () => {
-    const repo = makeRepo('status', ['modified.ts', 'deleted.ts', 'old.ts'])
+  it('lists every kind of change, untracked files of tracked folders one by one and an untracked folder as one', async () => {
+    const repo = makeRepo('status', ['modified.ts', 'deleted.ts', 'old.ts', 'folder/kept.ts'])
     write(repo, 'modified.ts', 'changed\n')
     rmSync(join(repo, 'deleted.ts'))
     git(repo, 'mv', 'old.ts', 'new.ts')
@@ -123,42 +125,48 @@ describe('readWorkingTreeStatus', () => {
         absolutePath: join(repo, 'added.ts'),
         originalPath: null,
         kind: 'added',
-        nestedRepository: false
+        nestedRepository: false,
+        folder: false
       },
       {
         path: 'deleted.ts',
         absolutePath: join(repo, 'deleted.ts'),
         originalPath: null,
         kind: 'deleted',
-        nestedRepository: false
+        nestedRepository: false,
+        folder: false
       },
       {
-        path: 'folder/inner/one.ts',
-        absolutePath: join(repo, 'folder', 'inner', 'one.ts'),
+        path: 'folder/inner',
+        absolutePath: join(repo, 'folder', 'inner'),
         originalPath: null,
         kind: 'untracked',
-        nestedRepository: false
+        nestedRepository: false,
+        folder: true
       },
       {
         path: 'folder/two.ts',
         absolutePath: join(repo, 'folder', 'two.ts'),
         originalPath: null,
         kind: 'untracked',
-        nestedRepository: false
+        nestedRepository: false,
+        folder: false
       },
       {
         path: 'modified.ts',
         absolutePath: join(repo, 'modified.ts'),
         originalPath: null,
         kind: 'modified',
-        nestedRepository: false
+        nestedRepository: false,
+        folder: false
       },
       {
         path: 'new.ts',
         absolutePath: join(repo, 'new.ts'),
         originalPath: 'old.ts',
         kind: 'renamed',
-        nestedRepository: false
+        nestedRepository: false,
+        folder: false
       }
     ])
   })
@@ -633,7 +641,7 @@ describe('git started for the panel', () => {
 
 describe('nested repositories', () => {
   it('lists a nested repository and a linked worktree inside the tree as folders, which can be ignored, not added', async () => {
-    const repo = makeRepo('nested', ['file.ts'])
+    const repo = makeRepo('nested', ['file.ts', 'vendor/kept.ts'])
     git(repo, 'init', '-q', 'vendor/lib')
     git(repo, 'worktree', 'add', '-q', '-b', 'inner', 'inner tree')
     write(repo, 'new.ts', 'new\n')
@@ -642,12 +650,15 @@ describe('nested repositories', () => {
 
     expect(
       files
-        .map((file) => `${file.kind} ${file.path} ${file.absolutePath} ${file.nestedRepository}`)
+        .map(
+          (file) =>
+            `${file.kind} ${file.path} ${file.absolutePath} ${file.nestedRepository} ${file.folder}`
+        )
         .toSorted()
     ).toEqual([
-      `untracked inner tree ${join(repo, 'inner tree')} true`,
-      `untracked new.ts ${join(repo, 'new.ts')} false`,
-      `untracked vendor/lib ${join(repo, 'vendor', 'lib')} true`
+      `untracked inner tree ${join(repo, 'inner tree')} true false`,
+      `untracked new.ts ${join(repo, 'new.ts')} false false`,
+      `untracked vendor/lib ${join(repo, 'vendor', 'lib')} true false`
     ])
     await expect(addUntrackedFiles(repo, ['new.ts', 'vendor/lib'])).rejects.toThrow(
       'vendor/lib is a nested repository: add it as a submodule in a terminal, or ignore it.'
@@ -811,6 +822,146 @@ describe('addUntrackedFiles', () => {
   })
 })
 
+/** A repository with an untracked `data` folder: files, a subfolder, an ignored file and a nested repository. */
+function dataRepo(name: string): string {
+  const repo = makeRepo(name, ['tracked.ts'])
+  write(repo, 'data/a.csv', 'a\n')
+  write(repo, 'data/b.csv', 'b\n')
+  write(repo, 'data/deep/c.csv', 'c\n')
+  write(repo, 'data/deep/er/d.csv', 'd\n')
+  write(repo, 'data/run.log', 'log\n')
+  write(repo, '.git/info/exclude', '*.log\n')
+  git(repo, 'init', '-q', 'data/lib')
+  write(repo, 'data/lib/inside.ts', 'nested\n')
+  return repo
+}
+
+/** `path` with `/` after a folder and `@` after a nested repository, for each entry of the folder. */
+async function listing(repo: string, folder: string): Promise<string[]> {
+  const { entries } = await listUntrackedFolder(repo, folder)
+  return entries.map(
+    (entry) => `${entry.path}${entry.folder ? '/' : ''}${entry.nestedRepository ? '@' : ''}`
+  )
+}
+
+describe('untracked folders', () => {
+  it('lists a folder holding nothing tracked as one entry', async () => {
+    const repo = dataRepo('folder-status')
+    write(repo, 'top.ts', 'top\n')
+
+    const { files } = await readWorkingTreeStatus(repo)
+
+    expect(files.find((file) => file.path === 'data')).toEqual({
+      path: 'data',
+      absolutePath: join(repo, 'data'),
+      originalPath: null,
+      kind: 'untracked',
+      nestedRepository: false,
+      folder: true
+    })
+    expect(await changes(repo)).toEqual(['untracked data/', 'untracked top.ts'])
+  })
+
+  it('lists one level of a folder, subfolders first, leaving out what .gitignore ignores', async () => {
+    const repo = dataRepo('folder-listing')
+
+    expect(await listing(repo, 'data')).toEqual([
+      'data/deep/',
+      'data/lib@',
+      'data/a.csv',
+      'data/b.csv'
+    ])
+    expect(await listing(repo, 'data/deep')).toEqual(['data/deep/er/', 'data/deep/c.csv'])
+    await expect(listUntrackedFolder(repo, '../elsewhere')).rejects.toThrow(
+      '../elsewhere is outside the repository.'
+    )
+  })
+
+  it('says how many entries are past the limit', async () => {
+    const repo = makeRepo('folder-limit', [])
+    for (let index = 0; index < UNTRACKED_LISTING_LIMIT + 2; index += 1)
+      write(repo, `many/${String(index).padStart(4, '0')}.txt`, 'x\n')
+
+    const { entries, more } = await listUntrackedFolder(repo, 'many')
+
+    expect(entries).toHaveLength(UNTRACKED_LISTING_LIMIT)
+    expect(more).toBe(2)
+  })
+
+  it('adds one file of a folder and leaves the rest untracked', async () => {
+    const repo = dataRepo('folder-add-one')
+
+    expect((await addUntrackedFiles(repo, ['data/b.csv', 'data/deep/er/d.csv'])).ok).toBe(true)
+
+    expect(git(repo, 'diff', '--cached', '--name-only')).toBe('data/b.csv\ndata/deep/er/d.csv\n')
+    expect(await listing(repo, 'data')).toEqual(['data/deep/', 'data/lib@', 'data/a.csv'])
+  })
+
+  it('adds every file of a folder that is not ignored, leaving a nested repository inside out', async () => {
+    const repo = dataRepo('folder-add-all')
+
+    expect((await addUntrackedFiles(repo, ['data'])).ok).toBe(true)
+
+    expect(git(repo, 'diff', '--cached', '--name-only')).toBe(
+      'data/a.csv\ndata/b.csv\ndata/deep/c.csv\ndata/deep/er/d.csv\n'
+    )
+    expect(await changes(repo)).toEqual([
+      'added data/a.csv',
+      'added data/b.csv',
+      'added data/deep/c.csv',
+      'added data/deep/er/d.csv',
+      'untracked data/lib'
+    ])
+  })
+
+  it('adds a subfolder of an untracked folder, and refuses a nested repository inside one', async () => {
+    const repo = dataRepo('folder-add-sub')
+
+    expect((await addUntrackedFiles(repo, ['data/deep'])).ok).toBe(true)
+    await expect(addUntrackedFiles(repo, ['data/lib'])).rejects.toThrow(
+      'data/lib is a nested repository'
+    )
+
+    expect(git(repo, 'diff', '--cached', '--name-only')).toBe(
+      'data/deep/c.csv\ndata/deep/er/d.csv\n'
+    )
+  })
+
+  it('refuses an ignored file or a missing one inside an untracked folder', async () => {
+    const repo = dataRepo('folder-add-refused')
+
+    await expect(addUntrackedFiles(repo, ['data/run.log'])).rejects.toThrow(
+      'data/run.log is not an untracked file.'
+    )
+    await expect(addUntrackedFiles(repo, ['data/missing.csv'])).rejects.toThrow(
+      'data/missing.csv is not an untracked file.'
+    )
+    expect(git(repo, 'diff', '--cached', '--name-only')).toBe('')
+  })
+
+  it('follows a .gitignore added inside the folder', async () => {
+    const repo = dataRepo('folder-gitignore')
+    write(repo, 'data/.gitignore', '*.csv\n')
+
+    // Every file of data/deep is ignored now, so it goes too.
+    expect(await listing(repo, 'data')).toEqual(['data/lib@', 'data/.gitignore'])
+    expect((await addUntrackedFiles(repo, ['data/.gitignore'])).ok).toBe(true)
+
+    expect(await changes(repo)).toEqual(['added data/.gitignore', 'untracked data/lib'])
+  })
+
+  it('ignores exactly the folder', async () => {
+    const repo = dataRepo('folder-ignore')
+    write(repo, 'database/kept.sql', 'k\n')
+
+    await ignoreUntrackedFile(repo, 'data')
+    await ignoreUntrackedFile(repo, 'database/kept.sql')
+
+    expect(read(repo, '.gitignore')).toBe('/data/\n/database/kept.sql\n')
+    expect(await changes(repo)).toEqual(['untracked .gitignore'])
+  })
+})
+
 describe('ignoreUntrackedFile', () => {
   it('ignores exactly the file, whatever glob or comment characters its name holds', async () => {
     const repo = makeRepo('ignore', [])
@@ -829,7 +980,7 @@ describe('ignoreUntrackedFile', () => {
       'untracked !keepers.txt',
       'untracked #notes d1.txt',
       'untracked .gitignore',
-      'untracked other/dir/with space.txt'
+      'untracked other/'
     ])
   })
 

@@ -22,6 +22,7 @@ import {
   ignoreUntrackedFile,
   lastCommitMessage,
   leftoverIndexLock,
+  listUntrackedFolder,
   pullBranch,
   pushBranch,
   rollbackChanges
@@ -142,6 +143,10 @@ export function registerSourceControlIpc(): void {
     const { root } = await workingTree(request)
     return cancellable(event.sender, root, (signal) => addUntrackedFiles(root, paths, signal))
   })
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.listUntrackedFolder, async (_event, root, path) =>
+    listUntrackedFolder((await workingTree(root)).root, path)
+  )
 
   handleTrusted(SOURCE_CONTROL_CHANNELS.ignoreUntracked, async (_event, root, path) =>
     ignoreUntrackedFile((await workingTree(root)).root, path)

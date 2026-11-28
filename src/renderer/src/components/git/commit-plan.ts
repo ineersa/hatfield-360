@@ -1,12 +1,7 @@
 import type { ChangedFile, SourceControlGroup } from '../../../../shared/source-control-api'
-import {
-  addableFiles,
-  checkedFilesByGroup,
-  fileKey,
-  type GitGroup,
-  trackedFiles
-} from './change-tree-rows'
+import { checkedFilesByGroup, fileKey, type GitGroup, trackedFiles } from './change-tree-rows'
 import { OPERATION_NAMES } from './operation-notice'
+import { chosenUntracked, type OpenFolders } from './untracked-folders'
 
 /** Files of one working tree a commit works on. */
 type CommitWork = { group: GitGroup; files: ChangedFile[] }
@@ -185,7 +180,7 @@ export function generatePlan(
 const chosen = (keys: ReadonlySet<string>, group: GitGroup, files: ChangedFile[]): ChangedFile[] =>
   files.filter((file) => keys.has(fileKey(group.root, file.path)))
 
-/** What a stash takes from one working tree: its checked changes and its untracked files chosen to add. */
+/** What a stash takes from one working tree: its checked changes and its untracked files and folders chosen to add. */
 export type StashTarget = { group: GitGroup; files: ChangedFile[]; untracked: ChangedFile[] }
 
 /**
@@ -197,14 +192,15 @@ export function stashPlan(
   groups: readonly SourceControlGroup[],
   checked: ReadonlySet<string>,
   toAdd: ReadonlySet<string>,
-  place: { root: string; only: boolean } | null
+  place: { root: string; only: boolean } | null,
+  open: OpenFolders
 ): { target: StashTarget | null; blocked: string | null } {
   const targets = gitGroups(groups)
     .filter((group) => place === null || !place.only || group.root === place.root)
     .map((group) => ({
       group,
       files: chosen(checked, group, trackedFiles(group)),
-      untracked: chosen(toAdd, group, addableFiles(group))
+      untracked: chosenUntracked(group, open, toAdd)
     }))
     .filter((target) => target.files.length > 0 || target.untracked.length > 0)
   const target = targets.find((each) => each.group.root === place?.root) ?? targets[0] ?? null

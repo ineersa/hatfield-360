@@ -17,7 +17,8 @@ const file = (root: string, path: string, kind: ChangedFile['kind'] = 'modified'
   absolutePath: `${root}/${path}`,
   originalPath: null,
   kind,
-  nestedRepository: false
+  nestedRepository: false,
+  folder: false
 })
 
 const repo = (root: string, paths: string[], untracked: string[] = []): GitGroup => ({
@@ -64,7 +65,12 @@ const shape = (rows: ReturnType<typeof changeTreeRows>) => rows.map((row) => [ro
 
 describe('changeTreeRows', () => {
   it('lists each group with its tracked changes, or the reason it has none, and folds groups away', () => {
-    const rows = changeTreeRows([lib, clean, notes, broken], new Set(['/notes']), new Set())
+    const rows = changeTreeRows(
+      [lib, clean, notes, broken],
+      new Set(['/notes']),
+      new Set(),
+      new Map()
+    )
     expect(shape(rows)).toEqual([
       ['group', '/lib'],
       ['file', '/lib\0c.ts'],
@@ -77,12 +83,14 @@ describe('changeTreeRows', () => {
     expect(rows[3]).toMatchObject({ note: 'clean' })
     expect(rows[4]).toMatchObject({ expanded: false })
     expect(rows[6]).toMatchObject({ message: 'fatal: bad HEAD' })
-    expect(changeTreeRows([notes], new Set(), new Set())[1]).toMatchObject({ note: 'not-git' })
+    expect(changeTreeRows([notes], new Set(), new Set(), new Map())[1]).toMatchObject({
+      note: 'not-git'
+    })
   })
 
   it('lists a linked worktree one level in after its repository, and folds it away with it', () => {
     const feature = { ...repo('/lib-feature', ['d.ts']), worktree: true, parent: '/lib' }
-    const rows = changeTreeRows([feature, app, lib], new Set(['/app']), new Set())
+    const rows = changeTreeRows([feature, app, lib], new Set(['/app']), new Set(), new Map())
     expect(rows.map((row) => [row.type, row.key, row.indent])).toEqual([
       ['group', '/app', 0],
       ['group', '/lib', 0],
@@ -90,18 +98,18 @@ describe('changeTreeRows', () => {
       ['group', '/lib-feature', 1],
       ['file', '/lib-feature\0d.ts', 1]
     ])
-    expect(shape(changeTreeRows([feature, lib], new Set(['/lib']), new Set()))).toEqual([
+    expect(shape(changeTreeRows([feature, lib], new Set(['/lib']), new Set(), new Map()))).toEqual([
       ['group', '/lib']
     ])
     // Without its repository's group (another project lists it), the worktree is a group of its own.
-    expect(shape(changeTreeRows([feature], new Set(), new Set()))).toEqual([
+    expect(shape(changeTreeRows([feature], new Set(), new Set(), new Map()))).toEqual([
       ['group', '/lib-feature'],
       ['file', '/lib-feature\0d.ts']
     ])
   })
 
   it('puts untracked files under a folded Unversioned Files row after the tracked changes', () => {
-    const rows = changeTreeRows([app], new Set(), new Set())
+    const rows = changeTreeRows([app], new Set(), new Set(), new Map())
     expect(shape(rows)).toEqual([
       ['group', '/app'],
       ['file', '/app\0a.ts'],
@@ -116,7 +124,7 @@ describe('changeTreeRows', () => {
   })
 
   it('lists the untracked files one level deeper once their row is unfolded', () => {
-    const rows = changeTreeRows([app], new Set(), new Set(['/app']))
+    const rows = changeTreeRows([app], new Set(), new Set(['/app']), new Map())
     expect(
       rows.slice(3).map((row) => [row.type, row.key, 'depth' in row ? row.depth : null])
     ).toEqual([
@@ -133,20 +141,20 @@ describe('changeTreeRows', () => {
       operation: { kind: 'merge', merging: null, message: null, conflicts: 1 },
       files: [file('/lib', 'a.ts'), file('/lib', 'b.ts', 'conflicted'), file('/lib', 'c.ts')]
     }
-    expect(shape(changeTreeRows([merging], new Set(), new Set()))).toEqual([
+    expect(shape(changeTreeRows([merging], new Set(), new Set(), new Map()))).toEqual([
       ['group', '/lib'],
       ['operation', '/lib\0operation\0'],
       ['file', '/lib\0b.ts'],
       ['file', '/lib\0a.ts'],
       ['file', '/lib\0c.ts']
     ])
-    expect(shape(changeTreeRows([merging], new Set(['/lib']), new Set()))).toEqual([
+    expect(shape(changeTreeRows([merging], new Set(['/lib']), new Set(), new Map()))).toEqual([
       ['group', '/lib']
     ])
   })
 
   it('shows only the Unversioned Files row for a group with nothing but untracked files', () => {
-    expect(shape(changeTreeRows([fresh], new Set(), new Set()))).toEqual([
+    expect(shape(changeTreeRows([fresh], new Set(), new Set(), new Map()))).toEqual([
       ['group', '/fresh'],
       ['unversioned', '/fresh\0unversioned\0']
     ])

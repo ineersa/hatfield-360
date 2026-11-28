@@ -15,7 +15,8 @@ const file = (root: string, path: string): ChangedFile => ({
   absolutePath: `${root}/${path}`,
   originalPath: null,
   kind: 'modified',
-  nestedRepository: false
+  nestedRepository: false,
+  folder: false
 })
 
 const repo = (
@@ -188,7 +189,7 @@ describe('stashPlan', () => {
 
   it('takes the checked changes and chosen untracked files of one repository, the selected one when several have some', () => {
     const toAdd = new Set([fileKey('/app', 'new.ts')])
-    expect(stashPlan(groups, checkedIn('/app'), toAdd, null)).toMatchObject({
+    expect(stashPlan(groups, checkedIn('/app'), toAdd, null, new Map())).toMatchObject({
       target: {
         group: { root: '/app' },
         files: [{ path: 'a.ts' }],
@@ -197,27 +198,35 @@ describe('stashPlan', () => {
       blocked: null
     })
     // Untracked files only are enough.
-    expect(stashPlan(groups, new Set(), toAdd, null)).toMatchObject({
+    expect(stashPlan(groups, new Set(), toAdd, null, new Map())).toMatchObject({
       target: { files: [], untracked: [{ path: 'new.ts' }] }
     })
     expect(
-      stashPlan(groups, checkedIn('/app', '/lib'), new Set(), { root: '/lib', only: false })
+      stashPlan(
+        groups,
+        checkedIn('/app', '/lib'),
+        new Set(),
+        { root: '/lib', only: false },
+        new Map()
+      )
     ).toMatchObject({ target: { group: { root: '/lib' } } })
     // The selected row's repository has nothing chosen: the one that does.
     expect(
-      stashPlan(groups, checkedIn('/lib'), new Set(), { root: '/app', only: false })
+      stashPlan(groups, checkedIn('/lib'), new Set(), { root: '/app', only: false }, new Map())
     ).toMatchObject({
       target: { group: { root: '/lib' } }
     })
   })
 
   it('from a repository’s menu takes only that repository, and is blocked with nothing chosen', () => {
-    expect(stashPlan(groups, checkedIn('/lib'), new Set(), { root: '/app', only: true })).toEqual({
+    expect(
+      stashPlan(groups, checkedIn('/lib'), new Set(), { root: '/app', only: true }, new Map())
+    ).toEqual({
       target: null,
       blocked: 'Check the files to stash'
     })
     // Unchosen untracked files are never taken.
-    expect(stashPlan(groups, new Set(), new Set(), null)).toEqual({
+    expect(stashPlan(groups, new Set(), new Set(), null, new Map())).toEqual({
       target: null,
       blocked: 'Check the files to stash'
     })

@@ -50,6 +50,7 @@ export function GitPanel(): React.JSX.Element {
   const openStash = useStashStore((state) => state.openStash)
   const collapsed = useSourceControlStore((state) => state.collapsed)
   const unversionedOpen = useSourceControlStore((state) => state.unversionedOpen)
+  const openFolders = useSourceControlStore((state) => state.openFolders)
   const selected = useSourceControlStore((state) => state.selected)
   const running = useSourceControlStore((state) => state.running)
   const failure = useSourceControlStore((state) => state.failure)
@@ -87,8 +88,8 @@ export function GitPanel(): React.JSX.Element {
   useRepositoryReviews(groups)
 
   const rows = useMemo(
-    () => changeTreeRows(groups ?? [], collapsed, unversionedOpen),
-    [groups, collapsed, unversionedOpen]
+    () => changeTreeRows(groups ?? [], collapsed, unversionedOpen, openFolders),
+    [groups, collapsed, unversionedOpen, openFolders]
   )
   const checkedTargets = useMemo(
     () => checkedFilesByGroup(groups ?? [], checked, trackedFiles),
@@ -100,7 +101,8 @@ export function GitPanel(): React.JSX.Element {
     groups ?? [],
     checked,
     toAdd,
-    selected === null ? null : { root: selected.root, only: false }
+    selected === null ? null : { root: selected.root, only: false },
+    openFolders
   )
   const busy = running !== null
   const problem = workspace?.problem ?? null
@@ -198,7 +200,7 @@ export function GitPanel(): React.JSX.Element {
           entries={trashing.files.map((file) => ({
             name: file.path.slice(file.path.lastIndexOf('/') + 1),
             path: file.absolutePath,
-            kind: file.nestedRepository ? 'directory' : 'file'
+            kind: file.nestedRepository || file.folder ? 'directory' : 'file'
           }))}
           onClose={() => setTrashing(null)}
           onTrashed={() => void refresh()}

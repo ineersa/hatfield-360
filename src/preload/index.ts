@@ -92,6 +92,8 @@ const desktopApi: DesktopApi = {
   rollbackChanges: (root, paths) =>
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.rollback, root, paths),
   fetchRemote: (root) => ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.fetch, root),
+  listUntrackedFolder: (root, path) =>
+    ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.listUntrackedFolder, root, path),
   addUntrackedFiles: (root, paths) =>
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.addUntracked, root, paths),
   ignoreUntrackedFile: (root, path) =>

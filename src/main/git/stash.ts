@@ -9,7 +9,7 @@ import {
   query,
   repositoryPaths,
   run,
-  untrackedEntries
+  untrackedTargets
 } from './source-control'
 
 /** One stash per record: its commit, git's reflog subject and when it was made. */
@@ -106,14 +106,14 @@ export async function stashChanges(
       `A stash message is at most ${MAX_STASH_MESSAGE_LENGTH.toLocaleString('en')} characters.`
     )
   const paths = repositoryPaths(root, request.paths)
-  const untracked = await untrackedEntries(root, request.untracked)
-  const nested = untracked.find((entry) => entry.nestedRepository)
+  const { entries: chosen, files: untracked } = await untrackedTargets(root, request.untracked)
+  const nested = chosen.find((entry) => entry.nestedRepository)
   if (nested) throw new Error(`${nested.path} is a nested repository: it can't be stashed.`)
   const files = paths.length === 0 ? [] : await changedFiles(root, paths)
   const stray = files.find((file) => file.kind === 'untracked')
   if (stray) throw new Error(`${stray.path} is untracked: choose it under Unversioned Files.`)
   const tracked = files.flatMap(bothSides)
-  const pathspecs = [...new Set([...tracked, ...untracked.map((entry) => entry.path)])]
+  const pathspecs = [...new Set([...tracked, ...untracked])]
   if (pathspecs.length === 0)
     return { ok: false, output: 'None of these files has changes to stash.' }
   const unstaged = await unstageDeletions(root, pathspecs, signal)

@@ -38,7 +38,6 @@ import type {
 } from '../../../../shared/source-control-api'
 import { isDeleteKey } from '@/components/files/delete-key'
 import {
-  addableFiles,
   type ChangeRow,
   type CheckState,
   fileKey,
@@ -51,6 +50,12 @@ import { BranchPopover } from './BranchPopover'
 import { FileRowMenu, GroupMenu, type RowMenuRequests, UnversionedMenu } from './ChangeRowMenus'
 import { COMMIT_MESSAGE_ID } from './CommitBox'
 import { OPERATION_NAMES, operationNotice } from './operation-notice'
+import {
+  chosenUntracked,
+  entryCount,
+  untrackedCheckState,
+  unversionedCheckState
+} from './untracked-folders'
 
 /** Each kind's letter and colour; the letter and its description carry it, never the colour alone. */
 export const CHANGE_KINDS: Record<ChangeKind, { letter: string; label: string; text: string }> = {
@@ -65,10 +70,11 @@ export const CHANGE_KINDS: Record<ChangeKind, { letter: string; label: string; t
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 const folderOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 
-const isNavigable = (row: ChangeRow): boolean => row.type !== 'note' && row.type !== 'error'
+const isNavigable = (row: ChangeRow): boolean =>
+  row.type !== 'note' && row.type !== 'error' && row.type !== 'listing'
 
 const rootOf = (row: ChangeRow): string =>
-  row.type === 'note' || row.type === 'error' ? row.key : row.group.root
+  row.type === 'note' || row.type === 'error' || row.type === 'listing' ? row.key : row.group.root
 
 /** Keys that move through the tree even from a row's button, so focus never gets stuck there. */
 const NAVIGATION_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'])
@@ -77,16 +83,13 @@ const NAVIGATION_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRigh
 const operationDescription = (group: GitGroup): string | null =>
   group.operation === null ? null : `${OPERATION_NAMES[group.operation.kind].noun} in progress`
 
-/** "1 file", "3 files". */
-const fileCount = (count: number): string => (count === 1 ? '1 file' : `${count} files`)
-
 /** Rings a row while its menu is open, as in the Files tree. */
 const MENU_OPEN =
   'data-[state=open]:ring-1 data-[state=open]:ring-ring data-[state=open]:ring-inset'
 
 /** Opens the file in the editor, in the Files view, as the Files tree does; a deleted one or a folder has nothing to open. */
 function openFile(file: ChangedFile): void {
-  if (file.kind === 'deleted' || file.nestedRepository) return
+  if (file.kind === 'deleted' || file.nestedRepository || file.folder) return
   useShellLayoutStore.getState().showFiles()
   useEditorTabStore.getState().open(file.absolutePath)
 }
@@ -302,13 +305,16 @@ function FileRowContent({
   file,
   checked,
   toAdd,
-  selected
+  selected,
+  showFolder
 }: {
   group: GitGroup
   file: ChangedFile
   checked: ReadonlySet<string>
   toAdd: ReadonlySet<string>
   selected: boolean
+  /** Names the folder the file is in: not under an unfolded folder, which already does. */
+  showFolder: boolean
 }): React.JSX.Element {
   const toggleFile = useSourceControlStore((state) => state.toggleFile)
   const toggleToAdd = useSourceControlStore((state) => state.toggleToAdd)
@@ -316,25 +322,31 @@ function FileRowContent({
   const key = fileKey(group.root, file.path)
   // An untracked file is checked to be added, never to be committed as it is.
   const untracked = isUntracked(file)
-  const folder = folderOf(file.path)
+  const folder = showFolder ? folderOf(file.path) : ''
   // A selected row in the focused tree takes the selection's text colour, so its name stays legible.
   const onSelection = selected && 'group-focus-within/tree:text-selection-foreground'
   return (
     <>
       <RowCheckbox
-        state={(untracked ? toAdd : checked).has(key) ? 'checked' : 'unchecked'}
+        state={
+          untracked
+            ? untrackedCheckState(group.root, file, toAdd)
+            : checked.has(key)
+              ? 'checked'
+              : 'unchecked'
+        }
         label={
           file.nestedRepository
             ? `${file.path} is a nested repository`
             : untracked
-              ? `Select ${file.path} to add`
+              ? `Select ${file.folder ? 'folder ' : ''}${file.path} to add`
               : `Include ${file.path}`
         }
         disabled={file.nestedRepository}
         onToggle={() => (untracked ? toggleToAdd : toggleFile)(group.root, file.path)}
       />
       <FileTreeIcon
-        kind={file.nestedRepository ? 'folder' : 'file'}
+        kind={file.nestedRepository || file.folder ? 'folder' : 'file'}
         name={nameOf(file.path)}
         className="size-4 shrink-0"
       />
@@ -354,19 +366,18 @@ function FileRowContent({
   )
 }
 
-/** Adds the group's untracked files checked to add; stays hoverable when none are, to say why. */
+/** Adds the group's untracked files and folders checked to add; stays hoverable when none are, to say why. */
 function AddToVcsButton({
   group,
-  files,
   toAdd
 }: {
   group: GitGroup
-  files: ChangedFile[]
   toAdd: ReadonlySet<string>
 }): React.JSX.Element {
   const addToVcs = useSourceControlStore((state) => state.addToVcs)
   const running = useSourceControlStore((state) => state.running)
-  const selected = files.filter((file) => toAdd.has(fileKey(group.root, file.path)))
+  const openFolders = useSourceControlStore((state) => state.openFolders)
+  const selected = chosenUntracked(group, openFolders, toAdd)
   const blocked =
     selected.length === 0
       ? 'Check the files to add'
@@ -400,7 +411,7 @@ function AddToVcsButton({
         <span className="flex flex-col">
           <span>Add to VCS</span>
           <span className="text-tooltip-muted-foreground">
-            {blocked ?? `Add ${fileCount(selected.length)} to version control`}
+            {blocked ?? `Add ${entryCount(selected)} to version control`}
           </span>
         </span>
       </TooltipContent>
@@ -409,7 +420,11 @@ function AddToVcsButton({
 }
 
 function fileDescription(file: ChangedFile): string {
-  const kind = file.nestedRepository ? 'nested repository' : CHANGE_KINDS[file.kind].label
+  const kind = file.nestedRepository
+    ? 'nested repository'
+    : file.folder
+      ? 'untracked folder'
+      : CHANGE_KINDS[file.kind].label
   const where = folderOf(file.path)
   return [
     file.originalPath === null ? kind : `${kind} from ${file.originalPath}`,
@@ -464,6 +479,7 @@ export function ChangesTree({
   const toggleToAdd = useSourceControlStore((state) => state.toggleToAdd)
   const toggleGroup = useSourceControlStore((state) => state.toggleGroup)
   const toggleUnversioned = useSourceControlStore((state) => state.toggleUnversioned)
+  const toggleFolder = useSourceControlStore((state) => state.toggleFolder)
   const elements = useRef(new Map<string, HTMLElement>())
 
   const requests: RowMenuRequests = {
@@ -497,7 +513,7 @@ export function ChangesTree({
       toggleGroup(row.group)
   }
 
-  /** The row a file or Unversioned Files row hangs under. */
+  /** The row a file, folder or Unversioned Files row hangs under. */
   const parentOf = (row: ChangeRow): ChangeRow | undefined => {
     if (
       row.type === 'unversioned' ||
@@ -505,6 +521,10 @@ export function ChangesTree({
       (row.type === 'file' && row.depth === 1)
     )
       return navigable.find((each) => each.key === row.group.root)
+    if (row.type === 'file' && row.depth > 2) {
+      const folder = fileKey(row.group.root, folderOf(row.file.path))
+      return navigable.find((each) => each.key === folder)
+    }
     if (row.type === 'file')
       return navigable.find((each) => each.type === 'unversioned' && each.group === row.group)
     if (row.type === 'group' && row.indent > 0)
@@ -537,8 +557,10 @@ export function ChangesTree({
     const fold = (): void => {
       if (row.type === 'group') toggleFold(row.group.root)
       else if (row.type === 'unversioned') toggleUnversionedFold(row.group.root)
+      else if (row.type === 'file' && row.file.folder) void toggleFolder(row.group, row.file)
     }
-    const folds = row.type === 'group' || row.type === 'unversioned'
+    const folds =
+      row.type === 'group' || row.type === 'unversioned' || (row.type === 'file' && row.file.folder)
     const handled = ((): boolean => {
       switch (event.key) {
         case 'ArrowDown':
@@ -566,7 +588,7 @@ export function ChangesTree({
           return true
         }
         case 'Enter':
-          if (row.type === 'file') openFile(row.file)
+          if (row.type === 'file' && !row.file.folder) openFile(row.file)
           else fold()
           return true
         case ' ':
@@ -585,6 +607,7 @@ export function ChangesTree({
   }
 
   const renderRow = (row: ChangeRow): React.JSX.Element => {
+    if (row.type === 'listing') return <ListingNote key={row.key} row={row} />
     if (row.type === 'note' || row.type === 'error')
       return (
         <div
@@ -738,7 +761,7 @@ export function ChangesTree({
           aria-level={2 + row.indent}
           aria-expanded={row.expanded}
           aria-label="Unversioned Files"
-          aria-description={fileCount(files.length)}
+          aria-description={entryCount(files)}
           style={{ paddingLeft: treeIndent(1 + row.indent) }}
           onClick={() => {
             choose(row)
@@ -749,9 +772,9 @@ export function ChangesTree({
             className={cn('size-4 shrink-0 text-muted-foreground', row.expanded && 'rotate-90')}
             aria-hidden
           />
-          {addableFiles(group).length > 0 ? (
+          {files.some((file) => !file.nestedRepository) ? (
             <RowCheckbox
-              state={filesCheckState(group.root, addableFiles(group), toAdd)}
+              state={unversionedCheckState(group, toAdd)}
               label={`Select all unversioned files in ${group.name} to add`}
               onToggle={() => toggleUnversioned(group)}
             />
@@ -763,9 +786,9 @@ export function ChangesTree({
               isSelected && 'group-focus-within/tree:text-selection-foreground'
             )}
           >
-            {fileCount(files.length)}
+            {entryCount(files)}
           </span>
-          <AddToVcsButton group={group} files={files} toAdd={toAdd} />
+          <AddToVcsButton group={group} toAdd={toAdd} />
         </div>
       )
     }
@@ -779,17 +802,29 @@ export function ChangesTree({
         aria-level={depth + 1 + row.indent}
         aria-label={nameOf(file.path)}
         aria-description={fileDescription(file)}
+        aria-expanded={file.folder ? row.expanded : undefined}
         style={{ paddingLeft: treeIndent(depth + row.indent) }}
-        onClick={() => choose(row)}
+        onClick={() => {
+          choose(row)
+          if (file.folder) void toggleFolder(group, file)
+        }}
         onDoubleClick={() => openFile(file)}
       >
-        <span className="size-4 shrink-0" aria-hidden />
+        {file.folder ? (
+          <ChevronRight
+            className={cn('size-4 shrink-0 text-muted-foreground', row.expanded && 'rotate-90')}
+            aria-hidden
+          />
+        ) : (
+          <span className="size-4 shrink-0" aria-hidden />
+        )}
         <FileRowContent
           group={group}
           file={file}
           checked={checked}
           toAdd={toAdd}
           selected={isSelected}
+          showFolder={depth <= 2}
         />
       </div>
     )
@@ -803,6 +838,37 @@ export function ChangesTree({
       onKeyDown={onKeyDown}
     >
       {rows.map(renderRow)}
+    </div>
+  )
+}
+
+/** What an unfolded untracked folder's listing says in place of entries, or after them. */
+function ListingNote({ row }: { row: Extract<ChangeRow, { type: 'listing' }> }): React.JSX.Element {
+  const shown = useLoadingShown(row.note === 'loading')
+  const { note } = row
+  const text =
+    note === 'loading'
+      ? shown
+        ? 'Loading…'
+        : ''
+      : note === 'empty'
+        ? 'Nothing to add'
+        : 'more' in note
+          ? `${note.more.toLocaleString('en-US')} more not listed`
+          : note.failed
+  return (
+    <div
+      role="treeitem"
+      aria-level={row.depth + 1 + row.indent}
+      aria-disabled
+      aria-selected={false}
+      className={cn(
+        'type-hint flex h-tree-row shrink-0 items-center gap-1.5 select-none',
+        typeof note === 'object' && 'failed' in note && 'text-error'
+      )}
+      style={{ paddingLeft: treeIndent(row.depth + row.indent, 6) }}
+    >
+      <span className="truncate">{text}</span>
     </div>
   )
 }
