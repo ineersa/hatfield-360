@@ -324,9 +324,9 @@ export function trackAgentSessions(
           agent: { provider, project }
         })
       : undefined
-    // Claude agents get the `h360` channel for messages between agents; it needs the launch credentials.
-    const mailEndpoint =
-      credential && provider === 'claude' ? await agentMailServer.start() : undefined
+    // Agent mail authenticates with the launch credentials; Claude reaches it through the `h360` channel.
+    const mailEndpoint = credential ? await agentMailServer.start() : undefined
+    const channel = mailEndpoint !== undefined && provider === 'claude'
     const session = newSession(terminalId, provider, request.cwd, project)
     const policy = new AgentNotificationPolicy()
     const tracked: TrackedLaunch = {
@@ -348,8 +348,8 @@ export function trackAgentSessions(
         id: terminalId,
         project,
         ...profile,
-        args: mailEndpoint ? [...profile.args, ...claudeChannelArgs()] : profile.args,
-        ...(mailEndpoint ? { confirm: CHANNEL_WARNING_OPTION } : {}),
+        args: channel ? [...profile.args, ...claudeChannelArgs()] : profile.args,
+        ...(channel ? { confirm: CHANNEL_WARNING_OPTION } : {}),
         env: {
           ...profile.env,
           ...(credential

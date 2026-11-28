@@ -107,6 +107,8 @@ if (marker === 'resume-proof') {
   const requested = process.argv.slice(5)
   if (requested.length !== 1 || requested[0] !== '--resume=7')
     throw new Error('Expected one literal Hatfield resume argument')
+  // Hatfield gets agent mail through its extension, so only the endpoint, never Claude's channel arguments.
+  if (!process.env.H360_MAIL_ENDPOINT) throw new Error('Expected H360_MAIL_ENDPOINT')
   const fingerprint = createHash('sha256').update(token).digest('hex').slice(0, 16)
   snapshot.title = `Resume proof ${fingerprint}`
   snapshot.attention = { id: 'resume-input', reason: 'external-input' }

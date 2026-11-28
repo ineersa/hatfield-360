@@ -18,4 +18,4 @@ The roster comes from the status server: every live launch the app started. Stat
 - Mail to an agent whose channel hasn't connected yet waits up to an hour, then goes back to the sender as a notice from `hatfield-360`. Mail still waiting when the recipient closes goes back the same way. A mailbox holds at most 100 unread messages.
 - There is no read receipt: "delivered" means the recipient's channel process got it.
 
-Messaging is available on Linux and macOS. Hatfield agents do not have it yet: they need a mail extension in agent-core.
+Messaging is available on Linux and macOS. Hatfield agents launched from the app get `H360_MAIL_ENDPOINT` too, but no channel arguments: the `hatfield-360` extension connects to the mail socket itself (ineersa/agent-core#841). Until it does, Hatfield agents can't message, and other agents can send to them, but that mail goes back to the sender after an hour.
