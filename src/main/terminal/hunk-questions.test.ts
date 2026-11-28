@@ -35,7 +35,8 @@ const LISTED = JSON.stringify({
     note({ noteId: 'user:7', body: '? in another hunk', hunkIndex: 1 }),
     note({ noteId: 'user:8', body: '? in another file', filePath: 'b.txt' }),
     note({ noteId: 'user:9', body: '? why a Map', newRange: undefined }),
-    note({ noteId: 'user:10', parentId: 'user:9', body: 'I mean, vs. an object' })
+    note({ noteId: 'user:10', parentId: 'user:9', body: 'I mean, vs. an object' }),
+    note({ noteId: 'user:11', body: 'Why is this added here? ' })
   ]
 })
 
@@ -66,6 +67,15 @@ describe('questionsIn', () => {
         range: null,
         hunkIndex: 0,
         text: 'why a Map'
+      },
+      // A plain question, ending with `?`.
+      {
+        noteId: 'user:11',
+        filePath: 'a.txt',
+        side: 'new',
+        range: [2, 2],
+        hunkIndex: 0,
+        text: 'Why is this added here?'
       }
     ])
     expect(questionsIn(LISTED, { filePath: 'a.txt', hunkIndex: 1 })?.map((q) => q.noteId)).toEqual([

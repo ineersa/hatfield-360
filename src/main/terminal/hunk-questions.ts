@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path'
 import { isPlainObject } from '../../shared/plain-object'
 import type { HunkPlace } from '../../shared/source-control-api'
 
-/** A question the user left in hunk: a note of theirs starting with `?`, not answered yet. */
+/** A question the user left in hunk: a note of theirs starting or ending with `?`, not answered yet. */
 export type HunkQuestion = {
   noteId: string
   filePath: string
@@ -68,7 +68,7 @@ export function selectedHunk(json: string): HunkPlace | null {
 
 /**
  * The unanswered questions in one hunk of `hunk session comment list --json`, in the list's order:
- * the user's own notes (not replies) whose text starts with `?`, with no answer under them yet (a
+ * the user's own notes (not replies) whose text starts or ends with `?`, with no answer under them yet (a
  * reply of the user's own isn't one). Null when it isn't that list.
  */
 export function questionsIn(json: string, hunk: HunkAddress): HunkQuestion[] | null {
@@ -96,11 +96,11 @@ export function questionsIn(json: string, hunk: HunkAddress): HunkQuestion[] | n
       answered.has(noteId)
     )
       continue
-    const asked = body.trimStart()
-    if (!asked.startsWith('?')) continue
+    const asked = body.trim()
+    if (!asked.startsWith('?') && !asked.endsWith('?')) continue
     const newRange = rangeOf(note['newRange'])
     const oldRange = rangeOf(note['oldRange'])
-    const text = asked.slice(1).trim()
+    const text = asked.startsWith('?') ? asked.slice(1).trim() : asked
     questions.push({
       noteId,
       filePath,

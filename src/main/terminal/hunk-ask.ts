@@ -19,7 +19,7 @@ async function questionsHere(
   if (questions === null) return { place: selected, questions: 'hunk did not list its notes' }
   return {
     place: selected,
-    questions: questions.length === 0 ? 'No ? questions in this hunk' : questions
+    questions: questions.length === 0 ? 'No questions here: end a note with ? to ask it' : questions
   }
 }
 

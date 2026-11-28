@@ -85,7 +85,7 @@ function askStatus(view: HunkSessionView | 'reading'): { text: string; title: st
   if (view.questions > 0)
     return { text: `${where} · ${countedNoun(view.questions, 'question')}`, title }
   return {
-    text: `${where} · ${view.reason === 'No ? questions in this hunk' ? 'no ? notes: start a note with ? to ask' : (view.reason ?? '')}`,
+    text: `${where} · ${view.reason ?? ''}`,
     title
   }
 }
@@ -147,7 +147,7 @@ export function HunkActionBar({
       onPointerEnter={() => void reread()}
     >
       <Button
-        variant={questions > 0 ? 'secondary' : 'ghost'}
+        variant={questions > 0 ? 'default' : 'outline'}
         size="xs"
         disabled={questions === 0}
         onClick={() => void askInChat(tab)}
@@ -166,7 +166,7 @@ export function HunkActionBar({
         {status.text}
       </span>
       <Button
-        variant="ghost"
+        variant="outline"
         size="xs"
         disabled={session === null}
         title={session ?? undefined}
