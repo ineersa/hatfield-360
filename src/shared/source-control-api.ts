@@ -41,6 +41,8 @@ type SourceControlGroupBase = {
   name: string
   /** A linked worktree (`git worktree add`) or another working tree of the project's repository, not the project folder. */
   worktree: boolean
+  /** The root of the group of the repository's own working tree, which a linked worktree is listed under; null for that one. */
+  parent: string | null
 }
 
 /** One repository or worktree of the open workspace and its uncommitted changes. */
@@ -106,6 +108,31 @@ type HunkLaunchRequest = {
 /** A terminal running hunk in the root, or `missing` when no `hunk` is on the user's shell PATH. */
 export type HunkLaunch = { status: 'started'; terminal: TerminalSession } | { status: 'missing' }
 
+/** A pull request tab's GitHub discussion, as loaded into its hunk. */
+export type PullRequestComments =
+  | {
+      status: 'loaded'
+      /** Unresolved review threads shown on their lines. */
+      threads: number
+      /** Comments on the pull request itself, shown on the first hunk. */
+      conversation: number
+      /** Unresolved threads and comments hunk has no place for: outdated, or off the diff. */
+      notShown: number
+    }
+  | { status: 'failed'; message: string }
+
+export type PullRequestPublish =
+  | {
+      status: 'published'
+      /** Comments posted: a review's new threads count one each. */
+      posted: number
+      /** The user's notes that couldn't be posted: not on a line. */
+      unplaced: number
+      comments: PullRequestComments
+    }
+  | { status: 'nothing'; unplaced: number }
+  /** Some or all posts failed; `posted` went through and are out of hunk. */
+  | { status: 'failed'; message: string; posted: number; comments: PullRequestComments | null }
 /** A hunk tab's live session, and the unanswered `?` questions in the hunk selected in it. */
 export type HunkSessionView =
   | { session: null }
@@ -129,6 +156,8 @@ export const SOURCE_CONTROL_CHANNELS = {
   abortOperation: 'source-control:abort-operation',
   launchHunk: 'source-control:launch-hunk',
   hunkNoteCount: 'source-control:hunk-note-count',
+  loadPullRequestComments: 'source-control:load-pull-request-comments',
+  publishPullRequestNotes: 'source-control:publish-pull-request-notes',
   hunkSession: 'source-control:hunk-session',
   askAboutHunk: 'source-control:ask-about-hunk',
   cancel: 'source-control:cancel'
@@ -180,6 +209,13 @@ export type SourceControlApi = {
   launchHunk: (request: HunkLaunchRequest) => Promise<HunkLaunch>
   /** How many review notes the hunk in that terminal holds: hunk keeps them only while it runs. */
   hunkNoteCount: (terminalId: string) => Promise<number>
+  /**
+   * Loads a pull request tab's unresolved GitHub threads and comments into its hunk, in place of
+   * those loaded before; waits for hunk to start.
+   */
+  loadPullRequestComments: (terminalId: string) => Promise<PullRequestComments>
+  /** Posts a pull request tab's notes typed in hunk to GitHub, as the signed-in gh user. */
+  publishPullRequestNotes: (terminalId: string) => Promise<PullRequestPublish>
   /** The hunk session in that terminal (null before hunk starts or after it quits). */
   hunkSession: (terminalId: string) => Promise<HunkSessionView>
   /** The chat message asking about the questions in the hunk selected in that terminal's hunk. */

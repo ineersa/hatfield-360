@@ -1,4 +1,4 @@
-import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -164,7 +164,8 @@ it('reports each missing catalog directory separately without starting the confi
         name,
         path: join(root, name),
         kind: 'project',
-        missing: false
+        missing: false,
+        multiRepo: false
       })),
       [],
       { executable: 'php', args: ['/unused/hatfield.phar'], env: {} },
@@ -183,8 +184,12 @@ async function withProject(
   run: (project: string, folders: Parameters<typeof listHatfieldCatalog>[0]) => Promise<void>
 ) {
   const project = await realpath(await mkdtemp(join(tmpdir(), 'hatfield-command-')))
+  await mkdir(join(project, '.hatfield'))
+  await writeFile(join(project, '.hatfield', 'state.sqlite'), 'store')
   try {
-    await run(project, [{ name: 'app', path: project, kind: 'project', missing: false }])
+    await run(project, [
+      { name: 'app', path: project, kind: 'project', missing: false, multiRepo: false }
+    ])
   } finally {
     await rm(project, { recursive: true, force: true })
   }
@@ -218,6 +223,32 @@ console.log(JSON.stringify({ version: 1, scope: { cwd }, nextOffset: null, sessi
     })
   })
 
+  it('asks only folders with a Hatfield store, and again only once the store changes', async () => {
+    await withProject(async (project, folders) => {
+      const runs = join(project, 'runs.txt')
+      const script = join(project, 'counting.mjs')
+      await writeFile(
+        script,
+        `import { appendFileSync } from 'node:fs'
+const cwd = process.argv[process.argv.indexOf('--cwd') + 1]
+appendFileSync(${JSON.stringify(runs)}, cwd + '\\n')
+console.log(JSON.stringify({ version: 1, scope: { cwd }, nextOffset: null, sessions: [] }))\n`
+      )
+      const plain = join(project, 'plain')
+      await mkdir(plain)
+      const withPlain = [
+        ...folders,
+        { name: 'plain', path: plain, kind: 'project' as const, missing: false, multiRepo: false }
+      ]
+      const profile = { executable: process.execPath, args: [script], env: {} }
+      expect((await read(withPlain, profile)).errors).toEqual([])
+      expect((await read(withPlain, profile)).errors).toEqual([])
+      await writeFile(join(project, '.hatfield', 'state.sqlite'), 'store with a new session')
+      await read(withPlain, profile)
+      expect((await readFile(runs, 'utf8')).split('\n').filter(Boolean)).toEqual([project, project])
+    })
+  })
+
   it('names why the command failed instead of a bare could-not-read', async () => {
     await withProject(async (project, folders) => {
       const missing = await read(folders, {
@@ -248,6 +279,40 @@ console.log(JSON.stringify({ version: 1, scope: { cwd }, nextOffset: null, sessi
       })
       expect(failed.errors).toEqual([
         `Hatfield: could not read the ${basename(project)} catalog (exit 3: database is locked).`
+      ])
+      // Hatfield dumps an uncaught exception to stdout; stderr has only the interactive shell's lines.
+      const dumping = join(project, 'dumping.mjs')
+      await writeFile(
+        dumping,
+        `console.log('InvalidArgumentException {#508')
+console.log('  #message: "Invalid key for forks.extensions: \\u0022always_on\\u0022 is not supported."')
+console.log('  #code: 0')
+console.log('}')
+process.exit(255)\n`
+      )
+      const dumped = await read(folders, { executable: process.execPath, args: [dumping], env: {} })
+      expect(dumped.errors).toEqual([
+        `Hatfield: could not read the ${basename(project)} catalog (exit 255: Invalid key for forks.extensions: "always_on" is not supported.).`
+      ])
+      // A shell startup line on stderr and colour codes don't hide it; a multi-line message is joined.
+      const multiline = join(project, 'multiline.mjs')
+      await writeFile(
+        multiline,
+        `console.error('direnv: loading .envrc')
+console.log('\\u001b[33mRuntimeException {#12\\u001b[0m')
+console.log('  \\u001b[33m#message: \\u0022\\u0022\\u0022\\u001b[0m')
+console.log('    Config is invalid:')
+console.log('    forks.extensions is not supported.')
+console.log('    \\u0022\\u0022\\u0022')
+process.exit(255)\n`
+      )
+      const joined = await read(folders, {
+        executable: process.execPath,
+        args: [multiline],
+        env: {}
+      })
+      expect(joined.errors).toEqual([
+        `Hatfield: could not read the ${basename(project)} catalog (exit 255: Config is invalid: forks.extensions is not supported.).`
       ])
     })
   })

@@ -54,17 +54,13 @@ test(
       await Promise.all([
         ...Array.from({ length: 27 }, (_, index) => {
           const number = index + 1
-          return writeSession(
-            config,
-            number === 2 ? worktree : repo,
-            number,
-            `Conversation ${number}`,
-            now - number * 60_000
-          )
+          return writeSession(config, repo, number, `Conversation ${number}`, now - number * 60_000)
         }),
         writeSession(config, repo, 28, 'Expired session', now - 15 * 86_400_000),
         writeSession(config, folder, 29, 'Ordinary folder session', now - 60_000),
-        writeSession(config, other, 30, 'Unrelated session', now - 60_000)
+        writeSession(config, other, 30, 'Unrelated session', now - 60_000),
+        // The project's linked worktree isn't read: only project folders are.
+        writeSession(config, worktree, 31, 'Worktree session', now - 60_000)
       ])
       const [userDataDir, cleanUserData] = await seedWorkspace([
         { path: repo, kind: 'project' },
@@ -114,7 +110,7 @@ test(
               await expect(page.getByRole('button', { name: /^Recent \d+$/ })).toHaveCount(1)
               await expect(
                 page.getByRole('button', {
-                  name: /Expired session|Ordinary folder session|Unrelated session/
+                  name: /Expired session|Ordinary folder session|Unrelated session|Worktree session/
                 })
               ).toHaveCount(0)
 
@@ -152,9 +148,7 @@ test(
               await expect(page.getByRole('tab')).toHaveCount(1)
               await expect(panes).toHaveCount(2)
               await expect(row(2)).toHaveCount(0)
-              await expect(panes.nth(1).locator('.xterm-rows')).toContainText(
-                `Directory: ${worktree}`
-              )
+              await expect(panes.nth(1).locator('.xterm-rows')).toContainText(`Directory: ${repo}`)
               await info.attach('split', {
                 body: await page.getByRole('list', { name: 'Workspace folders' }).ariaSnapshot(),
                 contentType: 'text/plain'

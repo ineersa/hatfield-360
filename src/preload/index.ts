@@ -65,6 +65,8 @@ const desktopApi: DesktopApi = {
   removeWorkspaceFolder: (path) => ipcRenderer.invoke(WORKSPACE_CHANNELS.removeFolder, path),
   setWorkspaceFolderKind: (path, kind) =>
     ipcRenderer.invoke(WORKSPACE_CHANNELS.setFolderKind, path, kind),
+  setWorkspaceFolderMultiRepo: (path, multiRepo) =>
+    ipcRenderer.invoke(WORKSPACE_CHANNELS.setFolderMultiRepo, path, multiRepo),
   openWorkspaceFile: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.openFile),
   openRecent: (target) => ipcRenderer.invoke(WORKSPACE_CHANNELS.openRecent, target),
   removeRecent: (target) => ipcRenderer.invoke(WORKSPACE_CHANNELS.removeRecent, target),
@@ -97,6 +99,10 @@ const desktopApi: DesktopApi = {
   launchHunk: (request) => ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.launchHunk, request),
   hunkNoteCount: (terminalId) =>
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.hunkNoteCount, terminalId),
+  loadPullRequestComments: (terminalId) =>
+    ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.loadPullRequestComments, terminalId),
+  publishPullRequestNotes: (terminalId) =>
+    ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.publishPullRequestNotes, terminalId),
   hunkSession: (terminalId) => ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.hunkSession, terminalId),
   askAboutHunk: (terminalId) =>
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.askAboutHunk, terminalId),
