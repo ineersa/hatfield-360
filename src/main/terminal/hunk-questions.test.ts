@@ -22,6 +22,10 @@ const note = (fields: Record<string, unknown>) => ({
   editable: true,
   ...fields
 })
+const agent = (fields: Record<string, unknown>) =>
+  note({ source: 'agent', author: 'Hatfield', editable: false, ...fields })
+
+// A reply's `parentId` is the note right above it, as hunk 0.25.0 chains a thread.
 const LISTED = JSON.stringify({
   comments: [
     note({ noteId: 'user:1', body: '? why not a Map here' }),
@@ -29,83 +33,69 @@ const LISTED = JSON.stringify({
     note({ noteId: 'user:3', body: 'rename this' }),
     note({ noteId: 'user:4', body: 'is this right? not sure' }),
     note({ noteId: 'user:5', body: '? already answered' }),
-    note({
-      noteId: 'mcp:a:0',
-      parentId: 'user:5',
-      source: 'agent',
-      body: 'Yes.',
-      author: 'Hatfield chat',
-      editable: false
-    }),
-    note({ noteId: 'user:6', parentId: 'mcp:x:0', body: '? a reply, not a question' }),
-    note({ noteId: 'mcp:b:0', source: 'agent', body: '? an agent note' }),
-    note({ noteId: 'user:7', body: '? in another hunk', hunkIndex: 1 }),
-    note({ noteId: 'user:8', body: '? in another file', filePath: 'b.txt' }),
-    note({ noteId: 'user:9', body: '? why a Map', newRange: undefined }),
-    note({ noteId: 'user:10', parentId: 'user:9', body: 'I mean, vs. an object' }),
-    note({ noteId: 'user:11', body: 'Why is this added here? ' })
+    agent({ noteId: 'mcp:a:0', parentId: 'user:5', body: 'Yes.' }),
+    note({ noteId: 'user:6', body: 'what this change does' }),
+    agent({ noteId: 'mcp:b:0', parentId: 'user:6', body: 'It returns a dict now.' }),
+    note({ noteId: 'user:7', parentId: 'mcp:b:0', body: "so from string it's dict now?" }),
+    agent({ noteId: 'mcp:c:0', body: 'Consider a Set here.', author: 'reviewer' }),
+    note({ noteId: 'user:8', parentId: 'mcp:c:0', body: 'Why a Set?' }),
+    agent({ noteId: 'mcp:d:0', body: 'An agent note nobody answered.' }),
+    note({ noteId: 'user:9', body: '? in another hunk', hunkIndex: 1 }),
+    note({ noteId: 'user:10', body: '? in another file', filePath: 'b.txt' }),
+    note({ noteId: 'user:11', body: '? why a Map', newRange: undefined }),
+    note({ noteId: 'user:12', parentId: 'user:11', body: 'I mean, vs. an object' })
   ]
 })
 
+const asked = (fields: Record<string, unknown>) => ({
+  filePath: 'a.txt',
+  side: 'new',
+  range: [2, 2],
+  hunkIndex: 0,
+  earlier: [],
+  ...fields
+})
+
 describe('questionsIn', () => {
-  it("picks the user's unanswered notes in the selected hunk", () => {
+  it('asks every thread in the hunk whose latest entry is the user’s', () => {
     expect(questionsIn(LISTED, { filePath: 'a.txt', hunkIndex: 0 })).toEqual([
-      {
-        noteId: 'user:1',
-        filePath: 'a.txt',
-        side: 'new',
-        range: [2, 2],
-        hunkIndex: 0,
-        text: 'why not a Map here'
-      },
-      {
+      asked({ noteId: 'user:1', text: 'why not a Map here' }),
+      asked({
         noteId: 'user:2',
-        filePath: 'a.txt',
         side: 'old',
         range: [3, 4],
-        hunkIndex: 0,
         text: 'Explain what this code does and why it is written this way.'
-      },
-      // Any note is asked, `?` or not.
-      {
-        noteId: 'user:3',
-        filePath: 'a.txt',
-        side: 'new',
-        range: [2, 2],
-        hunkIndex: 0,
-        text: 'rename this'
-      },
-      {
-        noteId: 'user:4',
-        filePath: 'a.txt',
-        side: 'new',
-        range: [2, 2],
-        hunkIndex: 0,
-        text: 'is this right? not sure'
-      },
-      // On the hunk as a whole, and followed up by the user: still unanswered.
-      {
-        noteId: 'user:9',
-        filePath: 'a.txt',
+      }),
+      asked({ noteId: 'user:3', text: 'rename this' }),
+      asked({ noteId: 'user:4', text: 'is this right? not sure' }),
+      // A follow-up under an answer: asked with the thread so far, answered under the follow-up.
+      asked({
+        noteId: 'user:7',
+        text: "so from string it's dict now?",
+        earlier: [
+          { by: 'user', text: 'what this change does' },
+          { by: 'agent', text: 'It returns a dict now.' }
+        ]
+      }),
+      // The user's reply to an agent's own note.
+      asked({
+        noteId: 'user:8',
+        text: 'Why a Set?',
+        earlier: [{ by: 'agent', text: 'Consider a Set here.' }]
+      }),
+      // On the hunk as a whole, followed up before any answer: both asked together.
+      asked({
+        noteId: 'user:12',
         side: null,
         range: null,
-        hunkIndex: 0,
-        text: 'why a Map'
-      },
-      {
-        noteId: 'user:11',
-        filePath: 'a.txt',
-        side: 'new',
-        range: [2, 2],
-        hunkIndex: 0,
-        text: 'Why is this added here?'
-      }
+        text: 'why a Map\nI mean, vs. an object'
+      })
     ])
     expect(questionsIn(LISTED, { filePath: 'a.txt', hunkIndex: 1 })?.map((q) => q.noteId)).toEqual([
-      'user:7'
+      'user:9'
     ])
     expect(questionsIn('No live comments.', { filePath: 'a.txt', hunkIndex: 0 })).toBe(null)
-    // user:5 has an agent's answer; user:9's follow-up is the user's own.
+    // user:5's thread ends in an answer; the agent notes alone aren't the user's threads.
     expect(answeredQuestionsIn(LISTED, { filePath: 'a.txt', hunkIndex: 0 })).toBe(1)
   })
 })
@@ -128,14 +118,18 @@ describe('selectedHunk', () => {
 })
 
 describe('answersPrompt', () => {
-  it('names each question with its full place and id, and the block to answer in', () => {
+  it('names each question with its full place, id and thread so far, and the block to answer in', () => {
     const questions = questionsIn(LISTED, { filePath: 'a.txt', hunkIndex: 0 }) ?? []
     const prompt = answersPrompt('/work/repo', questions, '@@ -1,3 +1,3 @@\n a\n-b\n+B')
     expect(prompt).toContain('the repository /work/repo')
     expect(prompt).toContain('1. /work/repo/a.txt, line 2 (id user:1):\n   why not a Map here')
     expect(prompt).toContain('2. /work/repo/a.txt, lines 3-4 of the old version')
     expect(prompt).toContain('3. /work/repo/a.txt, line 2 (id user:3):\n   rename this')
-    expect(prompt).toContain("5. /work/repo/a.txt, the diff's hunk 1 as a whole (id user:9)")
+    expect(prompt).toContain("7. /work/repo/a.txt, the diff's hunk 1 as a whole (id user:12)")
+    expect(prompt).toContain(
+      "5. /work/repo/a.txt, line 2 (id user:7):\n   Earlier in this thread:\n   - Me: what this change does\n   - Answer: It returns a dict now.\n   Now:\n   so from string it's dict now?"
+    )
+    expect(prompt).toContain('answer about the diff')
     expect(prompt).toContain('"user:2": "<your answer>"')
     expect(prompt).toContain("don't change any files")
     expect(prompt).toContain('```diff\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n```')

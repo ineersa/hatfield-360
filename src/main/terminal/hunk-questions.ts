@@ -2,16 +2,22 @@ import { join } from 'node:path'
 import { isPlainObject } from '../../shared/plain-object'
 import type { HunkPlace } from '../../shared/source-control-api'
 
-/** A note the user left in hunk for the agent to answer: any note of theirs, not a reply. */
+/**
+ * What the user wrote in a hunk thread since its last answer, for the agent to answer. A thread
+ * is a note and the replies under it, by the user or an agent.
+ */
 export type HunkQuestion = {
+  /** The user's latest note in the thread: the answer goes under it. */
   noteId: string
   filePath: string
   /** Where in the hunk; null for a note hunk keeps on the hunk as a whole. */
   side: 'new' | 'old' | null
   range: readonly [number, number] | null
   hunkIndex: number
-  /** What is asked, without the `?`. */
+  /** What is asked, without a leading `?`. */
   text: string
+  /** The thread before it, oldest first. */
+  earlier: readonly { by: 'user' | 'agent'; text: string }[]
 }
 
 /** Which hunk a question is in: a file and the hunk's place in it. */
@@ -66,60 +72,84 @@ export function selectedHunk(json: string): HunkPlace | null {
   }
 }
 
+type Note = Record<string, unknown> & { noteId: string; body: string; source: unknown }
+
+/** A note's text as asked: a leading `?` dropped, and a bare `?` the request to explain. */
+function asked(body: string): string {
+  const text = body.trim()
+  const question = text.startsWith('?') ? text.slice(1).trim() : text
+  return question === '' ? EXPLAIN : question
+}
+
+/** The note a reply chain starts at (hunk links a reply to the note right above it). */
+function rootOf(note: Note, byId: ReadonlyMap<string, Note>): Note {
+  let current = note
+  for (let depth = 0; depth < byId.size; depth++) {
+    const parent = current['parentId']
+    const next = typeof parent === 'string' ? byId.get(parent) : undefined
+    if (next === undefined) return current
+    current = next
+  }
+  return current
+}
+
 /**
- * The questions in one hunk of `hunk session comment list --json`, in the list's order: the user's
- * own notes (not replies), and whether one has an answer under it (a reply of the user's own isn't one). Null when it isn't that list.
+ * The threads in one hunk of `hunk session comment list --json` that the user wrote in, in the
+ * list's order: what they asked since the last answer, or that the latest entry is an answer.
+ * Null when it isn't that list.
  */
 function questionNotesIn(
   json: string,
   hunk: HunkAddress
-): { question: HunkQuestion; answered: boolean }[] | null {
+): { question: HunkQuestion | null; answered: boolean }[] | null {
   const value = parse(json)
   if (!isPlainObject(value) || !Array.isArray(value['comments'])) return null
   const listed: unknown[] = value['comments']
-  const notes = listed.filter(isPlainObject)
-  if (notes.length !== listed.length) return null
-  const answered = new Set(
-    notes
-      .filter((note) => note['source'] !== 'user')
-      .map((note) => note['parentId'])
-      .filter((id) => typeof id === 'string')
+  const notes = listed.filter(
+    (note): note is Note =>
+      isPlainObject(note) && typeof note['noteId'] === 'string' && typeof note['body'] === 'string'
   )
-  const questions: { question: HunkQuestion; answered: boolean }[] = []
+  if (notes.length !== listed.length) return null
+  const byId = new Map(notes.map((note) => [note.noteId, note]))
+  const threads = new Map<Note, Note[]>()
   for (const note of notes) {
-    const { noteId, parentId, source, filePath, hunkIndex, body } = note
-    if (
-      typeof noteId !== 'string' ||
-      source !== 'user' ||
-      parentId !== undefined ||
-      filePath !== hunk.filePath ||
-      hunkIndex !== hunk.hunkIndex ||
-      typeof body !== 'string'
-    )
-      continue
-    const asked = body.trim()
-    const newRange = rangeOf(note['newRange'])
-    const oldRange = rangeOf(note['oldRange'])
-    const text = asked.startsWith('?') ? asked.slice(1).trim() : asked
-    questions.push({
-      question: {
-        noteId,
-        filePath,
-        side: newRange ? 'new' : oldRange ? 'old' : null,
-        range: newRange ?? oldRange,
-        hunkIndex: hunk.hunkIndex,
-        text: text === '' ? EXPLAIN : text
-      },
-      answered: answered.has(noteId)
-    })
+    const root = rootOf(note, byId)
+    if (root['filePath'] !== hunk.filePath || root['hunkIndex'] !== hunk.hunkIndex) continue
+    threads.set(root, [...(threads.get(root) ?? []), note])
   }
-  return questions
+  type Thread = { question: HunkQuestion | null; answered: boolean }
+  return [...threads].flatMap(([root, thread]): Thread[] => {
+    if (!thread.some((note) => note.source === 'user')) return []
+    const lastAnswer = thread.findLastIndex((note) => note.source !== 'user')
+    const open = thread.slice(lastAnswer + 1)
+    const latest = open.at(-1)
+    if (latest === undefined) return [{ question: null, answered: true }]
+    const newRange = rangeOf(root['newRange'])
+    const oldRange = rangeOf(root['oldRange'])
+    return [
+      {
+        question: {
+          noteId: latest.noteId,
+          filePath: hunk.filePath,
+          side: newRange ? 'new' : oldRange ? 'old' : null,
+          range: newRange ?? oldRange,
+          hunkIndex: hunk.hunkIndex,
+          text: open.map((note) => asked(note.body)).join('\n'),
+          earlier: thread.slice(0, lastAnswer + 1).map((note) => ({
+            by: note.source === 'user' ? 'user' : 'agent',
+            text: note.body.trim()
+          }))
+        },
+        answered: false
+      }
+    ]
+  })
 }
 
 /** The questions in one hunk with no answer yet; null when `json` isn't hunk's note list. */
 export function questionsIn(json: string, hunk: HunkAddress): HunkQuestion[] | null {
   const notes = questionNotesIn(json, hunk)
-  return notes === null ? null : notes.filter((note) => !note.answered).map((note) => note.question)
+  return notes === null ? null : notes.flatMap((note) => (note.question ? [note.question] : []))
 }
 
 /** How many questions in one hunk have an answer. */
@@ -153,6 +183,9 @@ export function hunkPatchIn(json: string, hunk: HunkAddress): string | null {
   return hunks[hunk.hunkIndex]?.trimEnd() ?? null
 }
 
+/** A thread entry's later lines, under its `- Me:` / `- Answer:` start. */
+const indent = (text: string) => text.replaceAll('\n', '\n     ')
+
 const ANSWERS_START = '<!-- answers -->'
 const ANSWERS_END = '<!-- /answers -->'
 
@@ -168,13 +201,25 @@ export function answersPrompt(
   questions: readonly HunkQuestion[],
   patch: string | null
 ): string {
-  const items = questions.map(
-    (question, index) =>
-      `${index + 1}. ${where(root, question)} (id ${question.noteId}):\n   ${question.text.replaceAll('\n', '\n   ')}`
+  const items = questions.map((question, index) =>
+    [
+      `${index + 1}. ${where(root, question)} (id ${question.noteId}):`,
+      ...(question.earlier.length === 0
+        ? []
+        : [
+            '   Earlier in this thread:',
+            ...question.earlier.map(
+              (note) => `   - ${note.by === 'user' ? 'Me' : 'Answer'}: ${indent(note.text)}`
+            ),
+            '   Now:'
+          ]),
+      `   ${question.text.replaceAll('\n', '\n   ')}`
+    ].join('\n')
   )
   const shape = Object.fromEntries(questions.map((question) => [question.noteId, '<your answer>']))
   return [
     `I'm reviewing a diff of the repository ${root} and left notes on it: questions, or remarks to respond to. Answer each one. Read the code to answer; don't change any files.`,
+    "The diff may be of an older commit, another branch or a stash rather than the files as they are now: answer about the diff, and read today's files only for context.",
     '',
     'Questions:',
     ...items,
