@@ -48,7 +48,7 @@ const LISTED = JSON.stringify({
 })
 
 describe('questionsIn', () => {
-  it("picks the user's unanswered `?` notes in the selected hunk", () => {
+  it("picks the user's unanswered notes in the selected hunk", () => {
     expect(questionsIn(LISTED, { filePath: 'a.txt', hunkIndex: 0 })).toEqual([
       {
         noteId: 'user:1',
@@ -66,6 +66,23 @@ describe('questionsIn', () => {
         hunkIndex: 0,
         text: 'Explain what this code does and why it is written this way.'
       },
+      // Any note is asked, `?` or not.
+      {
+        noteId: 'user:3',
+        filePath: 'a.txt',
+        side: 'new',
+        range: [2, 2],
+        hunkIndex: 0,
+        text: 'rename this'
+      },
+      {
+        noteId: 'user:4',
+        filePath: 'a.txt',
+        side: 'new',
+        range: [2, 2],
+        hunkIndex: 0,
+        text: 'is this right? not sure'
+      },
       // On the hunk as a whole, and followed up by the user: still unanswered.
       {
         noteId: 'user:9',
@@ -75,7 +92,6 @@ describe('questionsIn', () => {
         hunkIndex: 0,
         text: 'why a Map'
       },
-      // A plain question, ending with `?`.
       {
         noteId: 'user:11',
         filePath: 'a.txt',
@@ -118,7 +134,8 @@ describe('answersPrompt', () => {
     expect(prompt).toContain('the repository /work/repo')
     expect(prompt).toContain('1. /work/repo/a.txt, line 2 (id user:1):\n   why not a Map here')
     expect(prompt).toContain('2. /work/repo/a.txt, lines 3-4 of the old version')
-    expect(prompt).toContain("3. /work/repo/a.txt, the diff's hunk 1 as a whole (id user:9)")
+    expect(prompt).toContain('3. /work/repo/a.txt, line 2 (id user:3):\n   rename this')
+    expect(prompt).toContain("5. /work/repo/a.txt, the diff's hunk 1 as a whole (id user:9)")
     expect(prompt).toContain('"user:2": "<your answer>"')
     expect(prompt).toContain("don't change any files")
     expect(prompt).toContain('```diff\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n```')
@@ -152,7 +169,7 @@ describe('answersIn', () => {
       'The example <!-- answers -->{"user:1": "not this"}<!-- /answers --> in my notes.',
       'Here they are:',
       '<!-- answers -->',
-      '{"user:1": " A Map keeps insertion order. ", "user:2": "", "user:3": "not asked", "user:9": 4}',
+      '{"user:1": " A Map keeps insertion order. ", "user:2": "", "user:5": "not asked", "user:9": 4}',
       '<!-- /answers -->'
     ].join('\n')
     expect(answersIn(reply, questions)).toEqual([

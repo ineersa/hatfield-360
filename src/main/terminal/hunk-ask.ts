@@ -35,8 +35,8 @@ async function questionsHere(
     place: selected,
     questions:
       listed !== null && answeredQuestionsIn(listed, selected) > 0
-        ? 'All questions here are answered'
-        : 'No questions here: end a note with ? to ask it'
+        ? 'All notes here are answered'
+        : 'No notes here: press c in hunk to write one'
   }
 }
 

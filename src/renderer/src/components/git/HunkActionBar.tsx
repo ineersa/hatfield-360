@@ -60,8 +60,9 @@ function useHunkSession(
 
 const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 
-/** A tooltip with its key, when it has one. */
-const shortcut = (label: string, key: string) => (key === '' ? label : `${label} (${key})`)
+/** A button's key, shown on it so it's learnt at a glance. */
+const ShortcutHint = ({ shortcut }: { shortcut: string }) =>
+  shortcut === '' ? null : <span className="opacity-70">({shortcut})</span>
 
 /** "a.ts · hunk 2 of 5 · lines 12–30": which hunk Ask Agent asks about. */
 function placeText(place: HunkPlace): string {
@@ -84,7 +85,7 @@ function askStatus(view: HunkSessionView | 'reading'): { text: string; title: st
   const where = placeText(view.hunk)
   const title = `${view.hunk.filePath}, hunk ${view.hunk.hunkIndex + 1}`
   if (view.questions > 0)
-    return { text: `${where} · ${countedNoun(view.questions, 'question')}`, title }
+    return { text: `${where} · ${countedNoun(view.questions, 'note')}`, title }
   return {
     text: `${where} · ${view.reason ?? ''}`,
     title
@@ -92,7 +93,7 @@ function askStatus(view: HunkSessionView | 'reading'): { text: string; title: st
 }
 
 /**
- * Over every hunk tab: which hunk hunk has selected, asking an agent about the `?` notes in it
+ * Over every hunk tab: which hunk hunk has selected, asking an agent about the notes in it
  * (answered in hunk, as replies), and copying the session ID for an agent already on the code.
  * `children` are the tab kind's own actions (a pull request's GitHub ones).
  */
@@ -135,13 +136,13 @@ export function HunkActionBar({
         )}
         title={status.title || status.text}
       >
-        {answering ? `Asking the agent about ${countedNoun(questions, 'question')}…` : status.text}
+        {answering ? `Asking the agent about ${countedNoun(questions, 'note')}…` : status.text}
       </span>
       <Button
         variant={questions > 0 && !answering ? 'default' : 'outline'}
         size="xs"
         disabled={questions === 0 || answering}
-        title={shortcut('Answers land in hunk as replies under your questions', askKey)}
+        title="Answers land in hunk as replies under your notes"
         onClick={() => void useHunkQuestionsStore.getState().askAgent(tab.id)}
       >
         {answering ? (
@@ -150,16 +151,18 @@ export function HunkActionBar({
           <MessageCircleQuestion aria-hidden />
         )}
         {answering ? 'Asking…' : 'Ask Agent'}
+        <ShortcutHint shortcut={askKey} />
       </Button>
       <Button
         variant="outline"
         size="xs"
         disabled={session === null}
-        title={shortcut(session ?? 'Copy Session ID', copyKey)}
+        title={session ?? 'Copy Session ID'}
         onClick={() => void useHunkQuestionsStore.getState().copySessionId(tab.id)}
       >
         {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
         {copied ? 'Copied' : 'Copy Session ID'}
+        <ShortcutHint shortcut={copyKey} />
       </Button>
       {children ? (
         <>

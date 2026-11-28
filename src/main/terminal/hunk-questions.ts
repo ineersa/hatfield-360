@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { isPlainObject } from '../../shared/plain-object'
 import type { HunkPlace } from '../../shared/source-control-api'
 
-/** A question the user left in hunk: a note of theirs starting or ending with `?`, not answered yet. */
+/** A note the user left in hunk for the agent to answer: any note of theirs, not a reply. */
 export type HunkQuestion = {
   noteId: string
   filePath: string
@@ -68,8 +68,7 @@ export function selectedHunk(json: string): HunkPlace | null {
 
 /**
  * The questions in one hunk of `hunk session comment list --json`, in the list's order: the user's
- * own notes (not replies) whose text starts or ends with `?`, and whether one has an answer under
- * it (a reply of the user's own isn't one). Null when it isn't that list.
+ * own notes (not replies), and whether one has an answer under it (a reply of the user's own isn't one). Null when it isn't that list.
  */
 function questionNotesIn(
   json: string,
@@ -99,7 +98,6 @@ function questionNotesIn(
     )
       continue
     const asked = body.trim()
-    if (!asked.startsWith('?') && !asked.endsWith('?')) continue
     const newRange = rangeOf(note['newRange'])
     const oldRange = rangeOf(note['oldRange'])
     const text = asked.startsWith('?') ? asked.slice(1).trim() : asked
@@ -176,7 +174,7 @@ export function answersPrompt(
   )
   const shape = Object.fromEntries(questions.map((question) => [question.noteId, '<your answer>']))
   return [
-    `I'm reviewing a diff of the repository ${root} and left questions on it. Answer each one. Read the code to answer; don't change any files.`,
+    `I'm reviewing a diff of the repository ${root} and left notes on it: questions, or remarks to respond to. Answer each one. Read the code to answer; don't change any files.`,
     '',
     'Questions:',
     ...items,

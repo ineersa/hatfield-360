@@ -9,7 +9,7 @@ type HunkQuestionsState = {
   answering: ReadonlySet<string>
   /** Tabs whose session ID was just copied, for the bar to say so. */
   copied: ReadonlySet<string>
-  /** Has an agent answer the `?` notes in the tab's selected hunk; the answers land in hunk. */
+  /** Has an agent answer the notes in the tab's selected hunk; the answers land in hunk. */
   askAgent: (tabId: string) => Promise<void>
   /** Puts the tab's hunk session ID on the clipboard, for an agent already on the code. */
   copySessionId: (tabId: string) => Promise<void>
@@ -38,7 +38,7 @@ export const useHunkQuestionsStore = create<HunkQuestionsState>((set, get) => ({
       else if (answers.count < answers.asked)
         notify({
           severity: 'warning',
-          title: `Answered ${answers.count} of ${countedNoun(answers.asked, 'question')}`,
+          title: `Answered ${answers.count} of ${countedNoun(answers.asked, 'note')}`,
           body: 'The rest are still open in hunk: Ask Agent again to retry them.'
         })
     } catch (error) {

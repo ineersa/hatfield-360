@@ -29,7 +29,7 @@ import {
   currentTerminalOptions,
   useTerminalAppearance
 } from '@/components/terminal/terminal-appearance'
-import { bindClipboardKeys } from '@/components/terminal/terminal-clipboard'
+import { bindClipboardKeys, bindProgramCopy } from '@/components/terminal/terminal-clipboard'
 import { openTerminalLink } from '@/components/terminal/terminal-link'
 import { cn } from '@/lib/class-names'
 import { countedNoun } from '@/lib/counted-noun'
@@ -81,7 +81,9 @@ function HunkTabBody({
         terminalOptions: currentTerminalOptions,
         gpuAcceleration: currentGpuAcceleration,
         onPaneCreated: (pane) => {
-          bindClipboardKeys(pane.terminal)
+          // hunk quits on Ctrl+C, a key reached for to copy hunk's selection (its copy is `y`).
+          bindClipboardKeys(pane.terminal, { interrupt: false })
+          bindProgramCopy(pane.terminal)
           program = startPaneProgram(pane, {
             start: async (size) => {
               const launch = await window.desktop.launchHunk({
