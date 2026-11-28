@@ -32,7 +32,7 @@ import { REVIEW_CHANNELS } from '../../shared/review-api'
 import { listPullRequests, repositoryReview } from '../git/review'
 import { worktreeStore } from '../git/worktree-store'
 import {
-  askAboutHunkIn,
+  answerHunkQuestionsIn,
   hunkNotesIn,
   hunkSessionIn,
   launchHunk,
@@ -245,8 +245,8 @@ export function registerSourceControlIpc(): void {
     return hunkSessionIn(event.sender, terminalId)
   })
 
-  handleTrusted(SOURCE_CONTROL_CHANNELS.askAboutHunk, (event, terminalId) => {
+  handleTrusted(SOURCE_CONTROL_CHANNELS.answerHunkQuestions, (event, terminalId) => {
     if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
-    return askAboutHunkIn(event.sender, terminalId)
+    return answerHunkQuestionsIn(event.sender, terminalId)
   })
 }

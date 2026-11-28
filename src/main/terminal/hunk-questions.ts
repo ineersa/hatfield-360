@@ -1,4 +1,4 @@
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { isPlainObject } from '../../shared/plain-object'
 import type { HunkPlace } from '../../shared/source-control-api'
 
@@ -67,11 +67,14 @@ export function selectedHunk(json: string): HunkPlace | null {
 }
 
 /**
- * The unanswered questions in one hunk of `hunk session comment list --json`, in the list's order:
- * the user's own notes (not replies) whose text starts or ends with `?`, with no answer under them yet (a
- * reply of the user's own isn't one). Null when it isn't that list.
+ * The questions in one hunk of `hunk session comment list --json`, in the list's order: the user's
+ * own notes (not replies) whose text starts or ends with `?`, and whether one has an answer under
+ * it (a reply of the user's own isn't one). Null when it isn't that list.
  */
-export function questionsIn(json: string, hunk: HunkAddress): HunkQuestion[] | null {
+function questionNotesIn(
+  json: string,
+  hunk: HunkAddress
+): { question: HunkQuestion; answered: boolean }[] | null {
   const value = parse(json)
   if (!isPlainObject(value) || !Array.isArray(value['comments'])) return null
   const listed: unknown[] = value['comments']
@@ -83,7 +86,7 @@ export function questionsIn(json: string, hunk: HunkAddress): HunkQuestion[] | n
       .map((note) => note['parentId'])
       .filter((id) => typeof id === 'string')
   )
-  const questions: HunkQuestion[] = []
+  const questions: { question: HunkQuestion; answered: boolean }[] = []
   for (const note of notes) {
     const { noteId, parentId, source, filePath, hunkIndex, body } = note
     if (
@@ -92,8 +95,7 @@ export function questionsIn(json: string, hunk: HunkAddress): HunkQuestion[] | n
       parentId !== undefined ||
       filePath !== hunk.filePath ||
       hunkIndex !== hunk.hunkIndex ||
-      typeof body !== 'string' ||
-      answered.has(noteId)
+      typeof body !== 'string'
     )
       continue
     const asked = body.trim()
@@ -102,20 +104,29 @@ export function questionsIn(json: string, hunk: HunkAddress): HunkQuestion[] | n
     const oldRange = rangeOf(note['oldRange'])
     const text = asked.startsWith('?') ? asked.slice(1).trim() : asked
     questions.push({
-      noteId,
-      filePath,
-      side: newRange ? 'new' : oldRange ? 'old' : null,
-      range: newRange ?? oldRange,
-      hunkIndex: hunk.hunkIndex,
-      text: text === '' ? EXPLAIN : text
+      question: {
+        noteId,
+        filePath,
+        side: newRange ? 'new' : oldRange ? 'old' : null,
+        range: newRange ?? oldRange,
+        hunkIndex: hunk.hunkIndex,
+        text: text === '' ? EXPLAIN : text
+      },
+      answered: answered.has(noteId)
     })
   }
   return questions
 }
 
-/** `text` as one word for a POSIX shell. */
-const shellWord = (text: string): string =>
-  /^[\w./@%+=:,-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`
+/** The questions in one hunk with no answer yet; null when `json` isn't hunk's note list. */
+export function questionsIn(json: string, hunk: HunkAddress): HunkQuestion[] | null {
+  const notes = questionNotesIn(json, hunk)
+  return notes === null ? null : notes.filter((note) => !note.answered).map((note) => note.question)
+}
+
+/** How many questions in one hunk have an answer. */
+export const answeredQuestionsIn = (json: string, hunk: HunkAddress): number =>
+  questionNotesIn(json, hunk)?.filter((note) => note.answered).length ?? 0
 
 const where = (root: string, question: HunkQuestion): string => {
   const file = join(root, question.filePath)
@@ -129,42 +140,75 @@ const where = (root: string, question: HunkQuestion): string => {
 }
 
 /**
- * The chat's first message: the questions, where they are in the repository at `root` (named in
- * full, as the chat may run in another workspace folder), and the one command that posts the
- * answers back as replies under them in hunk. `hunk` is the executable Hatfield found, as the
- * chat's PATH may not have it, nor the Node an npm install of hunk runs on beside it.
+ * One hunk's diff text, from `hunk session review --include-patch --json`: its `@@` line and
+ * body in the file's patch. Null when the review doesn't have it.
  */
-export function askPrompt(
-  hunk: string,
-  session: string,
+export function hunkPatchIn(json: string, hunk: HunkAddress): string | null {
+  const value = parse(json)
+  const review = isPlainObject(value) ? value['review'] : null
+  const files: unknown[] =
+    isPlainObject(review) && Array.isArray(review['files']) ? review['files'] : []
+  const file = files.find((entry) => isPlainObject(entry) && entry['path'] === hunk.filePath)
+  const patch = isPlainObject(file) ? file['patch'] : null
+  if (typeof patch !== 'string') return null
+  const hunks = patch.split(/^(?=@@ )/m).slice(1)
+  return hunks[hunk.hunkIndex]?.trimEnd() ?? null
+}
+
+const ANSWERS_START = '<!-- answers -->'
+const ANSWERS_END = '<!-- /answers -->'
+
+/** Who the answers are by, in hunk. */
+export const ANSWER_AUTHOR = 'Hatfield'
+
+/**
+ * The agent's prompt: the questions, where they are in the repository at `root` (named in full),
+ * and how to hand the answers back. The app posts them in hunk; the agent only reads.
+ */
+export function answersPrompt(
   root: string,
-  questions: readonly HunkQuestion[]
+  questions: readonly HunkQuestion[],
+  patch: string | null
 ): string {
-  const command = `PATH=${shellWord(dirname(hunk))}:"$PATH" ${shellWord(hunk)} session`
-  const id = shellWord(session)
   const items = questions.map(
     (question, index) =>
-      `${index + 1}. ${where(root, question)} (note ${question.noteId}):\n   ${question.text.replaceAll('\n', '\n   ')}`
+      `${index + 1}. ${where(root, question)} (id ${question.noteId}):\n   ${question.text.replaceAll('\n', '\n   ')}`
   )
-  const replies = questions.map((question) => ({
-    replyTo: question.noteId,
-    summary: '<your answer>',
-    author: 'Hatfield chat'
-  }))
+  const shape = Object.fromEntries(questions.map((question) => [question.noteId, '<your answer>']))
   return [
-    `I'm reviewing a diff of the repository ${root} in hunk (session ${session}) and left questions on it. Answer each one. Read the code to answer; don't change any files.`,
+    `I'm reviewing a diff of the repository ${root} and left questions on it. Answer each one. Read the code to answer; don't change any files.`,
     '',
     'Questions:',
     ...items,
     '',
-    `To see the diff around them: ${command} review ${id} --include-notes --json`,
+    ...(patch === null
+      ? []
+      : ['The diff of the hunk they are on:', '', '```diff', patch, '```', '']),
+    'Keep each answer to a few sentences of plain text. End your reply with every answer, by question id, as JSON between these lines:',
     '',
-    'Then post every answer in one call, as replies under the questions in hunk:',
-    '',
-    `${command} comment apply ${id} --stdin <<'ANSWERS'`,
-    JSON.stringify({ comments: replies }, null, 2),
-    'ANSWERS',
-    '',
-    'Keep each answer to a few sentences, and reply here with a short summary too.'
+    ANSWERS_START,
+    JSON.stringify(shape, null, 2),
+    ANSWERS_END
   ].join('\n')
+}
+
+/**
+ * The answers in the agent's reply, by the question each answers; only questions that were asked,
+ * with some text. Empty when the reply holds none.
+ */
+export function answersIn(
+  reply: string,
+  questions: readonly HunkQuestion[]
+): { replyTo: string; summary: string }[] {
+  const start = reply.lastIndexOf(ANSWERS_START)
+  const end = reply.lastIndexOf(ANSWERS_END)
+  if (start === -1 || end < start) return []
+  const value = parse(reply.slice(start + ANSWERS_START.length, end))
+  if (!isPlainObject(value)) return []
+  return questions.flatMap(({ noteId }) => {
+    const answer = value[noteId]
+    return typeof answer === 'string' && answer.trim() !== ''
+      ? [{ replyTo: noteId, summary: answer.trim() }]
+      : []
+  })
 }

@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path'
 import type { ChatEvent } from '../src/shared/chat-agent-api'
 import { isPlainObject } from '../src/shared/plain-object'
 import { ChatAgentSession } from '../src/main/chat/chat-agent'
-import { writeCommitMessage } from '../src/main/chat/commit-message-agent'
+import { runOneTurn } from '../src/main/chat/one-turn-agent'
 import {
   type ChatAgentCommand,
   chatAgentCommand,
@@ -137,9 +137,10 @@ async function commitMessage(claude: string, cwd: string, log: string): Promise<
   makeCommitMessageRepo(cwd)
   const context = await commitMessageContext(cwd, { paths: [COMMIT_MESSAGE_PATH], amend: false })
   let diffs = 0
-  const reply = await writeCommitMessage(
+  const reply = await runOneTurn(
     { command: teedCommand(claude, log), cwd },
     {
+      purpose: 'commit-message',
       prompt: commitMessagePrompt(context, COMMIT_MESSAGE_INSTRUCTIONS),
       model: 'haiku',
       effort: 'low',

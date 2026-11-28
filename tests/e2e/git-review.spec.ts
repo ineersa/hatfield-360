@@ -51,9 +51,13 @@ test('Review Branch shows the branch’s commits since its base in hunk, against
         // The fake hunk runs no hunk session: the tab's bar says so, and its actions wait for one.
         const panel = page.getByRole('tabpanel', { name: 'Branch · app · feature vs origin/main' })
         await expect(panel.getByTestId('hunk-ask-status')).toHaveText('No hunk session yet')
-        await expect(panel.getByRole('button', { name: 'Ask in Chat' })).toBeDisabled()
+        await expect(panel.getByRole('button', { name: 'Ask Agent' })).toBeDisabled()
         await expect(panel.getByRole('button', { name: 'Copy Session ID' })).toBeDisabled()
         await saveScreenshot(page, 'git-review-hunk-bar')
+        // Its key is the app's, also with hunk focused: it says there's nothing to copy yet.
+        await panel.locator('.xterm').click()
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+C' : 'Control+Alt+C')
+        await expect(page.getByRole('alert').filter({ hasText: 'Nothing to copy' })).toBeVisible()
 
         await repositoryMenu(page)
         await page.getByRole('menuitem', { name: 'Review Branch Against…' }).click()

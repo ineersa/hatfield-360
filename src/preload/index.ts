@@ -104,8 +104,8 @@ const desktopApi: DesktopApi = {
   publishPullRequestNotes: (terminalId) =>
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.publishPullRequestNotes, terminalId),
   hunkSession: (terminalId) => ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.hunkSession, terminalId),
-  askAboutHunk: (terminalId) =>
-    ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.askAboutHunk, terminalId),
+  answerHunkQuestions: (terminalId) =>
+    ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.answerHunkQuestions, terminalId),
   abortGitOperation: (root, operation) =>
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.abortOperation, root, operation),
   cancelSourceControlAction: () => ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.cancel),

@@ -9,7 +9,7 @@ import type { ChatConfigId } from '../../shared/chat-agent-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { type AcpAgentProcess, startAcpAgent } from './acp-agent-process'
 import type { ChatAgentCommand } from './chat-agent-launch'
-import { newSessionRequest } from './chat-session-options'
+import { newSessionRequest, READ_TOOLS } from './chat-session-options'
 import { chatConfigOptions } from './chat-session-updates'
 
 const FILE_DIFF_TOOL = 'file_diff'
@@ -22,18 +22,23 @@ const FILE_DIFF_DESCRIPTION =
 
 const CANCELLED: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } }
 
-/** What one message takes: the prompt, the settings it runs on, and the diff of a file it may ask for. */
-export type CommitMessageTurn = {
+/**
+ * What one turn takes: the prompt, the settings it runs on, and what it may use. A commit message
+ * may ask for a file's diff; hunk answers may read the repository.
+ */
+export type AgentTurn = {
   prompt: string
   model: string
   effort: string
-  diff: (path: string) => Promise<string>
-}
+} & (
+  | { purpose: 'commit-message'; diff: (path: string) => Promise<string> }
+  | { purpose: 'hunk-answers' }
+)
 
 /** How the agent ended the turn, and the text it answered with. */
-export type CommitMessageReply = { stopReason: string; text: string }
+export type AgentReply = { stopReason: string; text: string }
 
-const STOPPED: CommitMessageReply = { stopReason: 'cancelled', text: '' }
+const STOPPED: AgentReply = { stopReason: 'cancelled', text: '' }
 
 /** What a step resolves to once the user has stopped the message. */
 const STOP = Symbol('stop')
@@ -89,15 +94,21 @@ function diffServer(diff: (path: string) => Promise<string>): ReturnType<typeof 
   })
 }
 
+/** Whether a turn may run the tool a permission request is for. */
+const allowed = (turn: AgentTurn, tool: unknown): boolean =>
+  turn.purpose === 'commit-message'
+    ? tool === FILE_DIFF_CALL
+    : typeof tool === 'string' && READ_TOOLS.includes(tool)
+
 /**
- * Starts the agent, has it write one commit message and stops it: nothing runs between messages.
+ * Starts the agent, has it answer one prompt and stops it: nothing runs between turns.
  * Cancelling `signal` returns at once, `cancelled`, without waiting for the agent.
  */
-export async function writeCommitMessage(
+export async function runOneTurn(
   { command, cwd }: { command: ChatAgentCommand; cwd: string },
-  turn: CommitMessageTurn,
+  turn: AgentTurn,
   signal: AbortSignal
-): Promise<CommitMessageReply> {
+): Promise<AgentReply> {
   if (signal.aborted) return STOPPED
   const provider = new McpOverAcpProvider()
   let sessionId: string | null = null
@@ -114,10 +125,10 @@ export async function writeCommitMessage(
         )
           text += update.content.text
       })
-      // Only the app's own diff tool exists in the session: it may run, nothing else.
+      // Only the turn's own tools exist in the session: they may run, nothing else.
       .onRequest('session/request_permission', ({ params }) => {
         if (params.sessionId !== sessionId) return CANCELLED
-        if (toolName(params.toolCall) !== FILE_DIFF_CALL) return CANCELLED
+        if (!allowed(turn, toolName(params.toolCall))) return CANCELLED
         const allow = params.options.find((option) => option.kind === 'allow_once')
         return allow ? { outcome: { outcome: 'selected', optionId: allow.optionId } } : CANCELLED
       })
@@ -145,10 +156,15 @@ export async function writeCommitMessage(
       })
     )
     if (initialized === STOP) return STOPPED
-    const { declaration } = provider.registerServer(agent, {
-      name: MCP_SERVER,
-      handler: diffServer(turn.diff).handler
-    })
+    const mcpServers =
+      turn.purpose === 'commit-message'
+        ? [
+            provider.registerServer(agent, {
+              name: MCP_SERVER,
+              handler: diffServer(turn.diff).handler
+            }).declaration
+          ]
+        : []
     const session = await step(
       agent.request(
         'session/new',
@@ -156,8 +172,8 @@ export async function writeCommitMessage(
           cwd,
           additionalDirectories: [],
           instructions: '',
-          mcpServers: [declaration],
-          purpose: 'commit-message'
+          mcpServers,
+          purpose: turn.purpose
         })
       )
     )

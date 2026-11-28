@@ -3,20 +3,18 @@ import type { ReactNode } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
+import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { countedNoun } from '@/lib/counted-noun'
-import { mainErrorMessage } from '@/lib/main-error-message'
-import { useChatStore } from '@/state/chat-store'
+import { appShortcutLabel } from '@/lib/keymap-match'
+import { useHunkQuestionsStore } from '@/state/hunk-questions-store'
 import { type HunkTab, hunkTerminalOf } from '@/state/hunk-tab-store'
-import { notify } from '@/state/notification-store'
+import { useKeymapStore } from '@/state/keymap-store'
 import type { HunkPlace, HunkSessionView } from '../../../../shared/source-control-api'
 
 const NO_SESSION = 'No hunk session yet'
 /** How many times a just-started hunk is looked for, half a second apart. */
 const STARTUP_READS = 20
-
-const failed = (title: string) => (error: unknown) =>
-  notify({ severity: 'error', title, body: mainErrorMessage(error) })
 
 /** The tab's hunk session as last read; read again whenever the user may have moved in hunk. */
 function useHunkSession(
@@ -62,7 +60,10 @@ function useHunkSession(
 
 const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 
-/** "a.ts · hunk 2 of 5 · lines 12–30": which hunk Ask in Chat asks about. */
+/** A tooltip with its key, when it has one. */
+const shortcut = (label: string, key: string) => (key === '' ? label : `${label} (${key})`)
+
+/** "a.ts · hunk 2 of 5 · lines 12–30": which hunk Ask Agent asks about. */
 function placeText(place: HunkPlace): string {
   const of = place.hunkCount === null ? '' : ` of ${place.hunkCount}`
   const lines =
@@ -90,25 +91,10 @@ function askStatus(view: HunkSessionView | 'reading'): { text: string; title: st
   }
 }
 
-async function askInChat(tab: HunkTab): Promise<void> {
-  const terminalId = hunkTerminalOf(tab.id)
-  if (terminalId === undefined) return
-  const ask = await window.desktop.askAboutHunk(terminalId).catch((error: unknown) => {
-    failed("Couldn't read hunk's notes")(error)
-    return null
-  })
-  if (ask === null) return
-  if (ask.status === 'none') {
-    notify({ severity: 'info', title: 'Nothing to ask', body: `${ask.reason}.` })
-    return
-  }
-  useChatStore.getState().ask(tab.root, ask.prompt)
-}
-
 /**
- * Over every hunk tab: asking a chat about the `?` notes in the hunk selected in hunk, named so
- * it's clear which, and copying the session ID for an agent already on the code. `children` are
- * the tab kind's own actions (a pull request's GitHub ones).
+ * Over every hunk tab: which hunk hunk has selected, asking an agent about the `?` notes in it
+ * (answered in hunk, as replies), and copying the session ID for an agent already on the code.
+ * `children` are the tab kind's own actions (a pull request's GitHub ones).
  */
 export function HunkActionBar({
   tab,
@@ -123,54 +109,54 @@ export function HunkActionBar({
   nudge: number
   children?: ReactNode
 }): React.JSX.Element {
+  const answering = useHunkQuestionsStore((state) => state.answering.has(tab.id))
+  const copied = useHunkQuestionsStore((state) => state.copied.has(tab.id))
+  const askKey = useKeymapStore((state) => appShortcutLabel(state.shell, 'hunk-ask-agent'))
+  const copyKey = useKeymapStore((state) => appShortcutLabel(state.shell, 'hunk-copy-session-id'))
   const [view, reread] = useHunkSession(tab, started, nudge)
-  const [copied, setCopied] = useState(false)
+  // Answers have just landed in hunk: the hunk's questions are answered now.
   useEffect(() => {
-    if (!copied) return undefined
-    const done = window.setTimeout(() => setCopied(false), 1500)
-    return () => window.clearTimeout(done)
-  }, [copied])
+    if (!answering) void reread()
+  }, [answering, reread])
 
   const session = view !== 'reading' && view.session !== null ? view.session : null
   const questions = view !== 'reading' && view.session !== null ? view.questions : 0
   const status = askStatus(view)
-  const copy = () => {
-    if (session === null) return
-    void window.desktop
-      .writeTerminalClipboard(session)
-      .then(() => setCopied(true))
-      .catch(failed("Couldn't copy"))
-  }
   return (
     <div
       className="flex h-status-bar shrink-0 items-center gap-1 bg-island px-2 text-foreground"
       onPointerEnter={() => void reread()}
     >
-      <Button
-        variant={questions > 0 ? 'default' : 'outline'}
-        size="xs"
-        disabled={questions === 0}
-        onClick={() => void askInChat(tab)}
-      >
-        <MessageCircleQuestion aria-hidden />
-        Ask in Chat
-      </Button>
       <span
         data-testid="hunk-ask-status"
         className={cn(
           'min-w-0 flex-1 truncate type-hint',
-          questions > 0 ? 'text-foreground' : 'text-muted-foreground'
+          questions > 0 || answering ? 'text-foreground' : 'text-muted-foreground'
         )}
         title={status.title || status.text}
       >
-        {status.text}
+        {answering ? `Asking the agent about ${countedNoun(questions, 'question')}…` : status.text}
       </span>
+      <Button
+        variant={questions > 0 && !answering ? 'default' : 'outline'}
+        size="xs"
+        disabled={questions === 0 || answering}
+        title={shortcut('Answers land in hunk as replies under your questions', askKey)}
+        onClick={() => void useHunkQuestionsStore.getState().askAgent(tab.id)}
+      >
+        {answering ? (
+          <Spinner className="size-3" aria-hidden />
+        ) : (
+          <MessageCircleQuestion aria-hidden />
+        )}
+        {answering ? 'Asking…' : 'Ask Agent'}
+      </Button>
       <Button
         variant="outline"
         size="xs"
         disabled={session === null}
-        title={session ?? undefined}
-        onClick={copy}
+        title={shortcut(session ?? 'Copy Session ID', copyKey)}
+        onClick={() => void useHunkQuestionsStore.getState().copySessionId(tab.id)}
       >
         {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
         {copied ? 'Copied' : 'Copy Session ID'}

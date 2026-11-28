@@ -4,8 +4,8 @@ import { COMMIT_MESSAGE_SYSTEM_PROMPT } from '../git/commit-message-context'
 /** Claude Code's tools a chat may use; the preset's subagents, web, todo and skill tools are left out. */
 const CHAT_TOOLS = ['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'Write'] as const
 
-/** The workspace map turn only reads. */
-const MAP_TOOLS = ['Read', 'Grep', 'Glob'] as const
+/** The workspace map and hunk answers only read. */
+export const READ_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob']
 
 export const PLAYBOOK_TOOL = 'save_to_playbook'
 
@@ -42,7 +42,7 @@ type SessionSetup = {
    * The map turn runs read-only, without the chat's prompt or tools. A commit message has no
    * built-in tool and a short prompt of its own in place of Claude Code's, so its turn starts fast.
    */
-  purpose: 'chat' | 'map' | 'commit-message'
+  purpose: 'chat' | 'map' | 'commit-message' | 'hunk-answers'
 }
 
 /**
@@ -56,7 +56,12 @@ export function newSessionRequest({
   mcpServers,
   purpose
 }: SessionSetup): NewSessionRequest {
-  const tools = purpose === 'chat' ? [...CHAT_TOOLS] : purpose === 'map' ? [...MAP_TOOLS] : []
+  const tools =
+    purpose === 'chat'
+      ? [...CHAT_TOOLS]
+      : purpose === 'map' || purpose === 'hunk-answers'
+        ? [...READ_TOOLS]
+        : []
   const append =
     purpose === 'chat'
       ? [CHAT_PROMPT, instructions ? `# Workspace instructions\n\n${instructions}` : '']

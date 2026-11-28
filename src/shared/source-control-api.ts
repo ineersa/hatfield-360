@@ -149,10 +149,11 @@ export type HunkPlace = {
   lines: readonly [number, number] | null
 }
 
-/** Ask in Chat About This Hunk: the chat's first message, or why there's nothing to ask. */
-export type HunkAsk =
-  | { status: 'ask'; prompt: string; count: number }
+/** Ask Agent: how many of the selected hunk's questions got an answer in hunk, or why none. */
+export type HunkAnswers =
+  | { status: 'answered'; count: number; asked: number }
   | { status: 'none'; reason: string }
+  | { status: 'failed'; message: string }
 
 export const SOURCE_CONTROL_CHANNELS = {
   status: 'source-control:status',
@@ -170,7 +171,7 @@ export const SOURCE_CONTROL_CHANNELS = {
   loadPullRequestComments: 'source-control:load-pull-request-comments',
   publishPullRequestNotes: 'source-control:publish-pull-request-notes',
   hunkSession: 'source-control:hunk-session',
-  askAboutHunk: 'source-control:ask-about-hunk',
+  answerHunkQuestions: 'source-control:answer-hunk-questions',
   cancel: 'source-control:cancel'
 } as const
 
@@ -229,6 +230,6 @@ export type SourceControlApi = {
   publishPullRequestNotes: (terminalId: string) => Promise<PullRequestPublish>
   /** The hunk session in that terminal (null before hunk starts or after it quits). */
   hunkSession: (terminalId: string) => Promise<HunkSessionView>
-  /** The chat message asking about the questions in the hunk selected in that terminal's hunk. */
-  askAboutHunk: (terminalId: string) => Promise<HunkAsk>
+  /** Has an agent answer the questions in the hunk selected in that terminal's hunk, in hunk. */
+  answerHunkQuestions: (terminalId: string) => Promise<HunkAnswers>
 }

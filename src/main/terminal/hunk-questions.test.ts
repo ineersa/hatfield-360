@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { askPrompt, questionsIn, selectedHunk } from './hunk-questions'
+import {
+  answeredQuestionsIn,
+  answersIn,
+  answersPrompt,
+  hunkPatchIn,
+  questionsIn,
+  selectedHunk
+} from './hunk-questions'
 
 // Shaped as hunk 0.25.0 lists notes (`session comment list --type all --json`): the user's notes
 // typed with `c`, a reply with `parentId`, an agent's note.
@@ -82,6 +89,8 @@ describe('questionsIn', () => {
       'user:7'
     ])
     expect(questionsIn('No live comments.', { filePath: 'a.txt', hunkIndex: 0 })).toBe(null)
+    // user:5 has an agent's answer; user:9's follow-up is the user's own.
+    expect(answeredQuestionsIn(LISTED, { filePath: 'a.txt', hunkIndex: 0 })).toBe(1)
   })
 })
 
@@ -102,19 +111,54 @@ describe('selectedHunk', () => {
   })
 })
 
-describe('askPrompt', () => {
-  it('carries the session, each question with its place and note id, and the reply command', () => {
+describe('answersPrompt', () => {
+  it('names each question with its full place and id, and the block to answer in', () => {
     const questions = questionsIn(LISTED, { filePath: 'a.txt', hunkIndex: 0 }) ?? []
-    const prompt = askPrompt('/home/me/my tools/hunk', 'sess-1', '/work/repo', questions)
-    expect(prompt).toContain('session sess-1')
-    expect(prompt).toContain('1. /work/repo/a.txt, line 2 (note user:1):\n   why not a Map here')
-    expect(prompt).toContain('2. /work/repo/a.txt, lines 3-4 of the old version')
-    expect(prompt).toContain(
-      `PATH='/home/me/my tools':"$PATH" '/home/me/my tools/hunk' session comment apply sess-1 --stdin <<'ANSWERS'`
-    )
-    expect(prompt).toContain("3. /work/repo/a.txt, the diff's hunk 1 as a whole (note user:9)")
+    const prompt = answersPrompt('/work/repo', questions, '@@ -1,3 +1,3 @@\n a\n-b\n+B')
     expect(prompt).toContain('the repository /work/repo')
-    expect(prompt).toContain('"replyTo": "user:2"')
+    expect(prompt).toContain('1. /work/repo/a.txt, line 2 (id user:1):\n   why not a Map here')
+    expect(prompt).toContain('2. /work/repo/a.txt, lines 3-4 of the old version')
+    expect(prompt).toContain("3. /work/repo/a.txt, the diff's hunk 1 as a whole (id user:9)")
+    expect(prompt).toContain('"user:2": "<your answer>"')
     expect(prompt).toContain("don't change any files")
+    expect(prompt).toContain('```diff\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n```')
+    expect(answersPrompt('/work/repo', questions, null)).not.toContain('```diff')
+  })
+})
+
+describe('hunkPatchIn', () => {
+  it("cuts one hunk out of its file's patch", () => {
+    // Trimmed from hunk 0.25.0's `session review --include-patch --json`.
+    const patch =
+      'diff --git a/f.txt b/f.txt\nindex de98044..7be73ce 100644\n--- a/f.txt\n+++ b/f.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n@@ -9,2 +9,2 @@ fn\n-x\n+y\n'
+    const review = JSON.stringify({
+      review: { files: [{ path: 'f.txt', hunkCount: 2, patch }] }
+    })
+    expect(hunkPatchIn(review, { filePath: 'f.txt', hunkIndex: 0 })).toBe(
+      '@@ -1,3 +1,3 @@\n a\n-b\n+B\n c'
+    )
+    expect(hunkPatchIn(review, { filePath: 'f.txt', hunkIndex: 1 })).toBe(
+      '@@ -9,2 +9,2 @@ fn\n-x\n+y'
+    )
+    expect(hunkPatchIn(review, { filePath: 'f.txt', hunkIndex: 2 })).toBe(null)
+    expect(hunkPatchIn(review, { filePath: 'g.txt', hunkIndex: 0 })).toBe(null)
+  })
+})
+
+describe('answersIn', () => {
+  it("reads the last answers block, keeping only asked questions' answers with text", () => {
+    const questions = questionsIn(LISTED, { filePath: 'a.txt', hunkIndex: 0 }) ?? []
+    const reply = [
+      'The example <!-- answers -->{"user:1": "not this"}<!-- /answers --> in my notes.',
+      'Here they are:',
+      '<!-- answers -->',
+      '{"user:1": " A Map keeps insertion order. ", "user:2": "", "user:3": "not asked", "user:9": 4}',
+      '<!-- /answers -->'
+    ].join('\n')
+    expect(answersIn(reply, questions)).toEqual([
+      { replyTo: 'user:1', summary: 'A Map keeps insertion order.' }
+    ])
+    expect(answersIn('No block at all.', questions)).toEqual([])
+    expect(answersIn('<!-- answers -->not json<!-- /answers -->', questions)).toEqual([])
   })
 })

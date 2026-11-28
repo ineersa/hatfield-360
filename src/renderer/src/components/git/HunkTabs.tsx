@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { HunkActionBar } from '@/components/git/HunkActionBar'
+import { useHunkShortcuts } from '@/components/git/use-hunk-shortcuts'
 import { Button } from '@/components/ui/button'
 import { ScrollingTabList } from '@/components/shell/ScrollingTabList'
 import {
@@ -249,6 +250,7 @@ export function HunkTabs({
   const settleNotes = useHunkTabStore((state) => state.settleNotes)
   const publishAndClose = useHunkTabStore((state) => state.publishAndClose)
   const shownIds = tabs.filter((tab) => !pending.has(tab.id)).map((tab) => tab.id)
+  useHunkShortcuts(placement === 'shown' ? activeTabId : null)
 
   return (
     <div

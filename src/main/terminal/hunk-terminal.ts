@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { WebContents } from 'electron'
 import type {
-  HunkAsk,
+  HunkAnswers,
   HunkKind,
   HunkLaunch,
   HunkSessionView,
@@ -17,7 +17,7 @@ import {
 } from '../git/review'
 import { stashToShow } from '../git/stash'
 import { UnsupportedAgentShell } from './agent-shell-command'
-import { askAboutHunk, hunkSessionView } from './hunk-ask'
+import { answerHunkQuestions, hunkSessionView } from './hunk-ask'
 import { hunkNoteCount } from './hunk-notes'
 import { PullRequestNotes } from './hunk-pull-request'
 import { findOnShellPath } from './shell-lookup'
@@ -41,8 +41,8 @@ const HUNK_ARGS: Record<HunkKind, (root: string, target: unknown) => Promise<str
 }
 
 /**
- * Each hunk terminal's program and process, by terminal id, with the window that owns it, and a
- * pull request tab's GitHub discussion.
+ * Each hunk terminal's program and process, by terminal id, with the window that owns it, a
+ * pull request tab's GitHub discussion, and the agent answering its questions, if one is.
  */
 const running = new Map<
   string,
@@ -52,6 +52,7 @@ const running = new Map<
     pid: number
     root: string
     pullRequest: PullRequestNotes | null
+    answering: AbortController | null
   }
 >()
 
@@ -75,12 +76,22 @@ export function hunkSessionIn(owner: WebContents, terminalId: string): Promise<H
     : Promise.resolve({ session: null })
 }
 
-/** Ask in Chat About This Hunk for the window's hunk terminal. */
-export function askAboutHunkIn(owner: WebContents, terminalId: string): Promise<HunkAsk> {
+/** Ask Agent for the window's hunk terminal: one at a time, stopped when hunk ends. */
+export async function answerHunkQuestionsIn(
+  owner: WebContents,
+  terminalId: string
+): Promise<HunkAnswers> {
   const terminal = running.get(terminalId)
-  return terminal?.owner === owner
-    ? askAboutHunk(terminal.hunk, terminal.pid, terminal.root)
-    : Promise.resolve({ status: 'none', reason: 'hunk isn’t running' })
+  if (terminal?.owner !== owner) return { status: 'none', reason: 'hunk isn’t running' }
+  if (terminal.answering !== null)
+    return { status: 'none', reason: 'The agent is already answering' }
+  const answering = new AbortController()
+  terminal.answering = answering
+  try {
+    return await answerHunkQuestions(terminal.hunk, terminal.pid, terminal.root, answering.signal)
+  } finally {
+    terminal.answering = null
+  }
 }
 
 const pullRequestIn = (owner: WebContents, terminalId: string): PullRequestNotes => {
@@ -126,6 +137,7 @@ export async function launchHunk(
         env: view.kind === 'pull-request' ? await gitHubTokenEnv(place.root) : {},
         onExit: () => {
           running.get(id)?.pullRequest?.stop()
+          running.get(id)?.answering?.abort()
           running.delete(id)
           return undefined
         }
@@ -135,7 +147,14 @@ export async function launchHunk(
       view.kind === 'pull-request'
         ? new PullRequestNotes(hunk, terminal.pid, place.root, validPullRequest(view.target))
         : null
-    running.set(id, { owner, hunk, pid: terminal.pid, root: place.root, pullRequest })
+    running.set(id, {
+      owner,
+      hunk,
+      pid: terminal.pid,
+      root: place.root,
+      pullRequest,
+      answering: null
+    })
     return { status: 'started', terminal }
   } catch (error) {
     if (error instanceof UnsupportedAgentShell)
