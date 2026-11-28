@@ -550,6 +550,11 @@ test("Abort in a conflicting Pull's notice puts app back as it was before the me
 test('a nested repository is listed as a folder that can be ignored or deleted, never added', async () => {
   const fixture = await commitFixture()
   const { repo } = fixture
+  // A tracked file in vendor, so git lists what else is in it one by one.
+  await mkdir(join(repo, 'vendor'))
+  await writeFile(join(repo, 'vendor', 'kept.txt'), 'kept\n')
+  git(repo, 'add', 'vendor/kept.txt')
+  git(repo, 'commit', '-q', '-m', 'Add vendor')
   git(repo, 'init', '-q', join(repo, 'vendor', 'lib'))
   await writeFile(join(repo, 'new.txt'), 'new\n')
   try {
@@ -582,6 +587,96 @@ test('a nested repository is listed as a folder that can be ignored or deleted, 
         await contextMenu(page, 'lib', 'Add to .gitignore')
         await expect(row(page, 'lib')).toHaveCount(0)
         expect(await readFile(join(repo, '.gitignore'), 'utf8')).toBe('/vendor/lib/\n')
+      },
+      { userDataDir: fixture.userData, env: fixture.env }
+    )
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('an untracked folder is one row, unfolded to add part of it or added whole', async () => {
+  const fixture = await commitFixture()
+  const { repo } = fixture
+  for (const path of [
+    'data/a.csv',
+    'data/b.csv',
+    'data/deep/c.csv',
+    'data/deep/skip.csv',
+    'logs/run.log',
+    'new.txt'
+  ]) {
+    await mkdir(join(repo, path, '..'), { recursive: true })
+    await writeFile(join(repo, path), `${path}\n`)
+  }
+  const staged = (): string => gitOutput(repo, 'diff', '--cached', '--name-only')
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showGit(page)
+        // Each folder holding nothing tracked is one row, however many files are in it.
+        await expect(unversioned(page)).toHaveAccessibleDescription('2 folders, 1 file')
+        await unversioned(page).click()
+        await expect(row(page, 'data')).toHaveAccessibleDescription('untracked folder')
+        await expect(row(page, 'data')).toHaveAttribute('aria-expanded', 'false')
+        await expect(row(page, 'a.csv')).toHaveCount(0)
+
+        // Unfolding lists the folder's subfolders, then its files; folding drops them again.
+        await row(page, 'data').click()
+        await expect(row(page, 'data')).toHaveAttribute('aria-expanded', 'true')
+        await expect(
+          changes(page).getByRole('treeitem', { name: /^(deep|a\.csv|b\.csv)$/ })
+        ).toHaveText([/deep/, /a\.csv/, /b\.csv/])
+        await row(page, 'data').click()
+        await expect(row(page, 'a.csv')).toHaveCount(0)
+        await row(page, 'data').click()
+        await row(page, 'deep').click()
+        await expect(row(page, 'skip.csv')).toBeVisible()
+        await saveScreenshot(page, 'git-untracked-folder')
+
+        // A file inside is selected and added on its own; the rest stays untracked.
+        await selectToAdd(page, 'data/a.csv').click()
+        await expect(
+          changes(page).getByRole('checkbox', { name: 'Select folder data to add' })
+        ).toBeChecked({ indeterminate: true })
+        await changes(page).getByRole('button', { name: 'Add to VCS in app' }).click()
+        await expect(row(page, 'a.csv')).toHaveAccessibleDescription('added, in data')
+        expect(staged()).toBe('data/a.csv')
+        // data holds a tracked file now, so git lists what else is in it one by one.
+        await expect(row(page, 'b.csv')).toHaveAccessibleDescription('untracked, in data')
+        await expect(row(page, 'deep')).toHaveAccessibleDescription('untracked folder, in data')
+        // It stays unfolded: git lists it on its own now.
+        await expect(row(page, 'deep')).toHaveAttribute('aria-expanded', 'true')
+
+        // A .gitignore added from inside a folder drops the files it ignores.
+        await writeFile(join(repo, 'data', 'deep', '.gitignore'), 'skip.csv\n')
+        await page.getByRole('button', { name: 'Refresh' }).click()
+        await expect(row(page, 'skip.csv')).toHaveCount(0)
+        await selectToAdd(page, 'data/deep/.gitignore').click()
+        await changes(page).getByRole('button', { name: 'Add to VCS in app' }).click()
+        await expect(row(page, '.gitignore')).toHaveAccessibleDescription('added, in data/deep')
+        await expect(row(page, 'c.csv')).toHaveAccessibleDescription('untracked, in data/deep')
+
+        // Add to .gitignore on a folder ignores exactly that folder.
+        await contextMenu(page, 'logs', 'Add to .gitignore')
+        await expect(row(page, 'logs')).toHaveCount(0)
+        expect(await readFile(join(repo, '.gitignore'), 'utf8')).toBe('/logs/\n')
+
+        // A folder checked whole adds every file in it that isn't ignored.
+        await mkdir(join(repo, 'more', 'inner'), { recursive: true })
+        await writeFile(join(repo, 'more', 'x.txt'), 'x\n')
+        await writeFile(join(repo, 'more', 'inner', 'y.txt'), 'y\n')
+        await page.getByRole('button', { name: 'Refresh' }).click()
+        await changes(page).getByRole('checkbox', { name: 'Select folder more to add' }).click()
+        await changes(page).getByRole('button', { name: 'Add to VCS in app' }).click()
+        await expect(row(page, 'x.txt')).toHaveAccessibleDescription('added, in more')
+        await expect(row(page, 'y.txt')).toHaveAccessibleDescription('added, in more/inner')
+        expect(staged().split('\n')).toEqual([
+          'data/a.csv',
+          'data/deep/.gitignore',
+          'more/inner/y.txt',
+          'more/x.txt'
+        ])
       },
       { userDataDir: fixture.userData, env: fixture.env }
     )

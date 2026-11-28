@@ -1,15 +1,27 @@
-import { access, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  access,
+  lstat,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile
+} from 'node:fs/promises'
 import { devNull, tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type {
-  ChangedFile,
-  GitOperation,
-  GitOutcome,
-  SourceControlGroup
+import {
+  type ChangedFile,
+  type GitOperation,
+  type GitOutcome,
+  type SourceControlGroup,
+  UNTRACKED_LISTING_LIMIT,
+  type UntrackedListing
 } from '../../shared/source-control-api'
+import { foldersAbove } from '../../shared/repository-paths'
 import { writeFileAtomic } from '../files/atomic-write'
 import { isPathInside } from '../files/path-containment'
-import { type GitRun, runGitWithOutput } from './git-command'
+import { type GitRun, runGitWithOutput, streamGitRecords } from './git-command'
 import { anchoredIgnorePattern } from './git-ignore'
 import { parseStatus, STATUS_ARGS } from './status-porcelain'
 
@@ -180,7 +192,14 @@ export async function readWorkingTreeStatus(root: string): Promise<WorkingTreeSt
   ])
   if (status.exitCode !== 0) throw new Error(status.output.trim() || 'git status failed')
   const { entries, ...branch } = parseStatus(status.stdout)
-  const files = entries.map((entry) => ({ ...entry, absolutePath: join(root, entry.path) }))
+  const files = await Promise.all(
+    entries.map(async ({ directory, ...entry }): Promise<ChangedFile> => {
+      const absolutePath = join(root, entry.path)
+      // Git lists a folder with its own `.git` as one entry too: a repository of its own.
+      const nestedRepository = directory && (await exists(join(absolutePath, '.git')))
+      return { ...entry, absolutePath, nestedRepository, folder: directory && !nestedRepository }
+    })
+  )
   if (kind === null) return { ...branch, operation: null, files }
   const [merging, message, conflicts] = await Promise.all([
     kind === 'merge' ? mergedBranch(root) : null,
@@ -216,11 +235,32 @@ export function repositoryPaths(root: string, paths: unknown): string[] {
   })
 }
 
-/** The requested files' status entries; paths with no changes have none. */
+const untrackedEntry = (
+  root: string,
+  path: string,
+  kind: 'file' | 'folder' | 'repository'
+): ChangedFile => ({
+  path,
+  absolutePath: join(root, path),
+  originalPath: null,
+  kind: 'untracked',
+  nestedRepository: kind === 'repository',
+  folder: kind === 'folder'
+})
+
+/** The untracked folder git lists as one entry that is or holds `path`. */
+const folderHolding = (files: ChangedFile[], path: string): ChangedFile | undefined =>
+  files.find((file) => file.folder && (path === file.path || path.startsWith(`${file.path}/`)))
+
+/** The requested paths' status entries; one inside an untracked folder counts as untracked, as git lists only the folder. */
 export async function changedFiles(root: string, paths: string[]): Promise<ChangedFile[]> {
-  const wanted = new Set(paths)
   const { files } = await readWorkingTreeStatus(root)
-  return files.filter((file) => wanted.has(file.path))
+  const byPath = new Map(files.map((file) => [file.path, file]))
+  return [...new Set(paths)].flatMap((path) => {
+    const file = byPath.get(path)
+    if (file !== undefined) return [file]
+    return folderHolding(files, path) === undefined ? [] : [untrackedEntry(root, path, 'file')]
+  })
 }
 
 /** A path and, for a rename, where it came from: the two halves of one change. */
@@ -375,56 +415,177 @@ export async function fetchRemote(root: string, signal?: AbortSignal): Promise<G
   return outcome(await run(root, ['fetch'], undefined, signal))
 }
 
-/** The requested paths' status entries once each is known to be untracked in the working tree. */
-export async function untrackedEntries(root: string, requested: unknown): Promise<ChangedFile[]> {
-  const paths = repositoryPaths(root, requested)
-  const untracked = new Map(
-    (await changedFiles(root, paths))
-      .filter((file) => file.kind === 'untracked')
-      .map((file) => [file.path, file])
+/** What sits at `path` in the working tree, or null for nothing (a symbolic link counts as a file). */
+async function workingTreeKind(
+  absolutePath: string
+): Promise<'file' | 'folder' | 'repository' | null> {
+  const info = await lstat(absolutePath).catch(() => null)
+  if (info === null) return null
+  if (!info.isDirectory()) return 'file'
+  return (await exists(join(absolutePath, '.git'))) ? 'repository' : 'folder'
+}
+
+/** The paths among `paths` that the repository's ignore rules ignore. */
+async function ignoredPaths(root: string, paths: string[]): Promise<Set<string>> {
+  if (paths.length === 0) return new Set()
+  const checked = await run(
+    root,
+    ['check-ignore', '--stdin', '-z'],
+    paths.map((path) => `${path}\0`).join('')
   )
+  // 1 means none of them is ignored.
+  if (checked.exitCode > 1) throw new Error(checked.output.trim() || 'git check-ignore failed')
+  return new Set(checked.stdout.split('\0').filter((path) => path !== ''))
+}
+
+const refuse = (path: string): never => {
+  throw new Error(`${path} is not an untracked file.`)
+}
+
+/** Git's order: by code unit, not by locale. */
+const gitOrder = (a: { path: string }, b: { path: string }): number =>
+  a.path < b.path ? -1 : a.path > b.path ? 1 : 0
+
+/** The requested paths' entries, refusing any that git doesn't list as untracked and no untracked folder holds unignored. */
+export async function untrackedTargets(root: string, requested: unknown): Promise<ChangedFile[]> {
+  const paths = repositoryPaths(root, requested)
+  const { files: status } = await readWorkingTreeStatus(root)
+  const listedByGit = new Map(
+    status.filter((file) => file.kind === 'untracked').map((file) => [file.path, file])
+  )
+  const inside = paths.filter((path) => !listedByGit.has(path))
+  const kinds = await Promise.all(
+    inside.map(async (path) => {
+      const holder = folderHolding(status, path) ?? refuse(path)
+      // Every folder between the untracked one and the path is a plain folder, not a link or a repository.
+      const between = foldersAbove(path).filter((folder) => folder.startsWith(`${holder.path}/`))
+      for (const folder of between)
+        if ((await workingTreeKind(join(root, folder))) !== 'folder') refuse(path)
+      return (await workingTreeKind(join(root, path))) ?? refuse(path)
+    })
+  )
+  const ignored = await ignoredPaths(root, inside)
+  const kindOf = new Map(inside.map((path, index) => [path, kinds[index]]))
   return paths.map((path) => {
-    const entry = untracked.get(path)
-    if (entry === undefined) throw new Error(`${path} is not an untracked file.`)
-    return entry
+    const known = listedByGit.get(path)
+    if (known !== undefined) return known
+    const kind = kindOf.get(path)
+    if (kind === undefined || ignored.has(path)) return refuse(path)
+    return untrackedEntry(root, path, kind)
   })
 }
 
-/**
- * Adds untracked files to the index, so they are listed as added. A nested repository is refused:
- * git would record it as a bare commit pointer (a gitlink), not as its files.
- */
+/** One level of an untracked folder, read from disk rather than git so a huge folder costs one directory read. */
+export async function listUntrackedFolder(
+  root: string,
+  requested: unknown
+): Promise<UntrackedListing> {
+  const [folder] = await untrackedTargets(root, [requested])
+  if (folder === undefined || !folder.folder) throw new Error('Not an untracked folder.')
+  const children = (await readdir(folder.absolutePath, { withFileTypes: true }))
+    .filter((child) => child.name !== '.git')
+    .map((child) => ({ path: `${folder.path}/${child.name}`, directory: child.isDirectory() }))
+  const ignored = await ignoredPaths(
+    root,
+    children.map((child) => child.path)
+  )
+  const kept = children.filter((child) => !ignored.has(child.path))
+  const folders = await Promise.all(
+    kept
+      .filter((child) => child.directory)
+      .toSorted(gitOrder)
+      .slice(0, UNTRACKED_LISTING_LIMIT)
+      .map(async (child) =>
+        untrackedEntry(
+          root,
+          child.path,
+          (await exists(join(root, child.path, '.git'))) ? 'repository' : 'folder'
+        )
+      )
+  )
+  const files = kept
+    .filter((child) => !child.directory)
+    .toSorted(gitOrder)
+    .map((child) => untrackedEntry(root, child.path, 'file'))
+  const entries = [...folders, ...files].slice(0, UNTRACKED_LISTING_LIMIT)
+  return { entries, more: kept.length - entries.length }
+}
+
+/** Pathspecs for the chosen entries, excluding nested repositories (git would add gitlinks); streamed, as a folder may hold millions. */
+export async function untrackedPathspecs(
+  root: string,
+  entries: ChangedFile[]
+): Promise<{ pathspecs: string[]; empty: string[] }> {
+  const folders = entries.filter((entry) => entry.folder)
+  const files = entries.filter((entry) => !entry.folder && !entry.nestedRepository)
+  const nested: string[] = []
+  const holding = new Set<string>()
+  for (let start = 0; start < folders.length; start += FOLDERS_PER_LISTING) {
+    const batch = folders.slice(start, start + FOLDERS_PER_LISTING).map((entry) => entry.path)
+    await streamGitRecords(
+      root,
+      [
+        'ls-files',
+        '-z',
+        '--others',
+        '--exclude-standard',
+        '--',
+        ...batch.map((path) => literal(`${path}/`))
+      ],
+      (listed) => {
+        if (listed.endsWith('/')) nested.push(listed.slice(0, -1))
+        else for (const folder of foldersAbove(listed)) holding.add(folder)
+      }
+    )
+  }
+  return {
+    pathspecs: [
+      ...files.map((entry) => literal(entry.path)),
+      ...folders.filter((entry) => holding.has(entry.path)).map((entry) => literal(entry.path)),
+      ...nested.map((path) => `:(exclude,literal)${path}`)
+    ],
+    empty: folders.filter((entry) => !holding.has(entry.path)).map((entry) => entry.path)
+  }
+}
+
+/** Pathspecs per `git ls-files`: they go on its command line, which the OS caps. */
+const FOLDERS_PER_LISTING = 200
+
+/** Pathspecs as `PATHSPECS_FROM_STDIN` reads them. */
+export const pathspecLines = (pathspecs: string[]): string =>
+  pathspecs.map((pathspec) => `${pathspec}\0`).join('')
+
+/** Why nothing in `folder` can be added. */
+export const nothingToTake = (folder: string): string =>
+  `${folder} holds nothing to add: everything in it is ignored or a nested repository.`
+
+/** Adds untracked entries to the index; a nested repository is refused, as git would record a gitlink. */
 export async function addUntrackedFiles(
   root: string,
   requested: unknown,
   signal?: AbortSignal
 ): Promise<GitOutcome> {
-  const entries = await untrackedEntries(root, requested)
+  const entries = await untrackedTargets(root, requested)
   const nested = entries.find((entry) => entry.nestedRepository)
   if (nested)
     throw new Error(
       `${nested.path} is a nested repository: add it as a submodule in a terminal, or ignore it.`
     )
-  if (entries.length === 0) return { ok: true, output: '' }
+  const { pathspecs, empty } = await untrackedPathspecs(root, entries)
+  const [first] = empty
+  if (first !== undefined) return { ok: false, output: nothingToTake(first) }
+  if (pathspecs.length === 0) return { ok: true, output: '' }
   return outcome(
-    await run(
-      root,
-      ['add', ...PATHSPECS_FROM_STDIN],
-      pathspecInput(entries.map((entry) => entry.path)),
-      signal
-    )
+    await run(root, ['add', ...PATHSPECS_FROM_STDIN], pathspecLines(pathspecs), signal)
   )
 }
 
-/**
- * Appends a pattern matching exactly the untracked file (or nested repository folder) at `path` to
- * the root's .gitignore, creating it if needed. A linked .gitignore is written through, if it stays
- * in the root.
- */
+/** Appends a pattern matching exactly the untracked entry at `path` to the root's .gitignore; a linked one is written through if it stays in the root. */
 export async function ignoreUntrackedFile(root: string, requested: unknown): Promise<void> {
-  const [entry] = await untrackedEntries(root, [requested])
+  const [entry] = await untrackedTargets(root, [requested])
   if (entry === undefined) throw new Error('Invalid file path.')
-  const pattern = `${anchoredIgnorePattern(entry.path)}${entry.nestedRepository ? '/' : ''}`
+  const folder = entry.folder || entry.nestedRepository
+  const pattern = `${anchoredIgnorePattern(entry.path)}${folder ? '/' : ''}`
   const link = join(root, '.gitignore')
   const target = await realpath(link).catch(() => link)
   if (!isPathInside(target, await realpath(root)) && target !== link)

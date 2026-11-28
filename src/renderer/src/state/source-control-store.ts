@@ -1,12 +1,20 @@
 import { create } from 'zustand'
 import {
-  addableFiles,
   fileKey,
   type GitGroup,
   keepListedChecks,
   toggleFilesChecks,
   trackedFiles
 } from '@/components/git/change-tree-rows'
+import {
+  addableUntracked,
+  type FolderListing,
+  foldFolder,
+  type OpenFolders,
+  stillListed,
+  toggleAllUntracked,
+  toggleUntracked
+} from '@/components/git/untracked-folders'
 import {
   amendTarget,
   commitPlan,
@@ -92,8 +100,13 @@ type SourceControlState = {
   groups: SourceControlGroup[] | null
   /** Tracked changes to commit or roll back, by `fileKey`; new changes start unchecked. */
   checked: ReadonlySet<string>
-  /** Untracked files to add to version control, by `fileKey`: never committed as they are. */
+  /**
+   * Untracked files and folders to add to version control, by `fileKey`: never committed as they
+   * are. Nothing inside a folder in it is in it too.
+   */
   toAdd: ReadonlySet<string>
+  /** Unfolded untracked folders and what each holds, listed again after every status read. */
+  openFolders: OpenFolders
   /** Roots whose files are folded away. */
   collapsed: ReadonlySet<string>
   /** Roots whose Unversioned Files row is unfolded; it starts folded. */
@@ -128,11 +141,13 @@ type SourceControlState = {
   refresh: (shown?: boolean) => Promise<void>
   /** Checks or unchecks a tracked change for the commit. */
   toggleFile: (root: string, path: string) => void
-  /** Checks or unchecks an untracked file to add. */
+  /** Checks or unchecks an untracked file or folder to add. */
   toggleToAdd: (root: string, path: string) => void
+  /** Unfolds an untracked folder, listing what is in it, or folds it with everything checked inside. */
+  toggleFolder: (group: GitGroup, file: ChangedFile) => Promise<void>
   /** The group's tracked changes, all checked or all unchecked. */
   toggleGroup: (group: GitGroup) => void
-  /** The group's untracked files, all checked to add or none. */
+  /** The group's untracked files and folders, all checked to add or none. */
   toggleUnversioned: (group: GitGroup) => void
   /** Checks only this change, in every group, for Commit File…. */
   checkOnly: (root: string, path: string) => void
@@ -154,9 +169,9 @@ type SourceControlState = {
   fetch: (group: GitGroup) => Promise<void>
   /** Rolls tracked changes back to the last commit. */
   rollback: (targets: FileTargets) => Promise<void>
-  /** Adds untracked files to version control; they are then listed as added, unchecked. */
+  /** Adds untracked files and folders to version control; they are then listed as added, unchecked. */
   addToVcs: (group: GitGroup, files: ChangedFile[]) => Promise<void>
-  /** Ignores an untracked file in its root's .gitignore. */
+  /** Ignores an untracked file or folder in its root's .gitignore. */
   ignore: (group: GitGroup, file: ChangedFile) => Promise<void>
   /** Aborts the group's merge, cherry-pick, revert or rebase. */
   abort: (group: GitGroup) => Promise<void>
@@ -259,12 +274,21 @@ export const useSourceControlStore = create<SourceControlState>((set, get, store
           const conflicted = conflictKeys(groups).filter((key) => !before.has(key))
           const checked =
             conflicted.length === 0 ? state.checked : new Set([...state.checked, ...conflicted])
+          const kept = stillListed(gitGroups(groups), state.openFolders)
+          const openFolders =
+            kept.size === state.openFolders.size
+              ? state.openFolders
+              : new Map([...state.openFolders].filter(([key]) => kept.has(key)))
           return {
             groups,
+            openFolders,
             checked: keepListedChecks(checked, groups, trackedFiles),
-            toAdd: keepListedChecks(state.toAdd, groups, addableFiles)
+            toAdd: keepListedChecks(state.toAdd, groups, (group) =>
+              addableUntracked(group, openFolders)
+            )
           }
         })
+        await relistFolders()
       } catch (error) {
         if (!queued)
           set({ failure: { title: 'Reading the changes failed', output: mainErrorMessage(error) } })
@@ -273,6 +297,46 @@ export const useSourceControlStore = create<SourceControlState>((set, get, store
       reading = null
     })
     return reading
+  }
+
+  /** The latest listing asked for each folder: an older one arriving after it is dropped. */
+  const listingRequests = new Map<string, number>()
+
+  /** Asks main what is in the folder at `key` and keeps it, if the folder is still unfolded then. */
+  const listFolder = async (key: string, root: string, path: string): Promise<void> => {
+    const request = (listingRequests.get(key) ?? 0) + 1
+    listingRequests.set(key, request)
+    let listing: FolderListing
+    try {
+      listing = { status: 'loaded', ...(await window.desktop.listUntrackedFolder(root, path)) }
+    } catch (error) {
+      listing = { status: 'failed', message: mainErrorMessage(error) }
+    }
+    if (listingRequests.get(key) !== request) return
+    set((state) => {
+      const shown = state.openFolders.get(key)
+      if (shown === undefined) return {}
+      // A relist that fails keeps what the folder showed, and the checks in it.
+      if (listing.status === 'failed' && shown.status === 'loaded') return {}
+      const openFolders = new Map(state.openFolders).set(key, listing)
+      const groups = gitGroups(state.groups)
+      return {
+        openFolders,
+        toAdd: keepListedChecks(state.toAdd, groups, (group) =>
+          addableUntracked(group, openFolders)
+        )
+      }
+    })
+  }
+
+  /** Lists every unfolded folder again, each keeping what it showed until its new listing arrives. */
+  const relistFolders = async (): Promise<void> => {
+    await Promise.all(
+      [...get().openFolders.keys()].map((key) => {
+        const split = key.indexOf('\0')
+        return listFolder(key, key.slice(0, split), key.slice(split + 1))
+      })
+    )
   }
 
   /**
@@ -408,6 +472,7 @@ export const useSourceControlStore = create<SourceControlState>((set, get, store
     groups: null,
     checked: new Set(),
     toAdd: new Set(),
+    openFolders: new Map(),
     collapsed: new Set(),
     unversionedOpen: new Set(),
     selected: null,
@@ -480,15 +545,32 @@ export const useSourceControlStore = create<SourceControlState>((set, get, store
     toggleFile: (root, path) =>
       set((state) => ({ checked: toggled(state.checked, fileKey(root, path)) })),
     toggleToAdd: (root, path) =>
-      set((state) => ({ toAdd: toggled(state.toAdd, fileKey(root, path)) })),
+      set((state) => ({ toAdd: toggleUntracked(root, path, state.toAdd, state.openFolders) })),
+    toggleFolder: async (group, file) => {
+      const key = fileKey(group.root, file.path)
+      if (get().openFolders.has(key)) {
+        set((state) => {
+          const openFolders = foldFolder(state.openFolders, key)
+          return {
+            openFolders,
+            toAdd: keepListedChecks(state.toAdd, gitGroups(state.groups), (each) =>
+              addableUntracked(each, openFolders)
+            )
+          }
+        })
+        return
+      }
+      set((state) => ({
+        openFolders: new Map(state.openFolders).set(key, { status: 'loading' })
+      }))
+      await listFolder(key, group.root, file.path)
+    },
     toggleGroup: (group) =>
       set((state) => ({
         checked: toggleFilesChecks(group.root, trackedFiles(group), state.checked)
       })),
     toggleUnversioned: (group) =>
-      set((state) => ({
-        toAdd: toggleFilesChecks(group.root, addableFiles(group), state.toAdd)
-      })),
+      set((state) => ({ toAdd: toggleAllUntracked(group, state.toAdd) })),
     checkOnly: (root, path) => set({ checked: new Set([fileKey(root, path)]) }),
     toggleFold: (root) => set((state) => ({ collapsed: toggled(state.collapsed, root) })),
     toggleUnversionedFold: (root) =>
@@ -501,7 +583,8 @@ export const useSourceControlStore = create<SourceControlState>((set, get, store
     collapseAll: () =>
       set((state) => ({
         collapsed: new Set((state.groups ?? []).map((group) => group.root)),
-        unversionedOpen: new Set()
+        unversionedOpen: new Set(),
+        openFolders: new Map()
       })),
     select: (key, root) => set({ selected: { key, root } }),
     setMessage: (message) => set({ message }),

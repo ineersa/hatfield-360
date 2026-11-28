@@ -175,3 +175,48 @@ export function runGitWithOutput(
     }
   })
 }
+
+/** Runs git, handing each NUL-terminated stdout record to `onRecord` so output of any size isn't held. */
+export function streamGitRecords(
+  cwd: string,
+  args: string[],
+  onRecord: (record: string) => void
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, {
+      cwd,
+      env: userGitEnvironment(true),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true
+    })
+    const stderr: Buffer[] = []
+    let stderrSize = 0
+    let pending = Buffer.alloc(0)
+    child.stdout.on('data', (chunk: Buffer) => {
+      let data = Buffer.concat([pending, chunk])
+      let end = data.indexOf(0)
+      while (end !== -1) {
+        onRecord(data.subarray(0, end).toString('utf8'))
+        data = data.subarray(end + 1)
+        end = data.indexOf(0)
+      }
+      pending = data
+    })
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderrSize += chunk.length
+      if (stderrSize <= OUTPUT_LIMIT) stderr.push(chunk)
+    })
+    child.on('error', (error: NodeJS.ErrnoException) =>
+      reject(
+        new Error(
+          error.code === 'ENOENT' ? 'Git is not installed or not on the PATH' : error.message
+        )
+      )
+    )
+    child.on('close', (code) => {
+      if (code === 0) resolve()
+      else
+        reject(new Error(Buffer.concat(stderr).toString('utf8').trim() || `git ${args[0]} failed`))
+    })
+  })
+}

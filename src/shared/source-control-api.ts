@@ -16,7 +16,23 @@ export type ChangedFile = {
    * folder (`path` without git's trailing slash): it can be ignored or deleted, not added.
    */
   nestedRepository: boolean
+  /**
+   * An untracked folder holding nothing tracked, which git lists as one entry (`path` without the
+   * trailing slash): `listUntrackedFolder` says what is in it. Added, ignored or deleted as a whole.
+   */
+  folder: boolean
 }
+
+/** What is in an untracked folder, one level: subfolders first, then files, in git's order. */
+export type UntrackedListing = {
+  /** At most `UNTRACKED_LISTING_LIMIT`; files ignored by .gitignore and empty folders are left out. */
+  entries: ChangedFile[]
+  /** Entries past the limit, not listed. */
+  more: number
+}
+
+/** The most entries one untracked folder listing holds. */
+export const UNTRACKED_LISTING_LIMIT = 1000
 
 /** What git is in the middle of: a commit then concludes a merge, cherry-pick or revert; a rebase is finished in a terminal. */
 export type GitOperation = 'merge' | 'cherry-pick' | 'revert' | 'rebase'
@@ -58,7 +74,10 @@ export type SourceControlGroup =
       behind: number | null
       /** A merge, cherry-pick, revert or rebase waiting to be concluded; null when none is. */
       operation: GitOperationState | null
-      /** Untracked files are listed one by one; only a nested repository is listed as a folder. */
+      /**
+       * Untracked files in tracked folders are listed one by one; a folder holding nothing tracked
+       * (or a nested repository) is one entry.
+       */
       files: ChangedFile[]
     })
   | (SourceControlGroupBase & { status: 'not-git' })
@@ -143,6 +162,7 @@ export const SOURCE_CONTROL_CHANNELS = {
   rollback: 'source-control:rollback',
   fetch: 'source-control:fetch',
   addUntracked: 'source-control:add-untracked',
+  listUntrackedFolder: 'source-control:list-untracked-folder',
   ignoreUntracked: 'source-control:ignore-untracked',
   abortOperation: 'source-control:abort-operation',
   launchHunk: 'source-control:launch-hunk',
@@ -170,13 +190,19 @@ export type SourceControlApi = {
   /** `git fetch` in the root, so its ahead/behind counts catch up with the remote. */
   fetchRemote: (root: string) => Promise<GitOutcome>
   /**
-   * `git add` for untracked files (`ChangedFile.path`); any other path, or a nested repository, is
-   * refused before git runs.
+   * What is untracked in a folder of the root (`ChangedFile.folder`, or one inside it), one level;
+   * a path outside the root is refused.
+   */
+  listUntrackedFolder: (root: string, path: string) => Promise<UntrackedListing>
+  /**
+   * `git add` for untracked files and folders (`ChangedFile.path`, also of a folder listing); a
+   * folder adds every file in it that isn't ignored, leaving nested repositories out. Any other
+   * path, or a nested repository, is refused before git runs.
    */
   addUntrackedFiles: (root: string, paths: string[]) => Promise<GitOutcome>
   /**
-   * Appends a pattern matching exactly this untracked file (a nested repository as a folder) to the
-   * root's .gitignore, creating it if missing; any other path is refused.
+   * Appends a pattern matching exactly this untracked file or folder (a nested repository as a
+   * folder) to the root's .gitignore, creating it if missing; any other path is refused.
    */
   ignoreUntrackedFile: (root: string, path: string) => Promise<void>
   /**

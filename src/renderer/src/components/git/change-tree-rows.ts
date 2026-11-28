@@ -1,4 +1,5 @@
 import type { ChangedFile, SourceControlGroup } from '../../../../shared/source-control-api'
+import type { FolderListing, OpenFolders } from './untracked-folders'
 
 export type GitGroup = Extract<SourceControlGroup, { status: 'git' }>
 
@@ -19,15 +20,28 @@ export const trackedFiles = (group: GitGroup): ChangedFile[] =>
 
 export const untrackedFiles = (group: GitGroup): ChangedFile[] => group.files.filter(isUntracked)
 
-/** The untracked files that can be added to version control: a nested repository can't. */
-export const addableFiles = (group: GitGroup): ChangedFile[] =>
-  untrackedFiles(group).filter((file) => !file.nestedRepository)
-
 /** A row of the Commit panel's changes tree; `indent` is 1 in a linked worktree's group, listed under its repository's. */
 export type ChangeRow = (
   | { type: 'group'; key: string; group: SourceControlGroup; expanded: boolean }
-  /** `depth` 2 is under the group's Unversioned Files row. */
-  | { type: 'file'; key: string; group: GitGroup; file: ChangedFile; depth: 1 | 2 }
+  /**
+   * `depth` 2 is under the group's Unversioned Files row, deeper in an unfolded untracked folder;
+   * `expanded` says whether an untracked folder is unfolded.
+   */
+  | {
+      type: 'file'
+      key: string
+      group: GitGroup
+      file: ChangedFile
+      depth: number
+      expanded: boolean
+    }
+  /** Under an unfolded untracked folder: its listing loading or failed, nothing in it, or how many entries weren't listed. */
+  | {
+      type: 'listing'
+      key: string
+      depth: number
+      note: 'loading' | 'empty' | { more: number } | { failed: string }
+    }
   | { type: 'unversioned'; key: string; group: GitGroup; files: ChangedFile[]; expanded: boolean }
   /** The merge, cherry-pick, revert or rebase under way in the group, above its files. */
   | { type: 'operation'; key: string; group: GitGroup }
@@ -42,8 +56,52 @@ type Unindented = ChangeRow extends infer Row
     : never
   : never
 
-const fileRows = (group: GitGroup, files: ChangedFile[], depth: 1 | 2): Unindented[] =>
-  files.map((file) => ({ type: 'file', key: fileKey(group.root, file.path), group, file, depth }))
+const fileRows = (group: GitGroup, files: ChangedFile[], depth: number): Unindented[] =>
+  files.map((file) => ({
+    type: 'file',
+    key: fileKey(group.root, file.path),
+    group,
+    file,
+    depth,
+    expanded: false
+  }))
+
+/** Untracked entries, each unfolded folder followed by what its listing holds, one level deeper. */
+function untrackedRows(
+  group: GitGroup,
+  files: ChangedFile[],
+  depth: number,
+  open: OpenFolders
+): Unindented[] {
+  return files.flatMap((file): Unindented[] => {
+    const key = fileKey(group.root, file.path)
+    const listing = file.folder ? open.get(key) : undefined
+    const row: Unindented = { type: 'file', key, group, file, depth, expanded: !!listing }
+    return listing ? [row, ...listingRows(group, key, listing, depth + 1, open)] : [row]
+  })
+}
+
+function listingRows(
+  group: GitGroup,
+  key: string,
+  listing: FolderListing,
+  depth: number,
+  open: OpenFolders
+): Unindented[] {
+  const note = (value: Extract<ChangeRow, { type: 'listing' }>['note']): Unindented => ({
+    type: 'listing',
+    key: `${key}\0listing`,
+    depth,
+    note: value
+  })
+  if (listing.status === 'loading') return [note('loading')]
+  if (listing.status === 'failed') return [note({ failed: listing.message })]
+  if (listing.entries.length === 0) return [note('empty')]
+  return [
+    ...untrackedRows(group, listing.entries, depth, open),
+    ...(listing.more > 0 ? [note({ more: listing.more })] : [])
+  ]
+}
 
 /** Conflicted files first, the rest in git's order: during an operation they are what blocks the commit. */
 const conflictsFirst = (files: ChangedFile[]): ChangedFile[] => [
@@ -54,13 +112,15 @@ const conflictsFirst = (files: ChangedFile[]): ChangedFile[] => [
 /**
  * Each group's row, followed (unless folded) by the notice of an operation in progress, its
  * tracked changes (conflicted first during an operation) and then its Unversioned Files row,
- * folded unless its root is in `unversionedOpen`, or a row saying why it has none. A linked
- * worktree's group comes after its repository's, one level in, and folds away with it.
+ * folded unless its root is in `unversionedOpen`, or a row saying why it has none. An untracked
+ * folder in `open` is followed by its entries. A linked worktree's group comes after its
+ * repository's, one level in, and folds away with it.
  */
 export function changeTreeRows(
   groups: readonly SourceControlGroup[],
   collapsed: ReadonlySet<string>,
-  unversionedOpen: ReadonlySet<string>
+  unversionedOpen: ReadonlySet<string>,
+  open: OpenFolders
 ): ChangeRow[] {
   const roots = new Set(groups.map((group) => group.root))
   const nested = (group: SourceControlGroup): boolean =>
@@ -68,12 +128,15 @@ export function changeTreeRows(
   return groups
     .filter((group) => !nested(group))
     .flatMap((group) => {
-      const own = groupRows(group, collapsed, unversionedOpen).map((row) => ({ ...row, indent: 0 }))
+      const own = groupRows(group, collapsed, unversionedOpen, open).map((row) => ({
+        ...row,
+        indent: 0
+      }))
       if (collapsed.has(group.root)) return own
       const children = groups
         .filter((child) => nested(child) && child.parent === group.root)
         .flatMap((child) =>
-          groupRows(child, collapsed, unversionedOpen).map((row) => ({ ...row, indent: 1 }))
+          groupRows(child, collapsed, unversionedOpen, open).map((row) => ({ ...row, indent: 1 }))
         )
       return [...own, ...children]
     })
@@ -82,7 +145,8 @@ export function changeTreeRows(
 function groupRows(
   group: SourceControlGroup,
   collapsed: ReadonlySet<string>,
-  unversionedOpen: ReadonlySet<string>
+  unversionedOpen: ReadonlySet<string>,
+  open: OpenFolders
 ): Unindented[] {
   const expanded = !collapsed.has(group.root)
   const head: Unindented = { type: 'group', key: group.root, group, expanded }
@@ -95,7 +159,7 @@ function groupRows(
   if (group.files.length === 0)
     return [head, ...notice, { type: 'note', key: inner, note: 'clean' }]
   const untracked = untrackedFiles(group)
-  const open = unversionedOpen.has(group.root)
+  const unfolded = unversionedOpen.has(group.root)
   const unversioned: Unindented[] =
     untracked.length === 0
       ? []
@@ -105,9 +169,9 @@ function groupRows(
             key: unversionedKey(group.root),
             group,
             files: untracked,
-            expanded: open
+            expanded: unfolded
           },
-          ...(open ? fileRows(group, untracked, 2) : [])
+          ...(unfolded ? untrackedRows(group, untracked, 2, open) : [])
         ]
   const tracked =
     group.operation === null ? trackedFiles(group) : conflictsFirst(trackedFiles(group))

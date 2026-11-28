@@ -58,7 +58,7 @@ const entry = (path: string, kind: StatusEntry['kind'], more: Partial<StatusEntr
   path,
   originalPath: null,
   kind,
-  nestedRepository: false,
+  directory: false,
   ...more
 })
 
@@ -91,7 +91,8 @@ describe('parseStatus', () => {
   })
 
   it('keeps untracked paths exactly as they are: spaces, trailing spaces, newlines, quotes, unicode, arrows', () => {
-    const repo = repository()
+    // In a folder holding a tracked file, so git lists its untracked file on its own.
+    const repo = repository({ 'dir/kept.txt': 'k\n' })
     const paths = ['dir/x y.ts', 'trail ', 'new\nline', 'q"uo\'te', 'ünï cödé', 'a -> b', ' lead']
     for (const path of paths) write(repo, path, 'u\n')
 
@@ -100,16 +101,19 @@ describe('parseStatus', () => {
     )
   })
 
-  it('lists an untracked nested repository and an inner worktree as one folder each', () => {
-    const repo = repository()
+  it('lists a folder holding nothing tracked, a nested repository and an inner worktree as one entry each', () => {
+    const repo = repository({ 'vendor/tracked.txt': 't\n' })
     git(repo, 'init', '-q', 'vendor/lib')
     git(repo, 'worktree', 'add', '-q', '-b', 'inner', 'inner tree')
     write(repo, 'vendor/file.txt', 'f\n')
+    write(repo, 'data/a.csv', 'a\n')
+    write(repo, 'data/deep/b.csv', 'b\n')
 
     expect(byPath(status(repo).entries)).toEqual([
-      entry('inner tree', 'untracked', { nestedRepository: true }),
+      entry('data', 'untracked', { directory: true }),
+      entry('inner tree', 'untracked', { directory: true }),
       entry('vendor/file.txt', 'untracked'),
-      entry('vendor/lib', 'untracked', { nestedRepository: true })
+      entry('vendor/lib', 'untracked', { directory: true })
     ])
   })
 
