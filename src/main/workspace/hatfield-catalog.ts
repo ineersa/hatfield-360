@@ -13,7 +13,6 @@ import {
   type RecentConversation
 } from '../../shared/recent-conversation'
 import type { WorkspaceView } from '../../shared/workspace-api'
-import type { ProjectWorktrees } from '../../shared/worktree-api'
 import { catalogScopes } from './catalog-scopes'
 
 /** A failed run, with the fields execFile would set, which the catalog notice reads. */
@@ -23,7 +22,8 @@ class CatalogRunError extends Error {
     readonly code: number | string | null,
     readonly signal: NodeJS.Signals | null,
     readonly killed: boolean,
-    readonly stderr: string
+    readonly stderr: string,
+    readonly stdout: string
   ) {
     super(message)
   }
@@ -67,7 +67,7 @@ function execute(command: ShellCommand, env: NodeJS.ProcessEnv): Promise<string>
       clearTimeout(timer)
       if (code === 0 && !killed) resolve(stdout)
       else if (overflow) reject(new Error('session:list printed more than 2 MB.'))
-      else reject(new CatalogRunError('session:list failed.', code, signal, killed, stderr))
+      else reject(new CatalogRunError('session:list failed.', code, signal, killed, stderr, stdout))
     })
   })
 }
@@ -96,19 +96,36 @@ function catalogJson(stdout: string): unknown {
   }
 }
 
-/** The last line of a failed command's stderr, as plain text short enough for a notice. */
-function stderrTail(stderr: unknown): string {
-  if (typeof stderr !== 'string') return ''
+/** Lines an interactive shell started without a terminal always writes; they never say why a run failed. */
+const SHELL_NOISE =
+  /^(?:\S+: )?(?:cannot set terminal process group|no job control in this shell)\b/
+
+/** Each non-blank line as plain text: control characters dropped, trimmed. */
+function plainLines(output: unknown): string[] {
+  if (typeof output !== 'string') return []
+  return output
+    .split('\n')
+    .map((text) =>
+      Array.from(text)
+        .filter((character) => character >= ' ' && character !== '\x7f')
+        .join('')
+        .trim()
+    )
+    .filter((text) => text !== '')
+}
+
+/**
+ * Why a failed command failed, short enough for a notice: the last line of stderr other than the
+ * shell's own, or else what it printed to stdout (Hatfield dumps an uncaught exception there,
+ * whose `#message:` line says it).
+ */
+function failureReason(stderr: unknown, stdout: unknown): string {
+  const output = plainLines(stdout)
+  const dumped = output
+    .map((text) => /^#message: "(?<message>.*)"$/.exec(text)?.groups?.['message'])
+    .find((message) => message !== undefined)
   const line =
-    stderr
-      .split('\n')
-      .map((text) =>
-        Array.from(text)
-          .filter((character) => character >= ' ' && character !== '\x7f')
-          .join('')
-          .trim()
-      )
-      .findLast((text) => text !== '') ?? ''
+    plainLines(stderr).findLast((text) => !SHELL_NOISE.test(text)) ?? dumped ?? output[0] ?? ''
   return line.length > 200 ? `${line.slice(0, 199)}…` : line
 }
 
@@ -119,7 +136,7 @@ function catalogFailure(error: unknown): string {
   const fields = new Map<string, unknown>(Object.entries(error))
   const code = fields.get('code')
   const signal = fields.get('signal')
-  const tail = stderrTail(fields.get('stderr'))
+  const tail = failureReason(fields.get('stderr'), fields.get('stdout'))
   const detail = tail ? `: ${tail}` : ''
   if (fields.get('killed') === true && signal === 'SIGTERM')
     return `no answer within ${CATALOG_TIMEOUT_MS / 1000} seconds`
@@ -286,20 +303,19 @@ async function listScope(
 
 export async function listHatfieldCatalog(
   folders: WorkspaceView['folders'],
-  projects: ProjectWorktrees[],
   profile: AgentProfile,
   now = Date.now(),
   shell?: ShellCommand
 ): Promise<RecentCatalog> {
   const since = new Date(now - RECENT_CONVERSATION_MS).toISOString()
-  const scopes = [...catalogScopes(folders, projects)]
-  const results = await mapWithConcurrency(scopes, CATALOG_CONCURRENCY, ([cwd, project]) =>
-    listScope(cwd, project, profile, since, now, shell)
+  const scopes = catalogScopes(folders)
+  const results = await mapWithConcurrency(scopes, CATALOG_CONCURRENCY, (cwd) =>
+    listScope(cwd, cwd, profile, since, now, shell)
   )
   const entries = new Map<string, RecentConversation>()
   const errors = new Set<string>()
   const scopeAliases = new Map<string, string>()
-  scopes.forEach(([cwd], index) => {
+  scopes.forEach((cwd, index) => {
     const result = results[index]
     if (!result) return
     if (result.alias !== undefined) scopeAliases.set(cwd, result.alias)

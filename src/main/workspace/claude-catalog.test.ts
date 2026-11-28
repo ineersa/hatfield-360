@@ -63,7 +63,6 @@ test('loads existing Claude sessions and filters by workspace scope and provider
     )
     const results = await listClaudeCatalog(
       [{ kind: 'project', path: project, missing: false, name: 'project', multiRepo: false }],
-      [],
       Date.parse('2025-02-07T00:00:00Z')
     )
     expect(results).toEqual([

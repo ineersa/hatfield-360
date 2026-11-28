@@ -1,27 +1,15 @@
 import { create } from 'zustand'
 import type { RecentCatalog } from '../../../shared/recent-conversation'
 import type { WorkspaceView } from '../../../shared/workspace-api'
-import { projectRepositories } from '../../../shared/project-repositories'
-import type { ProjectWorktrees } from '../../../shared/worktree-api'
 import { mainErrorMessage } from '@/lib/main-error-message'
+import { reportCatalogFailures } from './catalog-failure-notice'
 
-/** What the catalog covers: the workspace's projects and their worktrees. It reloads when this changes. */
-export function recentCatalogScope(
-  folders: WorkspaceView['folders'],
-  projects: Record<string, ProjectWorktrees>
-): string {
+/** What the catalog covers: the workspace's project folders. It reloads when this changes. */
+export function recentCatalogScope(folders: WorkspaceView['folders']): string {
   return JSON.stringify(
     folders
       .filter((folder) => folder.kind === 'project')
-      .map(({ path, missing }) => [
-        path,
-        missing,
-        projectRepositories(projects[path]).flatMap((repository) =>
-          repository.status === 'git'
-            ? repository.worktrees.map(({ path: treePath, prunable }) => [treePath, prunable])
-            : []
-        )
-      ])
+      .map(({ path, missing }) => [path, missing])
   )
 }
 
@@ -39,6 +27,7 @@ export const useRecentSessionStore = create<CatalogState>((set, get) => {
     wanted = key
     if (scope === '[]') {
       set({ catalog: null })
+      reportCatalogFailures([])
       return Promise.resolve()
     }
     if (active) {
@@ -56,7 +45,9 @@ export const useRecentSessionStore = create<CatalogState>((set, get) => {
       loading: true
     }
     const publish = (result: RecentCatalog): void => {
-      if (wanted === key) set({ catalog: { ...result, key, loading: false } })
+      if (wanted !== key) return
+      set({ catalog: { ...result, key, loading: false } })
+      reportCatalogFailures(result.errors)
     }
     const done = window.desktop
       .getRecentConversations(generation)

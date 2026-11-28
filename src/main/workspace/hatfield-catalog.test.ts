@@ -167,7 +167,6 @@ it('reports each missing catalog directory separately without starting the confi
         missing: false,
         multiRepo: false
       })),
-      [],
       { executable: 'php', args: ['/unused/hatfield.phar'], env: {} },
       now
     )
@@ -197,7 +196,7 @@ async function withProject(
 
 // Bash without startup files, so the developer's own shell and its startup output don't matter.
 const read = (folders: Parameters<typeof listHatfieldCatalog>[0], profile: AgentProfile) =>
-  listHatfieldCatalog(folders, [], profile, undefined, { file: '/bin/bash', args: ['--norc'] })
+  listHatfieldCatalog(folders, profile, undefined, { file: '/bin/bash', args: ['--norc'] })
 
 describe('listHatfieldCatalog with a real command', () => {
   it('runs the profile with its environment and a home-relative argument', async () => {
@@ -279,6 +278,20 @@ console.log(JSON.stringify({ version: 1, scope: { cwd }, nextOffset: null, sessi
       })
       expect(failed.errors).toEqual([
         `Hatfield: could not read the ${basename(project)} catalog (exit 3: database is locked).`
+      ])
+      // Hatfield dumps an uncaught exception to stdout; stderr has only the interactive shell's lines.
+      const dumping = join(project, 'dumping.mjs')
+      await writeFile(
+        dumping,
+        `console.log('InvalidArgumentException {#508')
+console.log('  #message: "Invalid key for forks.extensions: \\u0022always_on\\u0022 is not supported."')
+console.log('  #code: 0')
+console.log('}')
+process.exit(255)\n`
+      )
+      const dumped = await read(folders, { executable: process.execPath, args: [dumping], env: {} })
+      expect(dumped.errors).toEqual([
+        `Hatfield: could not read the ${basename(project)} catalog (exit 255: Invalid key for forks.extensions: "always_on" is not supported.).`
       ])
     })
   })
