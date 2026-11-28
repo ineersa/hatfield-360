@@ -40,9 +40,10 @@ Clicking a live session also selects its actual tab/pane.
 
 Below each project's live sessions, a folded **Recent N** group lists existing
 Claude Code and Hatfield sessions from their provider catalogs, scoped to workspace
-project folders. Linked worktrees aren't read: a session run in one is listed once that
+project folders and the repositories inside multi-repo ones. Linked worktrees aren't read: a session run in one is listed once that
 worktree is opened as a project. A catalog that can't be read says why under Recent and
-in one notification, raised again only when the failure changes. Rows show the provider title, differing branch
+in one notification, raised again only when another catalog fails or one fails with
+another exit status. Rows show the provider title, differing branch
 and time since last activity. The last 14 days are shown newest first, with
 five rows initially and pages of 20. Resume opens a new tab, Resume in Split
 uses the active tab, and an already open session selects its existing pane.

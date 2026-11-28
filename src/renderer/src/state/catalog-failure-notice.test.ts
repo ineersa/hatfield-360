@@ -9,6 +9,10 @@ test('a catalog failure is notified once while it stays the same, and its toast 
   const failure = 'Hatfield: could not read the app catalog (exit 255: Invalid key).'
   reportCatalogFailures([failure])
   reportCatalogFailures([failure])
+  // The same catalog failing the same way with a different printed reason isn't a new failure.
+  reportCatalogFailures([
+    'Hatfield: could not read the app catalog (exit 255: locked by pid 4321).'
+  ])
   expect(bodies()).toEqual([failure])
   expect(useNotificationStore.getState().toasts).toHaveLength(1)
 

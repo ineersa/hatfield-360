@@ -167,6 +167,7 @@ it('reports each missing catalog directory separately without starting the confi
         missing: false,
         multiRepo: false
       })),
+      [],
       { executable: 'php', args: ['/unused/hatfield.phar'], env: {} },
       now
     )
@@ -196,7 +197,7 @@ async function withProject(
 
 // Bash without startup files, so the developer's own shell and its startup output don't matter.
 const read = (folders: Parameters<typeof listHatfieldCatalog>[0], profile: AgentProfile) =>
-  listHatfieldCatalog(folders, profile, undefined, { file: '/bin/bash', args: ['--norc'] })
+  listHatfieldCatalog(folders, [], profile, undefined, { file: '/bin/bash', args: ['--norc'] })
 
 describe('listHatfieldCatalog with a real command', () => {
   it('runs the profile with its environment and a home-relative argument', async () => {
@@ -292,6 +293,26 @@ process.exit(255)\n`
       const dumped = await read(folders, { executable: process.execPath, args: [dumping], env: {} })
       expect(dumped.errors).toEqual([
         `Hatfield: could not read the ${basename(project)} catalog (exit 255: Invalid key for forks.extensions: "always_on" is not supported.).`
+      ])
+      // A shell startup line on stderr and colour codes don't hide it; a multi-line message is joined.
+      const multiline = join(project, 'multiline.mjs')
+      await writeFile(
+        multiline,
+        `console.error('direnv: loading .envrc')
+console.log('\\u001b[33mRuntimeException {#12\\u001b[0m')
+console.log('  \\u001b[33m#message: \\u0022\\u0022\\u0022\\u001b[0m')
+console.log('    Config is invalid:')
+console.log('    forks.extensions is not supported.')
+console.log('    \\u0022\\u0022\\u0022')
+process.exit(255)\n`
+      )
+      const joined = await read(folders, {
+        executable: process.execPath,
+        args: [multiline],
+        env: {}
+      })
+      expect(joined.errors).toEqual([
+        `Hatfield: could not read the ${basename(project)} catalog (exit 255: Config is invalid: forks.extensions is not supported.).`
       ])
     })
   })

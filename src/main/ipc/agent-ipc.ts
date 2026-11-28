@@ -22,12 +22,13 @@ async function recentCatalog(
 ): Promise<RecentCatalog> {
   const workspace = await workspaceStore.view()
   if (generation !== workspace.terminalGeneration) throw new Error('The workspace has changed.')
+  const projects = worktreeStore.view()
   const now = Date.now()
   const settings = await settingsStore.view()
   const [claude, hatfield] = await Promise.all([
     provider === 'hatfield'
       ? Promise.resolve({ sessions: [], errors: [] })
-      : listClaudeCatalog(workspace.folders, now, sessionId).then(
+      : listClaudeCatalog(workspace.folders, projects, now, sessionId).then(
           (sessions) => ({ sessions, errors: [] }),
           () => ({
             sessions: [],
@@ -36,7 +37,7 @@ async function recentCatalog(
         ),
     provider === 'claude'
       ? Promise.resolve({ sessions: [], errors: [], scopeAliases: new Map<string, string>() })
-      : listHatfieldCatalog(workspace.folders, settings.values['agents.hatfield'], now)
+      : listHatfieldCatalog(workspace.folders, projects, settings.values['agents.hatfield'], now)
   ])
   if (generation !== (await workspaceStore.view()).terminalGeneration)
     throw new Error('The workspace has changed.')

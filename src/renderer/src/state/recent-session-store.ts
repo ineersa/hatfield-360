@@ -1,15 +1,26 @@
 import { create } from 'zustand'
 import type { RecentCatalog } from '../../../shared/recent-conversation'
 import type { WorkspaceView } from '../../../shared/workspace-api'
+import type { ProjectWorktrees } from '../../../shared/worktree-api'
 import { mainErrorMessage } from '@/lib/main-error-message'
 import { reportCatalogFailures } from './catalog-failure-notice'
 
-/** What the catalog covers: the workspace's project folders. It reloads when this changes. */
-export function recentCatalogScope(folders: WorkspaceView['folders']): string {
+/**
+ * What the catalog covers: the workspace's project folders and the repositories inside multi-repo
+ * ones, never linked worktrees. It reloads when this changes.
+ */
+export function recentCatalogScope(
+  folders: WorkspaceView['folders'],
+  projects: Record<string, ProjectWorktrees>
+): string {
   return JSON.stringify(
     folders
       .filter((folder) => folder.kind === 'project')
-      .map(({ path, missing }) => [path, missing])
+      .map(({ path, missing }) => [
+        path,
+        missing,
+        (projects[path]?.repositories ?? []).map((repository) => repository.folder)
+      ])
   )
 }
 
@@ -44,14 +55,18 @@ export const useRecentSessionStore = create<CatalogState>((set, get) => {
       errors: [],
       loading: true
     }
-    const publish = (result: RecentCatalog): void => {
+    // Only a catalog main read is notified: a rejected request (a workspace that changed meanwhile) shows inline only.
+    const publish = (result: RecentCatalog, read = true): void => {
       if (wanted !== key) return
       set({ catalog: { ...result, key, loading: false } })
-      reportCatalogFailures(result.errors)
+      if (read) reportCatalogFailures(result.errors)
     }
     const done = window.desktop
       .getRecentConversations(generation)
-      .then(publish, (error: unknown) => publish({ ...initial, errors: [mainErrorMessage(error)] }))
+      .then(
+        (result) => publish(result),
+        (error: unknown) => publish({ ...initial, errors: [mainErrorMessage(error)] }, false)
+      )
       .finally(() => {
         active = undefined
       })

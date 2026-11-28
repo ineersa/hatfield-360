@@ -35,6 +35,7 @@ import { notify } from '@/state/notification-store'
 import { recentCatalogScope, useRecentSessionStore } from '@/state/recent-session-store'
 import { useShellLayoutStore } from '@/state/shell-layout-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
+import { useWorktreeStore } from '@/state/worktree-store'
 import { AGENT_PROVIDERS } from '../../../../shared/agent-api'
 import type {
   MemoryEvidence,
@@ -408,10 +409,11 @@ function useRecentCatalog(): {
   catalog: ReturnType<typeof useRecentSessionStore.getState>['catalog']
 } {
   const workspace = useWorkspaceStore((state) => state.workspace)
+  const projects = useWorktreeStore((state) => state.projects)
   const catalog = useRecentSessionStore((state) => state.catalog)
   const load = useRecentSessionStore((state) => state.load)
   const generation = workspace?.terminalGeneration ?? 0
-  const scope = recentCatalogScope(workspace?.folders ?? [])
+  const scope = recentCatalogScope(workspace?.folders ?? [], projects)
   const key = JSON.stringify([generation, scope])
   useEffect(() => {
     if (useRecentSessionStore.getState().catalog?.key !== key) void load(generation, scope)

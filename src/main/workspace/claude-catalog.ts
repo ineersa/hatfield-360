@@ -3,15 +3,17 @@ import { catalogScopes } from './catalog-scopes'
 import { getSessionInfo, listSessions } from '@anthropic-ai/claude-agent-sdk'
 import { RECENT_CONVERSATION_MS, type RecentConversation } from '../../shared/recent-conversation'
 import type { WorkspaceView } from '../../shared/workspace-api'
+import type { ProjectWorktrees } from '../../shared/worktree-api'
 
 export async function listClaudeCatalog(
   folders: WorkspaceView['folders'],
+  projects: ProjectWorktrees[],
   now = Date.now(),
   sessionId?: string
 ): Promise<RecentConversation[]> {
-  const scopes = catalogScopes(folders)
+  const scopes = catalogScopes(folders, projects)
   const entries = new Map<string, RecentConversation>()
-  for (const dir of scopes) {
+  for (const [dir, project] of scopes) {
     for (const summary of await listSessions({
       dir,
       includeWorktrees: false,
@@ -35,7 +37,7 @@ export async function listClaudeCatalog(
       entries.set(id, {
         provider: 'claude',
         providerSessionId: id,
-        project: dir,
+        project,
         cwd: info.cwd,
         title: info.summary || null,
         branch: info.gitBranch ?? null,

@@ -504,7 +504,8 @@ export function WorkspacePanel(): React.JSX.Element {
   const generation = workspace?.terminalGeneration ?? 0
   const catalog = useRecentSessionStore((state) => state.catalog)
   const load = useRecentSessionStore((state) => state.load)
-  const catalogScope = recentCatalogScope(allFolders)
+  const projects = useWorktreeStore((state) => state.projects)
+  const catalogScope = recentCatalogScope(allFolders, projects)
   useEffect(() => {
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined

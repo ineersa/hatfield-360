@@ -14,6 +14,7 @@ import {
 } from '../../shared/recent-conversation'
 import type { WorkspaceView } from '../../shared/workspace-api'
 import { catalogScopes } from './catalog-scopes'
+import type { ProjectWorktrees } from '../../shared/worktree-api'
 
 /** A failed run, with the fields execFile would set, which the catalog notice reads. */
 class CatalogRunError extends Error {
@@ -100,10 +101,19 @@ function catalogJson(stdout: string): unknown {
 const SHELL_NOISE =
   /^(?:\S+: )?(?:cannot set terminal process group|no job control in this shell)\b/
 
-/** Each non-blank line as plain text: control characters dropped, trimmed. */
+/** What follows ESC in a colour or cursor code (CSI), dropped with it so its parameters don't remain. */
+const ESCAPE_PARAMETERS = /^\[[0-9;?]*[ -/]*[@-~]/
+
+const withoutEscapeCodes = (output: string): string =>
+  output
+    .split('\x1b')
+    .map((part, index) => (index === 0 ? part : part.replace(ESCAPE_PARAMETERS, '')))
+    .join('')
+
+/** Each non-blank line as plain text: escape sequences and control characters dropped, trimmed. */
 function plainLines(output: unknown): string[] {
   if (typeof output !== 'string') return []
-  return output
+  return withoutEscapeCodes(output)
     .split('\n')
     .map((text) =>
       Array.from(text)
@@ -114,18 +124,30 @@ function plainLines(output: unknown): string[] {
     .filter((text) => text !== '')
 }
 
+/** The `#message:` of an exception Hatfield dumped (Symfony VarDumper), one line or a `"""` block. */
+function dumpedMessage(lines: readonly string[]): string | undefined {
+  const start = lines.findIndex((text) => text.startsWith('#message: "'))
+  const first = lines[start]
+  if (first === undefined) return undefined
+  if (first !== '#message: """')
+    return /^#message: "(?<message>.*)"$/.exec(first)?.groups?.['message']
+  const end = lines.indexOf('"""', start + 1)
+  const block = lines.slice(start + 1, end === -1 ? undefined : end)
+  return block.length > 0 ? block.join(' ') : undefined
+}
+
 /**
- * Why a failed command failed, short enough for a notice: the last line of stderr other than the
- * shell's own, or else what it printed to stdout (Hatfield dumps an uncaught exception there,
- * whose `#message:` line says it).
+ * Why a failed command failed, short enough for a notice: the exception Hatfield dumped to stdout,
+ * else the last line of stderr other than an interactive shell's job-control lines, else stdout's
+ * first line unless it is JSON.
  */
 function failureReason(stderr: unknown, stdout: unknown): string {
   const output = plainLines(stdout)
-  const dumped = output
-    .map((text) => /^#message: "(?<message>.*)"$/.exec(text)?.groups?.['message'])
-    .find((message) => message !== undefined)
+  const printed = output[0]
   const line =
-    plainLines(stderr).findLast((text) => !SHELL_NOISE.test(text)) ?? dumped ?? output[0] ?? ''
+    dumpedMessage(output) ??
+    plainLines(stderr).findLast((text) => !SHELL_NOISE.test(text)) ??
+    (printed !== undefined && !/^[[{]/.test(printed) ? printed : '')
   return line.length > 200 ? `${line.slice(0, 199)}…` : line
 }
 
@@ -303,19 +325,20 @@ async function listScope(
 
 export async function listHatfieldCatalog(
   folders: WorkspaceView['folders'],
+  projects: ProjectWorktrees[],
   profile: AgentProfile,
   now = Date.now(),
   shell?: ShellCommand
 ): Promise<RecentCatalog> {
   const since = new Date(now - RECENT_CONVERSATION_MS).toISOString()
-  const scopes = catalogScopes(folders)
-  const results = await mapWithConcurrency(scopes, CATALOG_CONCURRENCY, (cwd) =>
-    listScope(cwd, cwd, profile, since, now, shell)
+  const scopes = [...catalogScopes(folders, projects)]
+  const results = await mapWithConcurrency(scopes, CATALOG_CONCURRENCY, ([cwd, project]) =>
+    listScope(cwd, project, profile, since, now, shell)
   )
   const entries = new Map<string, RecentConversation>()
   const errors = new Set<string>()
   const scopeAliases = new Map<string, string>()
-  scopes.forEach((cwd, index) => {
+  scopes.forEach(([cwd], index) => {
     const result = results[index]
     if (!result) return
     if (result.alias !== undefined) scopeAliases.set(cwd, result.alias)
