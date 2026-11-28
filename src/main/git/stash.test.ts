@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -155,6 +163,31 @@ describe('stashChanges', () => {
     const [entry] = await listStashes(repo)
     expect(await unstash(repo, entry?.id, true)).toMatchObject({ ok: true })
     expect(read(repo, 'chosen[1].txt')).toBe('chosen\n')
+  })
+
+  it('stashes an untracked folder whole, but for the nested repository inside it and a file inside one passed as tracked', async () => {
+    const repo = makeRepo()
+    mkdirSync(join(repo, 'data/deep'), { recursive: true })
+    writeFileSync(join(repo, 'data/a.csv'), 'a\n')
+    writeFileSync(join(repo, 'data/deep/b.csv'), 'b\n')
+    git(repo, 'init', '-q', 'data/lib')
+    writeFileSync(join(repo, 'data/lib/inside.txt'), 'nested\n')
+    writeFileSync(join(repo, 'a.txt'), 'a changed\n')
+
+    await expect(
+      stashChanges(repo, { paths: ['data/a.csv'], untracked: [], message: '' })
+    ).rejects.toThrow('data/a.csv is untracked')
+    const result = await stashChanges(repo, { paths: ['a.txt'], untracked: ['data'], message: '' })
+
+    expect(result.ok).toBe(true)
+    expect(existsSync(join(repo, 'data/a.csv'))).toBe(false)
+    expect(existsSync(join(repo, 'data/deep'))).toBe(false)
+    expect(read(repo, 'data/lib/inside.txt')).toBe('nested\n')
+    expect(status(repo)).toEqual(['?? data/lib/'])
+    const [entry] = await listStashes(repo)
+    expect(await unstash(repo, entry?.id, true)).toMatchObject({ ok: true })
+    expect(read(repo, 'data/deep/b.csv')).toBe('b\n')
+    expect(read(repo, 'a.txt')).toBe('a changed\n')
   })
 
   it('refuses nothing to stash, an untracked file among tracked ones and a path outside', async () => {

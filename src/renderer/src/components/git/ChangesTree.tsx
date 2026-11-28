@@ -53,6 +53,7 @@ import { OPERATION_NAMES, operationNotice } from './operation-notice'
 import {
   chosenUntracked,
   entryCount,
+  uncheckBlocked,
   untrackedCheckState,
   unversionedCheckState
 } from './untracked-folders'
@@ -318,10 +319,12 @@ function FileRowContent({
 }): React.JSX.Element {
   const toggleFile = useSourceControlStore((state) => state.toggleFile)
   const toggleToAdd = useSourceControlStore((state) => state.toggleToAdd)
+  const openFolders = useSourceControlStore((state) => state.openFolders)
   const kind = CHANGE_KINDS[file.kind]
   const key = fileKey(group.root, file.path)
   // An untracked file is checked to be added, never to be committed as it is.
   const untracked = isUntracked(file)
+  const blocked = untracked && uncheckBlocked(group.root, file.path, toAdd, openFolders)
   const folder = showFolder ? folderOf(file.path) : ''
   // A selected row in the focused tree takes the selection's text colour, so its name stays legible.
   const onSelection = selected && 'group-focus-within/tree:text-selection-foreground'
@@ -338,11 +341,13 @@ function FileRowContent({
         label={
           file.nestedRepository
             ? `${file.path} is a nested repository`
-            : untracked
-              ? `Select ${file.folder ? 'folder ' : ''}${file.path} to add`
-              : `Include ${file.path}`
+            : blocked
+              ? `${file.path} is added with its folder, which lists only part of what is in it`
+              : untracked
+                ? `Select ${file.folder ? 'folder ' : ''}${file.path} to add`
+                : `Include ${file.path}`
         }
-        disabled={file.nestedRepository}
+        disabled={file.nestedRepository || blocked}
         onToggle={() => (untracked ? toggleToAdd : toggleFile)(group.root, file.path)}
       />
       <FileTreeIcon

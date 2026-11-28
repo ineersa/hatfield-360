@@ -18,10 +18,7 @@ const inside = (key: string): string => `${key}/`
 const withinFolder = (keys: Iterable<string>, key: string): string[] =>
   [...keys].filter((each) => each === key || each.startsWith(inside(key)))
 
-/**
- * Every untracked entry the panel lists for the group: git's, then those of its unfolded folders.
- * A nested repository is among them; it can be ignored or deleted, not added.
- */
+/** Every untracked entry the panel lists for the group, nested repositories included. */
 function listedUntracked(group: GitGroup, open: OpenFolders): ChangedFile[] {
   const prefix = fileKey(group.root, '')
   const listed = [...open].flatMap(([key, listing]) =>
@@ -42,15 +39,14 @@ export const chosenUntracked = (
 ): ChangedFile[] =>
   addableUntracked(group, open).filter((file) => toAdd.has(fileKey(group.root, file.path)))
 
-/**
- * Whether an untracked entry is checked to add: by itself or with a folder it is in; `mixed` for a
- * folder with only some of what is in it checked.
- */
+/** Whether an untracked entry is checked to add, by itself or with a folder above it. */
 export function untrackedCheckState(
   root: string,
   file: ChangedFile,
   toAdd: ReadonlySet<string>
 ): CheckState {
+  // Adding a folder leaves a nested repository in it out.
+  if (file.nestedRepository) return 'unchecked'
   const key = fileKey(root, file.path)
   if (toAdd.has(key) || foldersAbove(file.path).some((folder) => toAdd.has(fileKey(root, folder))))
     return 'checked'
@@ -58,11 +54,31 @@ export function untrackedCheckState(
   return 'unchecked'
 }
 
-/**
- * Checks or unchecks one untracked entry. A folder checked takes in whatever was checked inside
- * it. An entry unchecked inside a checked folder leaves the rest of it checked: the folder gives
- * way to each of its listed entries, down to that one (entries past a listing's limit with it).
- */
+/** The folders from the checked one holding `path` down to `path`, or null when none holds it. */
+function givingWay(root: string, path: string, toAdd: ReadonlySet<string>): string[] | null {
+  const above = foldersAbove(path)
+  const holder = above.findIndex((folder) => toAdd.has(fileKey(root, folder)))
+  return holder === -1 ? null : [...above.slice(holder), path]
+}
+
+/** Whether unchecking `path` would drop entries the panel can't name, in a folder not fully listed. */
+export function uncheckBlocked(
+  root: string,
+  path: string,
+  toAdd: ReadonlySet<string>,
+  open: OpenFolders
+): boolean {
+  const chain = givingWay(root, path, toAdd)
+  return (
+    chain !== null &&
+    chain.slice(0, -1).some((folder) => {
+      const listing = open.get(fileKey(root, folder))
+      return listing?.status !== 'loaded' || listing.more > 0
+    })
+  )
+}
+
+/** Checks or unchecks an untracked entry; unchecked inside a checked folder, the rest stays checked. */
 export function toggleUntracked(
   root: string,
   path: string,
@@ -72,14 +88,13 @@ export function toggleUntracked(
   const key = fileKey(root, path)
   const next = new Set(toAdd)
   if (next.delete(key)) return next
-  const above = foldersAbove(path)
-  const holder = above.findIndex((folder) => next.has(fileKey(root, folder)))
-  if (holder === -1) {
+  const chain = givingWay(root, path, toAdd)
+  if (chain === null) {
     for (const each of withinFolder(toAdd, key)) next.delete(each)
     next.add(key)
     return next
   }
-  const chain = [...above.slice(holder), path]
+  if (uncheckBlocked(root, path, toAdd, open)) return next
   next.delete(fileKey(root, chain[0] ?? path))
   chain.slice(0, -1).forEach((folder, index) => {
     const listing = open.get(fileKey(root, folder))
@@ -116,10 +131,7 @@ export function foldFolder(open: OpenFolders, key: string): Map<string, FolderLi
   return new Map([...open].filter(([each]) => !gone.has(each)))
 }
 
-/**
- * The unfolded folders still listed after a status read: under a folder git lists for its group,
- * or in the listing of a folder that is itself still there.
- */
+/** The unfolded folders still listed after a status read, by git or by a parent folder still there. */
 export function stillListed(groups: readonly GitGroup[], open: OpenFolders): Set<string> {
   const listed = new Set<string>()
   for (const group of groups)

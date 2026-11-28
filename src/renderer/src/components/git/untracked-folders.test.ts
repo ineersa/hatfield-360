@@ -9,6 +9,7 @@ import {
   stillListed,
   toggleAllUntracked,
   toggleUntracked,
+  uncheckBlocked,
   untrackedCheckState,
   unversionedCheckState
 } from './untracked-folders'
@@ -128,6 +129,30 @@ describe('toggleUntracked', () => {
         .map((file) => file.path)
         .toSorted()
     ).toEqual(['data/a.csv', 'data/deep/c.csv'])
+  })
+
+  it('keeps a checked folder whole while a folder in the way is not fully listed', () => {
+    const truncated = new Map(open).set(fileKey('/app', 'data'), {
+      status: 'loaded',
+      entries: [entry('data/deep', 'folder'), entry('data/a.csv')],
+      more: 4000
+    })
+    const loading = new Map(open).set(fileKey('/app', 'data/deep'), { status: 'loading' })
+
+    for (const listings of [truncated, loading]) {
+      expect(uncheckBlocked('/app', 'data/deep/b.csv', keys('data'), listings)).toBe(true)
+      expect(paths(toggleUntracked('/app', 'data/deep/b.csv', keys('data'), listings))).toEqual([
+        'data'
+      ])
+    }
+    expect(uncheckBlocked('/app', 'data/deep/b.csv', keys('data'), open)).toBe(false)
+    expect(uncheckBlocked('/app', 'data/a.csv', keys(), truncated)).toBe(false)
+  })
+
+  it('shows a nested repository in a checked folder unchecked, since adding the folder leaves it out', () => {
+    expect(untrackedCheckState('/app', entry('data/lib', 'repository'), keys('data'))).toBe(
+      'unchecked'
+    )
   })
 
   it('checks and unchecks a single file inside a folder on its own', () => {

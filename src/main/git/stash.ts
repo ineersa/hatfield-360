@@ -3,12 +3,15 @@ import { MAX_STASH_MESSAGE_LENGTH, type StashEntry } from '../../shared/stash-ap
 import {
   bothSides,
   changedFiles,
+  nothingToTake,
   outcome,
   PATHSPECS_FROM_STDIN,
   pathspecInput,
+  pathspecLines,
   query,
   repositoryPaths,
   run,
+  untrackedPathspecs,
   untrackedTargets
 } from './source-control'
 
@@ -106,17 +109,19 @@ export async function stashChanges(
       `A stash message is at most ${MAX_STASH_MESSAGE_LENGTH.toLocaleString('en')} characters.`
     )
   const paths = repositoryPaths(root, request.paths)
-  const { entries: chosen, files: untracked } = await untrackedTargets(root, request.untracked)
+  const chosen = await untrackedTargets(root, request.untracked)
   const nested = chosen.find((entry) => entry.nestedRepository)
   if (nested) throw new Error(`${nested.path} is a nested repository: it can't be stashed.`)
   const files = paths.length === 0 ? [] : await changedFiles(root, paths)
   const stray = files.find((file) => file.kind === 'untracked')
   if (stray) throw new Error(`${stray.path} is untracked: choose it under Unversioned Files.`)
-  const tracked = files.flatMap(bothSides)
-  const pathspecs = [...new Set([...tracked, ...untracked])]
-  if (pathspecs.length === 0)
+  const { pathspecs: untracked, empty } = await untrackedPathspecs(root, chosen)
+  const [hollow] = empty
+  if (hollow !== undefined) return { ok: false, output: nothingToTake(hollow) }
+  const tracked = [...new Set(files.flatMap(bothSides))]
+  if (tracked.length === 0 && untracked.length === 0)
     return { ok: false, output: 'None of these files has changes to stash.' }
-  const unstaged = await unstageDeletions(root, pathspecs, signal)
+  const unstaged = await unstageDeletions(root, tracked, signal)
   if (!Array.isArray(unstaged)) return unstaged
   const message = request.message.trim()
   const pushed = outcome(
@@ -129,7 +134,7 @@ export async function stashChanges(
         ...(message === '' ? [] : ['--message', message]),
         ...PATHSPECS_FROM_STDIN
       ],
-      pathspecInput(pathspecs),
+      pathspecInput(tracked) + pathspecLines(untracked),
       signal
     )
   )

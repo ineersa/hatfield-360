@@ -299,16 +299,25 @@ export const useSourceControlStore = create<SourceControlState>((set, get, store
     return reading
   }
 
+  /** The latest listing asked for each folder: an older one arriving after it is dropped. */
+  const listingRequests = new Map<string, number>()
+
   /** Asks main what is in the folder at `key` and keeps it, if the folder is still unfolded then. */
   const listFolder = async (key: string, root: string, path: string): Promise<void> => {
+    const request = (listingRequests.get(key) ?? 0) + 1
+    listingRequests.set(key, request)
     let listing: FolderListing
     try {
       listing = { status: 'loaded', ...(await window.desktop.listUntrackedFolder(root, path)) }
     } catch (error) {
       listing = { status: 'failed', message: mainErrorMessage(error) }
     }
+    if (listingRequests.get(key) !== request) return
     set((state) => {
-      if (!state.openFolders.has(key)) return {}
+      const shown = state.openFolders.get(key)
+      if (shown === undefined) return {}
+      // A relist that fails keeps what the folder showed, and the checks in it.
+      if (listing.status === 'failed' && shown.status === 'loaded') return {}
       const openFolders = new Map(state.openFolders).set(key, listing)
       const groups = gitGroups(state.groups)
       return {

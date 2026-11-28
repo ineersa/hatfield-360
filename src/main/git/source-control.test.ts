@@ -893,8 +893,14 @@ describe('untracked folders', () => {
 
     expect((await addUntrackedFiles(repo, ['data/b.csv', 'data/deep/er/d.csv'])).ok).toBe(true)
 
-    expect(git(repo, 'diff', '--cached', '--name-only')).toBe('data/b.csv\ndata/deep/er/d.csv\n')
-    expect(await listing(repo, 'data')).toEqual(['data/deep/', 'data/lib@', 'data/a.csv'])
+    // data holds tracked files now, so git lists what is left in it one by one.
+    expect(await changes(repo)).toEqual([
+      'added data/b.csv',
+      'added data/deep/er/d.csv',
+      'untracked data/a.csv',
+      'untracked data/deep/c.csv',
+      'untracked data/lib'
+    ])
   })
 
   it('adds every file of a folder that is not ignored, leaving a nested repository inside out', async () => {
@@ -943,11 +949,40 @@ describe('untracked folders', () => {
     const repo = dataRepo('folder-gitignore')
     write(repo, 'data/.gitignore', '*.csv\n')
 
-    // Every file of data/deep is ignored now, so it goes too.
-    expect(await listing(repo, 'data')).toEqual(['data/lib@', 'data/.gitignore'])
+    expect(await listing(repo, 'data')).toEqual(['data/deep/', 'data/lib@', 'data/.gitignore'])
+    // Everything in data/deep is ignored now: it is listed, holding nothing to add.
+    expect(await listing(repo, 'data/deep')).toEqual(['data/deep/er/'])
+    expect(await addUntrackedFiles(repo, ['data/deep'])).toEqual({
+      ok: false,
+      output: 'data/deep holds nothing to add: everything in it is ignored or a nested repository.'
+    })
     expect((await addUntrackedFiles(repo, ['data/.gitignore'])).ok).toBe(true)
 
     expect(await changes(repo)).toEqual(['added data/.gitignore', 'untracked data/lib'])
+  })
+
+  it('lists only an untracked folder', async () => {
+    const repo = dataRepo('folder-listing-refused')
+    write(repo, 'src/new.ts', 'n\n')
+    git(repo, 'add', 'src/new.ts')
+    write(repo, 'src/other.ts', 'o\n')
+
+    await expect(listUntrackedFolder(repo, 'src')).rejects.toThrow('src is not an untracked file.')
+    await expect(listUntrackedFolder(repo, 'data/a.csv')).rejects.toThrow(
+      'Not an untracked folder.'
+    )
+  })
+
+  it('refuses to commit or roll back a file inside an untracked folder', async () => {
+    const repo = dataRepo('folder-commit-refused')
+
+    expect(
+      await commitChanges(repo, { paths: ['data/a.csv'], message: 'm', amend: false })
+    ).toEqual({ ok: false, output: 'Add data/a.csv to version control first.' })
+    await expect(rollbackChanges(repo, ['data/deep/c.csv'])).rejects.toThrow(
+      'data/deep/c.csv is untracked: nothing to roll back.'
+    )
+    expect(await changes(repo)).toEqual(['untracked data/'])
   })
 
   it('ignores exactly the folder', async () => {
