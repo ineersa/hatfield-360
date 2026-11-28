@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path'
 import { isPlainObject } from '../../shared/plain-object'
+import type { HunkPlace } from '../../shared/source-control-api'
 
 /** A question the user left in hunk: a note of theirs starting with `?`, not answered yet. */
 export type HunkQuestion = {
@@ -13,8 +14,8 @@ export type HunkQuestion = {
   text: string
 }
 
-/** The hunk selected in hunk's view: where Ask in Chat looks for questions. */
-export type SelectedHunk = { filePath: string; hunkIndex: number }
+/** Which hunk a question is in: a file and the hunk's place in it. */
+type HunkAddress = Pick<HunkPlace, 'filePath' | 'hunkIndex'>
 
 /** A note that is only `?` asks this. */
 const EXPLAIN = 'Explain what this code does and why it is written this way.'
@@ -38,19 +39,31 @@ const rangeOf = (value: unknown): readonly [number, number] | null => {
 }
 
 /** The selected file and hunk of `hunk session get --json`; null when nothing is selected. */
-export function selectedHunk(json: string): SelectedHunk | null {
+export function selectedHunk(json: string): HunkPlace | null {
   const value = parse(json)
   const session = isPlainObject(value) ? value['session'] : null
   const snapshot = isPlainObject(session) ? session['snapshot'] : null
   const state = isPlainObject(snapshot) ? snapshot['state'] : null
   if (!isPlainObject(state)) return null
   const { selectedFilePath, selectedHunkIndex } = state
-  return typeof selectedFilePath === 'string' &&
-    typeof selectedHunkIndex === 'number' &&
-    Number.isInteger(selectedHunkIndex) &&
-    selectedHunkIndex >= 0
-    ? { filePath: selectedFilePath, hunkIndex: selectedHunkIndex }
-    : null
+  if (
+    typeof selectedFilePath !== 'string' ||
+    typeof selectedHunkIndex !== 'number' ||
+    !Number.isInteger(selectedHunkIndex) ||
+    selectedHunkIndex < 0
+  )
+    return null
+  const files: unknown[] =
+    isPlainObject(session) && Array.isArray(session['files']) ? session['files'] : []
+  const file = files.find((entry) => isPlainObject(entry) && entry['path'] === selectedFilePath)
+  const hunkCount = isPlainObject(file) ? file['hunkCount'] : null
+  return {
+    filePath: selectedFilePath,
+    hunkIndex: selectedHunkIndex,
+    hunkCount: typeof hunkCount === 'number' && Number.isInteger(hunkCount) ? hunkCount : null,
+    // A deletion has no new lines; hunk then reports an empty new range.
+    lines: rangeOf(state['selectedHunkNewRange']) ?? rangeOf(state['selectedHunkOldRange'])
+  }
 }
 
 /**
@@ -58,7 +71,7 @@ export function selectedHunk(json: string): SelectedHunk | null {
  * the user's own notes (not replies) whose text starts with `?`, with no answer under them yet (a
  * reply of the user's own isn't one). Null when it isn't that list.
  */
-export function questionsIn(json: string, hunk: SelectedHunk): HunkQuestion[] | null {
+export function questionsIn(json: string, hunk: HunkAddress): HunkQuestion[] | null {
   const value = parse(json)
   if (!isPlainObject(value) || !Array.isArray(value['comments'])) return null
   const listed: unknown[] = value['comments']

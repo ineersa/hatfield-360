@@ -9,7 +9,7 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { HunkTabMenuItems } from '@/components/git/HunkTabMenuItems'
+import { HunkActionBar } from '@/components/git/HunkActionBar'
 import { Button } from '@/components/ui/button'
 import { ScrollingTabList } from '@/components/shell/ScrollingTabList'
 import {
@@ -63,6 +63,9 @@ function HunkTabBody({
 }): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null)
   const manager = useRef<PaneManager | null>(null)
+  // Bumped by a key or click in hunk, which may move its selection: the bar reads it again.
+  const [nudge, setNudge] = useState(0)
+  const moved = () => setNudge((count) => count + 1)
   useTerminalAppearance(manager)
 
   useEffect(() => {
@@ -133,9 +136,16 @@ function HunkTabBody({
       )}
       hidden={!active && !pending}
     >
-      {tab.kind === 'pull-request' && <PullRequestBar tab={tab} />}
+      <HunkActionBar tab={tab} started={!pending} nudge={nudge}>
+        {tab.kind === 'pull-request' && <PullRequestActions tab={tab} />}
+      </HunkActionBar>
       {/* The panes' own root: the pane manager positions it, which would undo `absolute` above. */}
-      <div ref={root} className="min-h-0 flex-1 rounded-b-island" />
+      <div
+        ref={root}
+        className="min-h-0 flex-1 rounded-b-island"
+        onKeyUpCapture={moved}
+        onMouseUpCapture={moved}
+      />
     </div>
   )
 }
@@ -161,8 +171,8 @@ function gitHubSummary(comments: TabGitHub['comments'] | undefined): {
   return { text: shown + hidden, failed: false }
 }
 
-/** Over a pull request tab's hunk: its GitHub comments, reloading them, and publishing notes. */
-function PullRequestBar({ tab }: { tab: HunkTab }): React.JSX.Element {
+/** A pull request tab's part of the bar: its GitHub comments, reloading them, publishing notes. */
+function PullRequestActions({ tab }: { tab: HunkTab }): React.JSX.Element {
   const gitHub = useHunkTabStore((state) => state.gitHub[tab.id])
   const [asking, setAsking] = useState<number | null>(null)
   const busy = gitHub === undefined || gitHub.publishing || gitHub.comments.status === 'loading'
@@ -174,10 +184,10 @@ function PullRequestBar({ tab }: { tab: HunkTab }): React.JSX.Element {
     else setAsking(count)
   }
   return (
-    <div className="flex h-status-bar shrink-0 items-center gap-1 bg-island px-2">
+    <>
       <span
         className={cn(
-          'min-w-0 flex-1 truncate type-hint',
+          'min-w-0 truncate type-hint',
           failed ? 'text-error' : 'text-muted-foreground'
         )}
         title={text}
@@ -217,7 +227,7 @@ function PullRequestBar({ tab }: { tab: HunkTab }): React.JSX.Element {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   )
 }
 
@@ -261,8 +271,7 @@ export function HunkTabs({
                   id={tab.id}
                   menu={{
                     tabs: shownIds,
-                    close: (ids) => void requestClose(ids),
-                    renderItems: (choose) => <HunkTabMenuItems tab={tab} choose={choose} />
+                    close: (ids) => void requestClose(ids)
                   }}
                   title={tab.title}
                   label={tab.title}

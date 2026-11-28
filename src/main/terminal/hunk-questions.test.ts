@@ -80,7 +80,14 @@ describe('selectedHunk', () => {
     // Trimmed from hunk 0.25.0.
     const got =
       '{"session":{"sessionId":"666e89f5-c7f4-4fd3-82ee-ec7e63ab0dd1","pid":2830050,"files":[{"id":"/r:0:a.txt","path":"a.txt","additions":2,"deletions":1,"hunkCount":1}],"snapshot":{"updatedAt":"2026-11-28T03:04:52.341Z","state":{"selectedFileId":"/r:0:a.txt","selectedFilePath":"a.txt","selectedHunkIndex":0,"selectedHunkOldRange":[1,3],"selectedHunkNewRange":[1,4]}}}}'
-    expect(selectedHunk(got)).toEqual({ filePath: 'a.txt', hunkIndex: 0 })
+    expect(selectedHunk(got)).toEqual({
+      filePath: 'a.txt',
+      hunkIndex: 0,
+      hunkCount: 1,
+      lines: [1, 4]
+    })
+    const deletion = got.replace('"selectedHunkNewRange":[1,4]', '"selectedHunkNewRange":[1,0]')
+    expect(selectedHunk(deletion)?.lines).toEqual([1, 3])
     expect(selectedHunk('{"session":{"snapshot":{"state":{"selectedHunkIndex":0}}}}')).toBe(null)
   })
 })

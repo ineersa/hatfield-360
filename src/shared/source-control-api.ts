@@ -136,7 +136,18 @@ export type PullRequestPublish =
 /** A hunk tab's live session, and the unanswered `?` questions in the hunk selected in it. */
 export type HunkSessionView =
   | { session: null }
-  | { session: string; questions: number; reason: string | null }
+  | { session: string; hunk: HunkPlace | null; questions: number; reason: string | null }
+
+/** The hunk selected in hunk's view: where Ask in Chat looks for questions. */
+export type HunkPlace = {
+  /** As hunk shows it: relative to the tab's repository. */
+  filePath: string
+  hunkIndex: number
+  /** How many hunks the file has; null when hunk didn't say. */
+  hunkCount: number | null
+  /** Its lines in the new version, or in the old one for a deletion. */
+  lines: readonly [number, number] | null
+}
 
 /** Ask in Chat About This Hunk: the chat's first message, or why there's nothing to ask. */
 export type HunkAsk =
