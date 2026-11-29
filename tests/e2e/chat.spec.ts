@@ -63,6 +63,10 @@ test('Ctrl/Cmd+Shift+L opens a new chat on Haiku whose answer links to the code 
 
         const message = chat.getByRole('textbox', { name: 'Message' })
         await expect(message).toBeFocused()
+        await message.pressSequentially('one')
+        await message.press('Control+KeyJ')
+        await message.pressSequentially('two')
+        await expect(message).toHaveValue('one\ntwo')
         await message.fill(
           'Where is the greeting implemented? Reply in one sentence with a path:line reference.'
         )
