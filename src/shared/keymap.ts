@@ -177,6 +177,15 @@ export const EDITOR_KEYMAP: readonly EditorBinding[] = [
     other: 'Alt+Shift+H',
     when: EDITOR
   },
+  // Ours: who last changed the caret's line, at its end (VS Code's Git: Toggle Git Blame Editor Decoration).
+  {
+    action: 'Hatfield.ToggleGitBlame',
+    command: 'hatfield.git.toggleBlame',
+    // Ctrl on macOS too: the system takes Command+` to switch windows.
+    mac: 'Ctrl+`',
+    other: 'Ctrl+`',
+    when: EDITOR
+  },
 
   // Selection and carets
   {

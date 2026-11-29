@@ -267,6 +267,7 @@ function FlagSetting({
     | 'terminal.gpuAcceleration'
     | 'terminal.trimLeadingWhitespaceOnCopy'
     | 'notifications.agentSounds'
+    | 'editor.gitBlame'
   label: string
   description: string
 }): React.JSX.Element {
@@ -365,6 +366,11 @@ export function SettingsPage(): React.JSX.Element {
               <FontSetting key={setting.familyKey} {...setting} />
             ))}
             <ChangeMarkerSetting />
+            <FlagSetting
+              settingKey="editor.gitBlame"
+              label="Git blame on the caret's line"
+              description="Shows who last changed the line with the caret, and why, at its end. Hover it for the whole commit message. Toggle Git Blame in the editor turns it on and off."
+            />
             <FlagSetting
               settingKey="terminal.gpuAcceleration"
               label="Terminal GPU rendering"

@@ -158,6 +158,7 @@ const desktopApi: DesktopApi = {
   },
   readTextFile: (path) => ipcRenderer.invoke(EDITOR_CHANNELS.read, path),
   readBaseText: (path, base) => ipcRenderer.invoke(EDITOR_CHANNELS.baseText, path, base),
+  blameText: (path, contents) => ipcRenderer.invoke(EDITOR_CHANNELS.blame, path, contents),
   writeTextFile: (path, contents, base) =>
     ipcRenderer.invoke(EDITOR_CHANNELS.write, path, contents, base),
   releaseTextFile: (path) => ipcRenderer.invoke(EDITOR_CHANNELS.release, path),
