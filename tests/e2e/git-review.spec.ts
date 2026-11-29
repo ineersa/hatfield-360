@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chmod, rm, symlink, writeFile } from 'node:fs/promises'
+import { rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { commitFixture, git, row, showGit } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+import { writeFakeHunk } from './fake-hunk'
 
 const dialog = (page: Page) => page.getByRole('alertdialog')
 const terminalText = (page: Page, tab: string) =>
@@ -19,11 +20,10 @@ async function repositoryMenu(page: Page): Promise<void> {
  */
 async function fakeHunkPath(): Promise<[string, () => Promise<void>]> {
   const [bin, cleanBin] = await makeTempDir('bin')
-  await writeFile(
-    join(bin, 'hunk'),
-    '#!/bin/sh\ntrap "echo interrupted" INT\necho "fake hunk $* in $PWD"\nread reply\necho "typed $reply"\nread reply\n'
+  await writeFakeHunk(
+    bin,
+    'trap "echo interrupted" INT\necho "fake hunk $* in $PWD"\nread reply\necho "typed $reply"\nread reply\n'
   )
-  await chmod(join(bin, 'hunk'), 0o755)
   await symlink('/usr/bin/git', join(bin, 'git'))
   await symlink('/bin/sh', join(bin, 'sh'))
   return [bin, cleanBin]

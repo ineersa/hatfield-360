@@ -168,6 +168,9 @@ export type HunkPlace = {
   lines: readonly [number, number] | null
 }
 
+/** A file to show in the editor, as `o` in a hunk tab asked: the line under hunk's marker. */
+export type HunkOpenTarget = { path: string; line: number }
+
 /** Ask Agent: how many of the selected hunk's questions got an answer in hunk, or why none. */
 export type HunkAnswers =
   | { status: 'answered'; count: number; asked: number }
@@ -192,6 +195,7 @@ export const SOURCE_CONTROL_CHANNELS = {
   publishPullRequestNotes: 'source-control:publish-pull-request-notes',
   hunkSession: 'source-control:hunk-session',
   answerHunkQuestions: 'source-control:answer-hunk-questions',
+  openFromHunk: 'source-control:open-from-hunk',
   cancel: 'source-control:cancel'
 } as const
 
@@ -258,4 +262,6 @@ export type SourceControlApi = {
   hunkSession: (terminalId: string) => Promise<HunkSessionView>
   /** Has an agent answer the questions in the hunk selected in that terminal's hunk, in hunk. */
   answerHunkQuestions: (terminalId: string) => Promise<HunkAnswers>
+  /** `o` (Open in Hatfield) in a hunk tab: the file and line it asks the editor to show. */
+  subscribeHunkOpen: (callback: (target: HunkOpenTarget) => void) => () => void
 }

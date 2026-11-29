@@ -65,7 +65,12 @@
       }
     },
     {
-      "files": ["electron.vite.config.ts", "config/**/*.mts", "config/**/*.mjs"],
+      "files": [
+        "electron.vite.config.ts",
+        "config/**/*.mts",
+        "config/**/*.mjs",
+        "resources/hunk/*.ts"
+      ],
       "rules": {
         "import/no-default-export": "off"
       }

@@ -15,7 +15,7 @@ import { STASH_CHANNELS } from '../shared/stash-api'
 import { REVIEW_CHANNELS } from '../shared/review-api'
 import { COMMIT_MESSAGE_CHANNELS } from '../shared/commit-message-api'
 import { DIAGNOSTICS_CHANNELS } from '../shared/diagnostics-api'
-import { SOURCE_CONTROL_CHANNELS } from '../shared/source-control-api'
+import { SOURCE_CONTROL_CHANNELS, type HunkOpenTarget } from '../shared/source-control-api'
 import { MEMORY_SEARCH_CHANNELS } from '../shared/memory-search-api'
 import { LANGUAGE_SERVER_CHANNELS, type LanguageServerStatus } from '../shared/language-server-api'
 import { TERMINAL_CHANNELS, type TerminalCommand, type TerminalExit } from '../shared/terminal-api'
@@ -232,6 +232,11 @@ const desktopApi: DesktopApi = {
     const listener = (_event: unknown, command: TerminalCommand): void => callback(command)
     ipcRenderer.on(TERMINAL_CHANNELS.command, listener)
     return () => ipcRenderer.removeListener(TERMINAL_CHANNELS.command, listener)
+  },
+  subscribeHunkOpen: (callback) => {
+    const listener = (_event: unknown, target: HunkOpenTarget): void => callback(target)
+    ipcRenderer.on(SOURCE_CONTROL_CHANNELS.openFromHunk, listener)
+    return () => ipcRenderer.removeListener(SOURCE_CONTROL_CHANNELS.openFromHunk, listener)
   },
   subscribeShowSettings: (callback) => {
     const listener = (): void => callback()

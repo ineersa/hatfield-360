@@ -22,7 +22,7 @@ import { WelcomeScreen } from '@/components/workspace/WelcomeScreen'
 import { useChatStore } from '@/state/chat-store'
 import { connectFilesSession } from '@/state/files-session'
 import { useEditorTabStore } from '@/state/editor-tab-store'
-import { useHunkTabStore } from '@/state/hunk-tab-store'
+import { connectHunkOpen, useHunkTabStore } from '@/state/hunk-tab-store'
 import { useKeymapStore } from '@/state/keymap-store'
 import { useNotificationStore } from '@/state/notification-store'
 import { useSettingsStore } from '@/state/settings-store'
@@ -71,6 +71,7 @@ export function AppShell(): React.JSX.Element {
   useEffect(() => connectKeymap(), [connectKeymap])
   useEffect(() => connectLayout(), [connectLayout])
   useEffect(() => connectFilesSession(), [])
+  useEffect(() => connectHunkOpen(), [])
   useEffect(() => startSlowTaskReports(), [])
   useEffect(() => window.desktop.subscribeShowSettings(openSettings), [openSettings])
   useEffect(() => {
