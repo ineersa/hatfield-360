@@ -3,6 +3,7 @@ import { AlertDialog as AlertDialogPrimitive } from 'radix-ui'
 import { TextContextMenu } from '@/components/text-menu/TextContextMenu'
 import { cn } from '@/lib/class-names'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from './action-button-classes'
+import { ButtonLabel } from './ButtonLabel'
 
 function AlertDialog(props: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
@@ -69,14 +70,6 @@ function AlertDialogFooter({ className, ...props }: React.ComponentProps<'div'>)
     />
   )
 }
-
-/**
- * A button's text trimmed to its capitals and baseline, so centring it centres the letters
- * whatever the font's ascent and descent.
- */
-const ButtonLabel = ({ children }: { children: React.ReactNode }) => (
-  <span className="block [text-box:trim-both_cap_alphabetic]">{children}</span>
-)
 
 /** A choice that closes the dialog; `primary` marks the default one. */
 function AlertDialogAction({

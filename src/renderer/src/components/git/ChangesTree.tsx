@@ -15,6 +15,7 @@ import { RootFolderIcon } from '@/components/icons/RootFolderIcon'
 import { treeIndent, treeRowClass } from '@/components/tree/tree-row-style'
 import { useLoadingShown } from '@/components/tree/use-loading-delay'
 import { SECONDARY_BUTTON } from '@/components/ui/action-button-classes'
+import { ButtonLabel } from '@/components/ui/ButtonLabel'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Spinner } from '@/components/ui/spinner'
@@ -744,7 +745,7 @@ export function ChangesTree({
                   className={cn(SECONDARY_BUTTON, 'shrink-0')}
                 >
                   {running === 'abort' ? <Spinner className="size-4" aria-hidden /> : null}
-                  Abort
+                  <ButtonLabel>Abort</ButtonLabel>
                 </button>
               </TooltipTrigger>
               <TooltipContent side="bottom">
