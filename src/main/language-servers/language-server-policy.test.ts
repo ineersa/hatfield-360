@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { clientMessageVerdict, serverRequestAnswer } from './language-server-policy'
+import {
+  clientMessageVerdict,
+  serverMessageForPage,
+  serverRequestAnswer
+} from './language-server-policy'
 
 let work = ''
 let folder = ''
@@ -224,5 +228,40 @@ describe('serverRequestAnswer', () => {
     expect(
       serverRequestAnswer({ jsonrpc: '2.0', method: 'workspace/configuration' }, root, settings)
     ).toBeUndefined()
+  })
+})
+
+describe('serverMessageForPage', () => {
+  it("leaves out the server's commands, from its initialize answer and later registrations", () => {
+    const answer = {
+      jsonrpc: '2.0',
+      id: 1,
+      result: {
+        capabilities: { hoverProvider: true, executeCommandProvider: { commands: ['a.import'] } },
+        serverInfo: { name: 'a' }
+      }
+    }
+    expect(serverMessageForPage(answer, 1)).toEqual({
+      jsonrpc: '2.0',
+      id: 1,
+      result: { capabilities: { hoverProvider: true }, serverInfo: { name: 'a' } }
+    })
+    // Another request's answer is the page's own business.
+    expect(serverMessageForPage(answer, 2)).toBe(answer)
+    const register = {
+      jsonrpc: '2.0',
+      id: 'r',
+      method: 'client/registerCapability',
+      params: {
+        registrations: [
+          { id: '1', method: 'workspace/executeCommand', registerOptions: { commands: ['a.x'] } },
+          { id: '2', method: 'workspace/didChangeWatchedFiles' }
+        ]
+      }
+    }
+    expect(serverMessageForPage(register, 1)).toEqual({
+      ...register,
+      params: { registrations: [{ id: '2', method: 'workspace/didChangeWatchedFiles' }] }
+    })
   })
 })

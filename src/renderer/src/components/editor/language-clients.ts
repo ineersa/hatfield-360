@@ -70,7 +70,8 @@ type Client = {
   reader: ConnectionReader
   client: MonacoLanguageClient
   files: Set<string>
-  state: 'starting' | 'ready'
+  /** Failed once its client couldn't start; the server may still run, unused. */
+  state: 'starting' | 'ready' | 'failed'
   /** The server's work in progress (indexing), by its token, in the order it began. */
   progress: Map<string | number, { title: string; message?: string; percentage?: number }>
 }
@@ -183,6 +184,7 @@ window.desktop.subscribeLanguageServerStatus((status: LanguageServerStatus) => {
   const entry = clients.get(status.id)
   if (!entry) return
   if (status.state === 'starting' || status.state === 'ready') {
+    if (entry.state === 'failed') return
     entry.state = status.state
     showClientStatus(entry)
     return
@@ -257,7 +259,19 @@ function startClient(connection: LanguageServerConnection): Client {
   client
     .start()
     .then(handleProgress)
-    .catch((error: unknown) => console.error(`Starting ${connection.server} failed:`, error))
+    .catch((error: unknown) => {
+      console.error(`Starting ${connection.server} failed:`, error)
+      entry.state = 'failed'
+      if (clients.get(connection.id) === entry) showClientStatus(entry)
+      notify({
+        severity: 'error',
+        title: `The ${connection.server} language server couldn't be used`,
+        body: [
+          `Its editor client for ${connection.root} didn't start: ${error instanceof Error ? error.message : String(error)}`,
+          'Close and reopen its files to try again.'
+        ].join('\n')
+      })
+    })
   return entry
 }
 
