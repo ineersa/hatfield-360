@@ -19,10 +19,9 @@ const inDependency = (path: string): boolean => path.split('/').some(isDependenc
 
 /**
  * Intelephense's `files.exclude`: its defaults plus git's ignore rules (caches, build output), as
- * JetBrains excludes them, and the folders the user excluded. Rules, not the folders they match
- * now, so a folder created later is excluded too and the list only changes with the rules.
- * Dependency folders git ignores stay indexed (Go to Definition needs them); one the user
- * excluded doesn't.
+ * JetBrains excludes them. Rules, not the folders they match now, so a folder created later is
+ * excluded too and the list only changes with the rules. Dependency folders stay indexed (Go to
+ * Definition needs them) unless the user excluded them.
  */
 export function intelephenseExclude(
   root: string,

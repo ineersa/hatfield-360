@@ -827,3 +827,39 @@ test('Mark Directory as Excluded leaves a folder out of the tree and Go to File,
     await cleanProjects()
   }
 })
+
+test('a workspace folder inside another one is not offered Mark Directory as Excluded', async () => {
+  const [projects, cleanProjects] = await makeProjectsDir()
+  const repo = makeRepo(projects, 'app')
+  await mkdir(join(repo, 'packages', 'docs'), { recursive: true })
+  await mkdir(join(repo, 'src'))
+  const [userData, cleanUserData] = await seedWorkspace([
+    { path: repo, kind: 'project' },
+    { path: join(repo, 'packages', 'docs'), kind: 'folder' }
+  ])
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showView(page, 'Files')
+        await item(page, 'app main').click()
+        await item(page, 'packages').click()
+
+        await item(page, 'docs').first().click({ button: 'right' })
+        await expect(page.getByRole('menuitem', { name: 'Reload from Disk' })).toBeVisible()
+        await expect(
+          page.getByRole('menuitem', { name: 'Mark Directory as Excluded' })
+        ).toHaveCount(0)
+        await page.keyboard.press('Escape')
+
+        await item(page, 'src').click({ button: 'right' })
+        await expect(
+          page.getByRole('menuitem', { name: 'Mark Directory as Excluded' })
+        ).toBeVisible()
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanProjects()
+  }
+})

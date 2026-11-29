@@ -497,25 +497,25 @@ function RenameInput({
   )
 }
 
-/** Mark Directory as Excluded, or Cancel Exclusion on one the user excluded; nothing for a folder already left out otherwise. */
+/** Mark Directory as Excluded, or Cancel Exclusion on a folder the user excluded. */
 function ExclusionItem({
   entry,
-  ignored,
-  folder
+  ignored
 }: {
   entry: DirectoryEntry
   ignored: boolean
-  folder: string
 }): React.JSX.Element | null {
   const setDirectoryExcluded = useWorkspaceStore((store) => store.setDirectoryExcluded)
-  const inWorkspaceFolder = useWorkspaceStore(
-    (store) =>
-      store.workspace?.folders.some((each) => entry.path.startsWith(`${each.path}/`)) === true
-  )
-  const reload = useFileTreeStore((state) => state.reload)
-  if (!inWorkspaceFolder || (ignored && !entry.excluded)) return null
-  const toggle = (): void =>
-    void setDirectoryExcluded(entry.path, !entry.excluded).then(() => reload(folder))
+  // A workspace folder shown inside another one is its own root, never excluded from it.
+  const excludable = useWorkspaceStore((store) => {
+    const folders = store.workspace?.folders ?? []
+    return (
+      folders.some((each) => entry.path.startsWith(`${each.path}/`)) &&
+      !folders.some((each) => each.path === entry.path)
+    )
+  })
+  if (!excludable || (ignored && !entry.excluded)) return null
+  const toggle = (): void => void setDirectoryExcluded(entry.path, !entry.excluded)
   return (
     <>
       <ContextMenuSeparator />
@@ -597,7 +597,7 @@ function EntryRow({
             <>
               <ContextMenuSeparator />
               <ReloadItem path={entry.path} />
-              <ExclusionItem entry={entry} ignored={ignored} folder={folder} />
+              <ExclusionItem entry={entry} ignored={ignored} />
             </>
           ) : null}
           <ContextMenuSeparator />
@@ -831,6 +831,14 @@ export function FilesPanel(): React.JSX.Element {
   )
   useEffect(() => connect(), [connect])
   useEffect(() => setRoots(watchedRoots), [watchedRoots, setRoots])
+  // No file changes when folders are excluded (here or in another window): list them again.
+  const exclusions = JSON.stringify(folders?.map((folder) => [folder.path, folder.excluded]))
+  const listedExclusions = useRef(exclusions)
+  useEffect(() => {
+    if (listedExclusions.current === exclusions) return
+    listedExclusions.current = exclusions
+    for (const root of watchedRoots) reload(root.path)
+  }, [exclusions, watchedRoots, reload])
   // Closing the panel stops every watch; reopening lists its open folders fresh.
   useEffect(() => () => setRoots([]), [setRoots])
 

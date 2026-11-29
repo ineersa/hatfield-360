@@ -55,6 +55,8 @@ type Session = {
   initialized: boolean
   /** Stops hearing of files changed on disk under the root, which reach the server from main. */
   unwatch: () => void
+  /** The excluded folders it was configured with, to restart it when they change. */
+  excluded: string
 }
 
 /** LSP's file change types. */
@@ -72,6 +74,8 @@ async function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
 /** Every message written carries `jsonrpc: '2.0'`; the policy has already checked the page's. */
 const write = (writer: StreamMessageWriter, message: Record<string, unknown>): Promise<void> =>
   writer.write({ ...message, jsonrpc: '2.0' })
+
+const exclusionKey = (excluded: readonly string[]): string => excluded.toSorted().join('\0')
 
 const key = (owner: WebContents, server: string, root: string): string =>
   JSON.stringify([owner.id, server, root])
@@ -103,7 +107,8 @@ class LanguageServerSessions {
     root: string,
     folder: string,
     configuration: ServerConfiguration,
-    libraries: string[]
+    libraries: string[],
+    excluded: readonly string[]
   ): LanguageServerConnection {
     const existing = this.byKey.get(key(owner, definition.name, root))
     if (existing && !existing.stopping) return existing.connection
@@ -147,6 +152,7 @@ class LanguageServerSessions {
       failure: null,
       initialized: false,
       unwatch: watchProject(folder, (changes) => this.filesChanged(session, changes)).stop,
+      excluded: exclusionKey(excluded),
       exited: new Promise((resolve) => child.once('close', () => resolve()))
     }
     this.sessions.set(connection.id, session)
@@ -227,6 +233,19 @@ class LanguageServerSessions {
       (session) => !folders.some((folder) => isPathInside(session.connection.root, folder))
     )
     await Promise.all(outside.map((session) => this.stop(session)))
+  }
+
+  /** Stops the servers whose root's excluded folders changed; the page starts them again. */
+  async restartExcluding(excludedIn: (root: string) => Promise<readonly string[]>): Promise<void> {
+    const sessions = [...this.sessions.values()].filter((session) => !session.stopping)
+    const current = await Promise.all(
+      sessions.map((session) => excludedIn(session.connection.root))
+    )
+    await Promise.all(
+      sessions
+        .filter((session, index) => exclusionKey(current[index] ?? []) !== session.excluded)
+        .map((session) => this.stop(session))
+    )
   }
 
   async stopAll(): Promise<void> {

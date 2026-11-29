@@ -5,6 +5,7 @@ import { linkedWorktrees } from '../../shared/project-repositories'
 import type { ProjectWorktrees } from '../../shared/worktree-api'
 import { worktreeStore } from '../git/worktree-store'
 import { workspaceStore } from '../workspace/workspace-store'
+import { isPathInside } from './path-containment'
 
 /** A folder main may read inside: a workspace folder or a project's linked worktree. */
 export type FileRoot = {
@@ -68,6 +69,14 @@ class FileRoots {
       })
     )
     return [...new Set(paths.flat())]
+  }
+
+  /** The excluded folders strictly inside `root`: a workspace folder excluded from an outer one keeps itself. */
+  async excludedIn(root: string): Promise<string[]> {
+    const real = await realpath(root).catch(() => root)
+    return (await this.excludedPaths()).filter((path) =>
+      [root, real].some((each) => path !== each && isPathInside(path, each))
+    )
   }
 
   private async start(): Promise<void> {

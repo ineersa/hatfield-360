@@ -14,10 +14,7 @@ import { escapeGlob } from '../git/ignore-rules'
 /** Paths matched between yields to the event loop, so a large workspace never stalls main. */
 const CHUNK = 2000
 
-/**
- * ripgrep's arguments to list a folder's files as Find in Files sees them: git's ignores, no
- * dependency folders, none of the `excluded` folders (relative to it).
- */
+/** ripgrep's arguments to list a folder's files as Find in Files sees them, without its `excluded` folders. */
 function listFilesArgs(excluded: readonly string[]): string[] {
   return [
     '--files',

@@ -53,14 +53,17 @@ export function followExcludedFolders(source: ExcludedFolders): void {
 }
 
 /** The folders the user excluded inside `root`. */
+// Strictly inside: a workspace folder excluded from an outer one is still watched as its own root.
 const excludedInside = async (root: string): Promise<Set<string>> =>
-  new Set((await excludedFolders.paths()).filter((path) => isPathInside(path, root)))
+  new Set(
+    (await excludedFolders.paths()).filter((path) => path !== root && isPathInside(path, root))
+  )
 
 /**
  * One workspace folder watched with chokidar, all of it but what git ignores, what the user
- * excluded, `.git` itself and dependency folders (`node_modules`, a virtualenv), which git may not ignore or not manage at all.
- * The ignored set is git's answer, asked again when a `.gitignore` changes; a folder that appears
- * later is checked with git when it arrives.
+ * excluded, `.git` itself and dependency folders (`node_modules`, a virtualenv), which git may
+ * not ignore or not manage at all. The ignored set is git's answer, asked again when a
+ * `.gitignore` changes; a folder that appears later is checked with git when it arrives.
  */
 class ProjectWatch {
   readonly listeners = new Set<Listener>()

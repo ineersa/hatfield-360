@@ -62,7 +62,7 @@ describe('parseWorkspaceDocument', () => {
       'build',
       '../other',
       '/abs',
-      'a\\\\b',
+      'raw\\x',
       '.',
       'x/../..',
       7
@@ -83,7 +83,7 @@ describe('parseWorkspaceDocument', () => {
       document: {
         version: 1,
         folders: [
-          { path: '/a', kind: 'project', excluded: ['build', 'var/cache'] },
+          { path: '/a', kind: 'project', excluded: ['build', 'raw\\x', 'var/cache'] },
           { path: '/b', kind: 'folder', excluded: ['dist'] },
           { path: '/c', kind: 'project' }
         ]

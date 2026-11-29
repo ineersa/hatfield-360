@@ -60,6 +60,7 @@ const readableRoots = async (): Promise<string[]> => [
 export function registerLanguageServerIpc(): void {
   fileRoots.onChange(() => {
     void rootPaths().then((folders) => languageServerSessions.keepInside(folders))
+    void languageServerSessions.restartExcluding((root) => fileRoots.excludedIn(root))
   })
 
   handleTrusted(
@@ -91,10 +92,7 @@ export function registerLanguageServerIpc(): void {
       const command = await definition.command()
       if ('missing' in command)
         return { kind: 'missing', server: definition.name, message: command.missing }
-      const realRoot = await realpath(root).catch(() => root)
-      const excluded = (await fileRoots.excludedPaths()).filter(
-        (each) => isPathInside(each, root) || isPathInside(each, realRoot)
-      )
+      const excluded = await fileRoots.excludedIn(root)
       const configuration =
         (await definition.configure?.(
           root,
@@ -116,7 +114,8 @@ export function registerLanguageServerIpc(): void {
               !realFolder.some(
                 (each) => isPathInside(each.real, library) || isPathInside(library, each.real)
               )
-          )
+          ),
+          excluded
         )
       }
     }

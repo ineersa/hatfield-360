@@ -253,14 +253,14 @@ class WorkspaceStore {
     })
   }
 
-  /**
-   * Excludes a folder inside a workspace folder, or cancels its exclusion, in the workspace file;
-   * false when nothing changed (already so, or inside a folder already excluded).
-   */
+  /** Excludes a folder inside a workspace folder, or cancels that; false when nothing changed. */
   setDirectoryExcluded(path: string, excluded: boolean): Promise<boolean> {
     return this.change(async ({ workspace }) => {
       if (workspace.problem) throw new Error(workspace.problem)
       const target = resolve(path)
+      // Excluded from an outer folder, a workspace folder of its own would be left out entirely.
+      if (workspace.folders.some((folder) => folder.path === target))
+        throw new Error(`A workspace folder can't be excluded: ${path}`)
       const owner = workspace.folders
         .filter((folder) => target !== folder.path && isPathInside(target, folder.path))
         .toSorted((a, b) => b.path.length - a.path.length)[0]

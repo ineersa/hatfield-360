@@ -73,10 +73,7 @@ export type WorkspaceApi = {
   setWorkspaceFolderKind: (path: string, kind: WorkspaceFolderKind) => Promise<void>
   /** Mark as Multi-Repo Folder (also makes it a project) or Unmark. */
   setWorkspaceFolderMultiRepo: (path: string, multiRepo: boolean) => Promise<void>
-  /**
-   * Mark Directory as Excluded, or Cancel Exclusion: a folder inside a workspace folder, kept in the
-   * workspace file. Excluded, it is treated as git-ignored: left out of search, watching and indexing.
-   */
+  /** Mark Directory as Excluded, or Cancel Exclusion: treated as git-ignored, kept in the workspace file. */
   setDirectoryExcluded: (path: string, excluded: boolean) => Promise<void>
   /** Opens the native file picker in main and switches to the chosen workspace file. */
   openWorkspaceFile: () => Promise<void>

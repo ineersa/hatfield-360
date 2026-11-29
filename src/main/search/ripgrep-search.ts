@@ -30,10 +30,7 @@ export function fileMaskGlobs(mask: string): string[] {
     .filter((glob) => glob !== '' && glob !== '!')
 }
 
-/**
- * ripgrep's arguments for `query` over `paths`: JSON output, never a shell, never following links,
- * none of the `excluded` folders (absolute) unless non-project files are asked for.
- */
+/** ripgrep's arguments for `query` over `paths`: JSON output, no shell, no links, no `excluded` folders. */
 export function ripgrepArgs(
   query: SearchQuery,
   paths: string[],
