@@ -36,6 +36,7 @@ import {
   answerHunkQuestionsIn,
   hunkNotesIn,
   hunkSessionIn,
+  openHunkSelection,
   launchHunk,
   loadPullRequestComments,
   publishPullRequestNotes
@@ -283,6 +284,11 @@ export function registerSourceControlIpc(): void {
   handleTrusted(SOURCE_CONTROL_CHANNELS.hunkSession, (event, terminalId) => {
     if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
     return hunkSessionIn(event.sender, terminalId)
+  })
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.openHunkSelection, (event, terminalId) => {
+    if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
+    return openHunkSelection(event.sender, terminalId)
   })
 
   handleTrusted(SOURCE_CONTROL_CHANNELS.answerHunkQuestions, (event, terminalId) => {

@@ -1,4 +1,5 @@
 import {
+  FileText,
   GitBranch,
   GitPullRequest,
   Archive,
@@ -31,10 +32,19 @@ import {
 } from '@/components/terminal/terminal-appearance'
 import { bindClipboardKeys, bindProgramCopy } from '@/components/terminal/terminal-clipboard'
 import { openTerminalLink } from '@/components/terminal/terminal-link'
+import { TextContextMenu } from '@/components/text-menu/TextContextMenu'
+import { ContextMenuItem, ContextMenuShortcut } from '@/components/ui/context-menu'
 import { cn } from '@/lib/class-names'
+import { mainErrorMessage } from '@/lib/main-error-message'
 import { countedNoun } from '@/lib/counted-noun'
 import { PaneManager } from '@/lib/pane-manager/pane-manager'
-import { type HunkTab, type TabGitHub, useHunkTabStore } from '@/state/hunk-tab-store'
+import {
+  type HunkTab,
+  hunkTerminalOf,
+  type TabGitHub,
+  useHunkTabStore
+} from '@/state/hunk-tab-store'
+import { notify } from '@/state/notification-store'
 import type { HunkKind } from '../../../../shared/source-control-api'
 
 const TAB_ICONS: Record<HunkKind, LucideIcon> = {
@@ -142,16 +152,40 @@ function HunkTabBody({
       <HunkActionBar tab={tab} started={!pending} shown={shown} nudge={nudge}>
         {tab.kind === 'pull-request' && <PullRequestActions tab={tab} />}
       </HunkActionBar>
-      {/* The panes' own root: the pane manager positions it, which would undo `absolute` above. */}
-      <div
-        ref={root}
-        className="min-h-0 flex-1 rounded-b-island"
-        onKeyUpCapture={moved}
-        onMouseUpCapture={moved}
-      />
+      <TextContextMenu renderItems={(_element, choose) => hunkMenuItems(tab, choose)}>
+        {/* The panes' own root: the pane manager positions it, which would undo `absolute` above. */}
+        <div
+          ref={root}
+          className="min-h-0 flex-1 rounded-b-island"
+          onKeyUpCapture={moved}
+          onMouseUpCapture={moved}
+        />
+      </TextContextMenu>
     </div>
   )
 }
+
+const openFailed = (reason: string): void =>
+  void notify({ severity: 'error', title: 'Open in Editor', body: reason })
+
+/** Opens the file selected in the tab's hunk in the editor, saying why when it can't. */
+function openSelection(tab: HunkTab): void {
+  const terminalId = hunkTerminalOf(tab.id)
+  if (terminalId === undefined) return
+  window.desktop
+    .openHunkSelection(terminalId)
+    .then((reason) => reason !== null && openFailed(reason))
+    .catch((error: unknown) => openFailed(mainErrorMessage(error)))
+}
+
+/** The hunk pane's own right-click item; hunk's `o` opens the exact line under its marker. */
+const hunkMenuItems = (tab: HunkTab, choose: (action: () => void) => void): React.JSX.Element => (
+  <ContextMenuItem onSelect={() => choose(() => openSelection(tab))}>
+    <FileText aria-hidden />
+    Open in Editor
+    <ContextMenuShortcut>O</ContextMenuShortcut>
+  </ContextMenuItem>
+)
 
 /** What the pull request tab's hunk shows of GitHub. */
 function gitHubSummary(comments: TabGitHub['comments'] | undefined): {

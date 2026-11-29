@@ -247,6 +247,10 @@ export function hunkPatchIn(json: string, hunk: HunkAddress): string | null {
   return hunks[hunk.hunkIndex]?.trimEnd() ?? null
 }
 
+/** Whether `hunk session review --json` has `filePath` in its diff. */
+export const reviewHasFile = (json: string, filePath: string): boolean =>
+  reviewFileIn(json, filePath) !== undefined
+
 /**
  * The index of the hunk nearest `line` (a new-side line) in `filePath` of `hunk session review
  * --json`: the one holding it, or the closest; null when the review doesn't have the file.

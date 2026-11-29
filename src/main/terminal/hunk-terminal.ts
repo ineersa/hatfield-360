@@ -23,7 +23,8 @@ import { stashToShow } from '../git/stash'
 import { UnsupportedAgentShell } from './agent-shell-command'
 import { answerHunkQuestions, hunkSessionView } from './hunk-ask'
 import { newLineForOld } from './hunk-line'
-import { hunkNoteCount } from './hunk-notes'
+import { selectedHunk } from './hunk-questions'
+import { hunkNoteCount, hunkSessionIn as sessionOf, runHunk } from './hunk-notes'
 import { HunkOpenServer, type HunkOpenRequest } from './hunk-open-server'
 import { PullRequestNotes } from './hunk-pull-request'
 import { findOnShellPath } from './shell-lookup'
@@ -88,6 +89,26 @@ async function openFromHunk(terminalId: string, request: HunkOpenRequest): Promi
 }
 
 export const hunkOpenServer = new HunkOpenServer(openFromHunk)
+
+/** The hunk pane's Open in Editor: hunk's selected file, at its selected hunk. */
+export async function openHunkSelection(
+  owner: WebContents,
+  terminalId: string
+): Promise<string | null> {
+  const terminal = running.get(terminalId)
+  if (terminal?.owner !== owner) return 'This hunk tab has closed.'
+  const session = await sessionOf(terminal.hunk, terminal.pid)
+  if (session === null) return 'hunk isn’t running yet.'
+  const got = await runHunk(terminal.hunk, ['session', 'get', session, '--json'])
+  const selected = got === null ? null : selectedHunk(got)
+  if (selected === null) return 'No file is selected in hunk.'
+  return openFromHunk(terminalId, {
+    path: selected.filePath,
+    line: selected.lines?.[0] ?? null,
+    side: 'new',
+    hunk: null
+  })
+}
 
 /** The window's hunk tabs among `terminalIds`, in that order. */
 export const hunkTabsOf = (

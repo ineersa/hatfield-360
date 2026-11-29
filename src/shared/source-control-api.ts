@@ -213,6 +213,7 @@ export const SOURCE_CONTROL_CHANNELS = {
   answerHunkQuestions: 'source-control:answer-hunk-questions',
   openFromHunk: 'source-control:open-from-hunk',
   showInHunk: 'source-control:show-in-hunk',
+  openHunkSelection: 'source-control:open-hunk-selection',
   hunkNotesInFile: 'source-control:hunk-notes-in-file',
   addHunkNote: 'source-control:add-hunk-note',
   cancel: 'source-control:cancel'
@@ -286,6 +287,11 @@ export type SourceControlApi = {
    * hunk), as `hunk session navigate` does.
    */
   showInHunk: (path: string, line: number, terminalIds: string[]) => Promise<HunkShow>
+  /**
+   * Opens the file selected in that terminal's hunk in the editor, at its selected hunk (hunk tells
+   * only `o` its exact line); why it can't, or null.
+   */
+  openHunkSelection: (terminalId: string) => Promise<string | null>
   /** The review notes on the file in these hunk tabs' sessions. */
   hunkNotesInFile: (path: string, terminalIds: string[]) => Promise<HunkEditorNote[]>
   /**

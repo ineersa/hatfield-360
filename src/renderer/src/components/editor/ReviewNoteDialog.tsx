@@ -20,16 +20,10 @@ function Status({ draft }: { draft: ReviewNoteDraft }): React.JSX.Element {
     case 'no-session':
       return (
         <p role="alert" className="type-body text-error">
-          {status.review === null
-            ? 'No hunk tab reviews this file, and it isn’t in a git repository of the workspace.'
-            : `No hunk review is running for ${status.review.name}. Notes go into hunk’s live review session: start Review, then add the note.`}
+          No open hunk tab has this file in its diff. Notes go into a hunk review: open one that
+          shows the file in the Git view (Review for uncommitted changes, Branch for the
+          branch&rsquo;s commits), then add the note.
         </p>
-      )
-    case 'review-starting':
-      return (
-        <AlertDialogDescription>
-          Review is starting in the Git view. Add the note once hunk shows the file.
-        </AlertDialogDescription>
       )
     case 'failed':
       return (
@@ -50,20 +44,20 @@ function Status({ draft }: { draft: ReviewNoteDraft }): React.JSX.Element {
 function NoteForm({ draft }: { draft: ReviewNoteDraft }): React.JSX.Element {
   const cancel = useReviewNoteStore((state) => state.cancel)
   const send = useReviewNoteStore((state) => state.send)
-  const startReview = useReviewNoteStore((state) => state.startReview)
   const [text, setText] = useState('')
   const { from, to } = draft.lines
   const where = from === to ? `line ${to}` : `lines ${from}–${to}`
-  const offerReview = draft.status.kind === 'no-session' && draft.status.review !== null
   const submit = (): void => void send(text)
   return (
     <AlertDialog open onOpenChange={(open) => !open && cancel()}>
-      <AlertDialogContent>
+      {/* Resized from its corner, the note field taking the room. */}
+      <AlertDialogContent className="max-h-[90vh] w-md min-w-80 resize grid-rows-[auto_1fr_auto_auto] overflow-auto sm:max-w-[90vw]">
         <AlertDialogTitle>{`Review Note on ${fileName(draft.path)}, ${where}`}</AlertDialogTitle>
         <Textarea
           aria-label="Review note"
           autoFocus
           rows={4}
+          className="field-sizing-fixed resize-none"
           placeholder="What should change, or what do you want to ask? Start with ? to ask an agent."
           value={text}
           onChange={(event) => setText(event.target.value)}
@@ -76,16 +70,6 @@ function NoteForm({ draft }: { draft: ReviewNoteDraft }): React.JSX.Element {
         <Status draft={draft} />
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          {offerReview ? (
-            <AlertDialogAction
-              onClick={(event) => {
-                event.preventDefault()
-                startReview()
-              }}
-            >
-              Start Review
-            </AlertDialogAction>
-          ) : null}
           <AlertDialogAction
             primary
             disabled={text.trim() === '' || draft.status.kind === 'sending'}

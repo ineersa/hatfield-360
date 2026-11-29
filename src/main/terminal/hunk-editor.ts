@@ -4,7 +4,13 @@ import type { WebContents } from 'electron'
 import type { HunkEditorNote, HunkNoteAdd, HunkShow } from '../../shared/source-control-api'
 import { newLineForOld } from './hunk-line'
 import { hunkSessionIn, runHunk, runHunkReporting } from './hunk-notes'
-import { EDITOR_NOTE_AUTHOR, fileThreadsIn, hunkPatchIn, nearestHunkIn } from './hunk-questions'
+import {
+  EDITOR_NOTE_AUTHOR,
+  fileThreadsIn,
+  hunkPatchIn,
+  nearestHunkIn,
+  reviewHasFile
+} from './hunk-questions'
 import { hunkTabsOf } from './hunk-terminal'
 
 type HunkTab = ReturnType<typeof hunkTabsOf>[number]
@@ -107,7 +113,18 @@ export async function hunkNotesInFile(
   return notes.flat()
 }
 
-/** Add review note: into the first tab with a session for the file, on the last line, as the user's. */
+/** The first tab whose review has its file in the diff; hunk takes notes only there. */
+async function firstReviewing<Tab extends HunkTab & { file: string; session: string }>(
+  tabs: Tab[]
+): Promise<Tab | null> {
+  for (const tab of tabs) {
+    const review = await runHunk(tab.hunk, ['session', 'review', tab.session, '--json'])
+    if (review !== null && reviewHasFile(review, tab.file)) return tab
+  }
+  return null
+}
+
+/** Add review note: into the first tab whose review has the file, on the last line, as the user's. */
 export async function addHunkNote(
   owner: WebContents,
   path: string,
@@ -115,8 +132,8 @@ export async function addHunkNote(
   text: string,
   terminalIds: readonly string[]
 ): Promise<HunkNoteAdd> {
-  const [tab] = await sessionsFor(owner, path, terminalIds)
-  if (tab === undefined) return { status: 'no-session' }
+  const tab = await firstReviewing(await sessionsFor(owner, path, terminalIds))
+  if (tab === null) return { status: 'no-session' }
   // hunk anchors a note to one line: a selection's note says which lines it means.
   const summary = lines.from === lines.to ? text : `Lines ${lines.from}–${lines.to}: ${text}`
   const added = await runHunkReporting(tab.hunk, [

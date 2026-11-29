@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import { mainErrorMessage } from '@/lib/main-error-message'
-import { runningHunkTabs, useHunkTabStore } from './hunk-tab-store'
-import { useSourceControlStore } from './source-control-store'
+import { runningHunkTabs } from './hunk-tab-store'
 
 /** Lines of a file a note is about, as the editor numbers them. */
 type NoteLines = { from: number; to: number }
@@ -15,9 +14,8 @@ export type ReviewNoteDraft = {
   status:
     | { kind: 'writing' }
     | { kind: 'sending' }
-    /** No hunk tab has a session for the file; `review` is its repository, when Review can start there. */
-    | { kind: 'no-session'; review: { root: string; name: string } | null }
-    | { kind: 'review-starting' }
+    /** No open hunk tab has the file in its diff. */
+    | { kind: 'no-session' }
     | { kind: 'failed'; reason: string }
 }
 
@@ -28,23 +26,6 @@ type ReviewNoteState = {
   start: (path: string, lines: NoteLines) => void
   cancel: () => void
   send: (text: string) => Promise<void>
-  /** Starts Review (`hunk diff --watch`) for the file's repository; the note waits for it. */
-  startReview: () => void
-}
-
-/** The git working tree holding the file: the innermost, as a worktree may sit inside a project. */
-async function repositoryOf(path: string): Promise<{ root: string; name: string } | null> {
-  // Read until the Git view has been shown once.
-  if (useSourceControlStore.getState().groups === null)
-    await useSourceControlStore.getState().refresh()
-  const groups = useSourceControlStore.getState().groups ?? []
-  const holding = groups.filter(
-    (group) =>
-      group.status === 'git' &&
-      (path.startsWith(`${group.root}/`) || path.startsWith(`${group.root}\\`))
-  )
-  const innermost = holding.toSorted((a, b) => b.root.length - a.root.length)[0]
-  return innermost ? { root: innermost.root, name: innermost.name } : null
 }
 
 let drafts = 0
@@ -77,18 +58,11 @@ export const useReviewNoteStore = create<ReviewNoteState>((set, get) => ({
       }
       update(
         result.status === 'no-session'
-          ? { kind: 'no-session', review: await repositoryOf(draft.path) }
+          ? { kind: 'no-session' }
           : { kind: 'failed', reason: result.reason }
       )
     } catch (error) {
       update({ kind: 'failed', reason: mainErrorMessage(error) })
     }
-  },
-  startReview: () => {
-    const draft = get().draft
-    if (draft?.status.kind !== 'no-session' || draft.status.review === null) return
-    const { root, name } = draft.status.review
-    useHunkTabStore.getState().open('review', root, name)
-    set({ draft: { ...draft, status: { kind: 'review-starting' } } })
   }
 }))

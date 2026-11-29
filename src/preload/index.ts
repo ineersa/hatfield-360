@@ -110,6 +110,8 @@ const desktopApi: DesktopApi = {
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.answerHunkQuestions, terminalId),
   showInHunk: (path, line, terminalIds) =>
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.showInHunk, path, line, terminalIds),
+  openHunkSelection: (terminalId) =>
+    ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.openHunkSelection, terminalId),
   hunkNotesInFile: (path, terminalIds) =>
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.hunkNotesInFile, path, terminalIds),
   addHunkNote: (path, lines, text, terminalIds) =>

@@ -70,10 +70,19 @@ function AlertDialogFooter({ className, ...props }: React.ComponentProps<'div'>)
   )
 }
 
+/**
+ * A button's text trimmed to its capitals and baseline, so centring it centres the letters
+ * whatever the font's ascent and descent.
+ */
+const ButtonLabel = ({ children }: { children: React.ReactNode }) => (
+  <span className="block [text-box:trim-both_cap_alphabetic]">{children}</span>
+)
+
 /** A choice that closes the dialog; `primary` marks the default one. */
 function AlertDialogAction({
   className,
   primary = false,
+  children,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Action> & { primary?: boolean }) {
   return (
@@ -81,7 +90,9 @@ function AlertDialogAction({
       data-slot="alert-dialog-action"
       className={cn(primary ? PRIMARY_BUTTON : SECONDARY_BUTTON, className)}
       {...props}
-    />
+    >
+      <ButtonLabel>{children}</ButtonLabel>
+    </AlertDialogPrimitive.Action>
   )
 }
 
@@ -89,6 +100,7 @@ function AlertDialogAction({
 function AlertDialogCancel({
   className,
   primary = false,
+  children,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Cancel> & { primary?: boolean }) {
   return (
@@ -96,7 +108,9 @@ function AlertDialogCancel({
       data-slot="alert-dialog-cancel"
       className={cn(primary ? PRIMARY_BUTTON : SECONDARY_BUTTON, className)}
       {...props}
-    />
+    >
+      <ButtonLabel>{children}</ButtonLabel>
+    </AlertDialogPrimitive.Cancel>
   )
 }
 
