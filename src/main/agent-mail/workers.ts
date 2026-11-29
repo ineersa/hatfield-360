@@ -33,6 +33,8 @@ type OpenWorker = {
   seen: boolean
   /** The last turn whose end the lead was told about. */
   settledTurn: string | undefined
+  /** The turn its lead stopped: an interrupted turn isn't reported as over, so it would stay working. */
+  stoppedTurn: string | undefined
   closedByLead: boolean
 }
 
@@ -80,8 +82,19 @@ export class Workers {
     for (const name of closed.names()) this.#mail.names.reserve(name)
   }
 
-  saved(): Promise<void> {
-    return this.#closed?.saved() ?? Promise.resolve()
+  /** The app is stopping: the workers still open close with it, and stay resumable. */
+  async shelve(): Promise<void> {
+    for (const [launchId, { lead, provider, folder, sessionId }] of this.#open) {
+      const name = this.#mail.names.known(launchId)
+      if (name && sessionId) this.#closed?.add({ lead, name, provider, sessionId, folder })
+    }
+    this.#open.clear()
+    await this.#closed?.saved()
+  }
+
+  /** Whether the launch's lead stopped this turn. */
+  stopped(launchId: string, turn: string): boolean {
+    return this.#open.get(launchId)?.stoppedTurn === turn
   }
 
   /** The lead session of a worker launch; undefined for a launch the user started. */
@@ -226,6 +239,7 @@ export class Workers {
     if (request.type === 'stop') {
       if (this.#mail.state(target) !== 'working') return refused(request.id, 'not-working')
       await lead.host.stopTurn(target.launchId)
+      worker.stoppedTurn = target.session?.telemetry?.turn?.id
     } else {
       worker.closedByLead = true
       try {
@@ -260,6 +274,7 @@ export class Workers {
       sessionId,
       seen: false,
       settledTurn: undefined,
+      stoppedTurn: undefined,
       closedByLead: false
     }
     this.#open.set(launchId, worker)

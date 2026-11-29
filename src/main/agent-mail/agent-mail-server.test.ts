@@ -653,9 +653,16 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       error: 'unknown-worker'
     })
 
+    // A worker still open when the app stops is kept too.
+    const open = await startWorker(alpha)
+    await snapshot(open.credential, 'open-session')
     status.revokeLaunch(alpha.credential.launchId)
     await restartMail()
+    status.revokeLaunch(open.credential.launchId)
     const again = await lead('alpha-again', 'alpha-session')
+    expect(await ask(again, { type: 'agents', show: 'closed' })).toMatchObject({
+      closed: [{ name: open.name }, { name: worker.name }]
+    })
     expect(await ask(again, { type: 'resume', name: worker.name, prompt: 'Go on.' })).toMatchObject(
       { ok: true, worker: worker.name }
     )
@@ -683,7 +690,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     expect(JSON.stringify(await again.next())).toContain('New reply.')
     expect(await ask(again, { type: 'agents', show: 'all' })).toMatchObject({
       agents: [{ project: 'beta' }, { name: again.name }, { name: worker.name, yours: true }],
-      closed: []
+      closed: [{ name: open.name }]
     })
   })
 
@@ -715,6 +722,18 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       ok: true,
       worker: worker.name
     })
+    // An interrupted turn is never reported as over: the stopped worker shows idle until its next turn.
+    const shows = async (state: string) =>
+      expect(await ask(alpha, { type: 'agents' })).toMatchObject({
+        agents: [{ name: alpha.name }, { name: beta.name }, { name: worker.name, state }]
+      })
+    await shows('idle')
+    expect(await ask(alpha, { type: 'stop', name: worker.name })).toMatchObject({
+      ok: false,
+      error: 'not-working'
+    })
+    await snapshot(worker.credential, 'worker-session', { turn: { id: 't2', status: 'working' } })
+    await shows('working')
   })
 
   it('refuses more than 30 messages from one peer to another within 10 minutes', async () => {

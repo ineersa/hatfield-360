@@ -11,8 +11,8 @@ export const COPY_NOTE =
 export function workerPrompt(task: string): string {
   return [
     'You are a worker: another assistant in Hatfield 360, your lead, started you for the task below.',
-    `Reach your lead with message_peer, addressed to "${MAIL_LEAD_ADDRESS}". Messages you send to its other workers are copied to it.`,
-    `When you finish, your lead receives at most ${REPLY_LIMIT} characters of your final reply: put a longer result in a file and name it in that reply. Your lead may message you for more detail.`,
+    `When your turn ends, your lead is sent your final reply by itself, up to ${REPLY_LIMIT} characters: don't also message it the result. Put a longer result in a file and name it in that reply.`,
+    `Use message_peer, addressed to "${MAIL_LEAD_ADDRESS}", only for a question you need answered to go on. Messages you send to your lead's other workers are copied to it.`,
     '',
     'Task from your lead:',
     task

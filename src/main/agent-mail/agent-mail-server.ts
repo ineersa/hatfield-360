@@ -111,7 +111,7 @@ export class AgentMailServer {
       await closed
     }
     if (this.#directory) await rm(this.#directory, { recursive: true, force: true })
-    await this.#workers.saved()
+    await this.#workers.shelve()
   }
 
   /** Returns mail nobody took within the hour to its senders. */
@@ -146,7 +146,9 @@ export class AgentMailServer {
     const live = launch.session?.telemetry
     if (!live) return 'starting'
     if (live.attention) return 'needs-input'
-    return live.turn?.status === 'working' || (live.activeSubagents ?? 0) > 0 ? 'working' : 'idle'
+    const working =
+      live.turn?.status === 'working' && !this.#workers.stopped(launch.launchId, live.turn.id)
+    return working || (live.activeSubagents ?? 0) > 0 ? 'working' : 'idle'
   }
 
   #describe(launch: LaunchStatus, caller: string | undefined, live: LaunchStatus[]): MailAgent {
