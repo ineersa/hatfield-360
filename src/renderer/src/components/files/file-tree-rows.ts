@@ -25,7 +25,16 @@ export type Row = Placement &
   (
     | { type: 'root'; key: string; root: TreeRoot }
     | { type: 'worktree'; key: string; worktree: TreeWorktree }
-    | { type: 'entry'; key: string; entry: DirectoryEntry; ignored: boolean; folder: string }
+    | {
+        type: 'entry'
+        key: string
+        entry: DirectoryEntry
+        /** Ignored by git or excluded, itself or with a folder it is in: dimmed, hidden with ignored files. */
+        ignored: boolean
+        /** Excluded by the user, itself or with a folder it is in. */
+        excluded: boolean
+        folder: string
+      }
     | { type: 'loading' | 'empty'; key: string; onlyIgnored: boolean }
     | { type: 'error'; key: string; folder: string; message: string }
   )
@@ -84,12 +93,15 @@ export function treeRows(
     parent: string,
     depth: number,
     parentIgnored: boolean,
+    parentExcluded: boolean,
     worktrees: TreeWorktree[]
   ): void => {
     if (!expanded[folder]) return
     const listing = listings[folder]
     const all = listing?.status === 'ok' ? listing.entries : []
-    const entries = all.filter((entry) => !(hideIgnored && (parentIgnored || entry.ignored)))
+    const entries = all.filter(
+      (entry) => !(hideIgnored && (parentIgnored || entry.ignored || entry.excluded))
+    )
     hiddenIgnored += all.length - entries.length
     const status =
       listing === undefined
@@ -105,7 +117,7 @@ export function treeRows(
     for (const worktree of worktrees) {
       const key = worktreeKey(parent, worktree.path)
       rows.push({ type: 'worktree', key, worktree, ...place() })
-      addChildren(worktree.path, key, depth + 1, false, [])
+      addChildren(worktree.path, key, depth + 1, false, false, [])
     }
     if (listing?.status === 'error') {
       rows.push({
@@ -124,11 +136,19 @@ export function treeRows(
       })
     }
     for (const entry of entries) {
-      const ignored = parentIgnored || entry.ignored
+      const excluded = parentExcluded || entry.excluded
+      const ignored = parentIgnored || entry.ignored || excluded
       const key = entryKey(parent, entry.name)
-      rows.push({ type: 'entry', key, entry, ignored, folder, ...place() })
+      rows.push({ type: 'entry', key, entry, ignored, excluded, folder, ...place() })
       if (entry.kind === 'directory')
-        addChildren(entry.path, key, depth + 1, ignored, nestedWorktrees.get(entry.path) ?? [])
+        addChildren(
+          entry.path,
+          key,
+          depth + 1,
+          ignored,
+          excluded,
+          nestedWorktrees.get(entry.path) ?? []
+        )
     }
   }
   const nestedWorktrees = new Map(roots.flatMap((root) => Object.entries(root.nested)))
@@ -142,7 +162,7 @@ export function treeRows(
       setSize: roots.length,
       position: index + 1
     })
-    if (!root.folder.missing) addChildren(root.path, root.path, 1, false, root.worktrees)
+    if (!root.folder.missing) addChildren(root.path, root.path, 1, false, false, root.worktrees)
   })
   return { rows, hiddenIgnored }
 }

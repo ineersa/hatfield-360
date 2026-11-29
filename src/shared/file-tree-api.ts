@@ -6,6 +6,8 @@ export type DirectoryEntry = {
   symlink: boolean
   /** Ignored by git; always false in plain folders. */
   ignored: boolean
+  /** A folder the user excluded (Mark Directory as Excluded); not what is inside it. */
+  excluded: boolean
 }
 
 export type DirectoryListing =

@@ -38,9 +38,27 @@ export type ProjectChange = {
 
 type Listener = (changes: ProjectChange[]) => void
 
+/** Where the folders the user excluded come from: the workspace, which main hands in at startup. */
+export type ExcludedFolders = {
+  paths: () => Promise<string[]>
+  /** Returns a function that stops listening. */
+  onChange: (listener: () => void) => () => void
+}
+
+let excludedFolders: ExcludedFolders = { paths: async () => [], onChange: () => () => {} }
+
+/** Leaves the folders `source` names out of every project watcher from now on. */
+export function followExcludedFolders(source: ExcludedFolders): void {
+  excludedFolders = source
+}
+
+/** The folders the user excluded inside `root`. */
+const excludedInside = async (root: string): Promise<Set<string>> =>
+  new Set((await excludedFolders.paths()).filter((path) => isPathInside(path, root)))
+
 /**
- * One workspace folder watched with chokidar, all of it but what git ignores, `.git` itself and
- * dependency folders (`node_modules`, a virtualenv), which git may not ignore or not manage at all.
+ * One workspace folder watched with chokidar, all of it but what git ignores, what the user
+ * excluded, `.git` itself and dependency folders (`node_modules`, a virtualenv), which git may not ignore or not manage at all.
  * The ignored set is git's answer, asked again when a `.gitignore` changes; a folder that appears
  * later is checked with git when it arrives.
  */
@@ -52,6 +70,7 @@ class ProjectWatch {
   started = false
   readonly ready: Promise<boolean>
   private ignored = new Set<string>()
+  private excluded = new Set<string>()
   private watcher: FSWatcher | null = null
   private pending: ProjectChange[] = []
   private timer: NodeJS.Timeout | null = null
@@ -60,6 +79,7 @@ class ProjectWatch {
   /** The multi-repo project's working trees whose ignore rules apply here. */
   private workingTrees: string[] = []
   private readonly unfollowWorkingTrees: () => void
+  private readonly unfollowExclusions: () => void
 
   constructor(
     readonly root: string,
@@ -67,6 +87,7 @@ class ProjectWatch {
   ) {
     this.ready = this.start()
     this.unfollowWorkingTrees = worktreeStore.onChange(() => void this.workingTreesChanged())
+    this.unfollowExclusions = excludedFolders.onChange(() => void this.refreshExcluded())
   }
 
   /** Whether changes to `path` are heard here: inside the folder and not ignored. */
@@ -78,6 +99,7 @@ class ProjectWatch {
     this.closed = true
     this.started = false
     this.unfollowWorkingTrees()
+    this.unfollowExclusions()
     if (this.timer) clearTimeout(this.timer)
     void this.watcher?.close()
     projectsChanged()
@@ -86,6 +108,7 @@ class ProjectWatch {
   private async start(): Promise<boolean> {
     this.workingTrees = await workingTreesInside(this.root)
     this.ignored = new Set(await ignoredPaths(this.root, this.workingTrees))
+    this.excluded = await excludedInside(this.root)
     if (this.closed) return false
     const watcher = watch(this.root, {
       ignoreInitial: true,
@@ -113,7 +136,13 @@ class ProjectWatch {
   private isIgnored(path: string): boolean {
     for (let each = path; isPathInside(each, this.root); each = dirname(each)) {
       const name = basename(each)
-      if (name === '.git' || isDependencyFolder(name) || this.ignored.has(each)) return true
+      if (
+        name === '.git' ||
+        isDependencyFolder(name) ||
+        this.ignored.has(each) ||
+        this.excluded.has(each)
+      )
+        return true
       if (each === this.root) break
     }
     return false
@@ -157,6 +186,17 @@ class ProjectWatch {
     for (const path of before) if (!now.has(path)) this.watcher?.add(path)
     for (const path of now) if (!before.has(path)) this.watcher?.unwatch(path)
     projectsChanged()
+  }
+
+  /** A folder the user excluded stops being watched; one whose exclusion is cancelled is watched again. */
+  private async refreshExcluded(): Promise<void> {
+    const now = await excludedInside(this.root)
+    if (this.closed) return
+    const before = this.excluded
+    this.excluded = now
+    for (const path of before) if (!now.has(path) && !this.isIgnored(path)) this.watcher?.add(path)
+    for (const path of now) if (!before.has(path)) this.watcher?.unwatch(path)
+    if (before.size !== now.size || [...now].some((path) => !before.has(path))) projectsChanged()
   }
 
   private report(error: unknown): void {

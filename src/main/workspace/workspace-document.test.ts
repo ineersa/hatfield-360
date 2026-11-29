@@ -55,6 +55,42 @@ describe('parseWorkspaceDocument', () => {
     })
   })
 
+  it("keeps a folder's exclusions inside it, sorted and once each, dropping any that point elsewhere", () => {
+    const excluded = [
+      'var/cache/',
+      'build',
+      'build',
+      '../other',
+      '/abs',
+      'a\\\\b',
+      '.',
+      'x/../..',
+      7
+    ]
+    expect(
+      parseWorkspaceDocument(
+        JSON.stringify({
+          version: 1,
+          folders: [
+            { path: '/a', kind: 'project', excluded },
+            { path: '/b', kind: 'folder', excluded: ['dist'] },
+            { path: '/c', excluded: 'build' }
+          ]
+        })
+      )
+    ).toEqual({
+      status: 'ok',
+      document: {
+        version: 1,
+        folders: [
+          { path: '/a', kind: 'project', excluded: ['build', 'var/cache'] },
+          { path: '/b', kind: 'folder', excluded: ['dist'] },
+          { path: '/c', kind: 'project' }
+        ]
+      }
+    })
+  })
+
   it('drops repeated folders, keeping the first', () => {
     const parsed = parseWorkspaceDocument(
       '{"version":1,"folders":[{"path":"/a","kind":"folder"},{"path":"/b"},{"path":"/a"}]}'

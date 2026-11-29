@@ -11,4 +11,16 @@ describe('intelephenseExclude', () => {
     expect(exclude).toContain('**/vendor/**/{Tests,tests}/**')
     expect(exclude.filter((glob) => glob.startsWith('/'))).toEqual(['/work/app/var/**'])
   })
+
+  it('adds the folders the user excluded, a dependency folder too, taking their names literally', () => {
+    const exclude = intelephenseExclude(
+      '/work/app',
+      [],
+      ['/work/app/vendor/acme/fixtures', '/work/app/data [raw]']
+    )
+    expect(exclude.filter((glob) => glob.startsWith('/'))).toEqual([
+      '/work/app/vendor/acme/fixtures/**',
+      '/work/app/data \\[raw\\]/**'
+    ])
+  })
 })

@@ -64,6 +64,17 @@ const item = (page: Page, name: string) => tree(page).getByRole('treeitem', { na
 const showView = (page: Page, name: 'Agents' | 'Files') =>
   page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name, exact: true }).click()
 
+const searchPopup = (page: Page) => page.getByRole('dialog', { name: 'Search Everywhere' })
+
+/** Opens Go to File with `text` typed; its results. */
+async function goToFile(page: Page, text: string) {
+  await page.keyboard.press(
+    process.platform === 'darwin' ? 'Meta+Shift+KeyO' : 'Control+Shift+KeyN'
+  )
+  await searchPopup(page).getByRole('combobox', { name: 'Search Everywhere' }).fill(text)
+  return searchPopup(page).getByRole('option')
+}
+
 async function contextMenu(page: Page, row: ReturnType<typeof item>, action: string) {
   await row.click({ button: 'right' })
   await page.getByRole('menuitem', { name: action }).click()
@@ -736,6 +747,78 @@ test('New File and New Folder create entries from the context menu', async () =>
         await newFolder.getByRole('button', { name: 'Create' }).click()
         await expect(item(page, 'archive')).toHaveAttribute('aria-selected', 'true')
         expect((await readdir(root)).toSorted()).toEqual(['a.md', 'archive', 'drafts'])
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanProjects()
+  }
+})
+
+test('Mark Directory as Excluded leaves a folder out of the tree and Go to File, until cancelled', async () => {
+  const [projects, cleanProjects] = await makeProjectsDir()
+  const repo = makeRepo(projects, 'app')
+  await mkdir(join(repo, 'src'))
+  await mkdir(join(repo, 'generated', 'api'), { recursive: true })
+  await mkdir(join(repo, 'logs'))
+  await writeFile(join(repo, '.gitignore'), 'logs/\n')
+  await writeFile(join(repo, 'src', 'client.ts'), '')
+  await writeFile(join(repo, 'generated', 'api', 'client-schema.ts'), '')
+  const [userData, cleanUserData] = await seedWorkspace([{ path: repo, kind: 'project' }])
+  const workspaceFile = join(userData, 'workspaces', 'default.hatfield-workspace')
+  const saved = async (): Promise<unknown> => {
+    const document: unknown = JSON.parse(await readFile(workspaceFile, 'utf8'))
+    return document
+  }
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showView(page, 'Files')
+        await item(page, 'app main').click()
+        await item(page, 'generated').click()
+        await expect(item(page, 'api')).toBeVisible()
+
+        // A folder git already ignores has nothing to exclude.
+        await item(page, 'logs').click({ button: 'right' })
+        await expect(page.getByRole('menuitem', { name: 'Reload from Disk' })).toBeVisible()
+        await expect(
+          page.getByRole('menuitem', { name: 'Mark Directory as Excluded' })
+        ).toHaveCount(0)
+        await page.keyboard.press('Escape')
+
+        await contextMenu(page, item(page, 'generated'), 'Mark Directory as Excluded')
+        await expect(item(page, 'generated')).toHaveAttribute('aria-description', 'Excluded')
+        await expect(item(page, 'generated')).toHaveAttribute('data-ignored', 'true')
+        await expect(item(page, 'api')).toHaveAttribute('data-ignored', 'true')
+        await expect(item(page, 'src')).not.toHaveAttribute('data-ignored')
+        await saveScreenshot(page, 'file-tree-excluded-folder')
+        expect(await saved()).toHaveProperty('folders', [
+          { path: repo, kind: 'project', excluded: ['generated'] }
+        ])
+
+        await page.getByRole('button', { name: 'Hide Ignored Files' }).click()
+        await expect(tree(page).getByRole('treeitem')).toHaveText(['appmain', 'src', '.gitignore'])
+        await page.getByRole('button', { name: 'Hide Ignored Files' }).click()
+
+        await item(page, 'src').click()
+        await expect(await goToFile(page, 'client')).toHaveText([/^client\.tssrc$/])
+        await page.keyboard.press('Escape')
+
+        // Only the folder the user excluded offers to cancel it, not one inside it.
+        await item(page, 'api').click({ button: 'right' })
+        await expect(page.getByRole('menuitem', { name: 'Reload from Disk' })).toBeVisible()
+        await expect(page.getByRole('menuitem', { name: /Exclu/ })).toHaveCount(0)
+        await page.keyboard.press('Escape')
+
+        await contextMenu(page, item(page, 'generated'), 'Cancel Exclusion')
+        await expect(item(page, 'generated')).not.toHaveAttribute('data-ignored')
+        await expect(item(page, 'api')).not.toHaveAttribute('data-ignored')
+        expect(await saved()).toHaveProperty('folders', [{ path: repo, kind: 'project' }])
+        await expect(await goToFile(page, 'client')).toHaveText([
+          /^client\.tssrc$/,
+          /^client-schema\.tsgenerated\/api$/
+        ])
       },
       { userDataDir: userData }
     )

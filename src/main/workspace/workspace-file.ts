@@ -35,8 +35,13 @@ function containedInstructionsFile(stored: string, file: string): string | null 
   return extname(path).toLowerCase() === '.md' ? path : null
 }
 
-/** A folder of an open workspace, by absolute path. */
-export type WorkspaceEntry = { path: string; kind: WorkspaceFolderKind; multiRepo?: true }
+/** A folder of an open workspace, by absolute path; `excluded` stays relative to it. */
+export type WorkspaceEntry = {
+  path: string
+  kind: WorkspaceFolderKind
+  multiRepo?: true
+  excluded?: string[]
+}
 
 /** What a workspace file holds, with paths absolute. */
 export type WorkspaceContents = {

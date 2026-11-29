@@ -1,4 +1,5 @@
 import type { TerminalLayout } from '../../shared/terminal-workspace-api'
+import { parseExcludedFolders } from './excluded-folders'
 import { parseTerminalLayout } from './terminal-layout'
 import { isPlainObject } from '../../shared/plain-object'
 import type { WorkspaceFolderKind } from '../../shared/workspace-api'
@@ -6,8 +7,16 @@ import type { WorkspaceFolderKind } from '../../shared/workspace-api'
 /** On-disk format of a `.hatfield-workspace` file. Bump the version when the shape changes. */
 const WORKSPACE_DOCUMENT_VERSION = 1
 
-/** A saved folder; `multiRepo` marks a project whose repositories are the folders directly inside it. */
-type WorkspaceDocumentFolder = { path: string; kind: WorkspaceFolderKind; multiRepo?: true }
+/**
+ * A saved folder; `multiRepo` marks a project whose repositories are the folders directly inside it,
+ * `excluded` the folders inside it the user excluded, relative to it.
+ */
+type WorkspaceDocumentFolder = {
+  path: string
+  kind: WorkspaceFolderKind
+  multiRepo?: true
+  excluded?: string[]
+}
 
 export type WorkspaceDocument = {
   version: typeof WORKSPACE_DOCUMENT_VERSION
@@ -49,12 +58,16 @@ export function parseWorkspaceDocument(text: string): ParsedWorkspaceDocument {
     }
     // Folders saved before kinds existed, or with a kind this version doesn't know, are projects.
     if (read.has(folder.path)) continue
-    if (folder.kind === 'folder') read.set(folder.path, { path: folder.path, kind: 'folder' })
+    const excluded = parseExcludedFolders(folder.excluded)
+    const exclusions = excluded.length > 0 ? { excluded } : {}
+    if (folder.kind === 'folder')
+      read.set(folder.path, { path: folder.path, kind: 'folder', ...exclusions })
     else
       read.set(folder.path, {
         path: folder.path,
         kind: 'project',
-        ...(folder.multiRepo === true ? { multiRepo: true } : {})
+        ...(folder.multiRepo === true ? { multiRepo: true } : {}),
+        ...exclusions
       })
   }
   const terminals = parseTerminalLayout(data.terminals, false, true)

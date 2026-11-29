@@ -2,7 +2,9 @@ import type { PaneLeaf, PaneLayout, TerminalLayout } from '../../shared/terminal
 import { pinKey } from '../../shared/pinned-session'
 import { app } from 'electron'
 import { readdir, rename, stat } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { isPathInside } from '../files/path-containment'
+import { excludedFolderPath } from './excluded-folders'
 import type { Notice } from '../../shared/notice'
 import { isRepositoryRoot } from '../git/git-repository'
 import type {
@@ -138,12 +140,13 @@ class WorkspaceStore {
     const { workspace, state } = await this.ready()
     const terminalGeneration = this.terminalGeneration
     const folders: WorkspaceFolder[] = await Promise.all(
-      workspace.folders.map(async ({ path, kind, multiRepo }) => ({
+      workspace.folders.map(async ({ path, kind, multiRepo, excluded }) => ({
         path,
         name: folderName(path),
         kind,
         multiRepo: multiRepo === true,
-        missing: !(await isDirectory(path))
+        missing: !(await isDirectory(path)),
+        excluded: excluded ?? []
       }))
     )
     const recentWorkspaces = state.recent.filter((item) => item.kind === 'workspace')
@@ -221,9 +224,12 @@ class WorkspaceStore {
       if (workspace.problem) throw new Error(workspace.problem)
       if (!workspace.folders.some((folder) => folder.path === path)) return false
       // A folder hidden from Projects stops being a multi-repo folder too.
-      const folders = workspace.folders.map((folder) =>
-        folder.path !== path ? folder : kind === 'project' ? { ...folder, kind } : { path, kind }
-      )
+      const folders = workspace.folders.map((folder): WorkspaceEntry => {
+        if (folder.path !== path) return folder
+        if (kind === 'project') return { ...folder, kind }
+        const { multiRepo: _dropped, ...rest } = folder
+        return { ...rest, kind }
+      })
       await writeWorkspaceFile(workspace.file, { ...workspace, folders })
       workspace.folders = folders
       return true
@@ -235,13 +241,51 @@ class WorkspaceStore {
     return this.change(async ({ workspace }) => {
       if (workspace.problem) throw new Error(workspace.problem)
       if (!workspace.folders.some((folder) => folder.path === path)) return false
-      const folders = workspace.folders.map((folder): WorkspaceEntry =>
-        folder.path !== path
-          ? folder
-          : multiRepo
-            ? { path, kind: 'project', multiRepo: true }
-            : { path, kind: folder.kind }
-      )
+      const folders = workspace.folders.map((folder): WorkspaceEntry => {
+        if (folder.path !== path) return folder
+        if (multiRepo) return { ...folder, kind: 'project', multiRepo: true }
+        const { multiRepo: _dropped, ...rest } = folder
+        return rest
+      })
+      await writeWorkspaceFile(workspace.file, { ...workspace, folders })
+      workspace.folders = folders
+      return true
+    })
+  }
+
+  /**
+   * Excludes a folder inside a workspace folder, or cancels its exclusion, in the workspace file;
+   * false when nothing changed (already so, or inside a folder already excluded).
+   */
+  setDirectoryExcluded(path: string, excluded: boolean): Promise<boolean> {
+    return this.change(async ({ workspace }) => {
+      if (workspace.problem) throw new Error(workspace.problem)
+      const target = resolve(path)
+      const owner = workspace.folders
+        .filter((folder) => target !== folder.path && isPathInside(target, folder.path))
+        .toSorted((a, b) => b.path.length - a.path.length)[0]
+      const stored =
+        owner === undefined
+          ? null
+          : excludedFolderPath(relative(owner.path, target).split(sep).join('/'))
+      if (owner === undefined || stored === null)
+        throw new Error(`Only a folder inside a workspace folder can be excluded: ${path}`)
+      const current = owner.excluded ?? []
+      let next: string[]
+      if (excluded) {
+        if (!(await isDirectory(target))) throw new Error(`Not a folder: ${path}`)
+        if (current.some((each) => stored === each || stored.startsWith(`${each}/`))) return false
+        // Exclusions inside the new one say nothing more.
+        next = [...current.filter((each) => !each.startsWith(`${stored}/`)), stored].toSorted()
+      } else {
+        next = current.filter((each) => each !== stored)
+        if (next.length === current.length) return false
+      }
+      const folders = workspace.folders.map((folder): WorkspaceEntry => {
+        if (folder !== owner) return folder
+        const { excluded: _old, ...rest } = folder
+        return next.length > 0 ? { ...rest, excluded: next } : rest
+      })
       await writeWorkspaceFile(workspace.file, { ...workspace, folders })
       workspace.folders = folders
       return true
@@ -422,7 +466,7 @@ class WorkspaceStore {
     if (listed?.kind === 'project') return false
     const folders = listed
       ? workspace.folders.map((entry) =>
-          entry.path === folder ? { path: folder, kind: 'project' as const } : entry
+          entry.path === folder ? { ...entry, kind: 'project' as const } : entry
         )
       : [
           ...workspace.folders,

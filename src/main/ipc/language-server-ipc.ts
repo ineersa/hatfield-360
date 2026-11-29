@@ -91,9 +91,16 @@ export function registerLanguageServerIpc(): void {
       const command = await definition.command()
       if ('missing' in command)
         return { kind: 'missing', server: definition.name, message: command.missing }
+      const realRoot = await realpath(root).catch(() => root)
+      const excluded = (await fileRoots.excludedPaths()).filter(
+        (each) => isPathInside(each, root) || isPathInside(each, realRoot)
+      )
       const configuration =
-        (await definition.configure?.(root, join(app.getPath('userData'), 'language-servers'))) ??
-        {}
+        (await definition.configure?.(
+          root,
+          join(app.getPath('userData'), 'language-servers'),
+          excluded
+        )) ?? {}
       return {
         kind: 'connected',
         connection: languageServerSessions.connect(

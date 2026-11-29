@@ -4,12 +4,14 @@ import {
   SEARCH_EVERYWHERE_QUERY_LIMIT,
   UNLISTED_PATHS_LIMIT
 } from '../../shared/search-everywhere-api'
-import { fileIndex } from '../search/file-index'
+import { fileIndex, type IndexedFolder } from '../search/file-index'
 import { workspaceStore } from '../workspace/workspace-store'
 import { handleTrusted } from './trusted-ipc'
 
-const workspaceFolders = async (): Promise<string[]> =>
-  (await workspaceStore.view()).folders.filter((folder) => !folder.missing).map((f) => f.path)
+const workspaceFolders = async (): Promise<IndexedFolder[]> =>
+  (await workspaceStore.view()).folders
+    .filter((folder) => !folder.missing)
+    .map((folder) => ({ path: folder.path, excluded: folder.excluded }))
 
 /** Set by the first search, which starts the index; cleared if starting it failed, to try again. */
 let following: Promise<void> | null = null

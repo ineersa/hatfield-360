@@ -67,6 +67,8 @@ const desktopApi: DesktopApi = {
     ipcRenderer.invoke(WORKSPACE_CHANNELS.setFolderKind, path, kind),
   setWorkspaceFolderMultiRepo: (path, multiRepo) =>
     ipcRenderer.invoke(WORKSPACE_CHANNELS.setFolderMultiRepo, path, multiRepo),
+  setDirectoryExcluded: (path, excluded) =>
+    ipcRenderer.invoke(WORKSPACE_CHANNELS.setDirectoryExcluded, path, excluded),
   openWorkspaceFile: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.openFile),
   openRecent: (target) => ipcRenderer.invoke(WORKSPACE_CHANNELS.openRecent, target),
   removeRecent: (target) => ipcRenderer.invoke(WORKSPACE_CHANNELS.removeRecent, target),

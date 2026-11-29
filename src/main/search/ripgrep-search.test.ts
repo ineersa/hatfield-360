@@ -199,6 +199,34 @@ describe.skipIf(process.platform === 'win32')('startRipgrep', () => {
     ])
   })
 
+  it('leaves out a folder the user excluded, whatever the file mask, unless non-project files are asked for', async () => {
+    await mkdir(join(app, 'gen [x]'))
+    await writeFile(join(app, 'gen [x]', 'b.ts'), 'needle\n')
+    await mkdir(join(app, 'src', 'gen'))
+    await writeFile(join(app, 'src', 'gen', 'c.ts'), 'needle\n')
+    const excluded = [join(app, 'gen [x]'), join(app, 'src', 'gen')]
+    const run = (change: Partial<SearchQuery>): Promise<SearchFileResult[]> =>
+      new Promise((resolve) => {
+        const files: SearchFileResult[] = []
+        startRipgrep(
+          query(change),
+          [app],
+          { results: (batch) => files.push(...batch), done: () => resolve(files) },
+          excluded
+        )
+      })
+
+    expect(found(await run({}))).toEqual(['src/a.ts'])
+    expect(found(await run({ fileMask: '*.ts' }))).toEqual(['src/a.ts'])
+    expect(found(await run({ includeNonProject: true }))).toEqual([
+      'build.log',
+      'gen [x]/b.ts',
+      'node_modules/lib/index.js',
+      'src/a.ts',
+      'src/gen/c.ts'
+    ])
+  })
+
   it('stops at the match limit', async () => {
     await writeFile(join(app, 'many.txt'), 'needle\n'.repeat(SEARCH_MATCH_LIMIT + 50))
     const { files, limited } = await search({})

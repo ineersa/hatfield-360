@@ -11,6 +11,7 @@ import {
 } from '../../shared/search-api'
 import { unpackedPath } from '../asar-unpacked-path'
 import { isPathInside } from '../files/path-containment'
+import { escapeGlob } from '../git/ignore-rules'
 
 /** Longer lines are cut to this many characters around the match. */
 const LINE_TEXT_LIMIT = 400
@@ -29,8 +30,15 @@ export function fileMaskGlobs(mask: string): string[] {
     .filter((glob) => glob !== '' && glob !== '!')
 }
 
-/** ripgrep's arguments for `query` over `paths`: JSON output, never a shell, never following links. */
-export function ripgrepArgs(query: SearchQuery, paths: string[]): string[] {
+/**
+ * ripgrep's arguments for `query` over `paths`: JSON output, never a shell, never following links,
+ * none of the `excluded` folders (absolute) unless non-project files are asked for.
+ */
+export function ripgrepArgs(
+  query: SearchQuery,
+  paths: string[],
+  excluded: readonly string[] = []
+): string[] {
   const args = [
     '--json',
     // A user's ripgreprc must not change what the app finds.
@@ -49,6 +57,9 @@ export function ripgrepArgs(query: SearchQuery, paths: string[]): string[] {
     for (const name of DEPENDENCY_FOLDER_NAMES) args.push(`--glob=!${name}`)
   }
   for (const glob of fileMaskGlobs(query.fileMask)) args.push(`--iglob=${glob}`)
+  // After the mask: a later glob wins, and a mask must not take an excluded folder back in.
+  if (!query.includeNonProject)
+    for (const folder of excluded) args.push(`--glob=!${escapeGlob(folder)}`)
   // `--regexp=` keeps a query that starts with `-` from reading as an option; `--` ends options before paths.
   args.push(`--regexp=${query.text}`, '--', ...paths)
   return args
@@ -124,9 +135,12 @@ export type SearchListener = {
 export function startRipgrep(
   query: SearchQuery,
   paths: string[],
-  listener: SearchListener
+  listener: SearchListener,
+  excluded: readonly string[] = []
 ): () => void {
-  const child = spawn(unpackedPath(rgPath), ripgrepArgs(query, paths), {
+  const child = spawn(unpackedPath(rgPath), ripgrepArgs(query, paths, excluded), {
+    // ripgrep matches a glob against the path from where it runs: from `/`, an absolute one matches.
+    cwd: '/',
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true
   })
