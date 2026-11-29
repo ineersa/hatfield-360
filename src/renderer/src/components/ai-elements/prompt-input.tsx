@@ -903,6 +903,13 @@ export const PromptInputTextarea = ({
         return
       }
 
+      if (e.code === 'KeyJ' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) {
+        e.preventDefault()
+        // insertText keeps the newline on the undo stack and fires React's onChange.
+        document.execCommand('insertText', false, '\n')
+        return
+      }
+
       if (e.key === 'Enter') {
         if (isComposing || e.nativeEvent.isComposing) {
           return
