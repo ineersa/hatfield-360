@@ -16,3 +16,22 @@ export function agoText(at: number, now = Date.now()): string {
   const elapsed = elapsedSince(at, now)
   return elapsed === 'yesterday' ? elapsed : `${elapsed} ago`
 }
+
+const AGE_UNITS: readonly [string, number][] = [
+  ['year', 365 * DAY],
+  ['month', 30 * DAY],
+  ['week', 7 * DAY],
+  ['day', DAY],
+  ['hour', HOUR],
+  ['minute', MINUTE]
+]
+
+/** How long ago `at` was in words, as git and VS Code say it: `3 days ago`, `8 months ago`. */
+export function ageText(at: number, now = Date.now()): string {
+  const elapsed = now - at
+  for (const [unit, size] of AGE_UNITS) {
+    const count = Math.floor(elapsed / size)
+    if (count >= 1) return `${count} ${unit}${count === 1 ? '' : 's'} ago`
+  }
+  return 'just now'
+}

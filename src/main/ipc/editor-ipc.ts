@@ -4,11 +4,14 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import {
   EDITOR_CHANNELS,
+  EDITOR_FILE_LIMITS,
   type EditorBaseText,
+  type EditorBlame,
   type EditorFile,
   type EditorWriteResult
 } from '../../shared/editor-api'
 import { readEditorFile, textVersion } from '../files/editor-file-read'
+import { blameText } from '../git/blame'
 import { changeMarkerBase } from '../git/change-marker-base'
 import { fileRoots } from '../files/file-roots'
 import { locateEditorFile, writeFileInRoots, writeFileReadAs } from '../files/guarded-file'
@@ -26,9 +29,19 @@ const rootPaths = async (): Promise<string[]> =>
 /** Change markers only for files in a project or worktree: plain folders aren't git's. */
 async function baseText(path: string, base: unknown): Promise<EditorBaseText> {
   if (base !== 'head' && base !== 'branch') throw new Error('Expected head or branch')
-  const roots = (await fileRoots.current()).filter((root) => root.git).map((root) => root.path)
-  const real = await resolveInsideRoots(path, roots)
+  const real = await resolveInsideRoots(path, await gitRootPaths())
   return real === null ? { status: 'none' } : changeMarkerBase(real, base)
+}
+
+const gitRootPaths = async (): Promise<string[]> =>
+  (await fileRoots.current()).filter((root) => root.git).map((root) => root.path)
+
+/** Blame, like change markers, only for files in a project or worktree. */
+async function blame(path: string, contents: unknown): Promise<EditorBlame> {
+  if (typeof contents !== 'string') throw new Error("Expected the editor's text")
+  if (contents.length > EDITOR_FILE_LIMITS.editable) return { status: 'none' }
+  const real = await resolveInsideRoots(path, await gitRootPaths())
+  return real === null ? { status: 'none' } : blameText(real, contents)
 }
 
 function checkedPath(path: unknown): string {
@@ -148,6 +161,9 @@ export function registerEditorIpc(): void {
   handleTrusted(EDITOR_CHANNELS.read, (event, path) => read(event.sender, checkedPath(path)))
 
   handleTrusted(EDITOR_CHANNELS.baseText, (_event, path, base) => baseText(checkedPath(path), base))
+  handleTrusted(EDITOR_CHANNELS.blame, (_event, path, contents) =>
+    blame(checkedPath(path), contents)
+  )
 
   handleTrusted(EDITOR_CHANNELS.release, (event, path) => {
     const page = held.get(event.sender)

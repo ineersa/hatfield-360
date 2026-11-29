@@ -32,9 +32,30 @@ export type EditorWriteResult =
  */
 export type EditorBaseText = { status: 'text'; text: string } | { status: 'none' }
 
+/** The commit that last changed some of a file's lines, as `git blame` names it. */
+export type BlameCommit = {
+  hash: string
+  author: string
+  /** When the author made it, in milliseconds since the epoch. */
+  authorTime: number
+  summary: string
+  /** The whole commit message. */
+  message: string
+}
+
+/**
+ * Who last changed each line of the editor's text: `lines[i]` is the hash of line i+1's commit in
+ * `commits`, or null for a line not committed yet. `none` for a file outside a repository, one git
+ * doesn't track, or a binary one.
+ */
+export type EditorBlame =
+  | { status: 'blame'; commits: Record<string, BlameCommit>; lines: (string | null)[] }
+  | { status: 'none' }
+
 export const EDITOR_CHANNELS = {
   read: 'editor:read-file',
   baseText: 'editor:base-text',
+  blame: 'editor:blame',
   write: 'editor:write-file',
   release: 'editor:release-file',
   changed: 'editor:files-changed',
@@ -62,6 +83,8 @@ export type EditorApi = {
   ) => Promise<EditorWriteResult>
   /** The file's text at what its change markers compare with: HEAD, or where the branch left its base. */
   readBaseText: (path: string, base: ChangeMarkerBase) => Promise<EditorBaseText>
+  /** Who last changed each line of `contents`, the editor's text of `path` (unsaved edits included). */
+  blameText: (path: string, contents: string) => Promise<EditorBlame>
   /** The editor no longer holds the file: outside the workspace, it can't be written any more. */
   releaseTextFile: (path: string) => Promise<void>
   /** Files this page holds changed, appeared or went away on disk (including its own saves). */

@@ -316,6 +316,8 @@ export function editorColorTheme(scheme: EditorScheme, menu: MenuColors): ColorT
     ['editorGutter.addedBackground', colors.ADDED_LINES_COLOR],
     ['editorGutter.modifiedBackground', colors.MODIFIED_LINES_COLOR],
     ['editorGutter.deletedBackground', colors.DELETED_LINES_COLOR],
+    // Text drawn in the editor without a background (code vision, the blame note).
+    ['editorCodeLens.foreground', attributes.INLAY_TEXT_WITHOUT_BACKGROUND?.foreground],
     ['diffEditor.insertedLineBackground', attributes.DIFF_INSERTED?.background],
     ['diffEditor.insertedTextBackground', attributes.DIFF_INSERTED?.background],
     ['diffEditor.removedLineBackground', attributes.DIFF_DELETED?.background],

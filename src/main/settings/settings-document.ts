@@ -158,6 +158,7 @@ const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = 
   'editor.fontSize': fontSize,
   'editor.lineHeight': lineHeight,
   'editor.changeMarkers': oneOf(CHANGE_MARKERS.map((each) => each.value)),
+  'editor.gitBlame': flag,
   'workbench.iconTheme': oneOf(ICON_THEMES),
   'workbench.colorTheme': oneOf(ids(APP_THEMES)),
   'editor.colorTheme': oneOf(ids(EDITOR_THEMES)),

@@ -46,6 +46,8 @@ export type Settings = {
   'editor.lineHeight': number
   /** What the editor's gutter marks lines as changed against, or off. */
   'editor.changeMarkers': ChangeMarkers
+  /** Show who last changed the caret's line, and why, at its end. */
+  'editor.gitBlame': boolean
   'workbench.iconTheme': IconTheme
   /** The UI chrome's colours, text styles and shapes. */
   'workbench.colorTheme': AppThemeId
@@ -142,6 +144,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // JetBrains IDEs' default line spacing.
   'editor.lineHeight': 1.2,
   'editor.changeMarkers': 'head',
+  'editor.gitBlame': false,
   'workbench.iconTheme': 'catppuccin',
   'workbench.colorTheme': 'islands-dark',
   'editor.colorTheme': 'islands-dark',
