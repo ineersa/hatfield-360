@@ -30,7 +30,8 @@ const AGE_UNITS: readonly [string, number][] = [
 export function ageText(at: number, now = Date.now()): string {
   const elapsed = now - at
   for (const [unit, size] of AGE_UNITS) {
-    const count = Math.floor(elapsed / size)
+    // A month is 30 days: 360 to 364 days are still 11 months, not 12.
+    const count = Math.min(Math.floor(elapsed / size), unit === 'month' ? 11 : Infinity)
     if (count >= 1) return `${count} ${unit}${count === 1 ? '' : 's'} ago`
   }
   return 'just now'

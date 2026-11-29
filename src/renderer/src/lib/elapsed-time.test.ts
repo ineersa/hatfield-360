@@ -12,6 +12,7 @@ describe('ageText', () => {
     expect(before('2026-06-14T12:00:00Z')).toBe('1 day ago')
     expect(before('2026-06-01T12:00:00Z')).toBe('2 weeks ago')
     expect(before('2025-10-15T12:00:00Z')).toBe('8 months ago')
+    expect(before('2025-06-20T12:00:00Z')).toBe('11 months ago')
     expect(before('2024-06-15T12:00:00Z')).toBe('2 years ago')
   })
 

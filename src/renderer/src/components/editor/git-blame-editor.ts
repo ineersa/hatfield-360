@@ -8,6 +8,7 @@ import { ageText } from '@/lib/elapsed-time'
 import { useSettingsStore } from '@/state/settings-store'
 import { useSourceControlStore } from '@/state/source-control-store'
 import type { BlameCommit, EditorBlame } from '../../../../shared/editor-api'
+import type { SourceControlGroup } from '../../../../shared/source-control-api'
 import { monaco } from './monaco-environment'
 
 const TOGGLE = 'hatfield.git.toggleBlame'
@@ -52,9 +53,12 @@ function blameOf(path: string, model: monaco.editor.ITextModel): Promise<EditorB
 const truncated = (text: string): string =>
   text.length > SUMMARY_LENGTH ? `${text.slice(0, SUMMARY_LENGTH)}…` : text
 
-/** Text a hover shows as written: Markdown's own characters escaped, every line break kept. */
+/** Text a hover shows as written: Markdown's characters escaped, indents and line breaks kept. */
 const literal = (text: string): string =>
-  text.replaceAll(/[\\`*_{}[\]()#+\-.!|<>~]/g, '\\$&').replaceAll('\n', '  \n')
+  text
+    .replaceAll(/[\\`*_{}[\]()#+\-.!|<>~=&]/g, '\\$&')
+    .replaceAll(/^[ \t]+/gm, (indent) => '&nbsp;'.repeat(indent.length))
+    .replaceAll('\n', '  \n')
 
 function noteOf(commit: BlameCommit | null): {
   text: string
@@ -91,10 +95,12 @@ async function showBlame(): Promise<void> {
     return
   }
   const version = model.getVersionId()
+  const asked = generation
   const blame = await blameOf(path, model)
-  // Moved on while git ran: another file, an edit, the caret elsewhere, or blame turned off.
+  // Moved on while git ran: another file, an edit, a commit, the caret elsewhere, or blame off.
   if (
     !enabled ||
+    generation !== asked ||
     target !== current ||
     current.editor.getModel() !== model ||
     model.getVersionId() !== version ||
@@ -136,6 +142,16 @@ function readAgain(): void {
   void showBlame()
 }
 
+/** What a commit, checkout or rebase changes in the Git view; a status read alone doesn't. */
+const headState = (groups: readonly SourceControlGroup[] | null): string =>
+  JSON.stringify(
+    groups?.map((group) =>
+      group.status === 'git'
+        ? [group.root, group.branch, group.ahead, group.behind, group.operation, group.files]
+        : [group.root, group.status]
+    ) ?? null
+  )
+
 /** Makes `editor` the one whose caret's line shows its blame. */
 export function attachGitBlame(
   editor: monaco.editor.ICodeEditor,
@@ -144,13 +160,27 @@ export function attachGitBlame(
   target = { editor, path }
   note = editor.createDecorationsCollection()
   const swapped = editor.onDidChangeModel(() => note?.clear())
-  const edited = editor.onDidChangeModelContent(() => note?.clear())
+  // Typing on the caret's line hides its note until the caret leaves; other edits place it again.
+  const edited = editor.onDidChangeModelContent((event) => {
+    const line = editor.getPosition()?.lineNumber
+    const onLine = event.changes.some(
+      ({ range }) =>
+        line !== undefined && range.startLineNumber <= line && line <= range.endLineNumber
+    )
+    if (onLine || line === undefined) note?.clear()
+    else void showBlame()
+  })
   const moved = editor.onDidChangeCursorPosition((event) => {
     if (event.position.lineNumber !== notedLine) void showBlame()
   })
   window.addEventListener('focus', readAgain)
   const unsubscribe = useSourceControlStore.subscribe((state, previous) => {
-    if (state.groups !== previous.groups) readAgain()
+    if (
+      state.groups !== previous.groups &&
+      headState(state.groups) !== headState(previous.groups)
+    ) {
+      readAgain()
+    }
   })
   return () => {
     swapped.dispose()
