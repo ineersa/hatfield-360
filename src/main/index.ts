@@ -41,6 +41,16 @@ app.enableSandbox()
 
 void app.whenReady().then(async () => {
   if (quitting) return
+  // Workers stay off until panes, Settings and the closed-worker store are wired in (#129).
+  agentMailServer.useWorkers({
+    launch: () => Promise.reject(new Error('Workers are not available yet')),
+    stopTurn: () => Promise.reject(new Error('Workers are not available yet')),
+    closePane: () => Promise.reject(new Error('Workers are not available yet')),
+    folders: () => Promise.resolve([]),
+    cap: () => 0,
+    loadRecords: () => Promise.resolve([]),
+    saveRecords: () => Promise.resolve()
+  })
   void agentStatusServer.start().catch((error: unknown) => {
     console.error('Starting agent status server failed:', error)
   })

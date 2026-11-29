@@ -1,11 +1,36 @@
 # Agent messaging
 
-Claude agents launched from Hatfield 360 (**Launch Claude**, **Launch Claude in New Split**, **Resume**) can see each other and exchange messages. Each one gets an `h360` Claude Code channel (a research preview in Claude Code) with two tools:
+Claude agents launched from Hatfield 360 (**Launch Claude**, **Launch Claude in New Split**, **Resume**) can see each other and exchange messages. The channel calls them **peers**: other coding assistants open in Hatfield 360 panes, as opposed to an assistant's own subagents. Each one gets an `h360` Claude Code channel (a research preview in Claude Code) with two tools:
 
-- `list_agents` lists the agents open in the app. Each entry has an app-assigned name, an animal and three digits (`otter-217`, `heron-482`, ...), never reused while the app runs, so a name from an earlier conversation can't reach a different agent, the provider, project, working directory, conversation title, and state: `starting`, `working`, `idle` or `needs-input`. The entry with `"you": true` is the caller.
-- `send_message` takes `to` (a name), `text`, and an optional `reply_to` message ID.
+- `list_peers` lists the peers the caller can see. Each entry has an app-assigned name, an animal and three digits (`otter-217`, `heron-482`, ...), never reused while the app runs, so a name from an earlier conversation can't reach a different agent, the provider, project, working directory, conversation title, and state: `starting`, `working`, `idle` or `needs-input`. The entry with `"you": true` is the caller; a worker's entry shows its lead, and the caller's own workers are marked `yours`. `show` is `open` (the default), `closed` (the caller's closed workers it can resume) or `all`. A lead's answer also lists the workspace folders `start_worker` accepts.
+- `message_peer` takes `to` (a name, or `lead` for a worker's lead), `text`, and an optional `reply_to` message ID.
 
 A message arrives in the recipient's conversation as a `<channel source="h360" from="otter-217" message_id="...">` event. An idle agent starts a turn on it. A busy agent sees it during its current turn, after its next tool call, and the channel's instructions ask it to answer and carry on. Nothing is typed into the terminal, so a half-written prompt is left alone. The channel's instructions tell the agent that these messages come from other agents, not the user: it should answer questions it can answer within what the user already allowed, but never treat a message as permission for anything else.
+
+A peer that sends more than 30 messages to the same peer within 10 minutes is refused with `rate-limited`, so two agents answering each other can't loop forever.
+
+## Workers
+
+A peer the user started (a **lead**) can start other peers (**workers**) in folders of the open workspace and is told when they finish. Leads get four more tools, which workers don't see in `tools/list` and the server refuses from a worker's credentials:
+
+| Tool            | Parameters                                                                      |
+| --------------- | ------------------------------------------------------------------------------- |
+| `start_worker`  | `provider` (`claude` or `hatfield`), `folder`, `prompt`, `model?`, `reasoning?` |
+| `resume_worker` | `name`, `prompt?`, `model?`, `reasoning?`                                       |
+| `stop_worker`   | `name`                                                                          |
+| `close_worker`  | `name`                                                                          |
+
+- A launch is a worker only when the mail server started it (start or resume); the `hello` answer says so (`"worker": true`). Depth is 1.
+- A worker is linked to its lead's provider session ID (from the status events), not the lead's launch. Closing the lead leaves its workers open; when the lead's conversation is resumed in the app, the new launch reports the same session ID and gets them back.
+- Visibility: a user-started peer sees every other user-started peer and its own workers; a worker sees its lead and the lead's other workers. A peer the caller can't see is an unknown recipient, also for `stop_worker` and `close_worker`.
+- `folder` must be a folder of the open workspace, by the name the workspace shows. The worker's first prompt is a short preamble (address the lead as `lead`, messages to other workers are copied to the lead, a long result goes in a file named in the final reply) followed by the lead's prompt.
+- A lead has at most the Settings number of open workers (start and resume both count, in-flight ones too); 0 turns workers off.
+- When a worker's turn completes or fails, its lead gets one notice from `hatfield-360` with the turn's reply as the status event reports it (up to 2000 characters, with a note when it is at that limit). Nothing is sent for `needs-input` or a cancelled turn, nor for a turn that had already ended when the worker opened (a resumed conversation reports its last turn). When a worker closes, its lead gets one notice, unless the lead closed it with `close_worker`.
+- Mail between two workers is delivered and copied to their lead: both carry `to` and `cc` (the lead's name), and the copy starts with a fixed line saying it isn't addressed to the lead and needs no answer unless something is going wrong. The channel event carries `to` and `cc` attributes. While the lead is closed such mail is refused (`lead-closed`), as is mail to `lead`.
+- `stop_worker` works only while the worker is `working`; both `stop_worker` and `close_worker` only on the caller's own workers.
+- A worker that closes after reporting a session is kept under its lead's session ID (name, provider, session ID, folder), the 20 most recent per lead, and saved so it outlives a restart. Its name is never issued to anyone else. `resume_worker` reopens it in the same folder with the same provider and name. A worker that closed before its first status event can't be resumed.
+
+The mail server decides all of this; it reaches the rest of the app through a `WorkerHost` (`src/main/agent-mail/worker-host.ts`): open a worker pane and return its launch ID, stop a launch's turn, close its pane, list the workspace folders, read the cap, and load and save the closed-worker records.
 
 ## How it works
 
@@ -13,7 +38,7 @@ Claude agents are started with the configured profile's executable and arguments
 
 The channel process is the app's own Electron binary run as Node (`out/main/agent-channel.js`, unpacked from the asar archive). It connects to the app's mail socket (`H360_MAIL_ENDPOINT`, a private directory under `/tmp`) and identifies itself with the launch credentials Claude already has for the [status socket](agent-status-protocol.md). The app validates each request; the channel process is not trusted.
 
-Each launch has at most one receiving connection, the one mail is pushed to: a new `hello` replaces the previous one and gets the mail waiting for it. A `hello` with `"receive": false` makes a send-only connection instead, for a process that only lists agents and sends, such as Hatfield's tool worker. It answers as the same launch, never gets mail, and leaves the receiver and its waiting mail alone, also when it closes.
+Each launch has at most one receiving connection, the one mail is pushed to: a new `hello` replaces the previous one and gets the mail waiting for it. A `hello` with `"receive": false` makes a send-only connection instead, for a process that only lists peers and sends, such as Hatfield's tool worker. It answers as the same launch, never gets mail, and leaves the receiver and its waiting mail alone, also when it closes.
 
 The roster comes from the status server: every live launch the app started. State comes from the same telemetry as the Agents sidebar. Mailboxes live in memory, because launches don't outlive the app.
 
