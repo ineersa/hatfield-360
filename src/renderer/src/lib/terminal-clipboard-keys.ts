@@ -6,6 +6,10 @@ export type TerminalClipboardAction = 'copy' | 'paste' | 'app-paste' | 'ignore' 
 
 type KeyPress = Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>
 
+/** Ctrl+C (with or without Shift), which a program reads as "interrupt": hunk quits on it. */
+export const isInterruptKey = (event: KeyPress): boolean =>
+  event.ctrlKey && event.code === 'KeyC' && !event.altKey && !event.metaKey
+
 /**
  * Linux and Windows: Ctrl+V and Shift+Insert paste; Ctrl+C copies a selection (without one it
  * stays the interrupt); Ctrl+Shift+C and Ctrl+Insert copy. Ctrl+Shift+V goes to the program as

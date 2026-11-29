@@ -17,7 +17,8 @@ const folder = (path: string, multiRepo: boolean) => ({
   path,
   name: path,
   missing: false,
-  multiRepo
+  multiRepo,
+  excluded: []
 })
 
 it("reads project folders and a multi-repo folder's repositories, never linked worktrees", () => {

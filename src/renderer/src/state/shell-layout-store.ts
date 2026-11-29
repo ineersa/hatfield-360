@@ -28,6 +28,7 @@ type ShellLayoutState = {
   showAgents: () => void
   /** Shows the Files view, where editor tabs are, leaving Settings. */
   showFiles: () => void
+  showGit: () => void
   /** Activating the current view toggles its side panel, like JetBrains tool window buttons. */
   activateView: (view: ShellViewId) => void
   /** Shows the view with its side panel open, whatever was shown before. */
@@ -101,6 +102,7 @@ export const useShellLayoutStore = create<ShellLayoutState>((set, get) => ({
   closeSettings: () => set({ settingsOpen: false }),
   showAgents: () => set({ activeView: 'agents', settingsOpen: false }),
   showFiles: () => set({ activeView: 'files', settingsOpen: false }),
+  showGit: () => set({ activeView: 'git', settingsOpen: false }),
   activateView: (view) => {
     set((state) => {
       // Leaving Settings shows the chosen view as it was, without toggling its panel.

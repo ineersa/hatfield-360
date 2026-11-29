@@ -6,7 +6,14 @@ const project: TreeRoot = {
   path: '/work/app',
   name: 'app',
   branch: 'main',
-  folder: { path: '/work/app', name: 'app', kind: 'project', missing: false, multiRepo: false },
+  folder: {
+    path: '/work/app',
+    name: 'app',
+    kind: 'project',
+    missing: false,
+    multiRepo: false,
+    excluded: []
+  },
   // A linked worktree kept inside its project's folder.
   worktrees: [{ path: '/work/app/.worktrees/fix', name: 'fix', branch: 'fix' }],
   nested: {}
@@ -15,7 +22,14 @@ const notes: TreeRoot = {
   path: '/notes',
   name: 'notes',
   branch: null,
-  folder: { path: '/notes', name: 'notes', kind: 'folder', missing: false, multiRepo: false },
+  folder: {
+    path: '/notes',
+    name: 'notes',
+    kind: 'folder',
+    missing: false,
+    multiRepo: false,
+    excluded: []
+  },
   worktrees: [],
   nested: {}
 }
@@ -40,7 +54,8 @@ const entry = (folder: string, name: string, kind: DirectoryEntry['kind']): Dire
   path: `${folder}/${name}`,
   kind,
   symlink: false,
-  ignored: false
+  ignored: false,
+  excluded: false
 })
 
 const listing = (path: string, entries: DirectoryEntry[]): DirectoryListing => ({
@@ -85,7 +100,8 @@ describe('locateInTree', () => {
         name: 'apps',
         kind: 'project',
         missing: false,
-        multiRepo: true
+        multiRepo: true,
+        excluded: []
       },
       worktrees: [],
       nested: {
@@ -129,5 +145,37 @@ describe('locateInTree', () => {
     const { rows } = treeRows([project], expanded, listings, false)
     const row = rows.find((candidate) => candidate.key === located?.key)
     expect(row?.type === 'entry' ? row.entry.path : null).toBe(`${fix}/src/main.ts`)
+  })
+})
+
+describe('treeRows with an excluded folder', () => {
+  const listings = {
+    '/notes': listing('/notes', [
+      { ...entry('/notes', 'build', 'directory'), excluded: true },
+      entry('/notes', 'todo.md', 'file')
+    ]),
+    '/notes/build': listing('/notes/build', [entry('/notes/build', 'out.js', 'file')])
+  }
+  const expanded = { '/notes': true, '/notes/build': true }
+
+  it('dims the folder and everything in it as excluded', () => {
+    const { rows } = treeRows([notes], expanded, listings, false)
+    expect(
+      rows.flatMap((row) =>
+        row.type === 'entry' ? [[row.entry.name, row.ignored, row.excluded]] : []
+      )
+    ).toEqual([
+      ['build', true, true],
+      ['out.js', true, true],
+      ['todo.md', false, false]
+    ])
+  })
+
+  it('hides it with the ignored files', () => {
+    const { rows, hiddenIgnored } = treeRows([notes], expanded, listings, true)
+    expect(rows.flatMap((row) => (row.type === 'entry' ? [row.entry.name] : []))).toEqual([
+      'todo.md'
+    ])
+    expect(hiddenIgnored).toBe(1)
   })
 })

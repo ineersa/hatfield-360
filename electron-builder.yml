@@ -8,6 +8,8 @@ files:
   - package.json
   # The main process loads it as the Linux window icon.
   - resources/icon.png
+  # hunk's extension in hunk tabs: hunk (Bun) loads it from disk.
+  - resources/hunk/**
   # The workspace chat runs the user's own `claude` (CLAUDE_CODE_EXECUTABLE), so the Claude Agent SDK's
   # bundled Claude Code, a package per platform of a few hundred MB, is left out.
   - '!node_modules/@anthropic-ai/claude-agent-sdk-*/**'
@@ -20,6 +22,7 @@ asarUnpack:
   - node_modules/basedpyright/**
   # ripgrep, for Find in Files: its binary comes in a package per platform.
   - node_modules/@vscode/ripgrep*/**
+  - resources/hunk/**
   # The `h360` channel Claude agents start with Electron as Node, from a real file. Chunks hold only the
   # code main shares with it (the MCP SDK and the mail protocol), under names the bundler picks.
   - out/main/agent-channel.js

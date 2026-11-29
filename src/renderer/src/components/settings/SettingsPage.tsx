@@ -9,6 +9,7 @@ import { useKeymapStore } from '@/state/keymap-store'
 import { useSettingsStore } from '@/state/settings-store'
 import { useShellLayoutStore } from '@/state/shell-layout-store'
 import {
+  CHANGE_MARKERS,
   DEFAULT_SETTINGS,
   FONT_SIZE_RANGE,
   LINE_HEIGHT_RANGE,
@@ -20,6 +21,7 @@ import { MemorySearchSettings } from './MemorySearchSettings'
 import { FONT_PICKER_ATTRIBUTE, FontPicker } from './FontPicker'
 import { NumberStepper } from './NumberStepper'
 import { ResetButton } from './ResetButton'
+import { SettingChoices } from './SettingChoices'
 import { settingMenuItems } from './setting-menu-items'
 import { TextContextMenu } from '@/components/text-menu/TextContextMenu'
 
@@ -192,6 +194,28 @@ const FONT_SETTINGS: {
 ]
 
 /** Resets every setting after the user confirms, since it can't be undone from the page. */
+function ChangeMarkerSetting(): React.JSX.Element {
+  const headingId = useId()
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-2 py-4">
+      <div>
+        <h3 id={headingId} className="type-section-title">
+          Change markers
+        </h3>
+        <p className="type-description">
+          Bars in the editor's gutter next to added, changed and deleted lines. Click one to see the
+          previous version and revert it.
+        </p>
+      </div>
+      <SettingChoices
+        settingKey="editor.changeMarkers"
+        label="Compare with"
+        choices={CHANGE_MARKERS}
+      />
+    </section>
+  )
+}
+
 function ResetAllButton(): React.JSX.Element | null {
   const anyCustomized = useSettingsStore((state) => state.customized.length > 0)
   const editable = useSettingsStore((state) => state.editable)
@@ -243,6 +267,7 @@ function FlagSetting({
     | 'terminal.gpuAcceleration'
     | 'terminal.trimLeadingWhitespaceOnCopy'
     | 'notifications.agentSounds'
+    | 'editor.gitBlame'
   label: string
   description: string
 }): React.JSX.Element {
@@ -340,6 +365,12 @@ export function SettingsPage(): React.JSX.Element {
             {FONT_SETTINGS.map((setting) => (
               <FontSetting key={setting.familyKey} {...setting} />
             ))}
+            <ChangeMarkerSetting />
+            <FlagSetting
+              settingKey="editor.gitBlame"
+              label="Git blame on the caret's line"
+              description="Shows who last changed the line with the caret, and why, at its end. Hover it for the whole commit message. Toggle Git Blame in the editor turns it on and off."
+            />
             <FlagSetting
               settingKey="terminal.gpuAcceleration"
               label="Terminal GPU rendering"

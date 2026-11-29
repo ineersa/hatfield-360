@@ -9,8 +9,8 @@ import { listDirectory } from './directory-listing'
 const shape = (listing: DirectoryListing) =>
   listing.status === 'ok'
     ? listing.entries.map(
-        ({ name, kind, ignored }) =>
-          `${kind === 'directory' ? 'd' : 'f'} ${name}${ignored ? ' (ignored)' : ''}`
+        ({ name, kind, ignored, excluded }) =>
+          `${kind === 'directory' ? 'd' : 'f'} ${name}${ignored ? ' (ignored)' : ''}${excluded ? ' (excluded)' : ''}`
       )
     : listing
 
@@ -38,7 +38,7 @@ describe('listDirectory', () => {
     await mkdir(repo)
     execFileSync('git', ['init', '-q'], { cwd: repo })
     await fill(repo)
-    expect(shape(await listDirectory(repo, [{ path: repo, git: true }]))).toEqual([
+    expect(shape(await listDirectory(repo, [{ path: repo, git: true, excluded: [] }]))).toEqual([
       'd node_modules (ignored)',
       'd src',
       'f .gitignore',
@@ -53,7 +53,7 @@ describe('listDirectory', () => {
     const plain = join(dir, 'plain')
     await mkdir(plain)
     await fill(plain)
-    expect(shape(await listDirectory(plain, [{ path: plain, git: false }]))).toEqual([
+    expect(shape(await listDirectory(plain, [{ path: plain, git: false, excluded: [] }]))).toEqual([
       'd node_modules',
       'd src',
       'f .gitignore',
@@ -73,23 +73,42 @@ describe('listDirectory', () => {
         writeFile(join(plain, `a-file-with-a-long-enough-name-${index}.txt`), '')
       )
     )
-    const listing = await listDirectory(plain, [{ path: plain, git: true }])
+    const listing = await listDirectory(plain, [{ path: plain, git: true, excluded: [] }])
     expect(listing.status === 'ok' && listing.entries.filter((entry) => entry.ignored)).toEqual([])
   })
 
   it('refuses folders outside the roots', async () => {
     const root = join(dir, 'root')
     await mkdir(join(root, 'inner'), { recursive: true })
-    expect(await listDirectory(dir, [{ path: root, git: false }])).toEqual({
+    expect(await listDirectory(dir, [{ path: root, git: false, excluded: [] }])).toEqual({
       path: dir,
       status: 'error',
       message: 'Not inside the workspace'
     })
-    expect(await listDirectory(join(root, 'inner'), [{ path: root, git: false }])).toEqual({
+    expect(
+      await listDirectory(join(root, 'inner'), [{ path: root, git: false, excluded: [] }])
+    ).toEqual({
       path: join(root, 'inner'),
       status: 'ok',
       entries: []
     })
+  })
+
+  it('marks a folder the user excluded, in a plain folder too, and nothing inside it', async () => {
+    const plain = join(dir, 'plain')
+    await fill(plain)
+    await mkdir(join(plain, 'src', 'generated'))
+    const roots = [{ path: plain, git: false, excluded: [join(plain, 'src')] }]
+    expect(shape(await listDirectory(plain, roots))).toEqual([
+      'd node_modules',
+      'd src (excluded)',
+      'f .gitignore',
+      'f debug.log',
+      'f file9.txt',
+      'f file10.txt',
+      'f Readme.md'
+    ])
+    expect(shape(await listDirectory(join(plain, 'src'), roots))).toEqual(['d generated'])
   })
 
   // Symlinks need extra rights on Windows.
@@ -102,7 +121,7 @@ describe('listDirectory', () => {
       await symlink(join(root, 'src'), join(root, 'alias'))
       await symlink(join(root, 'gone'), join(root, 'broken'))
       await symlink(dir, join(root, 'escape'))
-      const roots = [{ path: root, git: false }]
+      const roots = [{ path: root, git: false, excluded: [] }]
       const listing = await listDirectory(root, roots)
       expect(shape(listing)).toEqual(['d alias', 'd escape', 'd src', 'f broken'])
       expect(listing.status === 'ok' && listing.entries[0]).toMatchObject({ symlink: true })

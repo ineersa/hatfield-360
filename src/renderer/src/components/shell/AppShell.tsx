@@ -9,6 +9,7 @@ import { SettingsPage } from '@/components/settings/SettingsPage'
 import { useAppFont } from '@/components/settings/use-app-font'
 import { useColorThemes } from '@/components/settings/use-color-themes'
 import { HunkTabs } from '@/components/git/HunkTabs'
+import { ReviewNoteDialog } from '@/components/editor/ReviewNoteDialog'
 import { NotificationsPanel } from '@/components/notifications/NotificationsPanel'
 import { Toaster } from '@/components/notifications/Toaster'
 import { TerminalTabs } from '@/components/terminal/TerminalTabs'
@@ -22,7 +23,7 @@ import { WelcomeScreen } from '@/components/workspace/WelcomeScreen'
 import { useChatStore } from '@/state/chat-store'
 import { connectFilesSession } from '@/state/files-session'
 import { useEditorTabStore } from '@/state/editor-tab-store'
-import { useHunkTabStore } from '@/state/hunk-tab-store'
+import { connectHunkOpen, useHunkTabStore } from '@/state/hunk-tab-store'
 import { useKeymapStore } from '@/state/keymap-store'
 import { useNotificationStore } from '@/state/notification-store'
 import { useSettingsStore } from '@/state/settings-store'
@@ -71,6 +72,7 @@ export function AppShell(): React.JSX.Element {
   useEffect(() => connectKeymap(), [connectKeymap])
   useEffect(() => connectLayout(), [connectLayout])
   useEffect(() => connectFilesSession(), [])
+  useEffect(() => connectHunkOpen(), [])
   useEffect(() => startSlowTaskReports(), [])
   useEffect(() => window.desktop.subscribeShowSettings(openSettings), [openSettings])
   useEffect(() => {
@@ -152,6 +154,7 @@ export function AppShell(): React.JSX.Element {
               >
                 {hasTerminals ? <TerminalTabs hidden={!showTerminals} /> : null}
                 <UnsavedChangesDialog />
+                <ReviewNoteDialog />
                 {hasEditorTabs ? <LazyEditorTabs hidden={!showEditor} /> : null}
                 {hasHunkTabs ? (
                   // A starting hunk is laid out unseen, at its real size, until it runs.

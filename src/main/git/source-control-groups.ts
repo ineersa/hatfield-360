@@ -105,10 +105,19 @@ export function sourceControlStatus(projects: ProjectWorktrees[]): Promise<Sourc
 
 /** The git working tree a request names, or an error: only the workspace's own are used. */
 export function workingTreeOf(projects: ProjectWorktrees[], root: unknown): Place {
-  const place =
-    typeof root === 'string'
-      ? groupPlaces(projects).find((candidate) => candidate.root === root)
-      : undefined
-  if (place?.status !== 'git') throw new Error('Choose a git repository in the current workspace.')
+  const place = workspaceTreeOf(projects, root)
+  if (place === null) throw new Error('Choose a git repository in the current workspace.')
+  return place
+}
+
+/**
+ * The git working tree at `root` in the workspace, or null when the workspace has nothing there
+ * (any more). A place it has that isn't a readable git tree, or a root that isn't a path, is an error.
+ */
+export function workspaceTreeOf(projects: ProjectWorktrees[], root: unknown): Place | null {
+  if (typeof root !== 'string') throw new Error('Choose a git repository in the current workspace.')
+  const place = groupPlaces(projects).find((candidate) => candidate.root === root)
+  if (place === undefined) return null
+  if (place.status !== 'git') throw new Error('Choose a git repository in the current workspace.')
   return place
 }

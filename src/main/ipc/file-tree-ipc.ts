@@ -3,6 +3,7 @@ import { FILE_TREE_CHANNELS } from '../../shared/file-tree-api'
 import { listDirectory } from '../files/directory-listing'
 import { DirectoryWatchers } from '../files/directory-watchers'
 import { fileRoots } from '../files/file-roots'
+import { followExcludedFolders } from '../files/project-watch'
 import { resolveInsideRoots, rootRelativePath } from '../files/path-containment'
 import {
   createEntry,
@@ -40,6 +41,10 @@ function lineSuffix(lines: unknown): string {
 }
 
 export function registerFileTreeIpc(): void {
+  followExcludedFolders({
+    paths: () => fileRoots.excludedPaths(),
+    onChange: (listener) => fileRoots.onChange(listener)
+  })
   const windows = new Map<WebContents, { watchers: DirectoryWatchers; paths: string[] }>()
 
   handleTrusted(FILE_TREE_CHANNELS.list, async (_event, path) => {

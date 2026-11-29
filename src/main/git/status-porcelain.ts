@@ -2,13 +2,16 @@ import type { ChangeKind } from '../../shared/source-control-api'
 
 /** One changed path as `git status` reports it, relative to the working tree's top. */
 export type StatusEntry = {
-  /** `/`-separated; a nested repository without git's trailing slash. */
+  /** `/`-separated; a folder without git's trailing slash. */
   path: string
   /** Where a renamed or copied file came from; null for every other entry. */
   originalPath: string | null
   kind: ChangeKind
-  /** An untracked nested repository or linked worktree, which git lists as one `dir/`. */
-  nestedRepository: boolean
+  /**
+   * An untracked folder git lists as one `dir/`: one holding nothing tracked, or a nested
+   * repository or linked worktree.
+   */
+  directory: boolean
 }
 
 export type WorkingTreeState = {
@@ -21,13 +24,16 @@ export type WorkingTreeState = {
   entries: StatusEntry[]
 }
 
-/** The arguments whose output `parseStatus` reads: NUL-terminated, so any path comes through as it is. */
+/**
+ * The arguments whose output `parseStatus` reads: NUL-terminated, so any path comes through as it
+ * is; a folder holding nothing tracked is one entry, however many files are in it.
+ */
 export const STATUS_ARGS = [
   'status',
   '--porcelain=v2',
   '--branch',
   '-z',
-  '--untracked-files=all'
+  '--untracked-files=normal'
 ] as const
 
 /** How a tracked change shows in the Commit panel, from its index and work tree letters (`.` unchanged). */
@@ -87,7 +93,7 @@ export function parseStatus(output: string): WorkingTreeState {
         path: afterFields(record, 8),
         originalPath: null,
         kind: trackedKind(xy),
-        nestedRepository: false
+        directory: false
       })
     } else if (type === '2') {
       // A rename or copy: its original path is the next record.
@@ -96,23 +102,23 @@ export function parseStatus(output: string): WorkingTreeState {
         path: afterFields(record, 9),
         originalPath: records[index] ?? null,
         kind: trackedKind(xy),
-        nestedRepository: false
+        directory: false
       })
     } else if (type === 'u') {
       state.entries.push({
         path: afterFields(record, 10),
         originalPath: null,
         kind: 'conflicted',
-        nestedRepository: false
+        directory: false
       })
     } else if (type === '?') {
       const path = record.slice(2)
-      const nestedRepository = path.endsWith('/')
+      const directory = path.endsWith('/')
       state.entries.push({
-        path: nestedRepository ? path.slice(0, -1) : path,
+        path: directory ? path.slice(0, -1) : path,
         originalPath: null,
         kind: 'untracked',
-        nestedRepository
+        directory
       })
     }
   }

@@ -8,6 +8,7 @@ import { chatAgentHost } from './chat/chat-agent-host'
 import { app, BrowserWindow } from 'electron'
 import { agentMailServer } from './agent-mail/agent-mail-server'
 import { agentStatusServer } from './agent-status/status-server'
+import { hunkOpenServer } from './terminal/hunk-terminal'
 import { separateDevAppData } from './app-data-folder'
 import { registerAppInfoIpc } from './ipc/app-info-ipc'
 import { registerDiagnosticsIpc } from './ipc/diagnostics-ipc'
@@ -100,6 +101,9 @@ app.on('before-quit', (event) => {
         }),
         agentMailServer.stop().catch((error: unknown) => {
           console.error('Stopping agent mail server failed:', error)
+        }),
+        hunkOpenServer.stop().catch((error: unknown) => {
+          console.error('Stopping the hunk open socket failed:', error)
         }),
         windowStateStore
           .flush()

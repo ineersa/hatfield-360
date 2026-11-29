@@ -163,3 +163,14 @@ body {
     border-color: var(--color-separator);
   }
 }
+
+/* A hunk review note's icon in the editor's gutter (hunk-review-editor.ts). */
+.hunk-note-glyph {
+  color: var(--primary);
+}
+
+/* The blame note at the end of the caret's line (git-blame-editor.ts), in the scheme's inlay text colour over its token colour. */
+.monaco-editor .git-blame-note {
+  margin-left: 3em;
+  color: var(--vscode-editorCodeLens-foreground, var(--muted-foreground));
+}

@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chmod, symlink, writeFile } from 'node:fs/promises'
+import { rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { commitFixture, git, row, showGit } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+import { writeFakeHunk } from './fake-hunk'
 
 const dialog = (page: Page) => page.getByRole('alertdialog')
 const terminalText = (page: Page, tab: string) =>
@@ -13,13 +14,16 @@ async function repositoryMenu(page: Page): Promise<void> {
 }
 
 /**
- * A PATH holding a fake hunk, which prints how it was run, and git and sh: nothing else, so no
- * `gh` either (on usrmerged systems /bin is /usr/bin, which may have one).
+ * A PATH holding a fake hunk, which prints how it was run (and a line typed into it, or that it
+ * was interrupted), and git and sh: nothing else, so no `gh` either (on usrmerged systems /bin
+ * is /usr/bin, which may have one).
  */
 async function fakeHunkPath(): Promise<[string, () => Promise<void>]> {
   const [bin, cleanBin] = await makeTempDir('bin')
-  await writeFile(join(bin, 'hunk'), '#!/bin/sh\necho "fake hunk $* in $PWD"\nread reply\n')
-  await chmod(join(bin, 'hunk'), 0o755)
+  await writeFakeHunk(
+    bin,
+    'trap "echo interrupted" INT\necho "fake hunk $* in $PWD"\nread reply\necho "typed $reply"\nread reply\n'
+  )
   await symlink('/usr/bin/git', join(bin, 'git'))
   await symlink('/bin/sh', join(bin, 'sh'))
   return [bin, cleanBin]
@@ -48,6 +52,24 @@ test('Review Branch shows the branch’s commits since its base in hunk, against
         await expect(terminalText(page, 'Branch · app · feature vs origin/main')).toContainText(
           `fake hunk diff origin/main...HEAD in ${repo}`
         )
+        // The fake hunk runs no hunk session: the tab's bar says so, and its actions wait for one.
+        const panel = page.getByRole('tabpanel', { name: 'Branch · app · feature vs origin/main' })
+        await expect(panel.getByTestId('hunk-ask-status')).toHaveText('No hunk session yet')
+        await expect(panel.getByRole('button', { name: 'Ask Agent' })).toBeDisabled()
+        await expect(panel.getByRole('button', { name: 'Copy Session ID' })).toBeDisabled()
+        await saveScreenshot(page, 'git-review-hunk-bar')
+        // Its key is the app's, also with hunk focused: it says there's nothing to copy yet.
+        await panel.locator('.xterm').click()
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+C' : 'Control+Alt+C')
+        await expect(page.getByRole('alert').filter({ hasText: 'Nothing to copy' })).toBeVisible()
+        // Ctrl+C, reached for to copy, would quit hunk: it never gets there. Keys reach the program
+        // in order, so an interrupt would show before the typed line.
+        const branchText = terminalText(page, 'Branch · app · feature vs origin/main')
+        await page.keyboard.press('Control+C')
+        await page.keyboard.type('still here')
+        await page.keyboard.press('Enter')
+        await expect(branchText).toContainText('typed still here')
+        await expect(branchText).not.toContainText('interrupted')
 
         await repositoryMenu(page)
         await page.getByRole('menuitem', { name: 'Review Branch Against…' }).click()
@@ -122,6 +144,33 @@ test('without gh, Review Pull Request… on a GitHub repository says what to ins
   } finally {
     await cleanHome()
     await cleanBin()
+    await fixture.cleanup()
+  }
+})
+
+test('asking about a worktree whose folder was just deleted answers nothing instead of failing', async () => {
+  const fixture = await commitFixture()
+  const { repo } = fixture
+  const tree = `${repo}-tree`
+  git(repo, 'worktree', 'add', '-q', '-b', 'topic', tree)
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showGit(page)
+        await expect(row(page, 'app-tree')).toBeVisible()
+        const ask = (root: unknown) =>
+          page.evaluate<unknown>(`window.desktop.repositoryReview(${JSON.stringify(root)})`)
+        expect(await ask(tree)).toMatchObject({ base: 'origin/main' })
+        // Gone from disk; main's worktree list may still have it or not: either way there's nothing to read.
+        await rm(tree, { recursive: true, force: true })
+        expect(await ask(tree)).toBeNull()
+        expect(await ask(`${repo}-never-listed`)).toBeNull()
+        // Only a bad caller sends something that isn't a path, and that is still refused.
+        await expect(ask(42)).rejects.toThrow('Choose a git repository in the current workspace.')
+      },
+      { userDataDir: fixture.userData, env: fixture.env }
+    )
+  } finally {
     await fixture.cleanup()
   }
 })

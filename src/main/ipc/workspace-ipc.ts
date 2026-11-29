@@ -3,6 +3,7 @@ import { agentSnapshot, resumeDirectory } from '../agent-status/agent-sessions'
 import { terminalSessions } from '../terminal/terminal-sessions'
 import { parseTerminalLayout } from '../workspace/terminal-layout'
 import { BrowserWindow } from 'electron'
+import { isAbsolute } from 'node:path'
 import { isPlainObject } from '../../shared/plain-object'
 import { type RecentTarget, WORKSPACE_CHANNELS } from '../../shared/workspace-api'
 import {
@@ -93,6 +94,13 @@ export function registerWorkspaceIpc(): void {
     if (!(await workspaceStore.setFolderMultiRepo(path, multiRepo))) {
       throw new Error(`Not in the workspace: ${path}`)
     }
+  })
+
+  handleTrusted(WORKSPACE_CHANNELS.setDirectoryExcluded, async (_event, path, excluded) => {
+    if (typeof path !== 'string' || !isAbsolute(path) || typeof excluded !== 'boolean') {
+      throw new Error('setDirectoryExcluded expects an absolute folder path and a boolean')
+    }
+    await workspaceStore.setDirectoryExcluded(path, excluded)
   })
 
   handleTrusted(WORKSPACE_CHANNELS.openFile, (event) =>

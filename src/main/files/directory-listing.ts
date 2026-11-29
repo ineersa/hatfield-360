@@ -47,12 +47,14 @@ export async function listDirectory(path: string, roots: FileRoot[]): Promise<Di
     Promise.all(dirents.map((entry) => entryKind(real, entry))),
     owningRoot(path, roots)?.git ? ignoredNames(real, names) : Promise.resolve(null)
   ])
+  const excluded = new Set(roots.flatMap((root) => root.excluded))
   const entries = dirents.map((entry, index): DirectoryEntry => ({
     name: entry.name,
     path: join(path, entry.name),
     kind: kinds[index] ?? 'file',
     symlink: entry.isSymbolicLink(),
-    ignored: ignored?.has(entry.name) === true
+    ignored: ignored?.has(entry.name) === true,
+    excluded: excluded.has(join(path, entry.name))
   }))
   entries.sort((a, b) =>
     a.kind === b.kind ? byName.compare(a.name, b.name) : a.kind === 'directory' ? -1 : 1

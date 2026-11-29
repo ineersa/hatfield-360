@@ -12,7 +12,8 @@ export type IgnoreRule = {
   globs: string[]
 }
 
-const escapeGlob = (path: string): string => path.replace(/[\\*?[\]{}()!+@]/g, '\\$&')
+/** `path` matching only itself in a glob. */
+export const escapeGlob = (path: string): string => path.replace(/[\\*?[\]{}()!+@]/g, '\\$&')
 
 /**
  * The rules of a `.gitignore`-style `text` whose patterns are relative to `base`. A negated rule

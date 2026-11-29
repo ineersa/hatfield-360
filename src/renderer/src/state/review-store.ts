@@ -75,9 +75,11 @@ export const useReviewStore = create<ReviewState>((set, get) => {
       }
       const read = { branch, at: Date.now(), done: false }
       latest.set(root, read)
-      let next: ReadReview
+      let next: ReadReview | null
       try {
-        next = { ...(await window.desktop.repositoryReview(root)), branch, problem: null }
+        const review = await window.desktop.repositoryReview(root)
+        // Gone from the workspace: the panel drops its row on its next refresh.
+        next = review && { ...review, branch, problem: null }
       } catch (error) {
         console.error(`Reading ${root}'s review targets failed:`, error)
         next = {
@@ -89,8 +91,16 @@ export const useReviewStore = create<ReviewState>((set, get) => {
         }
       }
       read.done = true
-      if (latest.get(root) === read)
+      if (latest.get(root) !== read) return
+      if (next !== null) {
         set((state) => ({ reviews: { ...state.reviews, [root]: next } }))
+        return
+      }
+      // Nothing kept for it, so a row that comes back at that root is read afresh.
+      latest.delete(root)
+      set((state) => ({
+        reviews: Object.fromEntries(Object.entries(state.reviews).filter(([key]) => key !== root))
+      }))
     },
     keepOnly: (roots) => {
       const kept = new Set(roots)

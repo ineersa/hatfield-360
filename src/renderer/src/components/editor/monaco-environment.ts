@@ -17,6 +17,8 @@ import getModelServiceOverride from '@codingame/monaco-vscode-model-service-over
 import getQuickAccessServiceOverride from '@codingame/monaco-vscode-quickaccess-service-override'
 import getTextmateServiceOverride from '@codingame/monaco-vscode-textmate-service-override'
 import TextMateWorker from '@codingame/monaco-vscode-textmate-service-override/worker?worker'
+import getEditorServiceOverride from '@codingame/monaco-vscode-editor-service-override'
+import getScmServiceOverride from '@codingame/monaco-vscode-scm-service-override/common'
 import getThemeServiceOverride from '@codingame/monaco-vscode-theme-service-override'
 import { whenReady as batReady } from '@codingame/monaco-vscode-bat-default-extension'
 import { whenReady as cppReady } from '@codingame/monaco-vscode-cpp-default-extension'
@@ -64,6 +66,11 @@ await initialize({
   // Go to Line, File Structure and the command palette.
   ...getQuickAccessServiceOverride(),
   ...getThemeServiceOverride(),
+  // VS Code's editor service, which sees our editors: quick diff draws only in editors it knows.
+  // Jumps into other files never reach its fallback: our editor opener takes them first.
+  ...getEditorServiceOverride(() => Promise.resolve(undefined)),
+  // Quick diff (change markers and their peek), without the Source Control views.
+  ...getScmServiceOverride(),
   ...getTextmateServiceOverride(),
   ...getExtensionsServiceOverride({ enableWorkerExtensionHost: false })
 })

@@ -18,7 +18,7 @@ const buttonVariants = cva(
       },
       size: {
         default: 'h-control px-4 py-2 has-[>svg]:px-3',
-        xs: "h-tree-row gap-1 rounded-component px-2 type-hint has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3",
+        xs: "h-tree-row gap-1 rounded-component px-2 type-hint text-foreground has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3",
         sm: 'h-control gap-1.5 rounded-component px-3 has-[>svg]:px-2.5',
         lg: 'h-control rounded-component px-6 has-[>svg]:px-4',
         icon: 'size-icon-button',

@@ -1,5 +1,5 @@
 import { isDependencyFolder } from '../../shared/dependency-folders'
-import type { IgnoreRule } from '../git/ignore-rules'
+import { escapeGlob, type IgnoreRule } from '../git/ignore-rules'
 
 /** Intelephense's own `files.exclude`, which a configured one replaces rather than adds to. */
 const INTELEPHENSE_DEFAULT_EXCLUDE = [
@@ -20,14 +20,24 @@ const inDependency = (path: string): boolean => path.split('/').some(isDependenc
 /**
  * Intelephense's `files.exclude`: its defaults plus git's ignore rules (caches, build output), as
  * JetBrains excludes them. Rules, not the folders they match now, so a folder created later is
- * excluded too and the list only changes with the rules. Dependency folders stay indexed: Go to
- * Definition needs them.
+ * excluded too and the list only changes with the rules. Dependency folders stay indexed (Go to
+ * Definition needs them) unless the user excluded them.
  */
-export function intelephenseExclude(root: string, rules: readonly IgnoreRule[]): string[] {
+export function intelephenseExclude(
+  root: string,
+  rules: readonly IgnoreRule[],
+  excluded: readonly string[] = []
+): string[] {
   const kept = rules.filter(
     (rule) =>
       !inDependency(rule.pattern) &&
       !(rule.base.startsWith(`${root}/`) && inDependency(rule.base.slice(root.length + 1)))
   )
-  return [...new Set([...INTELEPHENSE_DEFAULT_EXCLUDE, ...kept.flatMap((rule) => rule.globs)])]
+  return [
+    ...new Set([
+      ...INTELEPHENSE_DEFAULT_EXCLUDE,
+      ...kept.flatMap((rule) => rule.globs),
+      ...excluded.map((folder) => `${escapeGlob(folder)}/**`)
+    ])
+  ]
 }

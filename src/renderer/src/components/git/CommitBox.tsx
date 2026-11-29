@@ -5,6 +5,7 @@ import { PanelHeaderButton } from '@/components/shell/PanelHeaderButton'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '@/components/ui/action-button-classes'
+import { ButtonLabel } from '@/components/ui/ButtonLabel'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { rendererPlatform } from '@/lib/shortcut-keys'
 import { COMMIT_MESSAGE_MIN_HEIGHT, useShellLayoutStore } from '@/state/shell-layout-store'
@@ -61,7 +62,7 @@ function CommitButton({
           className={className}
         >
           {busy ? <Spinner className="size-4" aria-hidden /> : null}
-          {label}
+          <ButtonLabel>{label}</ButtonLabel>
         </button>
       </TooltipTrigger>
       <TooltipContent side="top">{blocked ?? tip}</TooltipContent>

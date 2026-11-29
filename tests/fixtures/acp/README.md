@@ -1,7 +1,7 @@
 # Workspace chat cassettes
 
 Recorded ACP sessions between the app's chat client (`src/main/chat/chat-agent.ts`), or its commit
-message agent (`src/main/chat/commit-message-agent.ts`), and the real
+message agent (`src/main/chat/one-turn-agent.ts`), and the real
 Claude Code adapter (`@agentclientprotocol/claude-agent-acp`). Tests replay them in place of the
 adapter, so they need no network, no login and no `claude` binary.
 

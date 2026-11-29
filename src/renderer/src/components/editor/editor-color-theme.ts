@@ -312,6 +312,21 @@ export function editorColorTheme(scheme: EditorScheme, menu: MenuColors): ColorT
     ],
     ['editorError.foreground', attributes.ERRORS_ATTRIBUTES?.effect?.color],
     ['editorWarning.foreground', attributes.WARNING_ATTRIBUTES?.effect?.color],
+    // Change markers, in the scheme's VCS colours; VS Code's peek shows a change in its diff colours.
+    ['editorGutter.addedBackground', colors.ADDED_LINES_COLOR],
+    ['editorGutter.modifiedBackground', colors.MODIFIED_LINES_COLOR],
+    ['editorGutter.deletedBackground', colors.DELETED_LINES_COLOR],
+    // Text drawn in the editor without a background (code vision, the blame note).
+    ['editorCodeLens.foreground', attributes.INLAY_TEXT_WITHOUT_BACKGROUND?.foreground],
+    ['diffEditor.insertedLineBackground', attributes.DIFF_INSERTED?.background],
+    ['diffEditor.insertedTextBackground', attributes.DIFF_INSERTED?.background],
+    ['diffEditor.removedLineBackground', attributes.DIFF_DELETED?.background],
+    ['diffEditor.removedTextBackground', attributes.DIFF_DELETED?.background],
+    ['peekViewEditor.background', text.background],
+    ['peekViewEditorGutter.background', colors.EDITOR_GUTTER_BACKGROUND ?? text.background],
+    ['peekViewTitle.background', colors.EDITOR_GUTTER_BACKGROUND ?? text.background],
+    ['peekViewTitleLabel.foreground', text.foreground],
+    ['peekViewTitleDescription.foreground', colors.LINE_NUMBERS_COLOR],
     // JetBrains' error stripe has no border.
     ['editorOverviewRuler.border', text.background],
     ['menu.background', menu.background],

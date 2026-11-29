@@ -35,8 +35,9 @@ import { type FileTargets, useSourceControlStore } from '@/state/source-control-
 import { reviewOf, useReviewStore } from '@/state/review-store'
 import { useStashStore } from '@/state/stash-store'
 import type { ChangedFile, SourceControlGroup } from '../../../../shared/source-control-api'
-import { addableFiles, fileKey, type GitGroup, isUntracked } from './change-tree-rows'
+import { type GitGroup, isUntracked } from './change-tree-rows'
 import { pullBlocker, stashPlan } from './commit-plan'
+import { addableUntracked, chosenUntracked } from './untracked-folders'
 
 const ENTER_LABEL = rendererPlatform === 'darwin' ? '↩' : 'Enter'
 
@@ -145,7 +146,7 @@ export function FileRowMenu({
         icon={<FileCode aria-hidden />}
         label="Jump to Source"
         shortcut={ENTER_LABEL}
-        unavailable={(deleted && 'Deleted') || (nested && 'Folder')}
+        unavailable={(deleted && 'Deleted') || ((nested || file.folder) && 'Folder')}
         onSelect={() => requests.onOpen(file)}
       />
       {untracked ? null : (
@@ -183,8 +184,9 @@ export function FileRowMenu({
 }
 
 /**
- * The Unversioned Files row's menu: add the selected (else every) untracked file, or delete them.
- * A nested repository is never among them: it is added by no one and deleted only on its own row.
+ * The Unversioned Files row's menu: add the selected (else every) untracked file and folder, or
+ * delete them. A nested repository is never among them: it is added by no one and deleted only on
+ * its own row.
  */
 export function UnversionedMenu({
   group,
@@ -195,10 +197,11 @@ export function UnversionedMenu({
 }): React.JSX.Element {
   const busy = useSourceControlStore((state) => state.running !== null)
   const toAdd = useSourceControlStore((state) => state.toAdd)
+  const openFolders = useSourceControlStore((state) => state.openFolders)
   const addToVcs = useSourceControlStore((state) => state.addToVcs)
-  const addable = addableFiles(group)
-  const selected = addable.filter((file) => toAdd.has(fileKey(group.root, file.path)))
-  const targets = selected.length > 0 ? selected : addable
+  const selected = chosenUntracked(group, openFolders, toAdd)
+  // Everything git lists: a folder's entries go with it.
+  const targets = selected.length > 0 ? selected : addableUntracked(group, new Map())
   const which = selected.length > 0 ? 'Selected' : 'All'
   const none = targets.length === 0 && 'Only nested repositories'
   return (
@@ -233,7 +236,14 @@ export function GroupMenu({ group }: { group: SourceControlGroup }): React.JSX.E
   const groups = useSourceControlStore((state) => state.groups)
   const checked = useSourceControlStore((state) => state.checked)
   const toAdd = useSourceControlStore((state) => state.toAdd)
-  const stashing = stashPlan(groups ?? [], checked, toAdd, { root: group.root, only: true })
+  const openFolders = useSourceControlStore((state) => state.openFolders)
+  const stashing = stashPlan(
+    groups ?? [],
+    checked,
+    toAdd,
+    { root: group.root, only: true },
+    openFolders
+  )
   const openStash = useStashStore((state) => state.openStash)
   const openUnstash = useStashStore((state) => state.openUnstash)
   const afterMenu = useAfterMenu()

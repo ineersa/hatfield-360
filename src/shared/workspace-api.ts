@@ -13,6 +13,8 @@ export type WorkspaceFolder = {
   multiRepo: boolean
   /** The folder no longer exists on disk; it stays listed until the user removes it. */
   missing: boolean
+  /** Folders inside it the user excluded, relative to it with `/` separators. */
+  excluded: string[]
 }
 
 /** What a Recent entry opens: the default workspace, a saved workspace file, or a folder to add. */
@@ -52,6 +54,7 @@ export const WORKSPACE_CHANNELS = {
   removeFolder: 'workspace:remove-folder',
   setFolderKind: 'workspace:set-folder-kind',
   setFolderMultiRepo: 'workspace:set-folder-multi-repo',
+  setDirectoryExcluded: 'workspace:set-directory-excluded',
   openFile: 'workspace:open-file',
   openRecent: 'workspace:open-recent',
   removeRecent: 'workspace:remove-recent',
@@ -70,6 +73,8 @@ export type WorkspaceApi = {
   setWorkspaceFolderKind: (path: string, kind: WorkspaceFolderKind) => Promise<void>
   /** Mark as Multi-Repo Folder (also makes it a project) or Unmark. */
   setWorkspaceFolderMultiRepo: (path: string, multiRepo: boolean) => Promise<void>
+  /** Mark Directory as Excluded, or Cancel Exclusion: treated as git-ignored, kept in the workspace file. */
+  setDirectoryExcluded: (path: string, excluded: boolean) => Promise<void>
   /** Opens the native file picker in main and switches to the chosen workspace file. */
   openWorkspaceFile: () => Promise<void>
   /** Opens a Recent entry; main accepts only entries in its own Recent list. */

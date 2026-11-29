@@ -165,7 +165,8 @@ it('reports each missing catalog directory separately without starting the confi
         path: join(root, name),
         kind: 'project',
         missing: false,
-        multiRepo: false
+        multiRepo: false,
+        excluded: []
       })),
       [],
       { executable: 'php', args: ['/unused/hatfield.phar'], env: {} },
@@ -188,7 +189,14 @@ async function withProject(
   await writeFile(join(project, '.hatfield', 'state.sqlite'), 'store')
   try {
     await run(project, [
-      { name: 'app', path: project, kind: 'project', missing: false, multiRepo: false }
+      {
+        name: 'app',
+        path: project,
+        kind: 'project',
+        missing: false,
+        multiRepo: false,
+        excluded: []
+      }
     ])
   } finally {
     await rm(project, { recursive: true, force: true })
@@ -238,7 +246,14 @@ console.log(JSON.stringify({ version: 1, scope: { cwd }, nextOffset: null, sessi
       await mkdir(plain)
       const withPlain = [
         ...folders,
-        { name: 'plain', path: plain, kind: 'project' as const, missing: false, multiRepo: false }
+        {
+          name: 'plain',
+          path: plain,
+          kind: 'project' as const,
+          missing: false,
+          multiRepo: false,
+          excluded: []
+        }
       ]
       const profile = { executable: process.execPath, args: [script], env: {} }
       expect((await read(withPlain, profile)).errors).toEqual([])

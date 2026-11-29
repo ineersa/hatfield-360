@@ -13,7 +13,7 @@ import {
   previewSwitch,
   switchBranch
 } from '../git/branches'
-import { sourceControlStatus, workingTreeOf } from '../git/source-control-groups'
+import { sourceControlStatus, workingTreeOf, workspaceTreeOf } from '../git/source-control-groups'
 import {
   abortOperation,
   addUntrackedFiles,
@@ -22,6 +22,7 @@ import {
   ignoreUntrackedFile,
   lastCommitMessage,
   leftoverIndexLock,
+  listUntrackedFolder,
   pullBranch,
   pushBranch,
   rollbackChanges
@@ -32,17 +33,29 @@ import { REVIEW_CHANNELS } from '../../shared/review-api'
 import { listPullRequests, repositoryReview } from '../git/review'
 import { worktreeStore } from '../git/worktree-store'
 import {
+  answerHunkQuestionsIn,
   hunkNotesIn,
+  hunkSessionIn,
+  openHunkSelection,
   launchHunk,
   loadPullRequestComments,
   publishPullRequestNotes
 } from '../terminal/hunk-terminal'
 import { gridSize } from '../terminal/terminal-request'
 import { existingDirectory } from './terminal-ipc'
+import { stat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+import { addHunkNote, hunkNotesInFile, showInHunk } from '../terminal/hunk-editor'
 import { handleTrusted } from './trusted-ipc'
 import { worktreesListed } from './worktree-ipc'
 
 /** The workspace working tree a request names, once the worktrees have been listed. */
+const isDirectory = (path: string): Promise<boolean> =>
+  stat(path).then(
+    (info) => info.isDirectory(),
+    () => false
+  )
+
 export async function workingTree(root: unknown) {
   await worktreesListed()
   return workingTreeOf(worktreeStore.view(), root)
@@ -98,6 +111,27 @@ async function onBranches<T extends GitOutcome>(
   }
 }
 
+const filePath = (value: unknown): string => {
+  if (typeof value !== 'string' || !isAbsolute(value) || value.length > 4096)
+    throw new Error('Invalid path.')
+  return value
+}
+
+const lineNumber = (value: unknown): number => {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+    throw new Error('Invalid line.')
+  return value
+}
+
+const terminalIdList = (value: unknown): string[] => {
+  if (!Array.isArray(value) || value.length > 64) throw new Error('Invalid terminals.')
+  const ids: unknown[] = value
+  return ids.map((id) => {
+    if (typeof id !== 'string') throw new Error('Invalid terminal.')
+    return id
+  })
+}
+
 export function registerSourceControlIpc(): void {
   handleTrusted(SOURCE_CONTROL_CHANNELS.status, async () => {
     await worktreesListed()
@@ -143,6 +177,10 @@ export function registerSourceControlIpc(): void {
     return cancellable(event.sender, root, (signal) => addUntrackedFiles(root, paths, signal))
   })
 
+  handleTrusted(SOURCE_CONTROL_CHANNELS.listUntrackedFolder, async (_event, root, path) =>
+    listUntrackedFolder((await workingTree(root)).root, path)
+  )
+
   handleTrusted(SOURCE_CONTROL_CHANNELS.ignoreUntracked, async (_event, root, path) =>
     ignoreUntrackedFile((await workingTree(root)).root, path)
   )
@@ -152,9 +190,14 @@ export function registerSourceControlIpc(): void {
     return cancellable(event.sender, root, (signal) => abortOperation(root, operation, signal))
   })
 
-  handleTrusted(REVIEW_CHANNELS.repository, async (_event, root) =>
-    repositoryReview((await workingTree(root)).root)
-  )
+  // The panel asks on its own for every row it shows, so a row that just left the workspace isn't an error.
+  handleTrusted(REVIEW_CHANNELS.repository, async (_event, root) => {
+    await worktreesListed()
+    const tree = workspaceTreeOf(worktreeStore.view(), root)
+    // Deleted before main's worktree list caught up: as good as gone.
+    if (tree === null || !(await isDirectory(tree.root))) return null
+    return repositoryReview(tree.root)
+  })
 
   handleTrusted(REVIEW_CHANNELS.pullRequests, async (_event, root) =>
     listPullRequests((await workingTree(root)).root)
@@ -236,5 +279,44 @@ export function registerSourceControlIpc(): void {
   handleTrusted(SOURCE_CONTROL_CHANNELS.publishPullRequestNotes, (event, terminalId) => {
     if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
     return publishPullRequestNotes(event.sender, terminalId)
+  })
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.hunkSession, (event, terminalId) => {
+    if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
+    return hunkSessionIn(event.sender, terminalId)
+  })
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.openHunkSelection, (event, terminalId) => {
+    if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
+    return openHunkSelection(event.sender, terminalId)
+  })
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.answerHunkQuestions, (event, terminalId) => {
+    if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
+    return answerHunkQuestionsIn(event.sender, terminalId)
+  })
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.showInHunk, (event, path, line, terminalIds) =>
+    showInHunk(event.sender, filePath(path), lineNumber(line), terminalIdList(terminalIds))
+  )
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.hunkNotesInFile, (event, path, terminalIds) =>
+    hunkNotesInFile(event.sender, filePath(path), terminalIdList(terminalIds))
+  )
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.addHunkNote, (event, path, lines, text, terminalIds) => {
+    if (!isPlainObject(lines)) throw new Error('Invalid lines.')
+    const from = lineNumber(lines['from'])
+    const to = lineNumber(lines['to'])
+    if (from > to) throw new Error('Invalid lines.')
+    if (typeof text !== 'string' || text.trim() === '' || text.length > 20_000)
+      throw new Error('Invalid note.')
+    return addHunkNote(
+      event.sender,
+      filePath(path),
+      { from, to },
+      text.trim(),
+      terminalIdList(terminalIds)
+    )
   })
 }

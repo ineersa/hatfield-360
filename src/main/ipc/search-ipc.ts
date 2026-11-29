@@ -62,18 +62,30 @@ export function registerSearchIpc(): void {
     const send = (message: SearchEvent): void => {
       if (!sender.isDestroyed()) sender.send(SEARCH_CHANNELS.event, message)
     }
-    await runs.start(sender, id, searchPaths(query.scope), (paths, finished) => {
+    let excluded: string[] = []
+    const scoped = Promise.all([searchPaths(query.scope), fileRoots.excludedPaths()]).then(
+      ([found, folders]) => {
+        excluded = folders
+        return found
+      }
+    )
+    await runs.start(sender, id, scoped, (paths, finished) => {
       if (paths.length === 0) {
         send({ id, kind: 'done', limited: false, error: null })
         return () => {}
       }
-      return startRipgrep(query, paths, {
-        results: (files) => send({ id, kind: 'results', files }),
-        done: (limited, error) => {
-          finished()
-          send({ id, kind: 'done', limited, error })
-        }
-      })
+      return startRipgrep(
+        query,
+        paths,
+        {
+          results: (files) => send({ id, kind: 'results', files }),
+          done: (limited, error) => {
+            finished()
+            send({ id, kind: 'done', limited, error })
+          }
+        },
+        excluded
+      )
     })
   })
 

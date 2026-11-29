@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { COMMIT_MESSAGE_CHANNELS, type CommitMessageOutcome } from '../../shared/commit-message-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type { CommitMessageProvider, Settings } from '../../shared/settings-api'
-import { writeCommitMessage } from '../chat/commit-message-agent'
+import { runOneTurn } from '../chat/one-turn-agent'
 import { type ChatAgentCommand, claudeAgentCommand } from '../chat/chat-agent-launch'
 import {
   commitMessageContext,
@@ -71,9 +71,10 @@ async function generate(
     const { values } = await settingsStore.view()
     const command = await agentCommand(values, root)
     if (controller.signal.aborted) return cancelled
-    const reply = await writeCommitMessage(
+    const reply = await runOneTurn(
       command,
       {
+        purpose: 'commit-message',
         prompt: commitMessagePrompt(context, values['git.commitMessage.instructions']),
         model: values['git.commitMessage.model'],
         effort: values['git.commitMessage.effort'],
