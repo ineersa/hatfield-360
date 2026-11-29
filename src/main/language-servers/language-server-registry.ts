@@ -32,9 +32,14 @@ export type LanguageServerDefinition = {
   command: () => Promise<ServerCommand | { missing: string }>
   /**
    * Worked out by main for each start (its workspace folder), never taken from the page; `storage`
-   * is a folder of the app's own the server may keep its index in.
+   * is a folder of the app's own the server may keep its index in, `excluded` the folders in
+   * `root` the user excluded.
    */
-  configure?: (root: string, storage: string) => Promise<ServerConfiguration>
+  configure?: (
+    root: string,
+    storage: string,
+    excluded: readonly string[]
+  ) => Promise<ServerConfiguration>
   /**
    * Folders outside any project holding the language's own sources (standard library, stubs),
    * which Go to Definition may open read-only.
@@ -126,7 +131,8 @@ async function findUserPython(): Promise<UserPython | null> {
  */
 async function intelephenseConfiguration(
   root: string,
-  storage: string
+  storage: string,
+  excluded: readonly string[]
 ): Promise<ServerConfiguration> {
   const folder = join(homedir(), 'intelephense')
   let licenceKey: string | undefined
@@ -137,7 +143,7 @@ async function intelephenseConfiguration(
     }
   }
   const storagePath = join(storage, 'intelephense')
-  const exclude = intelephenseExclude(root, await gitIgnoreRules(root))
+  const exclude = intelephenseExclude(root, await gitIgnoreRules(root), excluded)
   const clearCache = await indexNeedsClearing(storagePath, root, exclude)
   return {
     initializationOptions: {

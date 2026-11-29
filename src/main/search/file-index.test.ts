@@ -42,6 +42,22 @@ describe('the Search Everywhere file index', () => {
     ])
   })
 
+  it('leaves out the folders the user excluded, taking their names literally, and only those', async () => {
+    await write('data [raw]/rows.csv')
+    await write('data r/rows.csv')
+    await write('lib/src/AgentCore/Domain/Copy.php')
+
+    const files = await listFiles(root, ['src/AgentCore/Domain', 'data [raw]'])
+
+    expect(files.toSorted()).toEqual([
+      '.github/workflows/release.yml',
+      '.gitignore',
+      'data r/rows.csv',
+      'lib/src/AgentCore/Domain/Copy.php',
+      'src/AgentCore/Application/Pipeline/RunMessageProcessor.php'
+    ])
+  })
+
   it('tells which paths it leaves out: ignored by git, in dependency folders or outside', async () => {
     const paths = [
       'src/AgentCore/Domain/Run/RunMessage.php',

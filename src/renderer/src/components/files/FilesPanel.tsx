@@ -10,12 +10,14 @@ import {
 } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react'
 import {
+  Ban,
   ChevronRight,
   ChevronsDownUp,
   CircleAlert,
   Crosshair,
   Eye,
   EyeOff,
+  FolderCheck,
   FolderGit2,
   FolderInput,
   FolderMinus,
@@ -495,10 +497,41 @@ function RenameInput({
   )
 }
 
+/** Mark Directory as Excluded, or Cancel Exclusion on a folder the user excluded. */
+function ExclusionItem({
+  entry,
+  ignored
+}: {
+  entry: DirectoryEntry
+  ignored: boolean
+}): React.JSX.Element | null {
+  const setDirectoryExcluded = useWorkspaceStore((store) => store.setDirectoryExcluded)
+  // A workspace folder shown inside another one is its own root, never excluded from it.
+  const excludable = useWorkspaceStore((store) => {
+    const folders = store.workspace?.folders ?? []
+    return (
+      folders.some((each) => entry.path.startsWith(`${each.path}/`)) &&
+      !folders.some((each) => each.path === entry.path)
+    )
+  })
+  if (!excludable || (ignored && !entry.excluded)) return null
+  const toggle = (): void => void setDirectoryExcluded(entry.path, !entry.excluded)
+  return (
+    <>
+      <ContextMenuSeparator />
+      <ContextMenuItem onSelect={toggle}>
+        {entry.excluded ? <FolderCheck aria-hidden /> : <Ban aria-hidden />}
+        {entry.excluded ? 'Cancel Exclusion' : 'Mark Directory as Excluded'}
+      </ContextMenuItem>
+    </>
+  )
+}
+
 function EntryRow({
   row,
   entry,
   ignored,
+  excluded,
   folder,
   expanded,
   renaming,
@@ -509,6 +542,7 @@ function EntryRow({
   row: Row
   entry: DirectoryEntry
   ignored: boolean
+  excluded: boolean
   folder: string
   expanded: boolean
   /** The name field, while the entry is being renamed. */
@@ -523,7 +557,11 @@ function EntryRow({
     <TreeRow
       row={row}
       label={entry.name}
-      {...(ignored ? { description: 'Ignored by git' } : {})}
+      {...(excluded
+        ? { description: 'Excluded' }
+        : ignored
+          ? { description: 'Ignored by git' }
+          : {})}
       {...(directory ? { expanded } : { onOpen: () => openFile(entry.path) })}
       dimmed={ignored}
       {...state}
@@ -559,6 +597,7 @@ function EntryRow({
             <>
               <ContextMenuSeparator />
               <ReloadItem path={entry.path} />
+              <ExclusionItem entry={entry} ignored={ignored} />
             </>
           ) : null}
           <ContextMenuSeparator />
@@ -792,6 +831,14 @@ export function FilesPanel(): React.JSX.Element {
   )
   useEffect(() => connect(), [connect])
   useEffect(() => setRoots(watchedRoots), [watchedRoots, setRoots])
+  // No file changes when folders are excluded (here or in another window): list them again.
+  const exclusions = JSON.stringify(folders?.map((folder) => [folder.path, folder.excluded]))
+  const listedExclusions = useRef(exclusions)
+  useEffect(() => {
+    if (listedExclusions.current === exclusions) return
+    listedExclusions.current = exclusions
+    for (const root of watchedRoots) reload(root.path)
+  }, [exclusions, watchedRoots, reload])
   // Closing the panel stops every watch; reopening lists its open folders fresh.
   useEffect(() => () => setRoots([]), [setRoots])
 
@@ -1052,6 +1099,7 @@ export function FilesPanel(): React.JSX.Element {
             row={row}
             entry={row.entry}
             ignored={row.ignored}
+            excluded={row.excluded}
             folder={row.folder}
             expanded={item.isExpanded()}
             renaming={

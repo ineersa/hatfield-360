@@ -17,6 +17,7 @@ type WorkspaceState = {
   removeFolder: (path: string) => Promise<void>
   setFolderKind: (path: string, kind: WorkspaceFolderKind) => Promise<void>
   setFolderMultiRepo: (path: string, multiRepo: boolean) => Promise<void>
+  setDirectoryExcluded: (path: string, excluded: boolean) => Promise<void>
   openWorkspaceFile: () => Promise<void>
   openRecent: (target: RecentTarget) => Promise<void>
   removeRecent: (target: RecentTarget) => Promise<void>
@@ -52,6 +53,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => {
     setFolderKind: (path, kind) => run(() => window.desktop.setWorkspaceFolderKind(path, kind)),
     setFolderMultiRepo: (path, multiRepo) =>
       run(() => window.desktop.setWorkspaceFolderMultiRepo(path, multiRepo)),
+    setDirectoryExcluded: (path, excluded) =>
+      run(() => window.desktop.setDirectoryExcluded(path, excluded)),
     openWorkspaceFile: () => run(() => window.desktop.openWorkspaceFile()),
     openRecent: ({ kind, path }) => run(() => window.desktop.openRecent({ kind, path })),
     removeRecent: ({ kind, path }) => run(() => window.desktop.removeRecent({ kind, path }))

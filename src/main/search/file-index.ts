@@ -9,25 +9,27 @@ import { FILE_HIT_LIMIT, type FileHit } from '../../shared/search-everywhere-api
 import { unpackedPath } from '../asar-unpacked-path'
 import { type ProjectChange, watchProject } from '../files/project-watch'
 import { isPathInside } from '../files/path-containment'
+import { escapeGlob } from '../git/ignore-rules'
 
 /** Paths matched between yields to the event loop, so a large workspace never stalls main. */
 const CHUNK = 2000
 
-/** ripgrep's arguments to list a folder's files as Find in Files sees them: git's ignores, no dependency folders. */
-function listFilesArgs(): string[] {
+/** ripgrep's arguments to list a folder's files as Find in Files sees them, without its `excluded` folders. */
+function listFilesArgs(excluded: readonly string[]): string[] {
   return [
     '--files',
     '--no-config',
     '--hidden',
     '--glob=!.git',
-    ...DEPENDENCY_FOLDER_NAMES.map((name) => `--glob=!${name}`)
+    ...DEPENDENCY_FOLDER_NAMES.map((name) => `--glob=!${name}`),
+    ...excluded.map((folder) => `--glob=!/${escapeGlob(folder)}`)
   ]
 }
 
 /** Every file ripgrep lists in `root`, relative to it with `/` separators. */
-export function listFiles(root: string): Promise<string[]> {
+export function listFiles(root: string, excluded: readonly string[] = []): Promise<string[]> {
   return new Promise((resolve, reject) => {
-    const child = spawn(unpackedPath(rgPath), listFilesArgs(), {
+    const child = spawn(unpackedPath(rgPath), listFilesArgs(excluded), {
       cwd: root,
       stdio: ['ignore', 'pipe', 'ignore'],
       windowsHide: true
@@ -130,7 +132,17 @@ export async function unlistedPaths(
   return paths.filter((_, index) => found[index] !== true)
 }
 
-type Indexed = { folder: FolderFiles; loaded: Promise<void>; listed: boolean; stop: () => void }
+type Indexed = {
+  folder: FolderFiles
+  /** The folders left out, relative to it: the listing is redone when they change. */
+  excluded: string
+  loaded: Promise<void>
+  listed: boolean
+  stop: () => void
+}
+
+/** A workspace folder to index, and the folders inside it the user excluded, relative to it. */
+export type IndexedFolder = { path: string; excluded: readonly string[] }
 
 /** The workspace folders' files for Search Everywhere: listed on first use, then kept current. */
 class FileIndex {
@@ -139,25 +151,36 @@ class FileIndex {
   private updates: Promise<void> = Promise.resolve()
 
   /** Follows the workspace's folders; one update at a time, so the latest read always wins. */
-  update(read: () => Promise<readonly string[]>): Promise<void> {
+  update(read: () => Promise<readonly IndexedFolder[]>): Promise<void> {
     const next = this.updates.then(async () => this.setFolders(await read()))
     this.updates = next.catch(() => undefined)
     return next
   }
 
-  private async setFolders(paths: readonly string[]): Promise<void> {
-    const roots = await Promise.all(paths.map((path) => realpath(path).catch(() => null)))
-    const wanted = new Set(roots.filter((root) => root !== null))
+  private async setFolders(folders: readonly IndexedFolder[]): Promise<void> {
+    const roots = await Promise.all(
+      folders.map((folder) => realpath(folder.path).catch(() => null))
+    )
+    const wanted = new Map<string, readonly string[]>()
+    folders.forEach((folder, index) => {
+      const root = roots[index]
+      if (root !== null && root !== undefined && !wanted.has(root))
+        wanted.set(root, folder.excluded)
+    })
     for (const [root, entry] of this.indexed) {
-      if (wanted.has(root)) continue
+      if (wanted.get(root)?.join('\0') === entry.excluded) continue
       entry.stop()
       this.indexed.delete(root)
     }
-    for (const root of wanted) if (!this.indexed.has(root)) this.indexed.set(root, this.index(root))
+    for (const [root, excluded] of wanted)
+      if (!this.indexed.has(root)) this.indexed.set(root, this.index(root, excluded))
   }
 
   async find(query: string): Promise<FileHit[]> {
     const id = ++this.latest
+    // A workspace change already heard (a folder added, one excluded) is searched with.
+    await this.updates
+    if (id !== this.latest) return []
     const entries = [...this.indexed.values()]
     await Promise.all(entries.map((entry) => entry.loaded))
     if (id !== this.latest) return []
@@ -169,12 +192,13 @@ class FileIndex {
   }
 
   async unlisted(paths: readonly string[]): Promise<string[]> {
+    await this.updates
     const entries = [...this.indexed.values()]
     await Promise.all(entries.map((entry) => entry.loaded))
     return unlistedPaths(paths, entries)
   }
 
-  private index(root: string): Indexed {
+  private index(root: string, excluded: readonly string[]): Indexed {
     const folder = new FolderFiles(root)
     // Changes heard while the listing runs are applied after it, so none is lost or undone.
     const early: ProjectChange[] = []
@@ -184,9 +208,15 @@ class FileIndex {
       else early.push(...changes)
     })
     // Listed once the watcher is up, so nothing changed between the two goes unseen.
-    const entry: Indexed = { folder, loaded: Promise.resolve(), listed: false, stop: watch.stop }
+    const entry: Indexed = {
+      folder,
+      excluded: excluded.join('\0'),
+      loaded: Promise.resolve(),
+      listed: false,
+      stop: watch.stop
+    }
     entry.loaded = watch.ready
-      .then(() => listFiles(root))
+      .then(() => listFiles(root, excluded))
       .then((files) => {
         for (const file of files) folder.files.add(file)
         entry.listed = true

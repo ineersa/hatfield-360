@@ -193,9 +193,14 @@ window.desktop.subscribeLanguageServerStatus((status: LanguageServerStatus) => {
   entry.reader.closed()
   if (status.state === 'failed') restartAfterCrash(entry, status.message)
   else {
-    // Main stopped it: its folder left the workspace. The tabs connect again if it comes back.
+    // Main stopped it (its folder left the workspace, or its exclusions changed): the tabs connect
+    // again, to a fresh server while the folder is still there.
     for (const path of entry.files) wanted.delete(path)
     useLanguageServerStore.getState().clearFiles(entry.files)
+    for (const path of entry.files) {
+      const language = fileLanguages.get(path)
+      if (language !== undefined) void attachLanguageServer(path, language)
+    }
   }
 })
 
