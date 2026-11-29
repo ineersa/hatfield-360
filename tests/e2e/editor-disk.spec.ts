@@ -181,6 +181,21 @@ test('Markdown tabs preview the rendered text, without running or loading anythi
     await expect(preview.locator('img, script, iframe')).toHaveCount(0)
     expect(await page.evaluate<unknown>('window.ranFromMarkdown')).toBeUndefined()
     expect(remote).toEqual([])
+    // The text uses the editor's whole width inside the padding, not a narrow centred column.
+    // Folding the Files panel gives the editor more room than such a column (48rem) would take.
+    await showView(page, 'Files')
+    await expect(page.getByRole('complementary', { name: 'Files panel' })).toBeHidden()
+    const widths = await page.evaluate<{ inner: number; text: number }>(`(() => {
+      const area = document.querySelector('[aria-label="Markdown preview"]')
+      const padding = Number.parseFloat(getComputedStyle(area).paddingLeft) * 2
+      return {
+        inner: area.clientWidth - padding,
+        text: area.firstElementChild.getBoundingClientRect().width
+      }
+    })()`)
+    expect(widths.inner).toBeGreaterThan(48 * 16)
+    // clientWidth is rounded to whole pixels.
+    expect(widths.text).toBeCloseTo(widths.inner, 0)
     await saveScreenshot(page, 'editor-markdown-preview')
 
     // Back to the source; edits there show in the preview. (Saved, so quitting doesn't ask.)

@@ -114,7 +114,7 @@ export function MarkdownPreview({ path }: { path: string }): React.JSX.Element {
         data-markdown-path={path}
         className="min-h-0 flex-1 overflow-y-auto px-8 py-6"
       >
-        <div data-text-scope className="markdown-preview mx-auto max-w-3xl">
+        <div data-text-scope className="markdown-preview">
           <Markdown remarkPlugins={[remarkGfm]} skipHtml components={COMPONENTS}>
             {text}
           </Markdown>
