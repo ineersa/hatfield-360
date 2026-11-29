@@ -142,7 +142,12 @@ export class AgentMailServer {
   #sweep: NodeJS.Timeout | undefined
   readonly #names = new Map<string, string>()
   readonly #issued = new Set<string>()
+  /** The one connection per launch that mail is pushed to. */
   readonly #receivers = new Map<string, Socket>()
+  /** Every accepted connection, so stopping closes them all, including ones that never said hello. */
+  readonly #sockets = new Set<Socket>()
+  /** Each launch's authenticated connections, receiving or send-only, closed together when it closes. */
+  readonly #launchSockets = new Map<string, Set<Socket>>()
   readonly #pending = new Map<string, Pending[]>()
   #unsubscribe: (() => void) | undefined
 
@@ -181,7 +186,7 @@ export class AgentMailServer {
   async stop(): Promise<void> {
     clearInterval(this.#sweep)
     this.#unsubscribe?.()
-    for (const socket of this.#receivers.values()) socket.destroy()
+    for (const socket of this.#sockets) socket.destroy()
     const server = this.#server
     if (server?.listening) {
       const closed = once(server, 'close')
@@ -251,7 +256,8 @@ export class AgentMailServer {
 
   #closed(launchId: string): void {
     const name = this.#names.get(launchId)
-    this.#receivers.get(launchId)?.destroy()
+    for (const socket of this.#launchSockets.get(launchId) ?? []) socket.destroy()
+    this.#launchSockets.delete(launchId)
     this.#receivers.delete(launchId)
     const queue = this.#pending.get(launchId) ?? []
     this.#pending.delete(launchId)
@@ -292,8 +298,12 @@ export class AgentMailServer {
       if (!socket.destroyed) socket.write(`${JSON.stringify(value)}\n`)
     }
     socket.on('error', () => socket.destroy())
+    this.#sockets.add(socket)
     socket.on('close', () => {
-      if (launchId && this.#receivers.get(launchId) === socket) this.#receivers.delete(launchId)
+      this.#sockets.delete(socket)
+      if (!launchId) return
+      this.#launchSockets.get(launchId)?.delete(socket)
+      if (this.#receivers.get(launchId) === socket) this.#receivers.delete(launchId)
     })
     socket.on('data', (chunk: Buffer) => {
       buffered = Buffer.concat([buffered, chunk])
@@ -332,6 +342,9 @@ export class AgentMailServer {
         socket.end()
         return undefined
       }
+      const sockets = this.#launchSockets.get(request.launchId) ?? new Set<Socket>()
+      sockets.add(socket)
+      this.#launchSockets.set(request.launchId, sockets)
       reply({ type: 'hello', ok: true, name: this.#name(request.launchId) })
       if (request.receive === false) return request.launchId
       this.#receivers.get(request.launchId)?.destroy()

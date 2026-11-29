@@ -249,4 +249,20 @@ describe.skipIf(process.platform === 'win32')('agent mail socket', () => {
     malformed.send({ type: 'hello', ...betaLaunch, receive: 'no' })
     expect(await malformed.next()).toEqual({ type: 'hello', ok: false, error: 'invalid' })
   })
+  it('closes every connection of a launch when it closes, and all of them when stopping', async () => {
+    const { launch, agent, path, status, mail } = await setup()
+    const alphaLaunch = launch('alpha')
+    const beta = await agent(launch('beta'))
+    const alphaTool = await agent(alphaLaunch, { receive: false })
+    const closed = once(alphaTool.socket, 'close')
+    status.revokeLaunch(alphaLaunch.launchId)
+    await closed
+    beta.send({ type: 'agents', id: 1 })
+    expect(await beta.next()).toMatchObject({ agents: [{ name: beta.name }] })
+
+    const silent = await connectClient(path)
+    const silentClosed = once(silent.socket, 'close')
+    await mail.stop()
+    await silentClosed
+  })
 })
