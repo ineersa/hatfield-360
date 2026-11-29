@@ -34,7 +34,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        to: { type: 'string', description: 'The recipient agent name, such as "heron".' },
+        to: { type: 'string', description: 'The recipient agent name, such as "heron-482".' },
         text: { type: 'string', maxLength: MAIL_MAX_TEXT_LENGTH, description: 'The message.' },
         reply_to: {
           type: 'string',

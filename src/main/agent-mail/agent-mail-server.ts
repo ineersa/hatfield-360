@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { chmod, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
@@ -15,7 +15,7 @@ import {
   type MailReply
 } from './agent-mail-protocol'
 
-const PANE_NAMES = [
+const ANIMALS = [
   'otter',
   'heron',
   'wren',
@@ -45,7 +45,87 @@ const PANE_NAMES = [
   'dingo',
   'quail',
   'tapir',
-  'shrew'
+  'shrew',
+  'falcon',
+  'osprey',
+  'condor',
+  'magpie',
+  'robin',
+  'sparrow',
+  'swallow',
+  'pelican',
+  'stork',
+  'bittern',
+  'curlew',
+  'dunlin',
+  'gannet',
+  'petrel',
+  'albatross',
+  'toucan',
+  'hornbill',
+  'cassowary',
+  'emu',
+  'kiwi',
+  'beaver',
+  'marmot',
+  'lemming',
+  'hamster',
+  'gopher',
+  'pika',
+  'ferret',
+  'mink',
+  'weasel',
+  'wolverine',
+  'coyote',
+  'jackal',
+  'fox',
+  'lemur',
+  'gibbon',
+  'tamarin',
+  'sloth',
+  'armadillo',
+  'pangolin',
+  'aardvark',
+  'koala',
+  'wombat',
+  'wallaby',
+  'numbat',
+  'quokka',
+  'possum',
+  'ocelot',
+  'serval',
+  'caracal',
+  'cheetah',
+  'jaguar',
+  'puma',
+  'panther',
+  'leopard',
+  'civet',
+  'meerkat',
+  'mongoose',
+  'hyena',
+  'zebra',
+  'gazelle',
+  'impala',
+  'kudu',
+  'eland',
+  'oryx',
+  'ibex',
+  'chamois',
+  'moose',
+  'elk',
+  'caribou',
+  'walrus',
+  'seal',
+  'manatee',
+  'dolphin',
+  'narwhal',
+  'orca',
+  'beluga',
+  'axolotl',
+  'salamander',
+  'iguana',
+  'tortoise'
 ]
 const MAX_PENDING = 100
 const EXPIRY_SWEEP_MS = 60_000
@@ -61,6 +141,7 @@ export class AgentMailServer {
   #path: Promise<string | undefined> | undefined
   #sweep: NodeJS.Timeout | undefined
   readonly #names = new Map<string, string>()
+  readonly #issued = new Set<string>()
   readonly #receivers = new Map<string, Socket>()
   readonly #pending = new Map<string, Pending[]>()
   #unsubscribe: (() => void) | undefined
@@ -134,12 +215,15 @@ export class AgentMailServer {
       .filter((launch) => launch.process === 'active' && launch.agent !== undefined)
   }
 
+  /** A name like `heron-482`, never given to another launch while the app runs, so a stale name can't reach a newcomer. */
   #name(launchId: string): string {
     const known = this.#names.get(launchId)
     if (known) return known
-    const taken = new Set(this.#names.values())
-    const name =
-      PANE_NAMES.find((candidate) => !taken.has(candidate)) ?? `agent-${this.#names.size + 1}`
+    let name: string
+    do {
+      name = `${ANIMALS[randomInt(ANIMALS.length)] ?? 'agent'}-${randomInt(100, 1000)}`
+    } while (this.#issued.has(name))
+    this.#issued.add(name)
     this.#names.set(launchId, name)
     return name
   }

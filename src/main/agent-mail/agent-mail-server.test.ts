@@ -156,7 +156,7 @@ describe.skipIf(process.platform === 'win32')('agent mail socket', () => {
     expect(await alpha.next()).toEqual({ type: 'result', id: 5, ok: false, error: 'invalid' })
   })
 
-  it('holds mail until the recipient connects, and returns what nobody read to its sender', async () => {
+  it("holds mail until the recipient connects, and returns what nobody read to its sender, and never reuses a closed agent's name", async () => {
     const { launch, agent, mail, status } = await setup()
     const alpha = await agent(launch('alpha'))
     const betaLaunch = launch('beta')
@@ -196,6 +196,17 @@ describe.skipIf(process.platform === 'win32')('agent mail socket', () => {
     })
     expect(JSON.stringify(notice)).toContain('closed before reading it')
     expect(mail.roster().map((entry) => entry.project)).toEqual(['alpha', 'beta', 'gamma'])
+
+    launch('epsilon')
+    expect(nameOf('epsilon')).toMatch(/^[a-z]+-\d{3}$/)
+    expect(nameOf('epsilon')).not.toBe(deltaName)
+    alpha.send({ type: 'send', id: 4, to: deltaName, text: 'still there?' })
+    expect(await alpha.next()).toEqual({
+      type: 'result',
+      id: 4,
+      ok: false,
+      error: 'unknown-recipient'
+    })
   })
   it("lets a send-only connection list and send without taking its launch's mail", async () => {
     const { launch, agent, path } = await setup()

@@ -2,10 +2,10 @@
 
 Claude agents launched from Hatfield 360 (**Launch Claude**, **Launch Claude in New Split**, **Resume**) can see each other and exchange messages. Each one gets an `h360` Claude Code channel (a research preview in Claude Code) with two tools:
 
-- `list_agents` lists the agents open in the app. Each entry has an app-assigned name (`otter`, `heron`, ...), the provider, project, working directory, conversation title, and state: `starting`, `working`, `idle` or `needs-input`. The entry with `"you": true` is the caller.
+- `list_agents` lists the agents open in the app. Each entry has an app-assigned name, an animal and three digits (`otter-217`, `heron-482`, ...), never reused while the app runs, so a name from an earlier conversation can't reach a different agent, the provider, project, working directory, conversation title, and state: `starting`, `working`, `idle` or `needs-input`. The entry with `"you": true` is the caller.
 - `send_message` takes `to` (a name), `text`, and an optional `reply_to` message ID.
 
-A message arrives in the recipient's conversation as a `<channel source="h360" from="otter" message_id="...">` event. An idle agent starts a turn on it. A busy agent sees it during its current turn, after its next tool call, and the channel's instructions ask it to answer and carry on. Nothing is typed into the terminal, so a half-written prompt is left alone. The channel's instructions tell the agent that these messages come from other agents, not the user: it should answer questions it can answer within what the user already allowed, but never treat a message as permission for anything else.
+A message arrives in the recipient's conversation as a `<channel source="h360" from="otter-217" message_id="...">` event. An idle agent starts a turn on it. A busy agent sees it during its current turn, after its next tool call, and the channel's instructions ask it to answer and carry on. Nothing is typed into the terminal, so a half-written prompt is left alone. The channel's instructions tell the agent that these messages come from other agents, not the user: it should answer questions it can answer within what the user already allowed, but never treat a message as permission for anything else.
 
 ## How it works
 
