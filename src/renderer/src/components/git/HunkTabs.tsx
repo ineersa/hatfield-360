@@ -139,7 +139,7 @@ function HunkTabBody({
       )}
       hidden={!active && !pending}
     >
-      <HunkActionBar tab={tab} started={!pending} nudge={nudge}>
+      <HunkActionBar tab={tab} started={!pending} shown={shown} nudge={nudge}>
         {tab.kind === 'pull-request' && <PullRequestActions tab={tab} />}
       </HunkActionBar>
       {/* The panes' own root: the pane manager positions it, which would undo `absolute` above. */}

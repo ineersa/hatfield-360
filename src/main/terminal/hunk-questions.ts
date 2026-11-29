@@ -44,6 +44,15 @@ const rangeOf = (value: unknown): readonly [number, number] | null => {
     : null
 }
 
+/** One file of `hunk session review --json`, by its path as hunk shows it. */
+function reviewFileIn(json: string, filePath: string): unknown {
+  const value = parse(json)
+  const review = isPlainObject(value) ? value['review'] : null
+  const files: unknown[] =
+    isPlainObject(review) && Array.isArray(review['files']) ? review['files'] : []
+  return files.find((entry) => isPlainObject(entry) && entry['path'] === filePath)
+}
+
 /** The selected file and hunk of `hunk session get --json`; null when nothing is selected. */
 export function selectedHunk(json: string): HunkPlace | null {
   const value = parse(json)
@@ -74,6 +83,15 @@ export function selectedHunk(json: string): HunkPlace | null {
 
 type Note = Record<string, unknown> & { noteId: string; body: string; source: unknown }
 
+/**
+ * Who a note written in the editor is by: hunk takes it from the CLI as an agent's, so this marks
+ * it as the user's, a question Ask Agent answers.
+ */
+export const EDITOR_NOTE_AUTHOR = 'You'
+
+const byUser = (note: Note): boolean =>
+  note.source === 'user' || (note.source === 'agent' && note['author'] === EDITOR_NOTE_AUTHOR)
+
 /** A note's text as asked: a leading `?` dropped, and a bare `?` the request to explain. */
 function asked(body: string): string {
   const text = body.trim()
@@ -94,14 +112,10 @@ function rootOf(note: Note, byId: ReadonlyMap<string, Note>): Note {
 }
 
 /**
- * The threads in one hunk of `hunk session comment list --json` that the user wrote in, in the
- * list's order: what they asked since the last answer, or that the latest entry is an answer.
- * Null when it isn't that list.
+ * The threads of `hunk session comment list --type all --json` whose first note `keep` takes, by
+ * that note, each oldest first; null when `json` isn't that list.
  */
-function questionNotesIn(
-  json: string,
-  hunk: HunkAddress
-): { question: HunkQuestion | null; answered: boolean }[] | null {
+function threadsIn(json: string, keep: (root: Note) => boolean): Map<Note, Note[]> | null {
   const value = parse(json)
   if (!isPlainObject(value) || !Array.isArray(value['comments'])) return null
   const listed: unknown[] = value['comments']
@@ -114,13 +128,67 @@ function questionNotesIn(
   const threads = new Map<Note, Note[]>()
   for (const note of notes) {
     const root = rootOf(note, byId)
-    if (root['filePath'] !== hunk.filePath || root['hunkIndex'] !== hunk.hunkIndex) continue
-    threads.set(root, [...(threads.get(root) ?? []), note])
+    if (keep(root)) threads.set(root, [...(threads.get(root) ?? []), note])
   }
+  return threads
+}
+
+/** One thread of a file's notes, where it starts in the diff and what was written, in order. */
+export type FileThread = {
+  hunkIndex: number
+  side: 'new' | 'old'
+  line: number
+  notes: { by: 'user' | 'agent'; author: string | null; text: string }[]
+}
+
+/** The threads on `filePath` in `hunk session comment list --type all --json`; null when it isn't that list. */
+export function fileThreadsIn(json: string, filePath: string): FileThread[] | null {
+  const threads = threadsIn(json, (root) => root['filePath'] === filePath)
+  if (threads === null) return null
+  return [...threads].flatMap(([root, notes]): FileThread[] => {
+    const hunkIndex = root['hunkIndex']
+    if (typeof hunkIndex !== 'number') return []
+    const newRange = rangeOf(root['newRange'])
+    const oldRange = rangeOf(root['oldRange'])
+    // A note on a range shows where the range ends, as its text is about all of it.
+    const place = newRange
+      ? { side: 'new' as const, line: newRange[1] }
+      : oldRange
+        ? { side: 'old' as const, line: oldRange[1] }
+        : null
+    if (place === null) return []
+    return [
+      {
+        hunkIndex,
+        ...place,
+        notes: notes.map((note) => ({
+          by: byUser(note) ? ('user' as const) : ('agent' as const),
+          author: typeof note['author'] === 'string' ? note['author'] : null,
+          text: note.body.trim()
+        }))
+      }
+    ]
+  })
+}
+
+/**
+ * The threads in one hunk of `hunk session comment list --json` that the user wrote in, in the
+ * list's order: what they asked since the last answer, or that the latest entry is an answer.
+ * Null when it isn't that list.
+ */
+function questionNotesIn(
+  json: string,
+  hunk: HunkAddress
+): { question: HunkQuestion | null; answered: boolean }[] | null {
+  const threads = threadsIn(
+    json,
+    (root) => root['filePath'] === hunk.filePath && root['hunkIndex'] === hunk.hunkIndex
+  )
+  if (threads === null) return null
   type Thread = { question: HunkQuestion | null; answered: boolean }
   return [...threads].flatMap(([root, thread]): Thread[] => {
-    if (!thread.some((note) => note.source === 'user')) return []
-    const lastAnswer = thread.findLastIndex((note) => note.source !== 'user')
+    if (!thread.some(byUser)) return []
+    const lastAnswer = thread.findLastIndex((note) => !byUser(note))
     const open = thread.slice(lastAnswer + 1)
     const latest = open.at(-1)
     if (latest === undefined) return [{ question: null, answered: true }]
@@ -136,7 +204,7 @@ function questionNotesIn(
           hunkIndex: hunk.hunkIndex,
           text: open.map((note) => asked(note.body)).join('\n'),
           earlier: thread.slice(0, lastAnswer + 1).map((note) => ({
-            by: note.source === 'user' ? 'user' : 'agent',
+            by: byUser(note) ? 'user' : 'agent',
             text: note.body.trim()
           }))
         },
@@ -172,15 +240,30 @@ const where = (root: string, question: HunkQuestion): string => {
  * body in the file's patch. Null when the review doesn't have it.
  */
 export function hunkPatchIn(json: string, hunk: HunkAddress): string | null {
-  const value = parse(json)
-  const review = isPlainObject(value) ? value['review'] : null
-  const files: unknown[] =
-    isPlainObject(review) && Array.isArray(review['files']) ? review['files'] : []
-  const file = files.find((entry) => isPlainObject(entry) && entry['path'] === hunk.filePath)
+  const file = reviewFileIn(json, hunk.filePath)
   const patch = isPlainObject(file) ? file['patch'] : null
   if (typeof patch !== 'string') return null
   const hunks = patch.split(/^(?=@@ )/m).slice(1)
   return hunks[hunk.hunkIndex]?.trimEnd() ?? null
+}
+
+/**
+ * The index of the hunk nearest `line` (a new-side line) in `filePath` of `hunk session review
+ * --json`: the one holding it, or the closest; null when the review doesn't have the file.
+ */
+export function nearestHunkIn(json: string, filePath: string, line: number): number | null {
+  const file = reviewFileIn(json, filePath)
+  const hunks: unknown[] = isPlainObject(file) && Array.isArray(file['hunks']) ? file['hunks'] : []
+  let nearest: { index: number; distance: number } | null = null
+  for (const hunk of hunks) {
+    if (!isPlainObject(hunk) || typeof hunk['index'] !== 'number') continue
+    // A deletion has no new lines; hunk then reports an empty new range.
+    const [start, end] = rangeOf(hunk['newRange']) ?? rangeOf(hunk['oldRange']) ?? [0, 0]
+    const distance = line < start ? start - line : line > end ? line - end : 0
+    if (nearest === null || distance < nearest.distance)
+      nearest = { index: hunk['index'], distance }
+  }
+  return nearest?.index ?? null
 }
 
 /** A thread entry's later lines, under its `- Me:` / `- Answer:` start. */

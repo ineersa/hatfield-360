@@ -150,6 +150,17 @@ export const connectHunkOpen = (): (() => void) =>
     useEditorTabStore.getState().open(path, { line, start: 0, end: 0, focus: true })
   })
 
+/** The hunk tabs that run hunk, with their terminals: the shown one first, then in strip order. */
+export function runningHunkTabs(): { tabId: string; terminalId: string }[] {
+  const { tabs, activeTabId } = useHunkTabStore.getState()
+  return tabs
+    .toSorted((a, b) => Number(b.id === activeTabId) - Number(a.id === activeTabId))
+    .flatMap((tab) => {
+      const terminalId = terminals.get(tab.id)
+      return terminalId === undefined ? [] : [{ tabId: tab.id, terminalId }]
+    })
+}
+
 export const hunkTerminalOf = (id: string): string | undefined => terminals.get(id)
 
 /** The notes a tab's hunk holds; 0 when it can't say, so the tab closes as before. */

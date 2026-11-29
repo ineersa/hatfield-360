@@ -169,6 +169,14 @@ export const EDITOR_KEYMAP: readonly EditorBinding[] = [
     when: EDIT
   },
   { action: 'SaveAll', command: 'hatfield.save', mac: 'Command+S', other: 'Ctrl+S', when: EDITOR },
+  // Ours: the caret's line in the hunk tab reviewing the file.
+  {
+    action: 'Hatfield.ShowInHunk',
+    command: 'hatfield.editor.showInHunk',
+    mac: 'Alt+Shift+H',
+    other: 'Alt+Shift+H',
+    when: EDITOR
+  },
 
   // Selection and carets
   {

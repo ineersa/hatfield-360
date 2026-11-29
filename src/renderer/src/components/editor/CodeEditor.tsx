@@ -14,6 +14,7 @@ import { setChangeMarkers } from './change-markers'
 import { editorDocument, saveDocument } from './editor-documents'
 import { editorColorTheme, type MenuColors } from './editor-color-theme'
 import { installEditorKeymap } from './editor-keymap'
+import { attachHunkReview, refreshHunkNotes } from './hunk-review-editor'
 import { revealJumpTarget } from './editor-navigation'
 import type { LineRange } from '../../../../shared/file-tree-api'
 import { monaco, setColorTheme } from './monaco-environment'
@@ -181,7 +182,9 @@ export function CodeEditor({
       const text = selection.isEmpty() ? '' : model.getValueInRange(selection)
       return { file, selection: { ...referencedLines(selection), text } }
     })
+    const detachHunkReview = attachHunkReview(instance, () => shownPath.current)
     return () => {
+      detachHunkReview()
       setEditorSelectionSource(null)
       setEditorPromptContextSource(null)
       setEditorCaret(null)
@@ -217,6 +220,7 @@ export function CodeEditor({
       }
       revealJumpTarget(instance, path)
       shownPath.current = path
+      void refreshHunkNotes()
     }
     // A file opened at a position (a search result) shows it once its model is in and on screen:
     // a hidden editor can't take the keys.

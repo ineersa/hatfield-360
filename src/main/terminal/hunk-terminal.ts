@@ -89,6 +89,16 @@ async function openFromHunk(terminalId: string, request: HunkOpenRequest): Promi
 
 export const hunkOpenServer = new HunkOpenServer(openFromHunk)
 
+/** The window's hunk tabs among `terminalIds`, in that order. */
+export const hunkTabsOf = (
+  owner: WebContents,
+  terminalIds: readonly string[]
+): { terminalId: string; hunk: string; pid: number; root: string }[] =>
+  terminalIds.flatMap((terminalId) => {
+    const terminal = running.get(terminalId)
+    return terminal?.owner === owner ? [{ terminalId, ...terminal }] : []
+  })
+
 /**
  * How many review notes closing the window's hunk terminal would lose: on a pull request tab the
  * user's own, as GitHub keeps the rest. 0 for any other terminal.

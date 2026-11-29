@@ -108,6 +108,12 @@ const desktopApi: DesktopApi = {
   hunkSession: (terminalId) => ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.hunkSession, terminalId),
   answerHunkQuestions: (terminalId) =>
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.answerHunkQuestions, terminalId),
+  showInHunk: (path, line, terminalIds) =>
+    ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.showInHunk, path, line, terminalIds),
+  hunkNotesInFile: (path, terminalIds) =>
+    ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.hunkNotesInFile, path, terminalIds),
+  addHunkNote: (path, lines, text, terminalIds) =>
+    ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.addHunkNote, path, lines, text, terminalIds),
   abortGitOperation: (root, operation) =>
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.abortOperation, root, operation),
   cancelSourceControlAction: () => ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.cancel),

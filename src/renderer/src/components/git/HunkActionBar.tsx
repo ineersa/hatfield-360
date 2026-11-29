@@ -100,12 +100,15 @@ function askStatus(view: HunkSessionView | 'reading'): { text: string; title: st
 export function HunkActionBar({
   tab,
   started,
+  shown,
   nudge,
   children
 }: {
   tab: HunkTab
   /** hunk's terminal is up. */
   started: boolean
+  /** The tab is on screen. */
+  shown: boolean
   /** Changes when the user acted in hunk, which may have moved its selection. */
   nudge: number
   children?: ReactNode
@@ -115,6 +118,10 @@ export function HunkActionBar({
   const askKey = useKeymapStore((state) => appShortcutLabel(state.shell, 'hunk-ask-agent'))
   const copyKey = useKeymapStore((state) => appShortcutLabel(state.shell, 'hunk-copy-session-id'))
   const [view, reread] = useHunkSession(tab, started, nudge)
+  // Shown again: hunk may have moved or got notes meanwhile (Show in hunk, a note from the editor).
+  useEffect(() => {
+    if (started && shown) void reread()
+  }, [started, shown, reread])
   // Answers have just landed in hunk: the hunk's questions are answered now.
   useEffect(() => {
     if (!answering) void reread()
