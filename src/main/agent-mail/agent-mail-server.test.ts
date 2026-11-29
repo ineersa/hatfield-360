@@ -500,6 +500,12 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       ok: false,
       error: 'unknown-folder'
     })
+    // A model or reasoning value that could read as a command-line option is not a request at all.
+    for (const option of ['model', 'reasoning'])
+      expect(await ask(alpha, { ...start, [option]: '--allow-everything' })).toMatchObject({
+        ok: false,
+        error: 'invalid'
+      })
     await startWorker(alpha)
     expect(await ask(alpha, start)).toMatchObject({ ok: false, error: 'cap-reached' })
 
@@ -603,7 +609,14 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       agents: [{ name: worker.name, lead: null }]
     })
 
+    // A turn that ends while the lead is closed is reported once its conversation is open again.
+    await snapshot(worker.credential, 'worker-session', { turn: { id: 't0', status: 'working' } })
+    await snapshot(worker.credential, 'worker-session', {
+      turn: { id: 't0', status: 'completed', response: 'Done while you were away.' }
+    })
+
     const resumed = await lead('alpha-again', 'alpha-session')
+    expect(JSON.stringify(await resumed.next())).toContain('Done while you were away.')
     expect(await ask(worker, { type: 'agents' })).toMatchObject({
       agents: [{ name: worker.name, lead: resumed.name }, { name: resumed.name }]
     })
@@ -692,6 +705,33 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       agents: [{ project: 'beta' }, { name: again.name }, { name: worker.name, yours: true }],
       closed: [{ name: open.name }]
     })
+  })
+
+  it("makes a worker's conversation reopened in its folder that worker again, as after an app restart", async () => {
+    const { lead, startWorker, ask, snapshot, connect, restartMail } = await setup()
+    const alpha = await lead('alpha')
+    const worker = await startWorker(alpha)
+    await snapshot(worker.credential, 'worker-session')
+    // The new server knows it only as a closed worker; its launch stands for the restored pane.
+    await restartMail()
+    const again = await connect(alpha.credential)
+    await snapshot(alpha.credential, 'alpha-session')
+    // The same session ID in another folder is another conversation: Hatfield's IDs are small numbers.
+    await lead('beta', 'worker-session')
+    await snapshot(worker.credential, 'worker-session', { turn: { id: 't1', status: 'working' } })
+    expect(await ask(again, { type: 'agents', show: 'all' })).toMatchObject({
+      agents: [
+        { name: again.name },
+        { name: worker.name, worker: true, yours: true, lead: again.name },
+        { project: 'beta', worker: false }
+      ],
+      closed: []
+    })
+    await snapshot(worker.credential, 'worker-session', {
+      turn: { id: 't1', status: 'completed', response: 'Restored and done.' }
+    })
+    expect(JSON.stringify(await again.next())).toContain('Restored and done.')
+    expect(await connect(worker.credential)).toMatchObject({ name: worker.name, worker: true })
   })
 
   it("refuses stop and close of someone else's worker, and stop of a worker that isn't working", async () => {

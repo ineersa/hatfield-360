@@ -47,6 +47,8 @@ type Mailroom = {
   tell: (launchId: string, text: string) => void
 }
 
+const KEPT_NOTICES_PER_LEAD = 20
+
 const refused = (id: number, error: MailError): Result => ({ type: 'result', id, ok: false, error })
 const isProvider = (value: string): value is MailProvider =>
   value === 'claude' || value === 'hatfield'
@@ -60,6 +62,8 @@ export class Workers {
   readonly #open = new Map<string, OpenWorker>()
   /** Starts and resumes in flight per lead session, so they count toward the cap before they open. */
   readonly #starting = new Map<string, number>()
+  /** Notices for a lead whose pane is closed, by lead session, until its conversation is open again. */
+  readonly #kept = new Map<string, string[]>()
 
   constructor(mail: Mailroom) {
     this.#mail = mail
@@ -151,7 +155,10 @@ export class Workers {
 
   observe(launchId: string, event: StatusEvent): void {
     const worker = this.#open.get(launchId)
-    if (!worker) return
+    if (!worker) {
+      this.#returned(launchId, event.sessionId)
+      return
+    }
     worker.sessionId = event.sessionId
     if (event.kind === 'session.snapshot') this.#settle(launchId, worker, event.turn)
   }
@@ -238,15 +245,20 @@ export class Workers {
     if (!worker) return refused(request.id, 'not-your-worker')
     if (request.type === 'stop') {
       if (this.#mail.state(target) !== 'working') return refused(request.id, 'not-working')
-      await lead.host.stopTurn(target.launchId)
-      worker.stoppedTurn = target.session?.telemetry?.turn?.id
+      const turn = target.session?.telemetry?.turn
+      try {
+        await lead.host.stopTurn(target.launchId)
+      } catch (error) {
+        return gone(request.id, error)
+      }
+      if (turn?.status === 'working') worker.stoppedTurn = turn.id
     } else {
       worker.closedByLead = true
       try {
         await lead.host.closePane(target.launchId)
       } catch (error) {
         worker.closedByLead = false
-        throw error
+        return gone(request.id, error)
       }
     }
     return { type: 'result', id: request.id, ok: true, worker: name }
@@ -310,6 +322,52 @@ export class Workers {
   #tellLead(session: string, text: string): void {
     const lead = this.leadLaunch(session, this.#mail.live())
     if (lead) this.#mail.tell(lead.launchId, text)
+    else
+      this.#kept.set(
+        session,
+        [...(this.#kept.get(session) ?? []), text].slice(-KEPT_NOTICES_PER_LEAD)
+      )
+  }
+
+  /** A user-started launch reported its conversation: a lead gets the notices kept for it, and a closed worker's conversation is that worker again. */
+  #returned(launchId: string, session: string): void {
+    const kept = this.#kept.get(session)
+    this.#kept.delete(session)
+    for (const text of kept ?? []) this.#mail.tell(launchId, text)
+    this.#adopt(launchId, session).catch((error: unknown) =>
+      console.error('Restoring a worker failed:', error)
+    )
+  }
+
+  /** A closed worker's conversation reopened outside resume_worker, as the app does for its pane after a restart. */
+  async #adopt(launchId: string, session: string): Promise<void> {
+    const host = this.#host
+    const closed = this.#closed
+    const launch = this.#mail.live().find((entry) => entry.launchId === launchId)
+    const provider = launch?.agent?.provider
+    const records = provider ? (closed?.ofConversation(provider, session) ?? []) : []
+    if (!host || !closed || !launch || !records.length) return
+    const folders = await host.folders()
+    const record = records.find(
+      ({ folder }) => folders.find((entry) => entry.name === folder)?.path === launch.cwd
+    )
+    if (!record) return
+    if (this.#open.has(launchId) || closed.find(record.lead, record.name) !== record) return
+    closed.remove(record)
+    this.#mail.names.assign(launchId, record.name)
+    const worker: OpenWorker = {
+      lead: record.lead,
+      provider: record.provider,
+      folder: record.folder,
+      sessionId: session,
+      // It reopens on its last turn, which its lead already heard about.
+      seen: false,
+      settledTurn: undefined,
+      stoppedTurn: undefined,
+      closedByLead: false
+    }
+    this.#open.set(launchId, worker)
+    this.#settle(launchId, worker, launch.session?.telemetry?.turn ?? null)
   }
 
   #asLead(caller: string): MailError | { host: WorkerHost; session: string } {
@@ -325,7 +383,10 @@ export class Workers {
   }
 
   #reserve(session: string, cap: number): boolean {
-    const open = [...this.#open.values()].filter((worker) => worker.lead === session).length
+    // A worker its lead closed has given up its slot, though its pane takes a moment to go.
+    const open = [...this.#open.values()].filter(
+      (worker) => worker.lead === session && !worker.closedByLead
+    ).length
     const starting = this.#starting.get(session) ?? 0
     if (open + starting >= cap) return false
     this.#starting.set(session, starting + 1)
@@ -337,6 +398,12 @@ export class Workers {
     if (starting > 0) this.#starting.set(session, starting)
     else this.#starting.delete(session)
   }
+}
+
+/** The pane went away under a stop or close: to the lead the worker no longer exists. */
+function gone(id: number, error: unknown): Result {
+  console.error('Reaching a worker pane failed:', error)
+  return refused(id, 'unknown-worker')
 }
 
 function options(request: { model?: string; reasoning?: string }) {

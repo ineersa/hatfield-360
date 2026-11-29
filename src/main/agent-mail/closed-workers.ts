@@ -28,6 +28,13 @@ export class ClosedWorkers {
     return this.#records.find((record) => record.lead === lead && record.name === name)
   }
 
+  /** The closed workers with this conversation ID; a provider's IDs can repeat across folders. */
+  ofConversation(provider: string, sessionId: string): WorkerRecord[] {
+    return this.#records.filter(
+      (record) => record.provider === provider && record.sessionId === sessionId
+    )
+  }
+
   add(record: WorkerRecord): void {
     const others = this.#records.filter((entry) => entry.name !== record.name)
     const kept = others.filter((entry) => entry.lead === record.lead).slice(0, KEPT_PER_LEAD - 1)

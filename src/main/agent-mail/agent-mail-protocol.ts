@@ -131,9 +131,9 @@ const isPrompt = (value: unknown): value is string =>
   typeof value === 'string' && value.trim() !== '' && value.length <= MAIL_MAX_TEXT_LENGTH
 const isName = (value: unknown): value is string =>
   typeof value === 'string' && value.trim() !== '' && value.length <= 256
-// Model and reasoning become command-line options, so they stay plain identifiers.
+// Model and reasoning become command-line arguments, so they stay plain identifiers that can't read as an option.
 const isOption = (value: unknown): value is string =>
-  typeof value === 'string' && /^[A-Za-z0-9._:/@[\]-]{1,128}$/.test(value)
+  typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/.test(value)
 
 const hasOnly = (input: Record<string, unknown>, keys: string[]) =>
   Object.keys(input).every((key) => keys.includes(key))

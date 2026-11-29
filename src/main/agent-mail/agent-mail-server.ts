@@ -146,9 +146,9 @@ export class AgentMailServer {
     const live = launch.session?.telemetry
     if (!live) return 'starting'
     if (live.attention) return 'needs-input'
-    const working =
-      live.turn?.status === 'working' && !this.#workers.stopped(launch.launchId, live.turn.id)
-    return working || (live.activeSubagents ?? 0) > 0 ? 'working' : 'idle'
+    if (live.turn?.status === 'working')
+      return this.#workers.stopped(launch.launchId, live.turn.id) ? 'idle' : 'working'
+    return (live.activeSubagents ?? 0) > 0 ? 'working' : 'idle'
   }
 
   #describe(launch: LaunchStatus, caller: string | undefined, live: LaunchStatus[]): MailAgent {
