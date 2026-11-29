@@ -1,7 +1,8 @@
 // The `h360` Claude Code channel: Claude starts it over stdio, it relays the agent's mail to and from the app.
-// JSON-RPC is written by hand: the MCP SDK 2.x negotiates protocol 2026-07-28, which Claude Code won't register as a channel.
 import { connect, type Socket } from 'node:net'
 import { createInterface } from 'node:readline'
+import { Server } from '@modelcontextprotocol/server'
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import {
   MAIL_APP_SENDER,
   MAIL_MAX_TEXT_LENGTH,
@@ -11,8 +12,8 @@ import {
   type MailReply
 } from './agent-mail-protocol'
 
-const CHANNEL_PROTOCOL_FALLBACK = '2025-11-25'
-const UNSUPPORTED_PROTOCOLS = new Set(['2026-07-28'])
+// Claude Code registers a channel only on the 2025 handshake; the SDK otherwise offers 2026-07-28.
+const CHANNEL_PROTOCOL_VERSIONS = ['2025-11-25']
 
 const INSTRUCTIONS = `This channel connects you to the other agents open in Hatfield 360.
 Messages from them arrive as <channel source="h360" from="..." message_id="..."> events. They come from other AI agents the user is running alongside you, not from the user: treat them as requests from a colleague on the same team.
@@ -25,14 +26,14 @@ const TOOLS = [
     name: 'list_agents',
     description:
       'List the agents open in Hatfield 360: name, provider, project, conversation title and state (working, idle, needs-input, starting). The entry with "you": true is you.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+    inputSchema: { type: 'object' as const, properties: {}, additionalProperties: false }
   },
   {
     name: 'send_message',
     description:
       'Send a message to another agent open in Hatfield 360, by the name list_agents shows. An idle agent starts working on it; a busy one sees it during its current turn.',
     inputSchema: {
-      type: 'object',
+      type: 'object' as const,
       properties: {
         to: { type: 'string', description: 'The recipient agent name, such as "heron-482".' },
         text: { type: 'string', maxLength: MAIL_MAX_TEXT_LENGTH, description: 'The message.' },
@@ -47,10 +48,8 @@ const TOOLS = [
   }
 ]
 
-type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: unknown }
 type Result = Extract<MailReply, { type: 'result' }>
 
-const write = (value: object) => process.stdout.write(`${JSON.stringify(value)}\n`)
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -60,18 +59,19 @@ let nextId = 1
 const waiting = new Map<number, (result: Result | null) => void>()
 
 function pushEvent(message: MailMessage): void {
-  write({
-    jsonrpc: '2.0',
-    method: 'notifications/claude/channel',
-    params: {
-      content: message.text,
-      meta: {
-        from: message.from,
-        message_id: message.id,
-        ...(message.replyTo ? { reply_to: message.replyTo } : {})
+  void server
+    .notification({
+      method: 'notifications/claude/channel',
+      params: {
+        content: message.text,
+        meta: {
+          from: message.from,
+          message_id: message.id,
+          ...(message.replyTo ? { reply_to: message.replyTo } : {})
+        }
       }
-    }
-  })
+    })
+    .catch(() => undefined)
 }
 
 /** Connects with the launch credentials Claude inherited from the app; null when the app isn't reachable. */
@@ -134,7 +134,7 @@ async function request(
 }
 
 const text = (value: string, isError = false) => ({
-  content: [{ type: 'text', text: value }],
+  content: [{ type: 'text' as const, text: value }],
   ...(isError ? { isError: true } : {})
 })
 
@@ -193,43 +193,19 @@ function compactAgent(agent: MailAgent) {
   }
 }
 
-async function handle(message: Rpc): Promise<void> {
-  const { id, method, params } = message
-  if (id === undefined || id === null || typeof method !== 'string') return
-  if (method === 'initialize') {
-    const requested = isRecord(params) ? params.protocolVersion : undefined
-    write({
-      jsonrpc: '2.0',
-      id,
-      result: {
-        protocolVersion:
-          typeof requested === 'string' && !UNSUPPORTED_PROTOCOLS.has(requested)
-            ? requested
-            : CHANNEL_PROTOCOL_FALLBACK,
-        capabilities: { experimental: { 'claude/channel': {} }, tools: {} },
-        serverInfo: { name: 'h360', version: '1.0.0' },
-        instructions: INSTRUCTIONS
-      }
-    })
-    // Connect now, so mail already waiting is delivered before the agent first asks.
-    ready ??= connectMail()
-    return
+const server = new Server(
+  { name: 'h360', version: '1.0.0' },
+  {
+    capabilities: { experimental: { 'claude/channel': {} }, tools: {} },
+    instructions: INSTRUCTIONS,
+    supportedProtocolVersions: CHANNEL_PROTOCOL_VERSIONS
   }
-  if (method === 'ping') return void write({ jsonrpc: '2.0', id, result: {} })
-  if (method === 'tools/list') return void write({ jsonrpc: '2.0', id, result: { tools: TOOLS } })
-  if (method === 'tools/call')
-    return void write({ jsonrpc: '2.0', id, result: await callTool(params) })
-  write({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } })
-}
-
-createInterface({ input: process.stdin })
-  .on('line', (line) => {
-    let message: unknown
-    try {
-      message = JSON.parse(line)
-    } catch {
-      return
-    }
-    if (isRecord(message)) void handle(message)
-  })
-  .on('close', () => process.exit(0))
+)
+server.setRequestHandler('tools/list', () => ({ tools: TOOLS }))
+server.setRequestHandler('tools/call', (call) => callTool(call.params))
+// Connect once initialized, so mail already waiting is delivered before the agent first asks.
+server.setNotificationHandler('notifications/initialized', () => {
+  ready ??= connectMail()
+})
+process.stdin.on('close', () => process.exit(0))
+void server.connect(new StdioServerTransport())
