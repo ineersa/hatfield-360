@@ -13,6 +13,7 @@ import { agentStatusServer } from '../agent-status/status-server'
 import { agentShellCommand } from './agent-shell-command'
 import { defaultShell } from './default-shell'
 import { descendantPids, isProcessAlive } from './process-tree'
+import { StartupConfirmation } from './startup-confirmation'
 import { terminalEnvironment } from './terminal-environment'
 
 /** Output is sent in batches: a busy program writes thousands of small chunks a second. */
@@ -28,6 +29,9 @@ const EXIT_POLL_MS = 50
  */
 const UNACKED_HIGH_BYTES = 2 * 1024 * 1024
 const UNACKED_LOW_BYTES = 512 * 1024
+
+/** How long after a startup prompt is drawn before it is answered. */
+const CONFIRM_DELAY_MS = 300
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -108,6 +112,8 @@ class TerminalSessions {
       env: Record<string, string>
       onClosing?: () => void
       onExit?: () => string | undefined
+      /** A startup prompt option the app chose for this launch: answered with Enter once it is drawn. */
+      confirm?: string
     }
   ): Promise<TerminalSession> {
     this.helperChecked ??= ensureSpawnHelperExecutable()
@@ -172,7 +178,15 @@ class TerminalSessions {
     }
     this.sessions.set(id, session)
     this.endWithOwner(owner)
-    pty.onData((data) => this.queueOutput(session, data))
+    const confirmation = command?.confirm ? new StartupConfirmation(command.confirm) : undefined
+    pty.onData((data) => {
+      this.queueOutput(session, data)
+      // Wait a moment after the option is drawn: the prompt takes input once it has rendered.
+      if (confirmation?.feed(data))
+        setTimeout(() => {
+          if (this.sessions.get(id) === session) pty.write('\r')
+        }, CONFIRM_DELAY_MS)
+    })
     pty.onExit(({ exitCode, signal }) => {
       this.flushOutput(session)
       this.sessions.delete(id)

@@ -23,6 +23,10 @@ asarUnpack:
   # ripgrep, for Find in Files: its binary comes in a package per platform.
   - node_modules/@vscode/ripgrep*/**
   - resources/hunk/**
+  # The `h360` channel Claude agents start with Electron as Node, from a real file. Chunks hold only the
+  # code main shares with it (the MCP SDK and the mail protocol), under names the bundler picks.
+  - out/main/agent-channel.js
+  - out/main/chunks/*.js
 # TypeScript's language server needs its lib/*.d.ts, which electron-builder leaves out by default.
 onNodeModuleFile: ./config/electron-builder-node-modules.mjs
 # node-pty is an N-API addon: its prebuilt (macOS) or install-time (Linux) binary already runs in Electron.

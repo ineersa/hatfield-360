@@ -20,7 +20,8 @@ const APP_RUNTIME_KEYS = [
   'H360_STATUS_ENDPOINT',
   'H360_STATUS_TOKEN',
   'H360_STATUS_BOOTSTRAP_TOKEN',
-  'H360_STATUS_LAUNCH_ID'
+  'H360_STATUS_LAUNCH_ID',
+  'H360_MAIL_ENDPOINT'
 ] as const
 
 function withoutAppDirEntries(value: string | undefined, appDir: string): string | undefined {
