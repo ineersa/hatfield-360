@@ -2,8 +2,14 @@ import type { BrowserWindow, WebContents } from 'electron'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { EDITOR_CHANNELS, type EditorFile, type EditorWriteResult } from '../../shared/editor-api'
+import {
+  EDITOR_CHANNELS,
+  type EditorBaseText,
+  type EditorFile,
+  type EditorWriteResult
+} from '../../shared/editor-api'
 import { readEditorFile, textVersion } from '../files/editor-file-read'
+import { changeMarkerBase } from '../git/change-marker-base'
 import { fileRoots } from '../files/file-roots'
 import { locateEditorFile, writeFileInRoots, writeFileReadAs } from '../files/guarded-file'
 import { OpenFileWatchers } from '../files/open-file-watchers'
@@ -16,6 +22,14 @@ import { handleTrusted } from './trusted-ipc'
 
 const rootPaths = async (): Promise<string[]> =>
   (await fileRoots.current()).map((root) => root.path)
+
+/** Change markers only for files in a project or worktree: plain folders aren't git's. */
+async function baseText(path: string, base: unknown): Promise<EditorBaseText> {
+  if (base !== 'head' && base !== 'branch') throw new Error('Expected head or branch')
+  const roots = (await fileRoots.current()).filter((root) => root.git).map((root) => root.path)
+  const real = await resolveInsideRoots(path, roots)
+  return real === null ? { status: 'none' } : changeMarkerBase(real, base)
+}
 
 function checkedPath(path: unknown): string {
   if (typeof path !== 'string' || path === '') throw new Error('Expected a file path')
@@ -132,6 +146,8 @@ export function registerEditorIpc(): void {
     for (const page of pages) void page.watchers.rewatch()
   })
   handleTrusted(EDITOR_CHANNELS.read, (event, path) => read(event.sender, checkedPath(path)))
+
+  handleTrusted(EDITOR_CHANNELS.baseText, (_event, path, base) => baseText(checkedPath(path), base))
 
   handleTrusted(EDITOR_CHANNELS.release, (event, path) => {
     const page = held.get(event.sender)

@@ -36,6 +36,7 @@ import {
   answerHunkQuestionsIn,
   hunkNotesIn,
   hunkSessionIn,
+  openHunkSelection,
   launchHunk,
   loadPullRequestComments,
   publishPullRequestNotes
@@ -43,6 +44,8 @@ import {
 import { gridSize } from '../terminal/terminal-request'
 import { existingDirectory } from './terminal-ipc'
 import { stat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+import { addHunkNote, hunkNotesInFile, showInHunk } from '../terminal/hunk-editor'
 import { handleTrusted } from './trusted-ipc'
 import { worktreesListed } from './worktree-ipc'
 
@@ -106,6 +109,27 @@ async function onBranches<T extends GitOutcome>(
   } finally {
     await worktreeStore.relist(repository)
   }
+}
+
+const filePath = (value: unknown): string => {
+  if (typeof value !== 'string' || !isAbsolute(value) || value.length > 4096)
+    throw new Error('Invalid path.')
+  return value
+}
+
+const lineNumber = (value: unknown): number => {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+    throw new Error('Invalid line.')
+  return value
+}
+
+const terminalIdList = (value: unknown): string[] => {
+  if (!Array.isArray(value) || value.length > 64) throw new Error('Invalid terminals.')
+  const ids: unknown[] = value
+  return ids.map((id) => {
+    if (typeof id !== 'string') throw new Error('Invalid terminal.')
+    return id
+  })
 }
 
 export function registerSourceControlIpc(): void {
@@ -262,8 +286,37 @@ export function registerSourceControlIpc(): void {
     return hunkSessionIn(event.sender, terminalId)
   })
 
+  handleTrusted(SOURCE_CONTROL_CHANNELS.openHunkSelection, (event, terminalId) => {
+    if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
+    return openHunkSelection(event.sender, terminalId)
+  })
+
   handleTrusted(SOURCE_CONTROL_CHANNELS.answerHunkQuestions, (event, terminalId) => {
     if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
     return answerHunkQuestionsIn(event.sender, terminalId)
+  })
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.showInHunk, (event, path, line, terminalIds) =>
+    showInHunk(event.sender, filePath(path), lineNumber(line), terminalIdList(terminalIds))
+  )
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.hunkNotesInFile, (event, path, terminalIds) =>
+    hunkNotesInFile(event.sender, filePath(path), terminalIdList(terminalIds))
+  )
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.addHunkNote, (event, path, lines, text, terminalIds) => {
+    if (!isPlainObject(lines)) throw new Error('Invalid lines.')
+    const from = lineNumber(lines['from'])
+    const to = lineNumber(lines['to'])
+    if (from > to) throw new Error('Invalid lines.')
+    if (typeof text !== 'string' || text.trim() === '' || text.length > 20_000)
+      throw new Error('Invalid note.')
+    return addHunkNote(
+      event.sender,
+      filePath(path),
+      { from, to },
+      text.trim(),
+      terminalIdList(terminalIds)
+    )
   })
 }

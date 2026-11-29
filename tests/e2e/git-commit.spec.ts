@@ -7,6 +7,7 @@ import { tab as editorTab } from './editor-page'
 import { changes, commitFixture, git, gitOutput, row, showGit } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 import { CLIPBOARD_TAG, keepUserClipboard } from './user-clipboard'
+import { writeFakeHunk } from './fake-hunk'
 
 const include = (page: Page, path: string) =>
   changes(page).getByRole('checkbox', { name: `Include ${path}`, exact: true })
@@ -745,8 +746,7 @@ test('Review and Log run hunk in tabs in the Git view, which close when hunk end
   const [bin, cleanBin] = await makeTempDir('bin')
   const [home, cleanHome] = await makeTempDir('home')
   // Says how it was started, then ends once a line is typed, as hunk does on q.
-  await writeFile(join(bin, 'hunk'), '#!/bin/sh\necho "fake hunk $* in $PWD"\nread reply\n')
-  await chmod(join(bin, 'hunk'), 0o755)
+  await writeFakeHunk(bin, 'echo "fake hunk $* in $PWD"\nread reply\n')
   try {
     await withApp(
       async (_app, page) => {

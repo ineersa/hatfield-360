@@ -10,9 +10,11 @@ import {
   setEditorSelectionSource
 } from '@/state/editor-selection'
 import { editorViewState, setEditorViewState } from '@/state/editor-view-states'
+import { setChangeMarkers } from './change-markers'
 import { editorDocument, saveDocument } from './editor-documents'
 import { editorColorTheme, type MenuColors } from './editor-color-theme'
 import { installEditorKeymap } from './editor-keymap'
+import { attachHunkReview, refreshHunkNotes } from './hunk-review-editor'
 import { revealJumpTarget } from './editor-navigation'
 import type { LineRange } from '../../../../shared/file-tree-api'
 import { monaco, setColorTheme } from './monaco-environment'
@@ -98,9 +100,12 @@ export function CodeEditor({
   const fontFamily = useSettingsStore((state) => state.values['editor.fontFamily'])
   const fontSize = useSettingsStore((state) => state.values['editor.fontSize'])
   const lineHeight = useSettingsStore((state) => state.values['editor.lineHeight'])
+  const changeMarkers = useSettingsStore((state) => state.values['editor.changeMarkers'])
   const reveal = useEditorTabStore((state) => state.reveal)
   const scheme = useEditorScheme(themeId)
   const appTheme = useSyncExternalStore(subscribeAppTheme, appThemeId)
+
+  useEffect(() => setChangeMarkers(changeMarkers), [changeMarkers])
 
   // One theme for all editors, set before the editor is first shown with it.
   const [themed, setThemed] = useState(false)
@@ -177,7 +182,9 @@ export function CodeEditor({
       const text = selection.isEmpty() ? '' : model.getValueInRange(selection)
       return { file, selection: { ...referencedLines(selection), text } }
     })
+    const detachHunkReview = attachHunkReview(instance, () => shownPath.current)
     return () => {
+      detachHunkReview()
       setEditorSelectionSource(null)
       setEditorPromptContextSource(null)
       setEditorCaret(null)
@@ -213,6 +220,7 @@ export function CodeEditor({
       }
       revealJumpTarget(instance, path)
       shownPath.current = path
+      void refreshHunkNotes()
     }
     // A file opened at a position (a search result) shows it once its model is in and on screen:
     // a hidden editor can't take the keys.

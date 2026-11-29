@@ -3,7 +3,10 @@ import {
   answeredQuestionsIn,
   answersIn,
   answersPrompt,
+  EDITOR_NOTE_AUTHOR,
+  fileThreadsIn,
   hunkPatchIn,
+  nearestHunkIn,
   questionsIn,
   selectedHunk
 } from './hunk-questions'
@@ -97,6 +100,73 @@ describe('questionsIn', () => {
     expect(questionsIn('No live comments.', { filePath: 'a.txt', hunkIndex: 0 })).toBe(null)
     // user:5's thread ends in an answer; the agent notes alone aren't the user's threads.
     expect(answeredQuestionsIn(LISTED, { filePath: 'a.txt', hunkIndex: 0 })).toBe(1)
+  })
+})
+
+describe('notes added from the editor', () => {
+  // hunk lists a note added with `comment add` as an agent's, by the author it was given.
+  const listed = JSON.stringify({
+    comments: [
+      agent({ noteId: 'mcp:e:0', author: EDITOR_NOTE_AUTHOR, body: '? why from the editor' }),
+      agent({ noteId: 'mcp:f:0', author: EDITOR_NOTE_AUTHOR, body: 'answered one' }),
+      agent({ noteId: 'mcp:g:0', parentId: 'mcp:f:0', body: 'An answer.' })
+    ]
+  })
+
+  it('are the user’s questions, answered like those typed in hunk', () => {
+    expect(questionsIn(listed, { filePath: 'a.txt', hunkIndex: 0 })).toEqual([
+      asked({ noteId: 'mcp:e:0', text: 'why from the editor' })
+    ])
+    expect(answeredQuestionsIn(listed, { filePath: 'a.txt', hunkIndex: 0 })).toBe(1)
+  })
+})
+
+describe('fileThreadsIn', () => {
+  it('lists the file’s threads where their range ends, each note with who wrote it', () => {
+    const threads = fileThreadsIn(LISTED, 'a.txt') ?? []
+    expect(threads.find((thread) => thread.notes[0]?.text === 'what this change does')).toEqual({
+      hunkIndex: 0,
+      side: 'new',
+      line: 2,
+      notes: [
+        { by: 'user', author: 'user', text: 'what this change does' },
+        { by: 'agent', author: 'Hatfield', text: 'It returns a dict now.' },
+        { by: 'user', author: 'user', text: "so from string it's dict now?" }
+      ]
+    })
+    expect(threads.find((thread) => thread.side === 'old')).toMatchObject({ line: 4 })
+    expect(threads.some((thread) => thread.hunkIndex === 1)).toBe(true)
+    // On the hunk as a whole: no line to show it at.
+    expect(threads.some((thread) => thread.notes[0]?.text === '? why a Map')).toBe(false)
+    expect(fileThreadsIn(LISTED, 'b.txt')?.map((thread) => thread.notes[0]?.text)).toEqual([
+      '? in another file'
+    ])
+    expect(fileThreadsIn('No live comments.', 'a.txt')).toBe(null)
+  })
+})
+
+describe('nearestHunkIn', () => {
+  // Trimmed from hunk 0.25.0's `session review --json`: a change at 2–8, a deletion after 26.
+  const review = JSON.stringify({
+    review: {
+      files: [
+        {
+          path: 'f.txt',
+          hunks: [
+            { index: 0, oldRange: [2, 8], newRange: [2, 8] },
+            { index: 1, oldRange: [27, 33], newRange: [27, 32] }
+          ]
+        }
+      ]
+    }
+  })
+
+  it('finds the hunk holding a line, or the closest one', () => {
+    expect(nearestHunkIn(review, 'f.txt', 5)).toBe(0)
+    expect(nearestHunkIn(review, 'f.txt', 12)).toBe(0)
+    expect(nearestHunkIn(review, 'f.txt', 20)).toBe(1)
+    expect(nearestHunkIn(review, 'f.txt', 40)).toBe(1)
+    expect(nearestHunkIn(review, 'g.txt', 5)).toBe(null)
   })
 })
 

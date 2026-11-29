@@ -27,7 +27,9 @@
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "0.109.1",
     "@anthropic-ai/claude-agent-sdk": "0.3.330",
+    "@codingame/monaco-vscode-editor-service-override": "37.6.1",
     "@codingame/monaco-vscode-quickaccess-service-override": "37.6.1",
+    "@codingame/monaco-vscode-scm-service-override": "37.6.1",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@headless-tree/core": "1.8.0",
     "@headless-tree/react": "1.8.0",

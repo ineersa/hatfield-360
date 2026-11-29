@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chmod, readFile, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { changes, commitFixture, git, gitOutput, row, showGit } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+import { writeFakeHunk } from './fake-hunk'
 
 const include = (page: Page, path: string) =>
   changes(page).getByRole('checkbox', { name: `Include ${path}`, exact: true })
@@ -144,8 +145,7 @@ test('View shows the chosen stash in a hunk tab', async () => {
   const { repo } = fixture
   const [bin, cleanBin] = await makeTempDir('bin')
   const [home, cleanHome] = await makeTempDir('home')
-  await writeFile(join(bin, 'hunk'), '#!/bin/sh\necho "fake hunk $* in $PWD"\nread reply\n')
-  await chmod(join(bin, 'hunk'), 0o755)
+  await writeFakeHunk(bin, 'echo "fake hunk $* in $PWD"\nread reply\n')
   await writeFile(join(repo, 'a.txt'), 'older\n')
   try {
     await withApp(

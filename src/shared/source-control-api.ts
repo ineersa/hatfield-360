@@ -168,6 +168,25 @@ export type HunkPlace = {
   lines: readonly [number, number] | null
 }
 
+/** A file to show in the editor, as `o` in a hunk tab asked: the line under hunk's marker. */
+export type HunkOpenTarget = { path: string; line: number }
+
+/** Show in hunk: the hunk tab now showing the line, or why none does. */
+export type HunkShow = { status: 'shown'; terminalId: string } | { status: 'none'; reason: string }
+
+/** A thread of hunk review notes, at the line of the file it ends on. */
+export type HunkEditorNote = {
+  line: number
+  /** Oldest first: the user's notes and agents' replies. */
+  notes: readonly { by: 'user' | 'agent'; author: string | null; text: string }[]
+}
+
+/** Add review note: the hunk tab that has it, no hunk session for the file to put it in, or why hunk refused it. */
+export type HunkNoteAdd =
+  | { status: 'added'; terminalId: string }
+  | { status: 'no-session' }
+  | { status: 'failed'; reason: string }
+
 /** Ask Agent: how many of the selected hunk's questions got an answer in hunk, or why none. */
 export type HunkAnswers =
   | { status: 'answered'; count: number; asked: number }
@@ -192,6 +211,11 @@ export const SOURCE_CONTROL_CHANNELS = {
   publishPullRequestNotes: 'source-control:publish-pull-request-notes',
   hunkSession: 'source-control:hunk-session',
   answerHunkQuestions: 'source-control:answer-hunk-questions',
+  openFromHunk: 'source-control:open-from-hunk',
+  showInHunk: 'source-control:show-in-hunk',
+  openHunkSelection: 'source-control:open-hunk-selection',
+  hunkNotesInFile: 'source-control:hunk-notes-in-file',
+  addHunkNote: 'source-control:add-hunk-note',
   cancel: 'source-control:cancel'
 } as const
 
@@ -258,4 +282,28 @@ export type SourceControlApi = {
   hunkSession: (terminalId: string) => Promise<HunkSessionView>
   /** Has an agent answer the questions in the hunk selected in that terminal's hunk, in hunk. */
   answerHunkQuestions: (terminalId: string) => Promise<HunkAnswers>
+  /**
+   * Moves the first of these hunk tabs whose review has the file to `line` (or the file's nearest
+   * hunk), as `hunk session navigate` does.
+   */
+  showInHunk: (path: string, line: number, terminalIds: string[]) => Promise<HunkShow>
+  /**
+   * Opens the file selected in that terminal's hunk in the editor, at its selected hunk (hunk tells
+   * only `o` its exact line); why it can't, or null.
+   */
+  openHunkSelection: (terminalId: string) => Promise<string | null>
+  /** The review notes on the file in these hunk tabs' sessions. */
+  hunkNotesInFile: (path: string, terminalIds: string[]) => Promise<HunkEditorNote[]>
+  /**
+   * Writes a review note on lines `from`–`to` of the file into the first of these hunk tabs with a
+   * session, at `to`, as `hunk session comment add` does.
+   */
+  addHunkNote: (
+    path: string,
+    lines: { from: number; to: number },
+    text: string,
+    terminalIds: string[]
+  ) => Promise<HunkNoteAdd>
+  /** `o` (Open in Hatfield) in a hunk tab: the file and line it asks the editor to show. */
+  subscribeHunkOpen: (callback: (target: HunkOpenTarget) => void) => () => void
 }

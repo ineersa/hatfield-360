@@ -6,6 +6,7 @@
     "../src/shared/**/*",
     "../tests/**/*",
     "../scripts/**/*",
+    "../resources/**/*.ts",
     "../electron.vite.config.ts",
     "./*.mts"
   ],

@@ -3,6 +3,7 @@ import { AlertDialog as AlertDialogPrimitive } from 'radix-ui'
 import { TextContextMenu } from '@/components/text-menu/TextContextMenu'
 import { cn } from '@/lib/class-names'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from './action-button-classes'
+import { ButtonLabel } from './ButtonLabel'
 
 function AlertDialog(props: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
@@ -74,6 +75,7 @@ function AlertDialogFooter({ className, ...props }: React.ComponentProps<'div'>)
 function AlertDialogAction({
   className,
   primary = false,
+  children,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Action> & { primary?: boolean }) {
   return (
@@ -81,7 +83,9 @@ function AlertDialogAction({
       data-slot="alert-dialog-action"
       className={cn(primary ? PRIMARY_BUTTON : SECONDARY_BUTTON, className)}
       {...props}
-    />
+    >
+      <ButtonLabel>{children}</ButtonLabel>
+    </AlertDialogPrimitive.Action>
   )
 }
 
@@ -89,6 +93,7 @@ function AlertDialogAction({
 function AlertDialogCancel({
   className,
   primary = false,
+  children,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Cancel> & { primary?: boolean }) {
   return (
@@ -96,7 +101,9 @@ function AlertDialogCancel({
       data-slot="alert-dialog-cancel"
       className={cn(primary ? PRIMARY_BUTTON : SECONDARY_BUTTON, className)}
       {...props}
-    />
+    >
+      <ButtonLabel>{children}</ButtonLabel>
+    </AlertDialogPrimitive.Cancel>
   )
 }
 

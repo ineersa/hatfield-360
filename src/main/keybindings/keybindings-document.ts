@@ -1,7 +1,7 @@
 import { type ParseError, parse } from 'jsonc-parser'
 import { keyStringAccelerators } from '../../shared/key-strings'
 import type { UserKeybinding } from '../../shared/keybindings-api'
-import { shellCommand } from '../../shared/keymap'
+import { EDITOR_KEYMAP, shellCommand } from '../../shared/keymap'
 import { isPlainObject } from '../../shared/plain-object'
 import { describeParseError, lineOf } from '../settings/settings-document'
 
@@ -11,6 +11,13 @@ export type ParsedKeybindings = {
   /** One line per problem, in file order; empty when the file is fine. */
   problems: string[]
 }
+
+/** Our commands the editor runs (Save, Show in hunk); the rest of ours are the shell's. */
+const editorCommands = new Set(
+  EDITOR_KEYMAP.flatMap((binding) =>
+    binding.command.startsWith('hatfield.') ? [binding.command] : []
+  )
+)
 
 /** Why an entry can't be used, or null when it can. */
 function entryProblem(raw: Record<string, unknown>, platform: string): string | null {
@@ -30,7 +37,7 @@ function entryProblem(raw: Record<string, unknown>, platform: string): string | 
     }
   }
   const id = removal ? command.slice(1) : command
-  if (id.startsWith('hatfield.') && id !== 'hatfield.save' && !shellCommand(id)) {
+  if (id.startsWith('hatfield.') && !editorCommands.has(id) && !shellCommand(id)) {
     return `runs ${id}, which isn't a Hatfield 360 command`
   }
   if (when !== undefined && typeof when !== 'string') return '"when" must be a string'

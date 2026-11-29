@@ -172,7 +172,13 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.330
         version: 0.3.330(@anthropic-ai/sdk@1.12.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@7.2.0)(zod@4.6.7))(zod@4.6.7)
+      '@codingame/monaco-vscode-editor-service-override':
+        specifier: 37.6.1
+        version: 37.6.1
       '@codingame/monaco-vscode-quickaccess-service-override':
+        specifier: 37.6.1
+        version: 37.6.1
+      '@codingame/monaco-vscode-scm-service-override':
         specifier: 37.6.1
         version: 37.6.1
       '@fontsource-variable/jetbrains-mono':
@@ -846,6 +852,9 @@ packages:
 
   '@codingame/monaco-vscode-rust-default-extension@37.6.1':
     resolution: {integrity: sha512-EahzMz1IBKf2eV1NitzZ3l+YoyCQzbIHCDKHAOVrgVloH4LQEAeBAHc1CH6BgygIIvejtnqmInvwPeDRA8XUHg==}
+
+  '@codingame/monaco-vscode-scm-service-override@37.6.1':
+    resolution: {integrity: sha512-FGMSYqX++bk8ut+/8jy6T+5cU7K7tZ3hJxiSjGiYjKxCDwJokpK9Sv7rT6HPv2qulWtUNoVob83dtxRKXVb4VQ==}
 
   '@codingame/monaco-vscode-scss-default-extension@37.6.1':
     resolution: {integrity: sha512-9+iAmmnUwDWAHB8WWCtopVHpqKK8yPB4x64qXekNuGjbPkaiYi1aQ/ACW7XfT/FlMWsgDeFcwJTyoaz4SWSRUw==}
@@ -6449,6 +6458,10 @@ snapshots:
       '@codingame/monaco-vscode-api': 37.6.1
 
   '@codingame/monaco-vscode-rust-default-extension@37.6.1':
+    dependencies:
+      '@codingame/monaco-vscode-api': 37.6.1
+
+  '@codingame/monaco-vscode-scm-service-override@37.6.1':
     dependencies:
       '@codingame/monaco-vscode-api': 37.6.1
 

@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto'
+import { realpath, stat } from 'node:fs/promises'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import type { WebContents } from 'electron'
-import type {
-  HunkAnswers,
-  HunkKind,
-  HunkLaunch,
-  HunkSessionView,
-  PullRequestComments,
-  PullRequestPublish
+import hunkExtension from '../../../resources/hunk/open-in-hatfield.ts?asset&asarUnpack'
+import {
+  SOURCE_CONTROL_CHANNELS,
+  type HunkAnswers,
+  type HunkKind,
+  type HunkLaunch,
+  type HunkSessionView,
+  type PullRequestComments,
+  type PullRequestPublish
 } from '../../shared/source-control-api'
 import { diffBase } from '../git/source-control'
 import {
@@ -18,7 +22,10 @@ import {
 import { stashToShow } from '../git/stash'
 import { UnsupportedAgentShell } from './agent-shell-command'
 import { answerHunkQuestions, hunkSessionView } from './hunk-ask'
-import { hunkNoteCount } from './hunk-notes'
+import { newLineForOld } from './hunk-line'
+import { selectedHunk } from './hunk-questions'
+import { hunkNoteCount, hunkSessionIn as sessionOf, runHunk } from './hunk-notes'
+import { HunkOpenServer, type HunkOpenRequest } from './hunk-open-server'
 import { PullRequestNotes } from './hunk-pull-request'
 import { findOnShellPath } from './shell-lookup'
 import { terminalSessions } from './terminal-sessions'
@@ -55,6 +62,63 @@ const running = new Map<
     answering: AbortController | null
   }
 >()
+
+/** `o` in a hunk tab: shows the file at the line under hunk's marker in the tab's window. */
+async function openFromHunk(terminalId: string, request: HunkOpenRequest): Promise<string | null> {
+  const terminal = running.get(terminalId)
+  if (!terminal || terminal.owner.isDestroyed()) return 'This hunk tab has closed.'
+  if (isAbsolute(request.path)) return 'The request isn’t valid.'
+  const path = join(terminal.root, request.path)
+  try {
+    const root = await realpath(terminal.root)
+    const inside = relative(root, await realpath(path))
+    if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside))
+      return `${request.path} is outside the repository.`
+    if (!(await stat(path)).isFile()) return `${request.path} isn’t a file.`
+  } catch {
+    return `${request.path} isn’t in the working tree.`
+  }
+  const line =
+    request.side === 'old'
+      ? request.hunk !== null && request.line !== null
+        ? newLineForOld(request.hunk, request.line)
+        : null
+      : request.line
+  terminal.owner.send(SOURCE_CONTROL_CHANNELS.openFromHunk, { path, line: line ?? 1 })
+  return null
+}
+
+export const hunkOpenServer = new HunkOpenServer(openFromHunk)
+
+/** The hunk pane's Open in Editor: hunk's selected file, at its selected hunk. */
+export async function openHunkSelection(
+  owner: WebContents,
+  terminalId: string
+): Promise<string | null> {
+  const terminal = running.get(terminalId)
+  if (terminal?.owner !== owner) return 'This hunk tab has closed.'
+  const session = await sessionOf(terminal.hunk, terminal.pid)
+  if (session === null) return 'hunk isn’t running yet.'
+  const got = await runHunk(terminal.hunk, ['session', 'get', session, '--json'])
+  const selected = got === null ? null : selectedHunk(got)
+  if (selected === null) return 'No file is selected in hunk.'
+  return openFromHunk(terminalId, {
+    path: selected.filePath,
+    line: selected.lines?.[0] ?? null,
+    side: 'new',
+    hunk: null
+  })
+}
+
+/** The window's hunk tabs among `terminalIds`, in that order. */
+export const hunkTabsOf = (
+  owner: WebContents,
+  terminalIds: readonly string[]
+): { terminalId: string; hunk: string; pid: number; root: string }[] =>
+  terminalIds.flatMap((terminalId) => {
+    const terminal = running.get(terminalId)
+    return terminal?.owner === owner ? [{ terminalId, ...terminal }] : []
+  })
 
 /**
  * How many review notes closing the window's hunk terminal would lose: on a pull request tab the
@@ -124,6 +188,8 @@ export async function launchHunk(
   const hunk = await findOnShellPath('hunk', place.root)
   if (hunk === null) return { status: 'missing' }
   const id = randomUUID()
+  // `o` in hunk opens the line in the editor, through this extension and the app's socket.
+  const open = await hunkOpenServer.register(id)
   try {
     const terminal = await terminalSessions.spawn(
       owner,
@@ -132,10 +198,18 @@ export async function launchHunk(
         id,
         project: place.project,
         executable: hunk,
-        args: await HUNK_ARGS[view.kind](place.root, view.target),
-        // hunk reads a token only from its environment; a private repository needs one.
-        env: view.kind === 'pull-request' ? await gitHubTokenEnv(place.root) : {},
+        args: [
+          // Before the subcommand: `hunk gh pr` takes no extension flags of its own.
+          ...(open.HATFIELD_HUNK_OPEN === undefined ? [] : ['--extension', hunkExtension]),
+          ...(await HUNK_ARGS[view.kind](place.root, view.target))
+        ],
+        env: {
+          ...open,
+          // hunk reads a token only from its environment; a private repository needs one.
+          ...(view.kind === 'pull-request' ? await gitHubTokenEnv(place.root) : {})
+        },
         onExit: () => {
+          hunkOpenServer.revoke(id)
           running.get(id)?.pullRequest?.stop()
           running.get(id)?.answering?.abort()
           running.delete(id)
@@ -157,6 +231,7 @@ export async function launchHunk(
     })
     return { status: 'started', terminal }
   } catch (error) {
+    hunkOpenServer.revoke(id)
     if (error instanceof UnsupportedAgentShell)
       throw new Error('hunk terminals require Bash, Zsh or Fish as your default shell.', {
         cause: error

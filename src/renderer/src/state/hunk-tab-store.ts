@@ -6,7 +6,9 @@ import type {
   PullRequestComments,
   PullRequestPublish
 } from '../../../shared/source-control-api'
+import { useEditorTabStore } from './editor-tab-store'
 import { notify } from './notification-store'
+import { useShellLayoutStore } from './shell-layout-store'
 
 /** One hunk run in a tab: its pane starts hunk itself, so a remounted pane starts a fresh one. */
 export type HunkTab = {
@@ -141,6 +143,24 @@ function publishedNotice(number: string, result: PullRequestPublish): void {
 const terminals = new Map<string, string>()
 
 /** The terminal a tab's hunk runs in, once started. */
+/** `o` (Open in Hatfield) in a hunk tab shows the file in the editor, at the line hunk marks. */
+export const connectHunkOpen = (): (() => void) =>
+  window.desktop.subscribeHunkOpen(({ path, line }) => {
+    useShellLayoutStore.getState().showFiles()
+    useEditorTabStore.getState().open(path, { line, start: 0, end: 0, focus: true })
+  })
+
+/** The hunk tabs that run hunk, with their terminals: the shown one first, then in strip order. */
+export function runningHunkTabs(): { tabId: string; terminalId: string }[] {
+  const { tabs, activeTabId } = useHunkTabStore.getState()
+  return tabs
+    .toSorted((a, b) => Number(b.id === activeTabId) - Number(a.id === activeTabId))
+    .flatMap((tab) => {
+      const terminalId = terminals.get(tab.id)
+      return terminalId === undefined ? [] : [{ tabId: tab.id, terminalId }]
+    })
+}
+
 export const hunkTerminalOf = (id: string): string | undefined => terminals.get(id)
 
 /** The notes a tab's hunk holds; 0 when it can't say, so the tab closes as before. */

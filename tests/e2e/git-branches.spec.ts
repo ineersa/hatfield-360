@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chmod, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { changes, commitFixture, git, gitOutput, row, showGit } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+import { writeFakeHunk } from './fake-hunk'
 
 const popup = (page: Page) => page.getByRole('dialog', { name: 'Branches of app' })
 const options = (page: Page) =>
@@ -231,11 +232,7 @@ test('an open Log tab starts hunk again after a switch, so it shows the new bran
   const [bin, cleanBin] = await makeTempDir('bin')
   const [home, cleanHome] = await makeTempDir('home')
   // Says which branch it found checked out, then waits, as hunk does.
-  await writeFile(
-    join(bin, 'hunk'),
-    '#!/bin/sh\necho "fake hunk $1 on $(git branch --show-current)"\nread reply\n'
-  )
-  await chmod(join(bin, 'hunk'), 0o755)
+  await writeFakeHunk(bin, 'echo "fake hunk $1 on $(git branch --show-current)"\nread reply\n')
   try {
     await withApp(
       async (_app, page) => {
