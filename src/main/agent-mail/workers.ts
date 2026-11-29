@@ -167,6 +167,7 @@ export class Workers {
     const name = this.#mail.names.issue()
     try {
       return await this.#launch(request.id, lead, name, {
+        lead: caller,
         provider,
         folder,
         prompt: workerPrompt(request.prompt),
@@ -195,6 +196,7 @@ export class Workers {
         lead,
         record.name,
         {
+          lead: caller,
           provider: record.provider,
           folder,
           resume: record.sessionId,

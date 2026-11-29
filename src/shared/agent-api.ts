@@ -14,6 +14,8 @@ type AgentTarget =
   | { sourceTerminalId: string }
   | { recent: { generation: number; key: string } }
   | { restore: { generation: number; paneId: string } }
+  /** A worker main asked this window to open; the ticket names what to run. */
+  | { worker: string }
 export type AgentLaunch = { provider: AgentProvider; target: AgentTarget }
 export type AgentSchedule = {
   /** Plain text, such as "Every 5 minutes" or a cron expression. */
@@ -49,6 +51,10 @@ export type AgentSnapshot = {
   /** Oldest record first. Updating an existing record does not change its position. */
   sessions: AgentSession[]
 }
+/** Main asks the window to open a pane for a worker, or to close a worker's pane. */
+export type AgentWorkerRequest =
+  | { kind: 'open'; provider: AgentProvider; ticket: string; cwd: string }
+  | { kind: 'close'; terminalId: string }
 export type AgentNotification = {
   ownerWindowFocusedAndVisible: boolean
   provider: AgentProvider
@@ -67,12 +73,14 @@ export const AGENT_CHANNELS = {
   recent: 'agent:recent',
   get: 'agent:get',
   changed: 'agent:changed',
-  notification: 'agent:notification'
+  notification: 'agent:notification',
+  worker: 'agent:worker'
 } as const
 export type AgentApi = {
   launchAgent: (request: AgentLaunch & { cols: number; rows: number }) => Promise<TerminalSession>
   getRecentConversations: (generation: number) => Promise<RecentCatalog>
   getAgentSessions: () => Promise<AgentSnapshot>
   subscribeAgentNotifications: (callback: (notice: AgentNotification) => void) => () => void
+  subscribeWorkerRequests: (callback: (request: AgentWorkerRequest) => void) => () => void
   subscribeAgentSessions: (callback: (snapshot: AgentSnapshot) => void) => () => void
 }

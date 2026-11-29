@@ -18,6 +18,7 @@ import {
   CHANGE_MARKERS,
   ICON_THEMES,
   LIBRARIAN_TIMEOUT_RANGE,
+  WORKERS_PER_LEAD_RANGE,
   LINE_HEIGHT_RANGE,
   type NumberRange,
   type SettingKey,
@@ -59,6 +60,14 @@ function inRange({ min, max }: NumberRange): (value: unknown) => Checked<number>
     return clamped === value
       ? { value }
       : { value: clamped, problem: `must be between ${min} and ${max}; using ${clamped}` }
+  }
+}
+
+/** A number in `range` with no fraction. */
+function wholeNumber(range: NumberRange, problem: string): (value: unknown) => Checked<number> {
+  return (value) => {
+    const checked = inRange(range)(value)
+    return 'value' in checked && !Number.isInteger(checked.value) ? { problem } : checked
   }
 }
 
@@ -126,6 +135,7 @@ function environmentVariable(value: unknown): Checked<string> {
 const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = {
   'agents.hatfield': checkAgentProfile,
   'agents.claude': checkAgentProfile,
+  'agents.workersPerLead': wholeNumber(WORKERS_PER_LEAD_RANGE, 'must be a whole number'),
   'chat.model': agentOptionId,
   'chat.effort': agentOptionId,
   'git.commitMessage.provider': oneOf(COMMIT_MESSAGE_PROVIDERS.map(({ value }) => value)),
@@ -136,12 +146,10 @@ const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = 
       ? { value }
       : { problem: `must be text of at most ${COMMIT_MESSAGE_INSTRUCTIONS_LIMIT} characters` },
   'memory.librarianUrl': librarianUrl,
-  'memory.librarianTimeoutSeconds': (value) => {
-    const checked = inRange(LIBRARIAN_TIMEOUT_RANGE)(value)
-    return 'value' in checked && !Number.isInteger(checked.value)
-      ? { problem: 'must be a whole number of seconds' }
-      : checked
-  },
+  'memory.librarianTimeoutSeconds': wholeNumber(
+    LIBRARIAN_TIMEOUT_RANGE,
+    'must be a whole number of seconds'
+  ),
   'memory.librarianTokenVariable': environmentVariable,
   'notifications.agentSounds': flag,
   'notifications.completedSound': agentSound,

@@ -4,6 +4,8 @@ import type { MailProvider } from './agent-mail-protocol'
 type WorkspaceFolder = { name: string; path: string }
 
 export type WorkerLaunch = {
+  /** The launch ID of the lead asking: the worker opens in its window. */
+  lead: string
   provider: MailProvider
   folder: WorkspaceFolder
   /** The first turn; a resume without one opens the conversation idle. */

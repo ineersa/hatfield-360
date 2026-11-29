@@ -662,6 +662,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     const relaunched = launches.at(-1)
     if (!relaunched) throw new Error('Expected a resume launch')
     expect(relaunched.request).toEqual({
+      lead: again.credential.launchId,
       provider: 'claude',
       folder: { name: 'docs', path: '/work/docs' },
       resume: 'worker-session',

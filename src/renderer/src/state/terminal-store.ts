@@ -30,7 +30,8 @@ type TerminalState = {
   pinned: string[]
   setPinned: (key: string, pinned: boolean) => void
   /** Opens a tab with one shell and shows it in the Agents view. */
-  openTerminal: (cwd: string | null, agent?: AgentLaunch) => void
+  /** `background` leaves the user's tab and view as they are, when one is open. */
+  openTerminal: (cwd: string | null, agent?: AgentLaunch, background?: boolean) => void
   /** Removes the tab; its panes' shells end as the tab unmounts. */
   closeTab: (id: string) => void
   activateTab: (id: string) => void
@@ -62,7 +63,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         ? state
         : { pinned: pinned ? [...state.pinned, key] : state.pinned.filter((item) => item !== key) }
     ),
-  openTerminal: (cwd, agent) => {
+  openTerminal: (cwd, agent, background = false) => {
     const label = cwd ? folderName(cwd) : 'Terminal'
     const tab: TerminalTab = {
       id: crypto.randomUUID(),
@@ -71,8 +72,11 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       cwd,
       ...(agent ? { agent } : {})
     }
-    set((state) => ({ tabs: [...state.tabs, tab], activeTabId: tab.id }))
-    useShellLayoutStore.getState().showAgents()
+    set((state) => ({
+      tabs: [...state.tabs, tab],
+      activeTabId: background && state.activeTabId ? state.activeTabId : tab.id
+    }))
+    if (!background) useShellLayoutStore.getState().showAgents()
   },
   closeTab: (id) => {
     set((state) => {

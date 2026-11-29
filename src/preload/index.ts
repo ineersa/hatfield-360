@@ -1,4 +1,9 @@
-import { AGENT_CHANNELS, type AgentNotification, type AgentSnapshot } from '../shared/agent-api'
+import {
+  AGENT_CHANNELS,
+  type AgentNotification,
+  type AgentSnapshot,
+  type AgentWorkerRequest
+} from '../shared/agent-api'
 import { contextBridge, ipcRenderer } from 'electron'
 import { CHAT_AGENT_CHANNELS, type ChatEvent } from '../shared/chat-agent-api'
 import { type DesktopApi, IPC_CHANNELS } from '../shared/desktop-api'
@@ -51,6 +56,11 @@ const desktopApi: DesktopApi = {
     const listener = (_event: unknown, notice: AgentNotification): void => callback(notice)
     ipcRenderer.on(AGENT_CHANNELS.notification, listener)
     return () => ipcRenderer.removeListener(AGENT_CHANNELS.notification, listener)
+  },
+  subscribeWorkerRequests: (callback) => {
+    const listener = (_event: unknown, request: AgentWorkerRequest): void => callback(request)
+    ipcRenderer.on(AGENT_CHANNELS.worker, listener)
+    return () => ipcRenderer.removeListener(AGENT_CHANNELS.worker, listener)
   },
   subscribeAgentSessions: (callback) => {
     const listener = (_event: unknown, snapshot: AgentSnapshot): void => callback(snapshot)

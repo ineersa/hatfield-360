@@ -46,6 +46,14 @@ export function agentSnapshot(owner: WebContents): AgentSnapshot {
   }
 }
 
+/** The window and terminal a launch runs in. */
+export function launchPane(
+  launchId: string
+): { owner: WebContents; terminalId: string } | undefined {
+  const launch = launches.get(launchId)
+  return launch && { owner: launch.owner, terminalId: launch.session.terminalId }
+}
+
 export function resumeDirectory(session: AgentSession): string | null {
   const record = records.get(session.id)
   if (!record) return null
@@ -308,7 +316,9 @@ export function trackAgentSessions(
     profile: AgentProfile,
     project: string | null,
     request: { cwd: string; cols: number; rows: number },
-    expectedSessionId?: string
+    expectedSessionId?: string,
+    /** Called with the launch ID as soon as the launch is registered, before its program starts. */
+    registered?: (launchId: string) => void
   ) => {
     if (process.platform === 'win32' && /\.(cmd|bat|ps1)[. ]*$/i.test(profile.executable)) {
       throw new Error(
@@ -336,7 +346,10 @@ export function trackAgentSessions(
       resumeBaseline: expectedSessionId !== undefined,
       ...(expectedSessionId === undefined ? {} : { expectedSessionId })
     }
-    if (credential) launches.set(credential.launchId, tracked)
+    if (credential) {
+      launches.set(credential.launchId, tracked)
+      registered?.(credential.launchId)
+    }
     const release = () => {
       if (!credential) return
       launches.delete(credential.launchId)
