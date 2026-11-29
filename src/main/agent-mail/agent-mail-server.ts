@@ -248,9 +248,10 @@ export class AgentMailServer {
         socket.end()
         return undefined
       }
+      reply({ type: 'hello', ok: true, name: this.#name(request.launchId) })
+      if (request.receive === false) return request.launchId
       this.#receivers.get(request.launchId)?.destroy()
       this.#receivers.set(request.launchId, socket)
-      reply({ type: 'hello', ok: true, name: this.#name(request.launchId) })
       const queue = this.#pending.get(request.launchId) ?? []
       this.#pending.delete(request.launchId)
       for (const { message } of queue) reply({ type: 'mail', message })

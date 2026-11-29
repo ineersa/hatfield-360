@@ -13,6 +13,8 @@ Claude agents are started with the configured profile's executable and arguments
 
 The channel process is the app's own Electron binary run as Node (`out/main/agent-channel.js`, unpacked from the asar archive). It connects to the app's mail socket (`H360_MAIL_ENDPOINT`, a private directory under `/tmp`) and identifies itself with the launch credentials Claude already has for the [status socket](agent-status-protocol.md). The app validates each request; the channel process is not trusted.
 
+Each launch has at most one receiving connection, the one mail is pushed to: a new `hello` replaces the previous one and gets the mail waiting for it. A `hello` with `"receive": false` makes a send-only connection instead, for a process that only lists agents and sends, such as Hatfield's tool worker. It answers as the same launch, never gets mail, and leaves the receiver and its waiting mail alone, also when it closes.
+
 The roster comes from the status server: every live launch the app started. State comes from the same telemetry as the Agents sidebar. Mailboxes live in memory, because launches don't outlive the app.
 
 - Mail to an agent whose channel hasn't connected yet waits up to an hour, then goes back to the sender as a notice from `hatfield-360`. Mail still waiting when the recipient closes goes back the same way. A mailbox holds at most 100 unread messages.

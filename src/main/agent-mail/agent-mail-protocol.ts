@@ -28,7 +28,8 @@ export type MailMessage = {
 }
 
 export type MailRequest =
-  | { type: 'hello'; launchId: string; token: string }
+  /** `receive: false` connects only to list and send: the launch's receiver and queue stay as they are. */
+  | { type: 'hello'; launchId: string; token: string; receive?: false }
   | { type: 'agents'; id: number }
   | { type: 'send'; id: number; to: string; text: string; replyTo?: string }
 
@@ -52,8 +53,15 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export function parseMailRequest(input: unknown): MailRequest | null {
   if (!isRecord(input)) return null
   if (input.type === 'hello')
-    return typeof input.launchId === 'string' && typeof input.token === 'string'
-      ? { type: 'hello', launchId: input.launchId, token: input.token }
+    return typeof input.launchId === 'string' &&
+      typeof input.token === 'string' &&
+      (input.receive === undefined || typeof input.receive === 'boolean')
+      ? {
+          type: 'hello',
+          launchId: input.launchId,
+          token: input.token,
+          ...(input.receive === false ? { receive: false as const } : {})
+        }
       : null
   if (typeof input.id !== 'number' || !Number.isSafeInteger(input.id)) return null
   if (input.type === 'agents') return { type: 'agents', id: input.id }

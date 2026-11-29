@@ -53,10 +53,18 @@ describe.skipIf(process.platform === 'win32')('agent mail socket', () => {
         cwd: `/work/${project}`,
         agent: { provider: 'claude', project }
       })
-    const agent = async (credential: { launchId: string; token: string }) => {
+    const agent = async (
+      credential: { launchId: string; token: string },
+      options: { receive?: false } = {}
+    ) => {
       const client = await connectClient(path)
       cleanups.push(async () => client.socket.destroy())
-      client.send({ type: 'hello', launchId: credential.launchId, token: credential.token })
+      client.send({
+        type: 'hello',
+        launchId: credential.launchId,
+        token: credential.token,
+        ...options
+      })
       const hello = await client.next()
       if (hello.ok !== true || typeof hello.name !== 'string')
         throw new Error(`Hello refused: ${JSON.stringify(hello)}`)
@@ -188,5 +196,46 @@ describe.skipIf(process.platform === 'win32')('agent mail socket', () => {
     })
     expect(JSON.stringify(notice)).toContain('closed before reading it')
     expect(mail.roster().map((entry) => entry.project)).toEqual(['alpha', 'beta', 'gamma'])
+  })
+  it("lets a send-only connection list and send without taking its launch's mail", async () => {
+    const { launch, agent, path } = await setup()
+    const alphaLaunch = launch('alpha')
+    const betaLaunch = launch('beta')
+    const alpha = await agent(alphaLaunch)
+    const alphaTool = await agent(alphaLaunch, { receive: false })
+    expect(alphaTool.name).toBe(alpha.name)
+    alphaTool.send({ type: 'agents', id: 1 })
+    expect(await alphaTool.next()).toMatchObject({
+      agents: [
+        { name: alpha.name, receiving: true, you: true },
+        { project: 'beta', receiving: false, you: false }
+      ]
+    })
+    alphaTool.send({ type: 'send', id: 2, to: alpha.name, text: 'hi' })
+    expect(await alphaTool.next()).toEqual({ type: 'result', id: 2, ok: false, error: 'self' })
+
+    const betaTool = await agent(betaLaunch, { receive: false })
+    alphaTool.send({ type: 'send', id: 3, to: betaTool.name, text: 'for beta' })
+    expect(await alphaTool.next()).toMatchObject({ id: 3, ok: true, delivered: false })
+    // A drained queue would arrive ahead of this result.
+    betaTool.send({ type: 'send', id: 1, to: alpha.name, text: 'from beta' })
+    expect(await betaTool.next()).toMatchObject({ id: 1, ok: true, delivered: true })
+    expect(await alpha.next()).toMatchObject({
+      type: 'mail',
+      message: { from: betaTool.name, text: 'from beta' }
+    })
+
+    alphaTool.socket.end()
+    await once(alphaTool.socket, 'close')
+    betaTool.send({ type: 'send', id: 2, to: alpha.name, text: 'still there?' })
+    expect(await betaTool.next()).toMatchObject({ id: 2, ok: true, delivered: true })
+    expect(await alpha.next()).toMatchObject({ type: 'mail', message: { text: 'still there?' } })
+
+    const beta = await agent(betaLaunch)
+    expect(await beta.next()).toMatchObject({ type: 'mail', message: { text: 'for beta' } })
+
+    const malformed = await connectClient(path)
+    malformed.send({ type: 'hello', ...betaLaunch, receive: 'no' })
+    expect(await malformed.next()).toEqual({ type: 'hello', ok: false, error: 'invalid' })
   })
 })
