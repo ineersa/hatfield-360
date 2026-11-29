@@ -181,7 +181,8 @@ export const EDITOR_KEYMAP: readonly EditorBinding[] = [
   {
     action: 'Hatfield.ToggleGitBlame',
     command: 'hatfield.git.toggleBlame',
-    mac: 'Command+`',
+    // Ctrl on macOS too: the system takes Command+` to switch windows.
+    mac: 'Ctrl+`',
     other: 'Ctrl+`',
     when: EDITOR
   },

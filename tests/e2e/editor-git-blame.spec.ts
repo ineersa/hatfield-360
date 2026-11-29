@@ -33,7 +33,7 @@ test("git blame shows the caret's line's commit at its end, follows the caret an
         await page.keyboard.press('ControlOrMeta+Home')
         await expect(note(page)).toHaveCount(0)
 
-        await page.keyboard.press('ControlOrMeta+Backquote')
+        await page.keyboard.press('Control+Backquote')
         await expect(note(page)).toHaveText(/^Add\snotes,\sAda\s\(.+\)$/)
         // The caret's line only: the note moves with it.
         await page.keyboard.press('ArrowDown')
@@ -60,9 +60,9 @@ test("git blame shows the caret's line's commit at its end, follows the caret an
         // Saved, the edit is still not committed.
         await page.keyboard.press('ControlOrMeta+S')
         // The key turns it off again, and the choice is kept in settings.json.
-        await page.keyboard.press('ControlOrMeta+Backquote')
+        await page.keyboard.press('Control+Backquote')
         await expect(note(page)).toHaveCount(0)
-        await page.keyboard.press('ControlOrMeta+Backquote')
+        await page.keyboard.press('Control+Backquote')
         await expect(note(page)).toHaveText(/^You\s\(Uncommitted\schanges\)$/)
         expect(
           JSON.parse(await readFile(join(fixture.userData, 'settings.json'), 'utf8'))
