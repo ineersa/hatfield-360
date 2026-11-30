@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { unpackedPath } from '../asar-unpacked-path'
 import { constants } from 'node:fs'
-import { access, readdir } from 'node:fs/promises'
+import { access, mkdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, parse } from 'node:path'
@@ -55,26 +55,6 @@ const exists = (path: string): Promise<boolean> =>
     () => true,
     () => false
   )
-
-/**
- * The `site-packages` folders of the project's virtualenv (`.venv` or `venv` in its root), found by
- * listing it. Its interpreter is the repository's own file, so it is never run.
- */
-async function virtualenvPackages(root: string): Promise<string[]> {
-  for (const folder of ['.venv', 'venv']) {
-    const venv = join(root, folder)
-    const candidates =
-      process.platform === 'win32'
-        ? [join(venv, 'Lib', 'site-packages')]
-        : (await readdir(join(venv, 'lib')).catch(() => []))
-            .filter((name) => /^python\d/.test(name))
-            .map((name) => join(venv, 'lib', name, 'site-packages'))
-    const present = await Promise.all(candidates.map(exists))
-    const found = candidates.filter((_, index) => present[index])
-    if (found.length > 0) return found
-  }
-  return []
-}
 
 /** A tool that hangs or waits on the network (a toolchain download) gives up and counts as missing. */
 const TOOL_TIMEOUT_MS = 10_000
@@ -159,7 +139,7 @@ async function intelephenseConfiguration(
 
 /**
  * A script run on the app's own Node; `resolve` finds it lazily, as a literal path tools can follow.
- * Packaged, a script unpacked from the asar runs from there (basedpyright changes into its own folder).
+ * Packaged, a script unpacked from the asar runs from there.
  */
 const nodeScript =
   (resolve: () => string, ...args: string[]) =>
@@ -217,7 +197,7 @@ const onPath =
 
 /**
  * Where Python finds modules (its standard library, site-packages, `PYTHONPATH`), as the user's
- * `python3` reports it: basedpyright resolves imports there when typeshed has no stub. In home,
+ * `python3` reports it: ty resolves imports there when typeshed has no stub. In home,
  * only Python's own folders count.
  */
 async function pythonSources(): Promise<string[]> {
@@ -226,6 +206,17 @@ async function pythonSources(): Promise<string[]> {
   const [home = homedir()] = await realRoots([homedir()])
   const folders = await realRoots(python.path)
   return folders.filter((folder) => isPythonLibraryFolder(folder, home))
+}
+
+/**
+ * Where ty writes out the typeshed stubs built into it, for Go to Definition to open. Made here if
+ * missing, as library folders are found once per run and ty writes it only on its first lookup.
+ */
+async function tyTypeshed(): Promise<string> {
+  const cache = process.env['XDG_CACHE_HOME'] || join(homedir(), '.cache')
+  const folder = join(cache, 'ty', 'vendored', 'typeshed')
+  await mkdir(folder, { recursive: true })
+  return folder
 }
 
 /** Go's standard library and module cache, as the user's `go` reports them; none without Go. */
@@ -239,23 +230,6 @@ async function goSources(): Promise<string[]> {
     return stdout.split(/\r?\n/).filter(Boolean)
   } catch {
     return []
-  }
-}
-
-/**
- * basedpyright runs the interpreter it is given, or else the project's own `.venv/bin/python`: a
- * file from the repository. So it always gets the user's interpreter (or, without one, a venv
- * folder, which stops it looking), and the project's packages as extra import paths.
- */
-export async function pythonConfiguration(root: string): Promise<ServerConfiguration> {
-  const [python, packages] = await Promise.all([userPython(), virtualenvPackages(root)])
-  return {
-    settings: {
-      python: {
-        ...(python ? { pythonPath: python.executable } : { venvPath: root }),
-        analysis: { extraPaths: packages }
-      }
-    }
   }
 }
 
@@ -310,16 +284,9 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
   {
     name: 'Python',
     languages: ['python'],
-    command: nodeScript(() => require.resolve('basedpyright/langserver.index.js'), '--stdio'),
-    librarySources: async () => [
-      ...(await packageFolder(
-        () => require.resolve('basedpyright/package.json'),
-        'dist',
-        'typeshed-fallback'
-      )()),
-      ...(await pythonSources())
-    ],
-    configure: (root) => pythonConfiguration(root)
+    // ty finds the project's virtualenv and the interpreter on PATH by their files, never running one.
+    command: onPath('ty', ['server'], 'Install it with `uv tool install ty`.'),
+    librarySources: async () => [await tyTypeshed(), ...(await pythonSources())]
   },
   {
     name: 'PHP',
