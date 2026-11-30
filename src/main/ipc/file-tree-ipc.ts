@@ -7,6 +7,7 @@ import { followExcludedFolders } from '../files/project-watch'
 import { resolveInsideRoots, rootRelativePath } from '../files/path-containment'
 import {
   createEntry,
+  moveEntry,
   outermostPaths,
   renameEntry,
   resolveChangeableEntry
@@ -112,6 +113,13 @@ export function registerFileTreeIpc(): void {
       throw new Error('renamePath expects a path and a name')
     }
     return renameEntry(path, name, await rootPaths())
+  })
+
+  handleTrusted(FILE_TREE_CHANNELS.move, async (_event, path, target) => {
+    if (typeof path !== 'string' || typeof target !== 'string') {
+      throw new Error('movePath expects a path and a target path')
+    }
+    return moveEntry(path, target, await rootPaths())
   })
 
   handleTrusted(FILE_TREE_CHANNELS.create, async (_event, folder, name, kind) => {

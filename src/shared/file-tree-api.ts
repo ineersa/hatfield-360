@@ -22,6 +22,7 @@ export const FILE_TREE_CHANNELS = {
   reveal: 'file-tree:reveal',
   trash: 'file-tree:trash',
   rename: 'file-tree:rename',
+  move: 'file-tree:move',
   create: 'file-tree:create'
 } as const
 
@@ -49,6 +50,11 @@ export type FileTreeApi = {
   trashPaths: (paths: string[]) => Promise<void>
   /** Renames a file or folder inside the workspace within its folder, never over an existing name; resolves with the new path. */
   renamePath: (path: string, name: string) => Promise<string>
+  /**
+   * Moves a file or folder inside the workspace to `target`, a new path in an existing folder inside
+   * it, never over an existing entry; resolves with `target`.
+   */
+  movePath: (path: string, target: string) => Promise<string>
   /**
    * Creates an empty file or a folder in a workspace folder, never over an existing name; `name` may
    * hold `/`-separated folders, created as needed. Resolves with the new path.

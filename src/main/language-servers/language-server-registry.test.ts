@@ -1,8 +1,7 @@
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { isPathInside } from '../files/path-containment'
 import { pythonConfiguration } from './language-server-registry'
 
 describe('pythonConfiguration', () => {
@@ -14,22 +13,24 @@ describe('pythonConfiguration', () => {
 
   afterEach(() => rm(root, { recursive: true, force: true }))
 
-  it("uses the project's virtualenv packages but never runs its interpreter", async () => {
-    const venv = join(root, '.venv')
-    const packages = join(venv, 'lib', 'python3.12', 'site-packages')
-    await mkdir(packages, { recursive: true })
-    await mkdir(join(venv, 'bin'))
-    await writeFile(join(venv, 'bin', 'python'), '#!/bin/sh\ntouch "$0.ran"\n')
-    await chmod(join(venv, 'bin', 'python'), 0o755)
+  const makeVenv = async (name: string) => {
+    await mkdir(join(root, name, 'bin'), { recursive: true })
+    await writeFile(join(root, name, 'pyvenv.cfg'), 'home = /usr/bin\n')
+  }
 
-    const { settings } = await pythonConfiguration(root)
-    const python = settings?.['python']
-    expect(python).toMatchObject({ analysis: { extraPaths: [packages] } })
-    // The user's own interpreter, or none (a venv folder then stops basedpyright looking for one).
-    const interpreter =
-      typeof python === 'object' && python !== null && 'pythonPath' in python
-        ? String(python.pythonPath)
-        : root
-    expect(isPathInside(interpreter, root) && interpreter !== root).toBe(false)
+  it("names a `venv` folder to ty as the folder, never its interpreter, below the project's own config", async () => {
+    await makeVenv('venv')
+    // VIRTUAL_ENV, not ty's editor settings, which would override an environment its config chooses.
+    expect(await pythonConfiguration(root)).toEqual({
+      environment: { VIRTUAL_ENV: join(root, 'venv'), CONDA_PREFIX: null }
+    })
+  })
+
+  it("leaves ty to find `.venv` itself, or no environment at all, never the app's own", async () => {
+    const inherited = { environment: { VIRTUAL_ENV: null, CONDA_PREFIX: null } }
+    expect(await pythonConfiguration(root)).toEqual(inherited)
+    await makeVenv('venv')
+    await makeVenv('.venv')
+    expect(await pythonConfiguration(root)).toEqual(inherited)
   })
 })

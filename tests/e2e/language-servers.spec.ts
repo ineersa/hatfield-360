@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { expect, type Page, test } from '@playwright/test'
+import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
-import { editor, openFile, showView } from './editor-page'
+import { editor, openFile, showView, tab } from './editor-page'
 import { makeTempDir, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
 
@@ -209,6 +209,179 @@ test('two folders each get a working server of the same language, though the ser
         await expect(status).toHaveText('Go language server ready')
         await editor(page).locator('.view-line span span', { hasText: /^in1$/ }).hover()
         await expect(page.locator('.monaco-hover:not(.hidden)')).toContainText('hover from second')
+      },
+      { userDataDir: userData, env: { PATH: bin } }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanDir()
+    await cleanBin()
+  }
+})
+
+/**
+ * A `gopls` whose code lenses run its commands: "Mark" inserts a line naming the folder of the server
+ * that ran it, "Escape" edits OUTSIDE_FILE and "Refactor" creates `extracted.go`, edits `other.go`
+ * and `old.go` and moves `old.go` to `moved/old.go`; each of those two then notes in the file
+ * whether its edit was applied. "Linked" runs Mark on `linked/outside.txt` in the folder.
+ */
+const LENS_SERVER = `
+const { pathToFileURL } = require('node:url')
+let buffer = Buffer.alloc(0)
+let root = ''
+let rootPath = ''
+let pending = null
+const send = (message) => {
+  const body = JSON.stringify({ jsonrpc: '2.0', ...message })
+  process.stdout.write('Content-Length: ' + Buffer.byteLength(body) + '\\r\\n\\r\\n' + body)
+}
+const insert = (uri, text) => ({ changes: { [uri]: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: text }] } })
+const inRoot = (...names) => pathToFileURL(require('node:path').join(rootPath, ...names)).href
+const lens = (title, command, uri) => ({ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, command: { title, command, arguments: [uri] } })
+const handle = (message) => {
+  if (message.method === 'initialize') {
+    rootPath = message.params.rootPath
+    root = rootPath.split('/').pop()
+    send({ id: message.id, result: { capabilities: { textDocumentSync: 1, codeLensProvider: {}, executeCommandProvider: { commands: ['fake.mark', 'fake.escape', 'fake.refactor'] } } } })
+  } else if (message.method === 'textDocument/codeLens') {
+    const uri = message.params.textDocument.uri
+    send({ id: message.id, result: [lens('Mark ' + root, 'fake.mark', uri), lens('Escape ' + root, 'fake.escape', uri), lens('Refactor ' + root, 'fake.refactor', uri), lens('Linked ' + root, 'fake.mark', inRoot('linked', 'outside.txt'))] })
+  } else if (message.method === 'workspace/executeCommand') {
+    const [uri] = message.params.arguments
+    if (message.params.command === 'fake.mark') send({ id: 'mark', method: 'workspace/applyEdit', params: { edit: insert(uri, '// marked by ' + root + '\\n') } })
+    else if (message.params.command === 'fake.refactor') {
+      pending = uri
+      const start = { line: 0, character: 0 }
+      send({ id: 'refactor', method: 'workspace/applyEdit', params: { edit: { documentChanges: [
+        { kind: 'create', uri: inRoot('extracted.go') },
+        { textDocument: { uri: inRoot('extracted.go'), version: null }, edits: [{ range: { start, end: start }, newText: 'package main // extracted\\n' }] },
+        { textDocument: { uri: inRoot('other.go'), version: null }, edits: [{ range: { start, end: start }, newText: '// edited without a tab\\n' }] },
+        { textDocument: { uri: inRoot('old.go'), version: null }, edits: [{ range: { start, end: start }, newText: '// edited, then moved\\n' }] },
+        { kind: 'rename', oldUri: inRoot('old.go'), newUri: inRoot('moved', 'old.go') }
+      ] } } })
+    } else {
+      pending = uri
+      send({ id: 'escape', method: 'workspace/applyEdit', params: { edit: insert(pathToFileURL(process.env.OUTSIDE_FILE).href, 'escaped\\n') } })
+    }
+    send({ id: message.id, result: null })
+  } else if (message.id === 'escape' || message.id === 'refactor') {
+    const outcome = message.result && message.result.applied ? 'applied' : 'refused ' + (message.result && message.result.failureReason)
+    const what = message.id === 'escape' ? 'outside edit' : 'refactoring'
+    send({ id: 'note', method: 'workspace/applyEdit', params: { edit: insert(pending, '// ' + what + ' ' + outcome + '\\n') } })
+  } else if (message.method === 'exit') process.exit(0)
+  else if (message.id !== undefined && message.method) send({ id: message.id, result: null })
+}
+process.stdin.on('data', (chunk) => {
+  buffer = Buffer.concat([buffer, chunk])
+  for (;;) {
+    const end = buffer.indexOf('\\r\\n\\r\\n')
+    if (end < 0) return
+    const length = Number(/Content-Length: (\\d+)/i.exec(buffer.subarray(0, end).toString())[1])
+    if (buffer.length < end + 4 + length) return
+    handle(JSON.parse(buffer.subarray(end + 4, end + 4 + length).toString()))
+    buffer = buffer.subarray(end + 4 + length)
+  }
+})
+`
+
+const lens = (page: Page, title: string) =>
+  editor(page).locator('.codelens-decoration a', { hasText: title })
+
+test("a server's commands run from its code lenses, each on its own folder's server, and can't edit outside the workspace", async () => {
+  const [dir, cleanDir] = await makeTempDir('language-server-lenses')
+  const real = await realpath(dir)
+  const names = ['first', 'second']
+  for (const name of names) {
+    await mkdir(join(real, name))
+    await writeFile(join(real, name, 'go.mod'), `module example.com/${name}\n`)
+    await writeFile(join(real, name, `${name}.go`), 'package main\n')
+  }
+  const outsideFile = join(real, 'outside.txt')
+  await writeFile(outsideFile, 'untouched\n')
+  await symlink(real, join(real, 'first', 'linked'))
+  const [userData, cleanUserData] = await seedWorkspace(
+    names.map((name) => ({ path: join(real, name), kind: 'folder' as const }))
+  )
+  const [bin, cleanBin] = await makeTempDir('fake-gopls')
+  await writeFile(join(bin, 'gopls'), `#!${process.execPath}\n${LENS_SERVER}`, { mode: 0o755 })
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showView(page, 'Files')
+        await openFile(page, 'first', 'first.go')
+        await openFile(page, 'second', 'second.go')
+        // Both servers offer fake.mark; the one for the file it was picked in runs it.
+        await lens(page, 'Mark second').click()
+        await expect(editor(page)).toContainText('// marked by second')
+        // Saved, so quitting doesn't ask about unsaved changes.
+        await page.keyboard.press('ControlOrMeta+S')
+        await expect(tab(page, 'second.go')).toBeVisible()
+        await tab(page, 'first.go').click()
+        await lens(page, 'Mark first').click()
+        await expect(editor(page)).toContainText('// marked by first')
+
+        await lens(page, 'Escape first').click()
+        await expect(editor(page)).toContainText('// outside edit refused')
+        expect(await readFile(outsideFile, 'utf8')).toBe('untouched\n')
+
+        // A command naming a file that a link leads out of the workspace is never sent, and says so.
+        await lens(page, 'Linked first').click()
+        await expect(
+          page.getByRole('alert').filter({ hasText: "couldn't run fake.mark" })
+        ).toContainText('outside the workspace folders')
+        await page.keyboard.press('ControlOrMeta+S')
+        await expect(tab(page, 'first.go')).toBeVisible()
+      },
+      { userDataDir: userData, env: { PATH: bin, OUTSIDE_FILE: outsideFile } }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanDir()
+    await cleanBin()
+  }
+})
+
+test("a server's refactoring creates, edits and moves files, saving those without a tab, and a moved file's tab follows it", async () => {
+  const [dir, cleanDir] = await makeTempDir('language-server-refactor')
+  const project = join(await realpath(dir), 'project')
+  await mkdir(project)
+  await writeFile(join(project, 'go.mod'), 'module example.com/project\n')
+  await writeFile(join(project, 'main.go'), 'package main\n')
+  await writeFile(join(project, 'other.go'), 'package main\n')
+  await writeFile(join(project, 'old.go'), 'package main // old\n')
+  const [userData, cleanUserData] = await seedWorkspace([{ path: project, kind: 'folder' }])
+  const [bin, cleanBin] = await makeTempDir('fake-gopls')
+  await writeFile(join(bin, 'gopls'), `#!${process.execPath}\n${LENS_SERVER}`, { mode: 0o755 })
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showView(page, 'Files')
+        await openFile(page, 'project', 'old.go')
+        await openFile(page, 'project', 'main.go')
+        await lens(page, 'Refactor project').click()
+        // The server notes the outcome once the edit, saves included, is done.
+        await expect(editor(page)).toContainText('// refactoring applied')
+        expect(await readFile(join(project, 'extracted.go'), 'utf8')).toBe(
+          'package main // extracted\n'
+        )
+        expect(await readFile(join(project, 'other.go'), 'utf8')).toBe(
+          '// edited without a tab\npackage main\n'
+        )
+        expect(await readFile(join(project, 'moved', 'old.go'), 'utf8')).toBe(
+          'package main // old\n'
+        )
+        expect(await readFile(join(project, 'old.go'), 'utf8').catch(() => 'gone')).toBe('gone')
+        await page.keyboard.press('ControlOrMeta+S')
+        await expect(tab(page, 'main.go')).toBeVisible()
+        // old.go's tab shows it where it went, with the server's edit unsaved; saving writes it there.
+        await tab(page, 'old.go, unsaved').click()
+        await expect(editor(page)).toContainText('// edited, then moved')
+        await page.keyboard.press('ControlOrMeta+S')
+        await expect(tab(page, 'old.go')).toBeVisible()
+        expect(await readFile(join(project, 'moved', 'old.go'), 'utf8')).toBe(
+          '// edited, then moved\npackage main // old\n'
+        )
+        expect(await readFile(join(project, 'old.go'), 'utf8').catch(() => 'gone')).toBe('gone')
       },
       { userDataDir: userData, env: { PATH: bin } }
     )
