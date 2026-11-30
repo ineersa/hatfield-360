@@ -257,7 +257,23 @@ function startClient(connection: LanguageServerConnection): Client {
   client
     .start()
     .then(handleProgress)
-    .catch((error: unknown) => console.error(`Starting ${connection.server} failed:`, error))
+    .catch((error: unknown) => {
+      console.error(`Starting ${connection.server} failed:`, error)
+      // Gone already: its tabs closed, or main reported the server stopped or crashed.
+      if (clients.get(connection.id) !== entry) return
+      // Its server is given back, so a file opened again starts a new one.
+      for (const path of entry.files) fileConnections.delete(path)
+      release(connection.id)
+      showStatus(entry.files, connection.server, 'failed')
+      notify({
+        severity: 'error',
+        title: `The ${connection.server} language server couldn't be used`,
+        body: [
+          `Its editor client for ${connection.root} didn't start: ${error instanceof Error ? error.message : String(error)}`,
+          'Close and reopen its files to try again.'
+        ].join('\n')
+      })
+    })
   return entry
 }
 

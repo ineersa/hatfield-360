@@ -130,6 +130,33 @@ export async function clientMessageVerdict(
     : { action: 'drop', reason: `${outside} is outside the workspace folders` }
 }
 
+/** Without the server's commands: the page can't run them, and its client registers them window-wide, so a second server's clashed. */
+export function serverMessageForPage(message: JsonObject, initializeId: unknown): JsonObject {
+  const { id, method, params, result } = message
+  if (
+    method === undefined &&
+    initializeId !== undefined &&
+    id === initializeId &&
+    isPlainObject(result) &&
+    isPlainObject(result['capabilities'])
+  ) {
+    const { executeCommandProvider: _offered, ...capabilities } = result['capabilities']
+    return { ...message, result: { ...result, capabilities } }
+  }
+  if (
+    method === 'client/registerCapability' &&
+    isPlainObject(params) &&
+    Array.isArray(params['registrations'])
+  ) {
+    const registrations = params['registrations'].filter(
+      (registration: unknown) =>
+        !(isPlainObject(registration) && registration['method'] === 'workspace/executeCommand')
+    )
+    return { ...message, params: { ...params, registrations } }
+  }
+  return message
+}
+
 /** The value at a dotted `section` of `settings` (the whole object for no section), or null. */
 function settingsSection(settings: JsonObject, section: unknown): unknown {
   if (typeof section !== 'string' || section === '') return settings

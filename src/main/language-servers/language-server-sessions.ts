@@ -15,7 +15,11 @@ import { isPathInside } from '../files/path-containment'
 import { type ProjectChange, watchProject } from '../files/project-watch'
 import { exitFailure, failureNotice } from './language-server-exit'
 import { openServerLog, type ServerLog } from './language-server-log'
-import { clientMessageVerdict, serverRequestAnswer } from './language-server-policy'
+import {
+  clientMessageVerdict,
+  serverMessageForPage,
+  serverRequestAnswer
+} from './language-server-policy'
 import type {
   LanguageServerDefinition,
   ServerCommand,
@@ -289,7 +293,12 @@ class LanguageServerSessions {
         this.status(session, 'ready')
       }
     }
-    this.toPage(session, LANGUAGE_SERVER_CHANNELS.message, session.connection.id, message)
+    this.toPage(
+      session,
+      LANGUAGE_SERVER_CHANNELS.message,
+      session.connection.id,
+      serverMessageForPage(message, session.initializeId)
+    )
   }
 
   /** Tells the server about files changed on disk, as a client watching its project would. */
