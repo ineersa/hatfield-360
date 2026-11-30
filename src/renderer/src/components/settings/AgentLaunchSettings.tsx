@@ -124,7 +124,9 @@ export function AgentLaunchSettings(): React.JSX.Element {
         [&quot;-i&quot;, &quot;claude&quot;]. Relative paths with a separator start from the launch
         folder. Arguments are passed literally, not interpreted as shell source, except that a
         leading ~/ means your home folder. Environment adds variables to the agent&apos;s
-        environment. On Windows, use a native .exe, not a command or PowerShell shim.
+        environment. A model or reasoning option (--model, --effort, --reasoning) isn&apos;t
+        accepted: it would replace each resumed conversation&apos;s own choice. On Windows, use a
+        native .exe, not a command or PowerShell shim.
       </p>
       <ProfileFields provider="hatfield" />
       <ProfileFields provider="claude" />

@@ -30,6 +30,9 @@ function executableProblem(executable: string): string | null {
   return null
 }
 
+/** Passed again on every resume, these would replace the conversation's own model or reasoning level. */
+const SELECTION_OPTION = /^(--(?:model|effort|reasoning))(?:=|$)/
+
 /** Why `name` can't be set for an agent, or null when it can. */
 function environmentNameProblem(name: string): string | null {
   if (!ENV_NAME.test(name)) return `"${name}" is not an environment variable name`
@@ -53,6 +56,11 @@ export function checkAgentProfile(raw: unknown): { value: AgentProfile } | { pro
     )
   )
     return { problem: SHAPE }
+  const selection = args.map((arg) => SELECTION_OPTION.exec(arg)?.[1]).find(Boolean)
+  if (selection)
+    return {
+      problem: `arguments must not contain ${selection}: it would replace each resumed conversation's own choice. Choose it in the agent itself`
+    }
   const rawEnv = raw.env ?? {}
   if (!isPlainObject(rawEnv) || Object.keys(rawEnv).length > MAX_ENV) return { problem: SHAPE }
   const env: Record<string, string> = {}

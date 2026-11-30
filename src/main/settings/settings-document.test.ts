@@ -107,6 +107,24 @@ describe('parseSettings', () => {
     }
   })
 
+  it('refuses a model or reasoning option in the arguments, and takes it as the value of another option', () => {
+    for (const [args, option] of [
+      [['--model', 'haiku'], '--model'],
+      [['--verbose', '--model=llama_cpp/flash'], '--model'],
+      [['--effort', 'low'], '--effort'],
+      [['--reasoning=high'], '--reasoning']
+    ] as const) {
+      expect(refused({ executable: 'claude', args })).toThrow(
+        `"agents.claude" arguments must not contain ${option}: it would replace each resumed conversation's own choice. Choose it in the agent itself.`
+      )
+    }
+    const profile = {
+      executable: 'claude',
+      args: ['--model-dir', 'x', '--append-system-prompt', 'a --model b']
+    }
+    expect(checkSettingValue('agents.claude', profile)).toEqual({ env: {}, ...profile })
+  })
+
   it('refuses a whole command line or an assignment in the executable, and reserved or bad variables', () => {
     expect(refused({ executable: 'caffeinate -i claude', args: [] })).toThrow(
       '"agents.claude" executable must be one program: put caffeinate here and ["-i","claude"] in Arguments.'
