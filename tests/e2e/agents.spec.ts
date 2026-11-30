@@ -698,6 +698,7 @@ function expectPublicSnapshot(snapshot: AgentSnapshot): void {
       'cwd',
       'id',
       'outcome',
+      'peer',
       'process',
       'project',
       'provider',

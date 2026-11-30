@@ -199,15 +199,15 @@ export function AgentSessionRows({
           providerIdentity,
           title,
           state === 'stopped' ? 'Stopped' : sessionDescription(session),
-          session.peer && `Peer name: ${session.peer.name}`,
-          session.peer?.worker && relation,
           session.outcome &&
             `Last ${session.trigger === 'schedule' ? 'scheduled run' : 'foreground response'}: ${outcomes[session.outcome].toLowerCase()}`,
           ...scheduleDetail(session),
           session.runningChildren !== null && `Active agents: ${session.runningChildren}`,
           session.runningScripts !== null && `Background scripts: ${session.runningScripts}`,
           session.worktree && session.worktree !== session.cwd && `Worktree: ${session.worktree}`,
-          session.cwd
+          session.cwd,
+          session.peer && `Peer name: ${session.peer.name}`,
+          session.peer?.worker && relation
         ]
           .filter(Boolean)
           .join(' · ')
