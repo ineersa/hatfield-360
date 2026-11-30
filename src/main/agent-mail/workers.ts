@@ -78,6 +78,8 @@ export class Workers {
   readonly #starting = new Map<string, number>()
   /** Notices for a lead whose pane is closed, by lead session, until its conversation is open again. */
   readonly #kept = new Map<string, string[]>()
+  /** The conversation each user-started launch last reported, to notice its pane moving to another. */
+  readonly #conversations = new Map<string, string>()
 
   constructor(mail: Mailroom) {
     this.#mail = mail
@@ -175,6 +177,7 @@ export class Workers {
   observe(launchId: string, event: StatusEvent): void {
     const worker = this.#open.get(launchId)
     if (!worker) {
+      this.#followed(launchId)
       this.#returned(launchId)
       return
     }
@@ -186,6 +189,7 @@ export class Workers {
 
   /** Keeps a closed worker resumable and tells its lead, unless the lead closed it. */
   closed(launchId: string, name: string | undefined): void {
+    this.#conversations.delete(launchId)
     const worker = this.#open.get(launchId)
     if (!worker || !name) return
     this.#open.delete(launchId)
@@ -356,6 +360,20 @@ export class Workers {
         session,
         [...(this.#kept.get(session) ?? []), text].slice(-KEPT_NOTICES_PER_LEAD)
       )
+  }
+
+  /** Workers belong to the pane that started them: when it moves to another conversation (a cleared or switched session), they follow, unless the old conversation is open in another pane. */
+  #followed(launchId: string): void {
+    const live = this.#mail.live()
+    const to = this.#conversationOf(launchId, live)
+    const from = this.#conversations.get(launchId)
+    if (to) this.#conversations.set(launchId, to)
+    if (!from || !to || from === to || this.leadLaunch(from, live)) return
+    for (const worker of this.#open.values()) if (worker.lead === from) worker.lead = to
+    this.#closed?.moveLead(from, to)
+    const kept = this.#kept.get(from)
+    this.#kept.delete(from)
+    if (kept) this.#kept.set(to, [...(this.#kept.get(to) ?? []), ...kept])
   }
 
   /** A lead's conversation is open: it gets the notices kept for it. */

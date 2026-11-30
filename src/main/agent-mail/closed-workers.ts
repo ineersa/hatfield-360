@@ -36,6 +36,15 @@ export class ClosedWorkers {
     )
   }
 
+  /** A lead's pane moved on to another conversation: its closed workers go with it. */
+  moveLead(from: string, to: string): void {
+    if (!this.#records.some((record) => record.lead === from)) return
+    this.#records = this.#records.map((record) =>
+      record.lead === from ? { ...record, lead: to } : record
+    )
+    this.#persist()
+  }
+
   add(record: WorkerRecord): void {
     const others = this.#records.filter((entry) => entry.name !== record.name)
     const kept = others.filter((entry) => entry.lead === record.lead).slice(0, KEPT_PER_LEAD - 1)

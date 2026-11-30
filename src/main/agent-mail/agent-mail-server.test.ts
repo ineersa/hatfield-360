@@ -766,6 +766,25 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     expect(JSON.stringify(await again.next())).toContain('Restored and done.')
   })
 
+  it("moves a lead's open and closed workers with its pane when the pane reports another conversation", async () => {
+    const { lead, startWorker, ask, snapshot } = await setup()
+    const alpha = await lead('alpha')
+    const closed = await startWorker(alpha)
+    await snapshot(closed.credential, 'closed-session')
+    expect(await ask(alpha, { type: 'close', name: closed.name })).toMatchObject({ ok: true })
+    const worker = await startWorker(alpha)
+    // As after /clear: the same launch, a new session.
+    await snapshot(alpha.credential, 'alpha-cleared', { sessionEpoch: 2 })
+    expect(await ask(alpha, { type: 'agents', show: 'all' })).toMatchObject({
+      agents: [{ name: alpha.name }, { name: worker.name, yours: true, lead: alpha.name }],
+      closed: [{ name: closed.name }]
+    })
+    expect(await ask(worker, { type: 'send', to: 'lead', text: 'Still mine?' })).toMatchObject({
+      ok: true,
+      delivered: true
+    })
+  })
+
   it('refuses to resume a worker whose folder was replaced by another of the same name', async () => {
     const { lead, startWorker, ask, snapshot, folders } = await setup()
     const alpha = await lead('alpha')
