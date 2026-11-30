@@ -308,7 +308,8 @@ export function trackAgentSessions(
         : (status === 'completed' && live?.activeSubagents === 0) ||
             status === 'failed' ||
             status === 'cancelled' ||
-            (!status && (session.schedules?.length ?? 0) > 0)
+            // A session that has reported but not yet run a turn is waiting for its first prompt.
+            (!status && Boolean(live))
           ? 'idle'
           : 'unknown'
     session.tool = status === 'working' ? (live?.tool ?? null) : null

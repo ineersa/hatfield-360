@@ -277,41 +277,43 @@ export function AgentSessionRows({
                             )}
                           </span>
                         </span>
-                        {status ||
-                        session.runningChildren ||
-                        session.runningScripts ||
-                        repeatCount ? (
-                          <span className="type-hint flex min-w-0 items-center gap-2.5 text-muted-foreground">
-                            {status ? (
-                              <span className={cn('flex min-w-0 items-center gap-1', status.color)}>
-                                <status.icon className="size-3.5 shrink-0" aria-hidden />
-                                <span className="truncate">{label}</span>
-                              </span>
-                            ) : null}
-                            {repeatCount ? (
-                              <span className="flex shrink-0 items-center gap-0.5">
-                                <Repeat role="img" aria-label="Schedules" className="size-3.5" />
-                                {repeatCount}
-                              </span>
-                            ) : null}
-                            {session.runningChildren ? (
-                              <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
-                                <Users className="size-3.5" />
-                                {session.runningChildren}
-                              </span>
-                            ) : null}
-                            {session.runningScripts ? (
-                              <span className="flex shrink-0 items-center gap-0.5">
-                                <SquareTerminal
-                                  role="img"
-                                  aria-label="Background scripts"
-                                  className="size-3.5"
-                                />
-                                {session.runningScripts}
-                              </span>
-                            ) : null}
-                          </span>
-                        ) : null}
+                        {/* Always present, so a row keeps its height when the status arrives. */}
+                        <span className="type-hint flex min-w-0 items-center gap-2.5 text-muted-foreground">
+                          {status ? (
+                            <span className={cn('flex min-w-0 items-center gap-1', status.color)}>
+                              <status.icon className="size-3.5 shrink-0" aria-hidden />
+                              <span className="truncate">{label}</span>
+                            </span>
+                          ) : (
+                            <span className="truncate">
+                              {session.providerSessionId === null && session.process === 'running'
+                                ? 'Starting'
+                                : sessionDescription(session)}
+                            </span>
+                          )}
+                          {repeatCount ? (
+                            <span className="flex shrink-0 items-center gap-0.5">
+                              <Repeat role="img" aria-label="Schedules" className="size-3.5" />
+                              {repeatCount}
+                            </span>
+                          ) : null}
+                          {session.runningChildren ? (
+                            <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
+                              <Users className="size-3.5" />
+                              {session.runningChildren}
+                            </span>
+                          ) : null}
+                          {session.runningScripts ? (
+                            <span className="flex shrink-0 items-center gap-0.5">
+                              <SquareTerminal
+                                role="img"
+                                aria-label="Background scripts"
+                                className="size-3.5"
+                              />
+                              {session.runningScripts}
+                            </span>
+                          ) : null}
+                        </span>
                         {relation ? (
                           <span
                             className={cn(
