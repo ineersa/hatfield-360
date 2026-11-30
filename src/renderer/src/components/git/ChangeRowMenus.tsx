@@ -245,7 +245,7 @@ export function GroupMenu({ group }: { group: SourceControlGroup }): React.JSX.E
     openFolders
   )
   const openStash = useStashStore((state) => state.openStash)
-  const openUnstash = useStashStore((state) => state.openUnstash)
+  const showStashesOf = useStashStore((state) => state.showStashesOf)
   const afterMenu = useAfterMenu()
   const review = useReviewStore((state) => reviewOf(state.reviews, group))
   const reviewBranch = useReviewStore((state) => state.reviewBranch)
@@ -284,9 +284,8 @@ export function GroupMenu({ group }: { group: SourceControlGroup }): React.JSX.E
           />
           <Item
             icon={<ArchiveRestore aria-hidden />}
-            label="Unstash Changes…"
-            unavailable={busy}
-            onSelect={() => afterMenu.choose(() => void openUnstash(group))}
+            label="Show Stashes"
+            onSelect={() => afterMenu.choose(() => showStashesOf(group))}
           />
           <ContextMenuSeparator />
           <Item

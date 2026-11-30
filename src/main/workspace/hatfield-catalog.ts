@@ -110,8 +110,8 @@ const withoutEscapeCodes = (output: string): string =>
     .map((part, index) => (index === 0 ? part : part.replace(ESCAPE_PARAMETERS, '')))
     .join('')
 
-/** Each non-blank line as plain text: escape sequences and control characters dropped, trimmed. */
-function plainLines(output: unknown): string[] {
+/** Each line as plain text: escape sequences and control characters dropped, trimmed. */
+function textLines(output: unknown): string[] {
   if (typeof output !== 'string') return []
   return withoutEscapeCodes(output)
     .split('\n')
@@ -121,7 +121,25 @@ function plainLines(output: unknown): string[] {
         .join('')
         .trim()
     )
-    .filter((text) => text !== '')
+}
+
+const plainLines = (output: unknown): string[] => textLines(output).filter((text) => text !== '')
+
+/** A Symfony console error block's header; the innermost exception's block comes last. */
+const CONSOLE_ERROR_HEADER = /^In \S+ line \d+:$/
+
+/**
+ * The innermost exception's message of a Symfony console error, which ends with the command's
+ * usage line: its last line would name only the command.
+ */
+function consoleErrorMessage(output: unknown): string | undefined {
+  const lines = textLines(output)
+  const header = lines.findLastIndex((text) => CONSOLE_ERROR_HEADER.test(text))
+  if (header === -1) return undefined
+  const start = lines.findIndex((text, index) => index > header && text !== '')
+  if (start === -1) return undefined
+  const end = lines.indexOf('', start)
+  return lines.slice(start, end === -1 ? undefined : end).join(' ')
 }
 
 /** The `#message:` of an exception Hatfield dumped (Symfony VarDumper), one line or a `"""` block. */
@@ -138,7 +156,7 @@ function dumpedMessage(lines: readonly string[]): string | undefined {
 
 /**
  * Why a failed command failed, short enough for a notice: the exception Hatfield dumped to stdout,
- * else the last line of stderr other than an interactive shell's job-control lines, else stdout's
+ * else the console error it printed to stderr, else the last line of stderr other than an interactive shell's job-control lines, else stdout's
  * first line unless it is JSON.
  */
 function failureReason(stderr: unknown, stdout: unknown): string {
@@ -146,6 +164,7 @@ function failureReason(stderr: unknown, stdout: unknown): string {
   const printed = output[0]
   const line =
     dumpedMessage(output) ??
+    consoleErrorMessage(stderr) ??
     plainLines(stderr).findLast((text) => !SHELL_NOISE.test(text)) ??
     (printed !== undefined && !/^[[{]/.test(printed) ? printed : '')
   return line.length > 200 ? `${line.slice(0, 199)}…` : line

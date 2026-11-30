@@ -1,4 +1,4 @@
-import type { GitOutcome } from './source-control-api'
+import type { ChangedFile, GitOutcome } from './source-control-api'
 
 /** One stash of a repository. */
 export type StashEntry = {
@@ -29,6 +29,7 @@ export const MAX_STASH_MESSAGE_LENGTH = 16_000
 
 export const STASH_CHANNELS = {
   list: 'stash:list',
+  files: 'stash:files',
   push: 'stash:push',
   apply: 'stash:apply',
   drop: 'stash:drop'
@@ -37,6 +38,8 @@ export const STASH_CHANNELS = {
 export type StashApi = {
   /** The repository's stashes, newest first. */
   listStashes: (root: string) => Promise<StashEntry[]>
+  /** The files the stash holds: tracked ones as changed against its base, then untracked ones. */
+  listStashFiles: (root: string, id: string) => Promise<ChangedFile[]>
   /**
    * Puts the chosen files' changes in a new stash, leaving every other change where it was.
    * Cancellable like any git action of the Commit panel.

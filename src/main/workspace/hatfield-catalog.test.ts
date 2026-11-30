@@ -329,6 +329,28 @@ process.exit(255)\n`
       expect(joined.errors).toEqual([
         `Hatfield: could not read the ${basename(project)} catalog (exit 255: Config is invalid: forks.extensions is not supported.).`
       ])
+      // A console error ends with the command's usage; the innermost exception's message is why.
+      const usageScript = join(project, 'console.mjs')
+      await writeFile(
+        usageScript,
+        `process.stderr.write([
+  '', 'In ExceptionConverter.php line 83:', '      ',
+  '  An exception occurred while executing a query: no such      ',
+  '  column: draft  ', '      ', '',
+  'In Connection.php line 45:', '      ',
+  '  SQLSTATE[HY000]: General error: 1 no such column: draft  ', '      ', '',
+  'session:list [--json] [--cwd CWD] [--limit LIMIT]', ''
+].join('\\n'))
+process.exit(1)\n`
+      )
+      const usage = await read(folders, {
+        executable: process.execPath,
+        args: [usageScript],
+        env: {}
+      })
+      expect(usage.errors).toEqual([
+        `Hatfield: could not read the ${basename(project)} catalog (exit 1: SQLSTATE[HY000]: General error: 1 no such column: draft).`
+      ])
     })
   })
 })

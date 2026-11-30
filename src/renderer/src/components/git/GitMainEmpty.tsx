@@ -8,8 +8,11 @@ const ENTRIES = [
     term: 'Review',
     detail: (
       <>
-        Opens <code className="font-mono text-foreground">hunk diff --watch HEAD</code> for a
-        repository: the Review button on its row in the Commit panel.
+        Opens{' '}
+        <code className="font-mono text-foreground">
+          hunk diff --watch --exclude-untracked HEAD
+        </code>{' '}
+        for a repository: the Review button on its row in the Commit panel.
       </>
     )
   },

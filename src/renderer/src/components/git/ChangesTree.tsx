@@ -69,8 +69,8 @@ export const CHANGE_KINDS: Record<ChangeKind, { letter: string; label: string; t
   conflicted: { letter: 'C', label: 'conflicted', text: 'text-vcs-conflicted' }
 }
 
-const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
-const folderOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+export const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+export const folderOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 
 const isNavigable = (row: ChangeRow): boolean =>
   row.type !== 'note' && row.type !== 'error' && row.type !== 'listing'
