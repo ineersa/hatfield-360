@@ -38,11 +38,15 @@ const launches = new Map<string, TrackedLaunch>()
 let revision = 0
 
 export function agentSnapshot(owner: WebContents): AgentSnapshot {
+  const launchOf = new Map([...launches].map(([launchId, { session }]) => [session.id, launchId]))
   return {
     revision,
     sessions: [...records.values()]
       .filter((record) => record.owner === owner)
-      .map((record) => ({ ...record.session }))
+      .map(({ session }) => {
+        const launchId = session.process === 'running' ? launchOf.get(session.id) : undefined
+        return { ...session, peer: launchId ? agentMailServer.peer(launchId) : null }
+      })
   }
 }
 
@@ -99,6 +103,7 @@ function newSession(
     outcome: null,
     schedules: null,
     trigger: null,
+    peer: null,
     updatedAt: Date.now()
   }
 }
@@ -138,6 +143,11 @@ export function trackAgentSessions(
     revision++
     if (!owner.isDestroyed()) publish(owner)
   }
+  agentMailServer.onPeersChanged(() => {
+    revision++
+    for (const owner of new Set([...records.values()].map((record) => record.owner)))
+      if (!owner.isDestroyed()) publish(owner)
+  })
   let refreshPending = false
   let refreshing = false
   const refreshPlacements = async () => {

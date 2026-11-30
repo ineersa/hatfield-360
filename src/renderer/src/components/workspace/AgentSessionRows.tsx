@@ -15,6 +15,7 @@ import {
   Check,
   Copy,
   MessageCircle,
+  Network,
   Pin,
   PinOff,
   Repeat,
@@ -127,6 +128,15 @@ export function sessionState(session: AgentSession): keyof typeof statuses | nul
   return session.activity === 'idle' && isScheduled(session) ? 'scheduled' : session.activity
 }
 
+/** How a session relates to the other assistants: a worker names its lead, a lead counts its open workers. */
+export function peerRelation(session: AgentSession, all: AgentSession[]): string | null {
+  const peer = session.peer
+  if (!peer) return null
+  if (peer.worker) return peer.lead ? `Worker of ${peer.lead}` : 'Worker · lead closed'
+  const workers = all.filter((other) => other.peer?.worker && other.peer.lead === peer.name).length
+  return workers ? `${peer.name} · ${workers} ${workers === 1 ? 'worker' : 'workers'}` : null
+}
+
 function activeTerminalId(state: ReturnType<typeof useTerminalStore.getState>): string | null {
   return state.activeTabId ? (state.paneByTab[state.activeTabId] ?? null) : null
 }
@@ -162,6 +172,7 @@ export function AgentSessionRows({
   projectName?: (session: AgentSession) => string
 }): React.JSX.Element {
   const selected = useTerminalStore(activeTerminalId)
+  const all = useAgentSessionStore((state) => state.sessions)
   const pinned = useTerminalStore((state) => state.pinned)
   const setPinned = useTerminalStore((state) => state.setPinned)
   const focusAfterMenu = useRef<string | null>(null)
@@ -180,11 +191,16 @@ export function AgentSessionRows({
         const scheduleCount = session.schedules?.length ?? 0
         const repeatCount =
           state === 'scheduled' ? (scheduleCount > 1 ? scheduleCount : 0) : scheduleCount
-        const accessibleName = [providerIdentity, title, label].filter(Boolean).join(' · ')
+        const relation = peerRelation(session, all)
+        const accessibleName = [providerIdentity, title, label, relation]
+          .filter(Boolean)
+          .join(' · ')
         const detail = [
           providerIdentity,
           title,
           state === 'stopped' ? 'Stopped' : sessionDescription(session),
+          session.peer && `Peer name: ${session.peer.name}`,
+          session.peer?.worker && relation,
           session.outcome &&
             `Last ${session.trigger === 'schedule' ? 'scheduled run' : 'foreground response'}: ${outcomes[session.outcome].toLowerCase()}`,
           ...scheduleDetail(session),
@@ -237,6 +253,7 @@ export function AgentSessionRows({
                           )}
                         </span>
                         {status ||
+                        relation ||
                         session.runningChildren ||
                         session.runningScripts ||
                         repeatCount ? (
@@ -245,6 +262,12 @@ export function AgentSessionRows({
                               <span className={cn('flex min-w-0 items-center gap-1', status.color)}>
                                 <status.icon className="size-3.5 shrink-0" aria-hidden />
                                 <span className="truncate">{label}</span>
+                              </span>
+                            ) : null}
+                            {relation ? (
+                              <span className="flex min-w-0 items-center gap-1">
+                                <Network className="size-3.5 shrink-0" aria-hidden />
+                                <span className="truncate">{relation}</span>
                               </span>
                             ) : null}
                             {repeatCount ? (

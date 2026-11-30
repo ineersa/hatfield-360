@@ -50,6 +50,9 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
         // It opened in a tab of its own, behind the lead's.
         await expect(tabs).toHaveCount(2)
         await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
+        // The Agents list shows who leads whom.
+        await expect(page.getByRole('button', { name: /· Worker of [a-z]+-\d+$/ })).toBeVisible()
+        await expect(page.getByRole('button', { name: /· [a-z]+-\d+ · 1 worker$/ })).toBeVisible()
         await tabs.nth(1).click()
         await expect(shown).toContainText('Worker started with its options')
         await expect(shown).toContainText('Folder: worker-folder')

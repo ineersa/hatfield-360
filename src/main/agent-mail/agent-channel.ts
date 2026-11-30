@@ -384,7 +384,7 @@ function compactAgent(agent: MailAgent) {
     name: agent.name,
     ...(agent.you ? { you: true } : {}),
     ...(agent.yours ? { yours: true } : {}),
-    ...(agent.worker ? { worker: true, lead: agent.lead ?? 'closed' } : {}),
+    ...(agent.worker ? { worker: true, lead: agent.lead } : {}),
     provider: agent.provider,
     project: agent.project,
     cwd: agent.cwd,

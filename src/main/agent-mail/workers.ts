@@ -49,6 +49,8 @@ type Mailroom = {
   state: (launch: LaunchStatus) => MailAgent['state']
   /** Queues an app notice for a launch. */
   tell: (launchId: string, text: string) => void
+  /** Who leads whom changed outside a status event the app's own views already follow. */
+  changed: () => void
 }
 
 const KEPT_NOTICES_PER_LEAD = 20
@@ -323,6 +325,7 @@ export class Workers {
       closedByLead: false
     }
     this.#open.set(launchId, worker)
+    this.#mail.changed()
     const status = this.#mail.snapshot().find((entry) => entry.launchId === launchId)
     if (status?.session) {
       worker.sessionId = status.session.id
@@ -374,6 +377,7 @@ export class Workers {
     const kept = this.#kept.get(from)
     this.#kept.delete(from)
     if (kept) this.#kept.set(to, [...(this.#kept.get(to) ?? []), ...kept])
+    this.#mail.changed()
   }
 
   /** A lead's conversation is open: it gets the notices kept for it. */
@@ -420,6 +424,7 @@ export class Workers {
       stoppedTurn: undefined,
       closedByLead: false
     })
+    this.#mail.changed()
   }
 
   #reserve(session: string, cap: number): boolean {

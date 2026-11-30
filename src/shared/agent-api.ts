@@ -24,6 +24,15 @@ export type AgentSchedule = {
   /** Epoch milliseconds, or null when the provider can't predict it. */
   nextRunAt: number | null
 }
+/** An assistant's place among the app's messaging peers. */
+export type AgentPeer = {
+  /** The name other assistants address it by. */
+  name: string
+  /** Whether another assistant, its lead, started it. */
+  worker: boolean
+  /** A worker's lead by name; null for a lead, and for a worker whose lead is closed. */
+  lead: string | null
+}
 export type AgentSession = {
   id: string
   terminalId: string
@@ -44,6 +53,8 @@ export type AgentSession = {
   schedules: AgentSchedule[] | null
   /** What started the latest reported turn. */
   trigger: 'user' | 'schedule' | null
+  /** Null for a session the app didn't launch, and once its process has exited. */
+  peer: AgentPeer | null
   updatedAt: number
 }
 export type AgentSnapshot = {

@@ -41,6 +41,8 @@ The app's host is `workerPanes()` (`src/main/agent-mail/worker-panes.ts`):
 - Closed-worker records are in `closed-workers.json` in the app's user data folder.
 - A Claude worker started in a folder Claude doesn't trust yet stops at Claude's trust question until the user answers it in the worker's tab.
 
+The Agents list shows the relation: a worker's row says "Worker of otter-217" (or "Worker · lead closed"), and a lead with open workers shows its own name and their count. Every row's tooltip gives the assistant's peer name. Main adds this to each agent session as `peer` (`AgentPeer` in `src/shared/agent-api.ts`).
+
 ## How it works
 
 Claude agents are started with the configured profile's executable and arguments, then `--mcp-config` (one `h360` server) and `--dangerously-load-development-channels server:h360`. Claude then shows its development-channel warning once. The terminal watches the startup output for the option **I am using this for local development**, which is already selected, and presses Enter once. Projects' own MCP settings are unaffected, and no project MCP approval is asked for.

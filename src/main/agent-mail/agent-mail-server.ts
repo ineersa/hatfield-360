@@ -4,6 +4,7 @@ import { chmod, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { TextDecoder } from 'node:util'
+import type { AgentPeer } from '../../shared/agent-api'
 import { agentStatusServer, type AgentStatusServer } from '../agent-status/status-server'
 import {
   MAIL_APP_SENDER,
@@ -48,6 +49,7 @@ export class AgentMailServer {
   readonly #launchSockets = new Map<string, Set<Socket>>()
   readonly #pending = new Map<string, Pending[]>()
   #unsubscribe: (() => void) | undefined
+  #peersChanged: (() => void) | undefined
 
   constructor(
     status: AgentStatusServer = agentStatusServer,
@@ -60,7 +62,8 @@ export class AgentMailServer {
       live: () => this.#live(),
       snapshot: () => this.#status.snapshot(),
       state: (launch) => this.#state(launch),
-      tell: (launchId, text) => this.#deliver(launchId, this.#appMail(text, null), null)
+      tell: (launchId, text) => this.#deliver(launchId, this.#appMail(text, null), null),
+      changed: () => this.#peersChanged?.()
     })
     if (options.workers) this.useWorkers(options.workers)
   }
@@ -126,6 +129,20 @@ export class AgentMailServer {
       for (const entry of expired)
         this.#notice(entry, `${entry.toName} did not read it within an hour`)
     }
+  }
+
+  /** An open launch's name and lead, for the app's own views. */
+  peer(launchId: string): AgentPeer | null {
+    const live = this.#live()
+    const launch = live.find((entry) => entry.launchId === launchId)
+    if (!launch) return null
+    const { worker, lead } = this.#workers.describe(launch, undefined, live)
+    return { name: this.#names.of(launchId), worker, lead }
+  }
+
+  /** Called when who leads whom changes without a status event of the launches it shows. */
+  onPeersChanged(listener: () => void): void {
+    this.#peersChanged = listener
   }
 
   /** The open peers, as the caller sees them when one is given. */
