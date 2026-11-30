@@ -17,6 +17,7 @@ import {
   FONT_SIZE_RANGE,
   ICON_THEMES,
   LIBRARIAN_TIMEOUT_RANGE,
+  WORKERS_PER_LEAD_RANGE,
   LINE_HEIGHT_RANGE,
   type NumberRange,
   type SettingKey,
@@ -34,7 +35,12 @@ export type ParsedSettings = {
   editable: boolean
   /** One line per problem, in file order; empty when the file is fine. */
   problems: string[]
+  /** Launch profiles the file sets but that can't be used: nothing may be launched in their place. */
+  unusableProfiles: AgentProfileKey[]
 }
+
+export type AgentProfileKey = 'agents.hatfield' | 'agents.claude'
+const PROFILE_KEYS: readonly AgentProfileKey[] = ['agents.hatfield', 'agents.claude']
 
 /** A checked value, or why it was rejected. A clamped value is used but still reported. */
 type Checked<T> = { value: T; problem?: string } | { problem: string }
@@ -58,6 +64,14 @@ function inRange({ min, max }: NumberRange): (value: unknown) => Checked<number>
     return clamped === value
       ? { value }
       : { value: clamped, problem: `must be between ${min} and ${max}; using ${clamped}` }
+  }
+}
+
+/** A number in `range` with no fraction. */
+function wholeNumber(range: NumberRange, problem: string): (value: unknown) => Checked<number> {
+  return (value) => {
+    const checked = inRange(range)(value)
+    return 'value' in checked && !Number.isInteger(checked.value) ? { problem } : checked
   }
 }
 
@@ -125,6 +139,7 @@ function environmentVariable(value: unknown): Checked<string> {
 const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = {
   'agents.hatfield': checkAgentProfile,
   'agents.claude': checkAgentProfile,
+  'agents.workersPerLead': wholeNumber(WORKERS_PER_LEAD_RANGE, 'must be a whole number'),
   'chat.model': agentOptionId,
   'chat.effort': agentOptionId,
   'git.commitMessage.provider': oneOf(COMMIT_MESSAGE_PROVIDERS.map(({ value }) => value)),
@@ -135,12 +150,10 @@ const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = 
       ? { value }
       : { problem: `must be text of at most ${COMMIT_MESSAGE_INSTRUCTIONS_LIMIT} characters` },
   'memory.librarianUrl': librarianUrl,
-  'memory.librarianTimeoutSeconds': (value) => {
-    const checked = inRange(LIBRARIAN_TIMEOUT_RANGE)(value)
-    return 'value' in checked && !Number.isInteger(checked.value)
-      ? { problem: 'must be a whole number of seconds' }
-      : checked
-  },
+  'memory.librarianTimeoutSeconds': wholeNumber(
+    LIBRARIAN_TIMEOUT_RANGE,
+    'must be a whole number of seconds'
+  ),
   'memory.librarianTokenVariable': environmentVariable,
   'notifications.agentSounds': flag,
   'notifications.completedSound': agentSound,
@@ -196,11 +209,12 @@ function applySetting<K extends SettingKey>(
   raw: unknown,
   lastGood: Pick<Settings, K>,
   problems: string[]
-): void {
+): boolean {
   const checked = CHECKS[key](raw)
   // A bad value keeps what was in effect, so a half-typed edit doesn't reset the app.
   values[key] = 'value' in checked ? checked.value : lastGood[key]
   if (checked.problem) problems.push(`"${key}" ${checked.problem}.`)
+  return 'value' in checked
 }
 
 /**
@@ -209,9 +223,21 @@ function applySetting<K extends SettingKey>(
  */
 export function parseSettings(text: string, lastGood: Settings): ParsedSettings {
   if (text.trim() === '') {
-    return { values: { ...DEFAULT_SETTINGS }, customized: [], editable: true, problems: [] }
+    return {
+      values: { ...DEFAULT_SETTINGS },
+      customized: [],
+      editable: true,
+      problems: [],
+      unusableProfiles: []
+    }
   }
-  const unchanged = { values: lastGood, customized: [], editable: false }
+  // An unreadable file may hold profiles: the ones in force could be the defaults, not the user's.
+  const unchanged = {
+    values: lastGood,
+    customized: [],
+    editable: false,
+    unusableProfiles: [...PROFILE_KEYS]
+  }
   const errors: ParseError[] = []
   const data: unknown = parse(text, errors, { allowTrailingComma: true })
   const [error] = errors
@@ -232,9 +258,12 @@ export function parseSettings(text: string, lastGood: Settings): ParsedSettings 
   const values: Settings = { ...DEFAULT_SETTINGS }
   const customized: SettingKey[] = []
   const problems: string[] = []
+  const unusableProfiles: AgentProfileKey[] = []
   for (const [key, raw] of Object.entries(data)) {
     if (isSettingKey(key)) {
-      applySetting(values, key, raw, lastGood, problems)
+      const usable = applySetting(values, key, raw, lastGood, problems)
+      const profile = PROFILE_KEYS.find((each) => each === key)
+      if (!usable && profile) unusableProfiles.push(profile)
       customized.push(key)
     } else if (!RETIRED_SETTINGS.has(key)) {
       problems.push(`Unknown setting "${key}".`)
@@ -244,7 +273,7 @@ export function parseSettings(text: string, lastGood: Settings): ParsedSettings 
   for (const key of duplicates) {
     problems.push(`"${key}" is set more than once; the last one is used. Remove the others.`)
   }
-  return { values, customized, editable: duplicates.length === 0, problems }
+  return { values, customized, editable: duplicates.length === 0, problems, unusableProfiles }
 }
 
 /** A value from the Settings page: checked like the file's, clamped sizes accepted, anything else refused. */

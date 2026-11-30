@@ -17,13 +17,15 @@ describe('parseSettings', () => {
       values: DEFAULT_SETTINGS,
       customized: [],
       editable: true,
-      problems: []
+      problems: [],
+      unusableProfiles: []
     })
     expect(parseSettings('{ "app.fontSize": 15 }', lastGood)).toEqual({
       values: { ...DEFAULT_SETTINGS, 'app.fontSize': 15 },
       customized: ['app.fontSize'],
       editable: true,
-      problems: []
+      problems: [],
+      unusableProfiles: []
     })
   })
 
@@ -32,7 +34,8 @@ describe('parseSettings', () => {
       values: DEFAULT_SETTINGS,
       customized: [],
       editable: true,
-      problems: []
+      problems: [],
+      unusableProfiles: []
     })
   })
 
@@ -86,7 +89,8 @@ describe('parseSettings', () => {
         'terminal.colorTheme'
       ],
       editable: true,
-      problems: []
+      problems: [],
+      unusableProfiles: []
     })
   })
 
@@ -114,6 +118,42 @@ describe('parseSettings', () => {
     ]) {
       expect(checkSettingValue('agents.claude', profile)).toEqual({ env: {}, ...profile })
     }
+  })
+
+  it('leaves a model or reasoning option out of a profile and reports it, keeping the program and the rest', () => {
+    for (const [args, kept, option] of [
+      [['--model', 'haiku', '--verbose'], ['--verbose'], '--model'],
+      [['--verbose', '--model=llama_cpp/flash'], ['--verbose'], '--model'],
+      [['--effort', 'low'], [], '--effort'],
+      [['--reasoning=high', '--label', 'x'], ['--label', 'x'], '--reasoning']
+    ] as const) {
+      const text = JSON.stringify({
+        'agents.hatfield': { executable: 'hatfield-safe', args, env: { FOO: 'bar' } }
+      })
+      const parsed = parseSettings(text, lastGood)
+      expect(parsed.values['agents.hatfield']).toEqual({
+        executable: 'hatfield-safe',
+        args: kept,
+        env: { FOO: 'bar' }
+      })
+      expect(parsed.problems).toEqual([
+        `"agents.hatfield" arguments must not contain ${option}: it would replace each resumed conversation's own choice, so it is left out. Choose it in the agent itself.`
+      ])
+    }
+    const profile = {
+      executable: 'claude',
+      args: ['--model-dir', 'x', '--append-system-prompt', 'a --model b']
+    }
+    expect(checkSettingValue('agents.claude', profile)).toEqual({ env: {}, ...profile })
+  })
+
+  it('marks a profile the file sets but that cannot be used, and not one it leaves out or sets well', () => {
+    const text = JSON.stringify({
+      'agents.hatfield': { executable: 'pi-bwrap hatfield', args: [] },
+      'agents.claude': { executable: 'claude', args: ['--model', 'haiku'] }
+    })
+    expect(parseSettings(text, lastGood).unusableProfiles).toEqual(['agents.hatfield'])
+    expect(parseSettings('{ "app.fontSize": 15 }', lastGood).unusableProfiles).toEqual([])
   })
 
   it('refuses a whole command line or an assignment in the executable, and reserved or bad variables', () => {
@@ -150,13 +190,15 @@ describe('parseSettings', () => {
       editable: false,
       problems: [
         'settings.json is not valid JSON (line 3: comma expected); keeping the previous settings.'
-      ]
+      ],
+      unusableProfiles: ['agents.hatfield', 'agents.claude']
     })
     expect(parseSettings('[1, 2]', lastGood)).toEqual({
       values: lastGood,
       customized: [],
       editable: false,
-      problems: ['settings.json must be a JSON object; keeping the previous settings.']
+      problems: ['settings.json must be a JSON object; keeping the previous settings.'],
+      unusableProfiles: ['agents.hatfield', 'agents.claude']
     })
   })
 
@@ -209,7 +251,8 @@ describe('parseSettings', () => {
         '"terminal.gpuAcceleration" must be true or false.',
         '"workbench.colorTheme" must be one of "high-contrast", "islands-catppuccin-frappe", "islands-catppuccin-latte", "islands-catppuccin-macchiato", "islands-catppuccin-mocha", "islands-darcula", "islands-dark", "islands-light".',
         'Unknown setting "app.fontsize".'
-      ]
+      ],
+      unusableProfiles: []
     })
   })
 
@@ -255,7 +298,8 @@ describe('parseSettings', () => {
       values: { ...DEFAULT_SETTINGS, 'app.fontSize': 20, 'editor.fontSize': 15 },
       customized: ['app.fontSize', 'editor.fontSize'],
       editable: false,
-      problems: ['"app.fontSize" is set more than once; the last one is used. Remove the others.']
+      problems: ['"app.fontSize" is set more than once; the last one is used. Remove the others.'],
+      unusableProfiles: []
     })
   })
 })

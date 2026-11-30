@@ -7,7 +7,8 @@ import type { TerminalCommand } from '../../../../shared/terminal-api'
 export type TerminalTabController = {
   run: (command: Exclude<TerminalCommand, 'new-terminal' | 'next-tab' | 'previous-tab'>) => void
   hasTerminal: (id: string) => boolean
-  closeTerminal: (id: string) => boolean
+  /** Closes the pane; `ask` first confirms closing a pinned session. */
+  closeTerminal: (id: string, ask: boolean) => boolean
   selectTerminal: (id: string) => boolean
   selectPendingConversation: (keys: ReadonlySet<string>, reported: Set<string>) => boolean
   splitConversation: (agent: AgentLaunch, cwd: string | null) => boolean
@@ -39,9 +40,9 @@ export function isTerminalShown(id: string): boolean {
   return controller?.isShown() === true && controller.hasTerminal(id)
 }
 
-export function closeTerminal(id: string): boolean {
+export function closeTerminal(id: string, ask = true): boolean {
   for (const controller of terminalTabControllers.values()) {
-    if (controller.closeTerminal(id)) return true
+    if (controller.closeTerminal(id, ask)) return true
   }
   return false
 }

@@ -85,6 +85,17 @@
   --info: #2f5eb9;
   --info-background: #f7f8ff;
   --info-border: #bdd3ff;
+  /* A lead and its workers share one of these in the Agents list; picked to tell ten apart, not from the JetBrains theme. */
+  --peer-group-1: #6a2bd9;
+  --peer-group-2: #0b6078;
+  --peer-group-3: #6f5403;
+  --peer-group-4: #a8134f;
+  --peer-group-5: #41690c;
+  --peer-group-6: #9a4507;
+  --peer-group-7: #0a5cb0;
+  --peer-group-8: #a31616;
+  --peer-group-9: #116b33;
+  --peer-group-10: #8a1794;
   /* Changed files: FILESTATUS_* of editor/light.json, adjusted where needed to read at 4.5:1 on island and inactive selection. */
   --vcs-modified: #0033b3;
   --vcs-added: #067816; /* #067d17 darkened for 4.5:1 */

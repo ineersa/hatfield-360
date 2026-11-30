@@ -30,6 +30,26 @@ function executableProblem(executable: string): string | null {
   return null
 }
 
+/** Passed again on every resume, these would replace the conversation's own model or reasoning level. */
+const SELECTION_OPTION = /^(--(?:model|effort|reasoning))(=|$)/
+
+/** `args` without its model and reasoning options and their values, and the options left out. */
+function withoutSelection(args: readonly string[]): { kept: string[]; dropped: string[] } {
+  const kept: string[] = []
+  const dropped: string[] = []
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index] ?? ''
+    const [, option, joined] = SELECTION_OPTION.exec(arg) ?? []
+    if (option === undefined) kept.push(arg)
+    else {
+      dropped.push(option)
+      // `--model haiku`: the value is the next argument.
+      if (joined === '') index++
+    }
+  }
+  return { kept, dropped }
+}
+
 /** Why `name` can't be set for an agent, or null when it can. */
 function environmentNameProblem(name: string): string | null {
   if (!ENV_NAME.test(name)) return `"${name}" is not an environment variable name`
@@ -37,8 +57,14 @@ function environmentNameProblem(name: string): string | null {
   return null
 }
 
-/** A launch profile from settings or the Settings page, trimmed, or what is wrong with it. */
-export function checkAgentProfile(raw: unknown): { value: AgentProfile } | { problem: string } {
+/**
+ * A launch profile from settings or the Settings page, trimmed, or what is wrong with it. One with a
+ * model or reasoning option is still usable without it: refusing it whole would launch the default
+ * program in place of the user's own, which may be a sandbox wrapper.
+ */
+export function checkAgentProfile(
+  raw: unknown
+): { value: AgentProfile; problem?: string } | { problem: string } {
   if (!isPlainObject(raw) || typeof raw.executable !== 'string' || !Array.isArray(raw.args))
     return { problem: SHAPE }
   const executable = raw.executable.trim()
@@ -64,5 +90,12 @@ export function checkAgentProfile(raw: unknown): { value: AgentProfile } | { pro
       return { problem: `env "${name}" must be text on one line` }
     env[name] = value
   }
-  return { value: { executable, args, env } }
+  const { kept, dropped } = withoutSelection(args)
+  const [option] = dropped
+  return option === undefined
+    ? { value: { executable, args, env } }
+    : {
+        value: { executable, args: kept, env },
+        problem: `arguments must not contain ${option}: it would replace each resumed conversation's own choice, so it is left out. Choose it in the agent itself`
+      }
 }

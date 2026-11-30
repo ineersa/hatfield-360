@@ -3,7 +3,18 @@ import { listClaudeCatalog } from '../workspace/claude-catalog'
 import { listHatfieldCatalog } from '../workspace/hatfield-catalog'
 import { basename } from 'node:path'
 import { BrowserWindow } from 'electron'
-import { AGENT_CHANNELS, type AgentNotification, type AgentProvider } from '../../shared/agent-api'
+import {
+  AGENT_CHANNELS,
+  type AgentNotification,
+  type AgentProfile,
+  type AgentProvider
+} from '../../shared/agent-api'
+import { workerLaunchArgs } from '../agent-mail/worker-launch-args'
+import {
+  answerWorkerClose,
+  takeWorkerTicket,
+  workerConversationReopened
+} from '../agent-mail/worker-panes'
 import { isPlainObject } from '../../shared/plain-object'
 import { agentSnapshot, trackAgentSessions } from '../agent-status/agent-sessions'
 import { worktreeStore } from '../git/worktree-store'
@@ -24,7 +35,6 @@ async function recentCatalog(
   if (generation !== workspace.terminalGeneration) throw new Error('The workspace has changed.')
   const projects = worktreeStore.view()
   const now = Date.now()
-  const settings = await settingsStore.view()
   const [claude, hatfield] = await Promise.all([
     provider === 'hatfield'
       ? Promise.resolve({ sessions: [], errors: [] })
@@ -37,7 +47,15 @@ async function recentCatalog(
         ),
     provider === 'claude'
       ? Promise.resolve({ sessions: [], errors: [], scopeAliases: new Map<string, string>() })
-      : listHatfieldCatalog(workspace.folders, projects, settings.values['agents.hatfield'], now)
+      : settingsStore.agentProfile('hatfield').then(
+          (profile) => listHatfieldCatalog(workspace.folders, projects, profile, now),
+          // The catalog runs the profile's program: with no usable profile nothing is run.
+          (error: unknown) => ({
+            sessions: [],
+            errors: [error instanceof Error ? error.message : String(error)],
+            scopeAliases: new Map<string, string>()
+          })
+        )
   ])
   if (generation !== (await workspaceStore.view()).terminalGeneration)
     throw new Error('The workspace has changed.')
@@ -48,6 +66,33 @@ async function recentCatalog(
     errors: [...claude.errors, ...hatfield.errors],
     scopeAliases: hatfield.scopeAliases
   }
+}
+
+const isConversationId = (provider: AgentProvider, id: string): boolean =>
+  provider === 'hatfield'
+    ? /^\d+$/.test(id)
+    : /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)
+
+/** The provider's profile, for a launch that chooses the conversation, prompt and folder itself. */
+async function conversationProfile(provider: AgentProvider): Promise<AgentProfile> {
+  const profile = await settingsStore.agentProfile(provider)
+  const directClaudePrompt =
+    provider === 'claude' &&
+    basename(profile.executable) === 'claude' &&
+    !!profile.args[0] &&
+    !profile.args[0].startsWith('-')
+  if (
+    directClaudePrompt ||
+    profile.args.some((arg) =>
+      /^(?:--(?:resume|continue|fork-session|from-pr|session-id|prompt|print|cwd|storage)(?:=|$)|-[rcp]|--)$/u.test(
+        arg.split('=')[0] ?? ''
+      )
+    )
+  )
+    throw new Error(
+      'Remove conversation, prompt or folder overrides from the agent profile in Settings.'
+    )
+  return profile
 }
 
 export function registerAgentIpc(): void {
@@ -63,6 +108,11 @@ export function registerAgentIpc(): void {
   )
   handleTrusted(AGENT_CHANNELS.get, (event) => agentSnapshot(event.sender))
   handleTrusted(AGENT_CHANNELS.recent, (_event, generation) => recentCatalog(generation))
+  handleTrusted(AGENT_CHANNELS.workerClose, (event, ticket, closed) => {
+    if (typeof ticket !== 'string' || typeof closed !== 'boolean')
+      throw new Error('Invalid worker close answer.')
+    answerWorkerClose(event.sender, ticket, closed)
+  })
   handleTrusted(AGENT_CHANNELS.launch, async (event, value) => {
     if (
       !isPlainObject(value) ||
@@ -73,6 +123,34 @@ export function registerAgentIpc(): void {
     const size = gridSize(value.cols, value.rows)
     if (!size) throw new Error('Invalid agent terminal size.')
     const { target, provider } = value
+    if (typeof target.worker === 'string') {
+      const ticket = takeWorkerTicket(event.sender, target.worker, provider)
+      if (!ticket) throw new Error('This worker is no longer wanted.')
+      const { request, settle } = ticket
+      try {
+        if (request.resume !== undefined && !isConversationId(provider, request.resume))
+          throw new Error("The worker's conversation ID is unavailable.")
+        const profile = await conversationProfile(provider)
+        const added = workerLaunchArgs(provider, request)
+        const terminal = await launch(
+          event.sender,
+          provider,
+          { ...profile, args: [...profile.args, ...added.options] },
+          request.folder.path,
+          { ...size, cwd: await existingDirectory(request.folder.path) },
+          request.resume,
+          (launchId) => settle({ launchId }),
+          added.last
+        )
+        settle({
+          error: new Error("Agent status isn't available, so the worker can't be reached.")
+        })
+        return terminal
+      } catch (error) {
+        settle({ error: error instanceof Error ? error : new Error(String(error)) })
+        throw error
+      }
+    }
     const folders = (await workspaceStore.view()).folders.filter((folder) => !folder.missing)
     let cwd: string
     let project: string | null
@@ -107,32 +185,10 @@ export function registerAgentIpc(): void {
         if (entry) saved = { cwd: entry.resumeCwd ?? entry.cwd, agent: entry }
       }
       const id = saved?.agent.providerSessionId
-      if (
-        saved?.agent.provider !== provider ||
-        !id ||
-        !(provider === 'hatfield'
-          ? /^\d+$/.test(id)
-          : /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id))
-      )
+      if (saved?.agent.provider !== provider || !id || !isConversationId(provider, id))
         throw new Error('The saved conversation ID is unavailable.')
       if (!saved.cwd) throw new Error('The saved conversation folder is unavailable.')
-      const profile = (await settingsStore.view()).values[`agents.${provider}`]
-      const directClaudePrompt =
-        provider === 'claude' &&
-        basename(profile.executable) === 'claude' &&
-        !!profile.args[0] &&
-        !profile.args[0].startsWith('-')
-      if (
-        directClaudePrompt ||
-        profile.args.some((arg) =>
-          /^(?:--(?:resume|continue|fork-session|from-pr|session-id|prompt|print|cwd|storage)(?:=|$)|-[rcp]|--)$/u.test(
-            arg.split('=')[0] ?? ''
-          )
-        )
-      )
-        throw new Error(
-          'Remove conversation, prompt or folder overrides from the agent profile in Settings.'
-        )
+      const profile = await conversationProfile(provider)
       const directory = await existingDirectory(saved.cwd)
       if (
         isPlainObject(target.recent) &&
@@ -151,7 +207,9 @@ export function registerAgentIpc(): void {
         },
         saved.agent.project,
         { ...size, cwd: directory },
-        id
+        id,
+        (launchId) =>
+          workerConversationReopened(launchId, { provider, sessionId: id, cwd: directory })
       )
     }
     if (isTerminalId(target.sourceTerminalId)) {
@@ -182,8 +240,7 @@ export function registerAgentIpc(): void {
       )
         throw new Error('Choose a worktree belonging to this project.')
     }
-    const settings = await settingsStore.view()
-    return launch(event.sender, provider, settings.values[`agents.${provider}`], project, {
+    return launch(event.sender, provider, await settingsStore.agentProfile(provider), project, {
       ...size,
       cwd: await existingDirectory(cwd)
     })

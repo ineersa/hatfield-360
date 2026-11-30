@@ -22,6 +22,7 @@ import { isPinned, pinnedIn, pinnedTabIds, stripOrder } from '@/state/pinned-ses
 import { ContextMenuItem } from '@/components/ui/context-menu'
 import {
   agentSessionIdentity,
+  peerRelation,
   sessionState,
   statuses
 } from '@/components/workspace/AgentSessionRows'
@@ -198,6 +199,7 @@ export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element
                   <>
                     {held.map((session) => {
                       const state = sessionState(session)
+                      const relation = peerRelation(session, sessions)
                       return (
                         <div key={session.id}>
                           {agentSessionIdentity(session).displayName}
@@ -205,6 +207,12 @@ export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element
                             <span className="text-tooltip-muted-foreground">
                               {' · '}
                               {statuses[state].label}
+                            </span>
+                          ) : null}
+                          {relation ? (
+                            <span className="text-tooltip-muted-foreground">
+                              {' · '}
+                              {relation}
                             </span>
                           ) : null}
                         </div>

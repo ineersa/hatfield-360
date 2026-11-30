@@ -47,7 +47,21 @@ Process boundary rules, enforced by lint (`.oxlintrc.json` overrides plus `confi
 - Register handlers with `handleTrusted` (`src/main/ipc/trusted-ipc.ts`); lint rejects any other `ipcMain` / `webContents.ipc` access. It rejects calls from frames other than the app's own page and hands the handler `unknown` arguments, which main must validate: the renderer is untrusted.
 - The window never navigates or opens new windows. External links need an explicit IPC capability that validates the URL before `shell.openExternal`.
 - Keep the main process responsive: no sync fs/child_process calls on hot paths.
-- **Agent commands always come from Settings.** Every provider invocation (launch, resume, split, catalog or other CLI operation) must preserve the configured executable and argument prefix and use the existing agent shell-command path. Never hardcode a provider executable or fall back to a bare `hatfield`/`claude` command. Profiles may be sandbox wrappers or `php /path/to/hatfield.phar`.
+- **Agent commands always come from Settings.** Every provider invocation (launch, resume, split, catalog or other CLI operation) must preserve the configured executable and argument prefix and use the existing agent shell-command path. Never hardcode a provider executable or fall back to a bare `hatfield`/`claude` command. Profiles may be sandbox wrappers or `php /path/to/hatfield.phar`. Read a profile only through `settingsStore.agentProfile(provider)`: it fails the launch when `settings.json` sets a profile that can't be used, so the default program never stands in for the user's.
+
+## Agents in panes
+
+Assistants (Claude, Hatfield) run in terminal panes and talk to the app over two private Unix sockets, each launch identified by its own credentials. Neither side of a socket is trusted by the other.
+
+| Part                | Code                                       | What it does                                                                                                                                                             | Doc                                                            |
+| ------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| Launches            | `src/main/ipc/agent-ipc.ts`                | Builds every command from the Settings profile; hands the launch its credentials and socket paths.                                                                       | [agent launches](docs/agents/agent-launches.md)                |
+| Status              | `src/main/agent-status/`                   | Each assistant reports its session and turns; drives the Agents list and notifications.                                                                                  | [status protocol](docs/agents/agent-status-protocol.md)        |
+| Mailbox             | `src/main/agent-mail/agent-mail-server.ts` | Peers (assistants in panes) list each other and exchange messages: `list_peers`, `message_peer`. Mail is queued in main and delivered into the recipient's conversation. | [agent messaging](docs/agents/agent-messaging.md)              |
+| Workers             | `src/main/agent-mail/workers.ts`           | A lead starts, resumes, stops and closes workers in workspace folders and is told when their turns end. Depth 1, capped per lead, closed workers kept resumable.         | [agent messaging](docs/agents/agent-messaging.md#workers)      |
+| Claude's connection | `src/main/agent-mail/agent-channel.ts`     | An MCP channel process the app starts with Claude; it relays between Claude and the mail socket. Hatfield connects through its own `hatfield-360` extension.             | [agent messaging](docs/agents/agent-messaging.md#how-it-works) |
+
+Who is a worker, who leads whom and who may see whom are decided by the mail server from the launch's credentials, never from a request. The app types into a pane only to stop a worker's turn.
 
 # Repo Rules
 

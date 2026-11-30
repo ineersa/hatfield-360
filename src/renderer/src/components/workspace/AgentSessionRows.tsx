@@ -17,6 +17,7 @@ import {
   Check,
   Copy,
   MessageCircle,
+  Network,
   Pin,
   PinOff,
   Repeat,
@@ -129,6 +130,39 @@ export function sessionState(session: AgentSession): keyof typeof statuses | nul
   return session.activity === 'idle' && isScheduled(session) ? 'scheduled' : session.activity
 }
 
+// Written out so the stylesheet build finds each class.
+const PEER_GROUP_COLORS = [
+  'text-peer-group-1',
+  'text-peer-group-2',
+  'text-peer-group-3',
+  'text-peer-group-4',
+  'text-peer-group-5',
+  'text-peer-group-6',
+  'text-peer-group-7',
+  'text-peer-group-8',
+  'text-peer-group-9',
+  'text-peer-group-10'
+] as const
+
+/** The colour a lead shares with its workers. */
+function peerGroupColor(session: AgentSession): string {
+  const group = session.peer?.group
+  return (
+    (group === null || group === undefined ? undefined : PEER_GROUP_COLORS[group]) ??
+    'text-muted-foreground'
+  )
+}
+
+/** How a session relates to the other assistants: a worker names its lead, a lead counts its open workers. */
+export function peerRelation(session: AgentSession, all: AgentSession[]): string | null {
+  const peer = session.peer
+  if (!peer) return null
+  if (peer.worker)
+    return peer.lead ? `${peer.name} · lead ${peer.lead}` : `${peer.name} · lead closed`
+  const workers = all.filter((other) => other.peer?.worker && other.peer.lead === peer.name).length
+  return workers ? `${peer.name} · ${workers} ${workers === 1 ? 'worker' : 'workers'}` : null
+}
+
 function activeTerminalId(state: ReturnType<typeof useTerminalStore.getState>): string | null {
   return state.activeTabId ? (state.paneByTab[state.activeTabId] ?? null) : null
 }
@@ -164,6 +198,7 @@ export function AgentSessionRows({
   projectName?: (session: AgentSession) => string
 }): React.JSX.Element {
   const selected = useTerminalStore(activeTerminalId)
+  const all = useAgentSessionStore((state) => state.sessions)
   const pinned = useTerminalStore((state) => state.pinned)
   const setPinned = useTerminalStore((state) => state.setPinned)
   const muted = useTerminalStore((state) => state.muted)
@@ -184,7 +219,10 @@ export function AgentSessionRows({
         const scheduleCount = session.schedules?.length ?? 0
         const repeatCount =
           state === 'scheduled' ? (scheduleCount > 1 ? scheduleCount : 0) : scheduleCount
-        const accessibleName = [providerIdentity, title, label].filter(Boolean).join(' · ')
+        const relation = peerRelation(session, all)
+        const accessibleName = [providerIdentity, title, label, relation]
+          .filter(Boolean)
+          .join(' · ')
         const detail = [
           providerIdentity,
           title,
@@ -195,7 +233,8 @@ export function AgentSessionRows({
           session.runningChildren !== null && `Active agents: ${session.runningChildren}`,
           session.runningScripts !== null && `Background scripts: ${session.runningScripts}`,
           session.worktree && session.worktree !== session.cwd && `Worktree: ${session.worktree}`,
-          session.cwd
+          session.cwd,
+          relation ?? (session.peer && `Peer name: ${session.peer.name}`)
         ]
           .filter(Boolean)
           .join(' · ')
@@ -231,57 +270,67 @@ export function AgentSessionRows({
                         className="size-session-icon"
                       />
                       <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate">
-                          {prefix ? (
-                            <>
-                              <span className="text-muted-foreground">{prefix}</span>
-                              {title}
-                            </>
-                          ) : (
-                            displayName
-                          )}
+                        <span className="flex min-w-0 items-baseline gap-2">
+                          <span className="min-w-0 flex-1 truncate">
+                            {prefix ? (
+                              <>
+                                <span className="text-muted-foreground">{prefix}</span>
+                                {title}
+                              </>
+                            ) : (
+                              displayName
+                            )}
+                          </span>
                         </span>
-                        {status ||
-                        sessionMuted ||
-                        session.runningChildren ||
-                        session.runningScripts ||
-                        repeatCount ? (
-                          <span className="type-hint flex min-w-0 items-center gap-2.5 text-muted-foreground">
-                            {status ? (
-                              <span className={cn('flex min-w-0 items-center gap-1', status.color)}>
-                                <status.icon className="size-3.5 shrink-0" aria-hidden />
-                                <span className="truncate">{label}</span>
-                              </span>
-                            ) : null}
-                            {sessionMuted ? (
-                              <BellOff
+                        {/* Always present, so a row keeps its height when the status arrives. */}
+                        <span className="type-hint flex min-w-0 items-center gap-2.5 text-muted-foreground">
+                          {status ? (
+                            <span className={cn('flex min-w-0 items-center gap-1', status.color)}>
+                              <status.icon className="size-3.5 shrink-0" aria-hidden />
+                              <span className="truncate">{label}</span>
+                            </span>
+                          ) : (
+                            <span className="truncate">
+                              {session.providerSessionId === null && session.process === 'running'
+                                ? 'No session yet'
+                                : sessionDescription(session)}
+                            </span>
+                          )}
+                          {sessionMuted ? (
+                            <BellOff role="img" aria-label="Muted" className="size-3.5 shrink-0" />
+                          ) : null}
+                          {repeatCount ? (
+                            <span className="flex shrink-0 items-center gap-0.5">
+                              <Repeat role="img" aria-label="Schedules" className="size-3.5" />
+                              {repeatCount}
+                            </span>
+                          ) : null}
+                          {session.runningChildren ? (
+                            <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
+                              <Users className="size-3.5" />
+                              {session.runningChildren}
+                            </span>
+                          ) : null}
+                          {session.runningScripts ? (
+                            <span className="flex shrink-0 items-center gap-0.5">
+                              <SquareTerminal
                                 role="img"
-                                aria-label="Muted"
-                                className="size-3.5 shrink-0"
+                                aria-label="Background scripts"
+                                className="size-3.5"
                               />
-                            ) : null}
-                            {repeatCount ? (
-                              <span className="flex shrink-0 items-center gap-0.5">
-                                <Repeat role="img" aria-label="Schedules" className="size-3.5" />
-                                {repeatCount}
-                              </span>
-                            ) : null}
-                            {session.runningChildren ? (
-                              <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
-                                <Users className="size-3.5" />
-                                {session.runningChildren}
-                              </span>
-                            ) : null}
-                            {session.runningScripts ? (
-                              <span className="flex shrink-0 items-center gap-0.5">
-                                <SquareTerminal
-                                  role="img"
-                                  aria-label="Background scripts"
-                                  className="size-3.5"
-                                />
-                                {session.runningScripts}
-                              </span>
-                            ) : null}
+                              {session.runningScripts}
+                            </span>
+                          ) : null}
+                        </span>
+                        {relation ? (
+                          <span
+                            className={cn(
+                              'type-hint flex min-w-0 items-center gap-1',
+                              peerGroupColor(session)
+                            )}
+                          >
+                            <Network className="size-3.5 shrink-0" aria-hidden />
+                            <span className="truncate">{relation}</span>
                           </span>
                         ) : null}
                       </span>

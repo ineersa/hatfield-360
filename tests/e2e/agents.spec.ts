@@ -100,7 +100,7 @@ test('agent launches report through the real socket and sidebar rows select exac
           expect(orderedRows).toHaveText([/^a3f91c2d|^Triage/, /^#hatfield-e2e/])
         await expect(output(first)).toContainText('Scenario ready: literal $HOME; *')
         await expect(output(first)).toContainText(`Directory: ${project}`)
-        await expect(hatfield).toHaveText('ID not reported')
+        await expect(hatfield).toHaveText('ID not reportedNo session yet')
         await expect(hatfield).toHaveAttribute('aria-description', /Activity not reported/)
         await expect(hatfield).not.toContainText(/unknown|unavailable|working|idle/i)
         const filter = page.getByRole('group', { name: 'Filter sessions by status' })
@@ -121,12 +121,12 @@ test('agent launches report through the real socket and sidebar rows select exac
         await page.getByRole('menuitem', { name: 'Launch Claude in New Split' }).click()
         await expect(output(second)).toContainText('Scenario ready: split')
         await expect(output(second)).toContainText(`Directory: ${project}`)
-        await expect(claude).toHaveText('ID not reported')
+        await expect(claude).toHaveText('ID not reportedNo session yet')
         await expect(hatfield).toHaveAttribute('aria-description', /Working · Read/)
         await filter.getByRole('button', { name: 'Working', exact: true }).click()
         await expect(claude).toHaveCount(0)
         await filter.getByRole('button', { name: 'All', exact: true }).click()
-        await expect(claude).toHaveText('ID not reported')
+        await expect(claude).toHaveText('ID not reportedNo session yet')
         await command(page, second, 'start')
         await expect(claude).toHaveText('a3f91c2dWorking')
         await command(page, first, 'title')
@@ -619,6 +619,32 @@ test('an explicit launch inherits Bash startup exports and the profile environme
   }
 })
 
+test("a launch profile settings.json sets but that can't be used starts nothing, not the default program", async () => {
+  const { userDataDir, cleanup } = await seed()
+  try {
+    // A whole command line in the executable: refused, as the Settings page would.
+    await writeFile(
+      join(userDataDir, 'settings.json'),
+      JSON.stringify({
+        'terminal.gpuAcceleration': false,
+        'agents.hatfield': { executable: 'pi-bwrap hatfield', args: [] }
+      })
+    )
+    await withApp(
+      async (_app, page) => {
+        await launch(page, 'Hatfield')
+        const pane = page.getByRole('tabpanel', { name: 'Hatfield' }).getByTestId('terminal-pane')
+        await expect(output(pane)).toContainText(
+          "The Hatfield launch profile in settings.json can't be used, so nothing is started. Fix it in Settings."
+        )
+      },
+      { userDataDir }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
 test('agent launch settings are validated and a missing executable keeps diagnostics until the pane closes', async () => {
   const { userDataDir, cleanup } = await seed()
   const missing = join(userDataDir, 'missing-agent-command')
@@ -698,6 +724,7 @@ function expectPublicSnapshot(snapshot: AgentSnapshot): void {
       'cwd',
       'id',
       'outcome',
+      'peer',
       'process',
       'project',
       'provider',

@@ -84,6 +84,17 @@
   --info: #d2f53c;
   --info-background: #450073;
   --info-border: #e6e6e6;
+  /* A lead and its workers share one of these in the Agents list; picked to tell ten apart, not from the JetBrains theme. */
+  --peer-group-1: #c792ea;
+  --peer-group-2: #2dd4d4;
+  --peer-group-3: #ffd43b;
+  --peer-group-4: #ff6b9d;
+  --peer-group-5: #a3e635;
+  --peer-group-6: #ff9f43;
+  --peer-group-7: #5ab0ff;
+  --peer-group-8: #ff7b6b;
+  --peer-group-9: #4dd88a;
+  --peer-group-10: #f0a6ff;
   /* Changed files: FILESTATUS_* of editor/high-contrast.json, adjusted where needed to read at 4.5:1 on island and inactive selection. */
   --vcs-modified: #4ff0ff;
   --vcs-added: #62cc47;

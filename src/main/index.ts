@@ -7,6 +7,7 @@ import { endCommitMessageAgents, registerCommitMessageIpc } from './ipc/commit-m
 import { chatAgentHost } from './chat/chat-agent-host'
 import { app, BrowserWindow } from 'electron'
 import { agentMailServer } from './agent-mail/agent-mail-server'
+import { workerPanes } from './agent-mail/worker-panes'
 import { agentStatusServer } from './agent-status/status-server'
 import { hunkOpenServer } from './terminal/hunk-terminal'
 import { separateDevAppData } from './app-data-folder'
@@ -41,6 +42,7 @@ app.enableSandbox()
 
 void app.whenReady().then(async () => {
   if (quitting) return
+  agentMailServer.useWorkers(workerPanes())
   void agentStatusServer.start().catch((error: unknown) => {
     console.error('Starting agent status server failed:', error)
   })

@@ -14,6 +14,8 @@ type AgentTarget =
   | { sourceTerminalId: string }
   | { recent: { generation: number; key: string } }
   | { restore: { generation: number; paneId: string } }
+  /** A worker main asked this window to open; the ticket names what to run. */
+  | { worker: string }
 export type AgentLaunch = { provider: AgentProvider; target: AgentTarget }
 export type AgentSchedule = {
   /** Plain text, such as "Every 5 minutes" or a cron expression. */
@@ -21,6 +23,19 @@ export type AgentSchedule = {
   recurring: boolean
   /** Epoch milliseconds, or null when the provider can't predict it. */
   nextRunAt: number | null
+}
+/** How many colours tell leads and their workers apart. */
+export const PEER_GROUP_COUNT = 10
+/** An assistant's place among the app's messaging peers. */
+export type AgentPeer = {
+  /** The name other assistants address it by. */
+  name: string
+  /** Whether another assistant, its lead, started it. */
+  worker: boolean
+  /** A worker's lead by name; null for a lead, and for a worker whose lead is closed. */
+  lead: string | null
+  /** The colour, from 0 up to PEER_GROUP_COUNT, a lead with open workers shares with them; null for a peer that neither leads nor is led. */
+  group: number | null
 }
 export type AgentSession = {
   id: string
@@ -42,6 +57,8 @@ export type AgentSession = {
   schedules: AgentSchedule[] | null
   /** What started the latest reported turn. */
   trigger: 'user' | 'schedule' | null
+  /** Null for a session the app didn't launch, and once its process has exited. */
+  peer: AgentPeer | null
   updatedAt: number
 }
 export type AgentSnapshot = {
@@ -49,6 +66,11 @@ export type AgentSnapshot = {
   /** Oldest record first. Updating an existing record does not change its position. */
   sessions: AgentSession[]
 }
+/** Main asks the window to open a pane for a worker, or to close a worker's pane. */
+export type AgentWorkerRequest =
+  | { kind: 'open'; provider: AgentProvider; ticket: string; cwd: string }
+  /** The window answers a close with `answerWorkerClose`: a pane the user pinned stays open. */
+  | { kind: 'close'; terminalId: string; ticket: string }
 export type AgentNotification = {
   ownerWindowFocusedAndVisible: boolean
   provider: AgentProvider
@@ -67,12 +89,16 @@ export const AGENT_CHANNELS = {
   recent: 'agent:recent',
   get: 'agent:get',
   changed: 'agent:changed',
-  notification: 'agent:notification'
+  notification: 'agent:notification',
+  worker: 'agent:worker',
+  workerClose: 'agent:worker-close'
 } as const
 export type AgentApi = {
   launchAgent: (request: AgentLaunch & { cols: number; rows: number }) => Promise<TerminalSession>
   getRecentConversations: (generation: number) => Promise<RecentCatalog>
   getAgentSessions: () => Promise<AgentSnapshot>
   subscribeAgentNotifications: (callback: (notice: AgentNotification) => void) => () => void
+  subscribeWorkerRequests: (callback: (request: AgentWorkerRequest) => void) => () => void
+  answerWorkerClose: (ticket: string, closed: boolean) => Promise<void>
   subscribeAgentSessions: (callback: (snapshot: AgentSnapshot) => void) => () => void
 }

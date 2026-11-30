@@ -38,12 +38,30 @@ const launches = new Map<string, TrackedLaunch>()
 let revision = 0
 
 export function agentSnapshot(owner: WebContents): AgentSnapshot {
+  const launchOf = new Map([...launches].map(([launchId, { session }]) => [session.id, launchId]))
   return {
     revision,
     sessions: [...records.values()]
       .filter((record) => record.owner === owner)
-      .map((record) => ({ ...record.session }))
+      .map(({ session }) => {
+        const launchId = session.process === 'running' ? launchOf.get(session.id) : undefined
+        return {
+          ...session,
+          ...(launchId && agentMailServer.stopped(launchId)
+            ? { activity: 'idle' as const, tool: null }
+            : {}),
+          peer: launchId ? agentMailServer.peer(launchId) : null
+        }
+      })
   }
+}
+
+/** The window and terminal a launch runs in. */
+export function launchPane(
+  launchId: string
+): { owner: WebContents; terminalId: string } | undefined {
+  const launch = launches.get(launchId)
+  return launch && { owner: launch.owner, terminalId: launch.session.terminalId }
 }
 
 export function resumeDirectory(session: AgentSession): string | null {
@@ -91,6 +109,7 @@ function newSession(
     outcome: null,
     schedules: null,
     trigger: null,
+    peer: null,
     updatedAt: Date.now()
   }
 }
@@ -130,6 +149,11 @@ export function trackAgentSessions(
     revision++
     if (!owner.isDestroyed()) publish(owner)
   }
+  agentMailServer.onPeersChanged(() => {
+    revision++
+    for (const owner of new Set([...records.values()].map((record) => record.owner)))
+      if (!owner.isDestroyed()) publish(owner)
+  })
   let refreshPending = false
   let refreshing = false
   const refreshPlacements = async () => {
@@ -290,7 +314,8 @@ export function trackAgentSessions(
         : (status === 'completed' && live?.activeSubagents === 0) ||
             status === 'failed' ||
             status === 'cancelled' ||
-            (!status && (session.schedules?.length ?? 0) > 0)
+            // A session that has reported but not yet run a turn is waiting for its first prompt.
+            (!status && Boolean(live))
           ? 'idle'
           : 'unknown'
     session.tool = status === 'working' ? (live?.tool ?? null) : null
@@ -308,7 +333,11 @@ export function trackAgentSessions(
     profile: AgentProfile,
     project: string | null,
     request: { cwd: string; cols: number; rows: number },
-    expectedSessionId?: string
+    expectedSessionId?: string,
+    /** Called with the launch ID as soon as the launch is registered, before its program starts. */
+    registered?: (launchId: string) => void,
+    /** Arguments that must end the command, after the channel's. */
+    last: readonly string[] = []
   ) => {
     if (process.platform === 'win32' && /\.(cmd|bat|ps1)[. ]*$/i.test(profile.executable)) {
       throw new Error(
@@ -336,7 +365,10 @@ export function trackAgentSessions(
       resumeBaseline: expectedSessionId !== undefined,
       ...(expectedSessionId === undefined ? {} : { expectedSessionId })
     }
-    if (credential) launches.set(credential.launchId, tracked)
+    if (credential) {
+      launches.set(credential.launchId, tracked)
+      registered?.(credential.launchId)
+    }
     const release = () => {
       if (!credential) return
       launches.delete(credential.launchId)
@@ -348,7 +380,7 @@ export function trackAgentSessions(
         id: terminalId,
         project,
         ...profile,
-        args: channel ? [...profile.args, ...claudeChannelArgs()] : profile.args,
+        args: [...profile.args, ...(channel ? claudeChannelArgs() : []), ...last],
         ...(channel ? { confirm: CHANNEL_WARNING_OPTION } : {}),
         env: {
           ...profile.env,

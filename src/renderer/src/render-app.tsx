@@ -1,5 +1,6 @@
 import { connectTerminalWorkspace } from './state/terminal-workspace'
 import { connectAgentSessions } from './state/agent-session-store'
+import { receiveWorkerRequest } from './components/terminal/worker-panes'
 import { useWorkspaceStore } from './state/workspace-store'
 import { notify } from './state/notification-store'
 import { mainErrorMessage } from './lib/main-error-message'
@@ -20,6 +21,9 @@ if (!root) {
 }
 const stopAgentNotifications = window.desktop.subscribeAgentNotifications(receiveAgentNotification)
 if (import.meta.hot) import.meta.hot.dispose(stopAgentNotifications)
+
+const stopWorkerRequests = window.desktop.subscribeWorkerRequests(receiveWorkerRequest)
+if (import.meta.hot) import.meta.hot.dispose(stopWorkerRequests)
 
 const stopAgentSessions = connectAgentSessions()
 if (import.meta.hot) import.meta.hot.dispose(stopAgentSessions)

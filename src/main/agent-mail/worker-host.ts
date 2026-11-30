@@ -1,0 +1,50 @@
+import type { MailProvider } from './agent-mail-protocol'
+
+/** A folder of the open workspace, by the name the workspace shows. */
+type WorkspaceFolder = { name: string; path: string }
+
+export type WorkerLaunch = {
+  /** The launch ID of the lead asking: the worker opens in its window. */
+  lead: string
+  provider: MailProvider
+  folder: WorkspaceFolder
+  /** The first turn; a resume without one opens the conversation idle. */
+  prompt?: string
+  model?: string
+  reasoning?: string
+  /** The provider session ID of the conversation to resume. */
+  resume?: string
+}
+
+/** A closed worker its lead can resume, kept under the lead's conversation. */
+export type WorkerRecord = {
+  lead: string
+  name: string
+  provider: MailProvider
+  sessionId: string
+  /** The workspace folder's name, for showing, and its path, which says where the conversation lives. */
+  folder: string
+  path: string
+}
+
+/** What the mail server needs from the rest of the app to run workers. */
+export type WorkerHost = {
+  /** Opens an agent pane and resolves with its launch ID once the launch is registered. */
+  launch: (request: WorkerLaunch) => Promise<string>
+  /** Interrupts the launch's current turn. */
+  stopTurn: (launchId: string) => Promise<void>
+  /** Closes the launch's pane; false when it stays open because the user pinned it. */
+  closePane: (launchId: string) => Promise<boolean>
+  /** Calls back, before the program starts, when the app reopens a conversation outside resume_worker. */
+  onReopened: (
+    listener: (
+      launchId: string,
+      conversation: { provider: MailProvider; sessionId: string; cwd: string }
+    ) => void
+  ) => void
+  folders: () => Promise<WorkspaceFolder[]>
+  /** Open workers allowed per lead; 0 turns workers off. */
+  cap: () => number
+  loadRecords: () => Promise<WorkerRecord[]>
+  saveRecords: (records: WorkerRecord[]) => Promise<void>
+}

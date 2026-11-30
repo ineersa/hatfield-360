@@ -26,6 +26,7 @@ function live(overrides: Partial<AgentSession>): AgentSession {
     outcome: null,
     schedules: null,
     trigger: null,
+    peer: null,
     updatedAt: 0,
     ...overrides
   }

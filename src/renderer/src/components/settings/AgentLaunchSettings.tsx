@@ -3,6 +3,8 @@ import { AGENT_PROVIDERS, type AgentProvider } from '../../../../shared/agent-ap
 import { checkAgentProfile } from '../../../../shared/agent-profile'
 import { isPlainObject } from '../../../../shared/plain-object'
 import { useSettingsStore } from '@/state/settings-store'
+import { WORKERS_PER_LEAD_RANGE } from '../../../../shared/settings-api'
+import { NumberStepper } from './NumberStepper'
 import { ResetButton } from './ResetButton'
 
 const inputClass =
@@ -47,7 +49,7 @@ function ProfileFields({ provider }: { provider: AgentProvider }): React.JSX.Ele
       return
     }
     const checked = checkAgentProfile({ executable, args, env })
-    if ('problem' in checked) {
+    if (!('value' in checked) || checked.problem !== undefined) {
       setError(`${label} ${checked.problem}.`)
       return
     }
@@ -110,6 +112,9 @@ function ProfileFields({ provider }: { provider: AgentProvider }): React.JSX.Ele
 }
 
 export function AgentLaunchSettings(): React.JSX.Element {
+  const workers = useSettingsStore((state) => state.values['agents.workersPerLead'])
+  const editable = useSettingsStore((state) => state.editable)
+  const update = useSettingsStore((state) => state.update)
   return (
     <section className="py-4" aria-label="Agent launch profiles">
       <h2 className="type-section-title">Agent launch profiles</h2>
@@ -119,13 +124,31 @@ export function AgentLaunchSettings(): React.JSX.Element {
         [&quot;-i&quot;, &quot;claude&quot;]. Relative paths with a separator start from the launch
         folder. Arguments are passed literally, not interpreted as shell source, except that a
         leading ~/ means your home folder. Environment adds variables to the agent&apos;s
-        environment. On Windows, use a native .exe, not a command or PowerShell shim.
+        environment. A model or reasoning option (--model, --effort, --reasoning) isn&apos;t
+        accepted: it would replace each resumed conversation&apos;s own choice. On Windows, use a
+        native .exe, not a command or PowerShell shim.
       </p>
       <ProfileFields provider="hatfield" />
       <ProfileFields provider="claude" />
       <p className="type-hint">
         The workspace chat (New Chat) and commit messages run Claude Code from this profile, with
         its arguments and environment, and its own login: API keys in the environment are not used.
+      </p>
+      <div className="flex items-center gap-2 pt-3">
+        <span className="type-description">Workers per lead</span>
+        <NumberStepper
+          label="Workers per lead"
+          value={workers}
+          range={WORKERS_PER_LEAD_RANGE}
+          disabled={!editable}
+          onChange={(next) => void update('agents.workersPerLead', next)}
+        />
+        <ResetButton settingKey="agents.workersPerLead" label="Workers per lead" />
+      </div>
+      <p className="type-hint">
+        An agent you started can start other agents (workers) in this workspace&apos;s folders, with
+        these profiles, and gets their results. This is how many it may have open at once; 0 turns
+        workers off.
       </p>
     </section>
   )

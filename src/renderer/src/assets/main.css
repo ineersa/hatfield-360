@@ -99,6 +99,17 @@
   --color-info: var(--info);
   --color-info-background: var(--info-background);
   --color-info-border: var(--info-border);
+  /* One per lead and its workers in the Agents list. */
+  --color-peer-group-1: var(--peer-group-1);
+  --color-peer-group-2: var(--peer-group-2);
+  --color-peer-group-3: var(--peer-group-3);
+  --color-peer-group-4: var(--peer-group-4);
+  --color-peer-group-5: var(--peer-group-5);
+  --color-peer-group-6: var(--peer-group-6);
+  --color-peer-group-7: var(--peer-group-7);
+  --color-peer-group-8: var(--peer-group-8);
+  --color-peer-group-9: var(--peer-group-9);
+  --color-peer-group-10: var(--peer-group-10);
   /* Changed files in the Commit panel, after each theme's JetBrains file status colours. */
   --color-vcs-modified: var(--vcs-modified);
   --color-vcs-added: var(--vcs-added);

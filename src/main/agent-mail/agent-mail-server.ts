@@ -1,147 +1,46 @@
-import { randomInt, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { chmod, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { TextDecoder } from 'node:util'
+import type { AgentPeer } from '../../shared/agent-api'
 import { agentStatusServer, type AgentStatusServer } from '../agent-status/status-server'
 import {
   MAIL_APP_SENDER,
+  MAIL_LEAD_ADDRESS,
   MAIL_MAX_FRAME_BYTES,
   MAIL_UNREAD_TTL_MS,
   parseMailRequest,
   type MailAgent,
+  type MailError,
   type MailMessage,
-  type MailReply
+  type MailReply,
+  type MailRequest
 } from './agent-mail-protocol'
+import { MailNames } from './mail-names'
+import { PairRateLimit } from './pair-rate-limit'
+import type { WorkerHost } from './worker-host'
+import { COPY_NOTE } from './worker-notices'
+import { Workers, type LaunchStatus, type Result } from './workers'
 
-const ANIMALS = [
-  'otter',
-  'heron',
-  'wren',
-  'lynx',
-  'marten',
-  'finch',
-  'badger',
-  'plover',
-  'stoat',
-  'ibis',
-  'vole',
-  'kestrel',
-  'newt',
-  'egret',
-  'puffin',
-  'hare',
-  'tern',
-  'bison',
-  'raven',
-  'gecko',
-  'mole',
-  'lark',
-  'okapi',
-  'swift',
-  'yak',
-  'crane',
-  'dingo',
-  'quail',
-  'tapir',
-  'shrew',
-  'falcon',
-  'osprey',
-  'condor',
-  'magpie',
-  'robin',
-  'sparrow',
-  'swallow',
-  'pelican',
-  'stork',
-  'bittern',
-  'curlew',
-  'dunlin',
-  'gannet',
-  'petrel',
-  'albatross',
-  'toucan',
-  'hornbill',
-  'cassowary',
-  'emu',
-  'kiwi',
-  'beaver',
-  'marmot',
-  'lemming',
-  'hamster',
-  'gopher',
-  'pika',
-  'ferret',
-  'mink',
-  'weasel',
-  'wolverine',
-  'coyote',
-  'jackal',
-  'fox',
-  'lemur',
-  'gibbon',
-  'tamarin',
-  'sloth',
-  'armadillo',
-  'pangolin',
-  'aardvark',
-  'koala',
-  'wombat',
-  'wallaby',
-  'numbat',
-  'quokka',
-  'possum',
-  'ocelot',
-  'serval',
-  'caracal',
-  'cheetah',
-  'jaguar',
-  'puma',
-  'panther',
-  'leopard',
-  'civet',
-  'meerkat',
-  'mongoose',
-  'hyena',
-  'zebra',
-  'gazelle',
-  'impala',
-  'kudu',
-  'eland',
-  'oryx',
-  'ibex',
-  'chamois',
-  'moose',
-  'elk',
-  'caribou',
-  'walrus',
-  'seal',
-  'manatee',
-  'dolphin',
-  'narwhal',
-  'orca',
-  'beluga',
-  'axolotl',
-  'salamander',
-  'iguana',
-  'tortoise'
-]
 const MAX_PENDING = 100
 const EXPIRY_SWEEP_MS = 60_000
 
 type Pending = { message: MailMessage; fromLaunch: string | null; toName: string }
-type Status = ReturnType<AgentStatusServer['snapshot']>[number]
+type Request<T extends MailRequest['type']> = Extract<MailRequest, { type: T }>
 
 /** Holds each agent's mailbox and delivers to its channel process, which connects with launch credentials. */
 export class AgentMailServer {
   readonly #status: AgentStatusServer
+  readonly #now: () => number
+  readonly #names = new MailNames()
+  readonly #workers: Workers
+  readonly #rate = new PairRateLimit()
   #server: Server | undefined
   #directory: string | undefined
   #path: Promise<string | undefined> | undefined
   #sweep: NodeJS.Timeout | undefined
-  readonly #names = new Map<string, string>()
-  readonly #issued = new Set<string>()
   /** The one connection per launch that mail is pushed to. */
   readonly #receivers = new Map<string, Socket>()
   /** Every accepted connection, so stopping closes them all, including ones that never said hello. */
@@ -150,9 +49,28 @@ export class AgentMailServer {
   readonly #launchSockets = new Map<string, Set<Socket>>()
   readonly #pending = new Map<string, Pending[]>()
   #unsubscribe: (() => void) | undefined
+  #peersChanged: (() => void) | undefined
 
-  constructor(status: AgentStatusServer = agentStatusServer) {
+  constructor(
+    status: AgentStatusServer = agentStatusServer,
+    options: { workers?: WorkerHost; now?: () => number } = {}
+  ) {
     this.#status = status
+    this.#now = options.now ?? Date.now
+    this.#workers = new Workers({
+      names: this.#names,
+      live: () => this.#live(),
+      snapshot: () => this.#status.snapshot(),
+      state: (launch) => this.#state(launch),
+      tell: (launchId, text) => this.#deliver(launchId, this.#appMail(text, null), null),
+      changed: () => this.#peersChanged?.()
+    })
+    if (options.workers) this.useWorkers(options.workers)
+  }
+
+  /** Lets peers start workers through the app; until then workers are off. Call before `start`. */
+  useWorkers(host: WorkerHost): void {
+    this.#workers.use(host)
   }
 
   /** The socket path, or undefined where agent mail isn't available. */
@@ -166,6 +84,7 @@ export class AgentMailServer {
 
   async #listen(parent: string): Promise<string | undefined> {
     if (process.platform !== 'linux' && process.platform !== 'darwin') return undefined
+    await this.#workers.load()
     const directory = await mkdtemp(join(await realpath(parent), 'h360-'))
     this.#directory = directory
     await chmod(directory, 0o700)
@@ -178,8 +97,9 @@ export class AgentMailServer {
     this.#server = server
     this.#unsubscribe = this.#status.subscribe((change) => {
       if (change.kind === 'revoked' || change.kind === 'exited') this.#closed(change.launchId)
+      else if (change.kind === 'event') this.#workers.observe(change.launchId, change.event)
     })
-    this.#sweep = setInterval(() => this.expire(Date.now()), EXPIRY_SWEEP_MS).unref()
+    this.#sweep = setInterval(() => this.expire(this.#now()), EXPIRY_SWEEP_MS).unref()
     return path
   }
 
@@ -194,6 +114,7 @@ export class AgentMailServer {
       await closed
     }
     if (this.#directory) await rm(this.#directory, { recursive: true, force: true })
+    await this.#workers.shelve()
   }
 
   /** Returns mail nobody took within the hour to its senders. */
@@ -210,73 +131,85 @@ export class AgentMailServer {
     }
   }
 
-  roster(caller?: string): MailAgent[] {
-    return this.#live().map((launch) => this.#describe(launch, caller))
+  /** An open launch's name and lead, for the app's own views. */
+  peer(launchId: string): AgentPeer | null {
+    const live = this.#live()
+    const launch = live.find((entry) => entry.launchId === launchId)
+    if (!launch) return null
+    const { worker, lead } = this.#workers.describe(launch, undefined, live)
+    return { name: this.#names.of(launchId), worker, lead, group: this.#workers.group(launch) }
   }
 
-  #live(): Status[] {
+  /** Whether the launch's lead stopped the turn it still reports as working: an interrupted turn isn't always reported as over. */
+  stopped(launchId: string): boolean {
+    const turn = this.#live().find((entry) => entry.launchId === launchId)?.session?.telemetry?.turn
+    return turn?.status === 'working' && this.#workers.stopped(launchId, turn.id)
+  }
+
+  /** Called when who leads whom, or a stopped worker's state, changes without a status event. */
+  onPeersChanged(listener: () => void): void {
+    this.#peersChanged = listener
+  }
+
+  /** The open peers, as the caller sees them when one is given. */
+  roster(caller?: string): MailAgent[] {
+    const live = this.#live()
+    return live
+      .filter((launch) => caller === undefined || this.#workers.sees(caller, launch, live))
+      .map((launch) => this.#describe(launch, caller, live))
+  }
+
+  #live(): LaunchStatus[] {
     return this.#status
       .snapshot()
       .filter((launch) => launch.process === 'active' && launch.agent !== undefined)
   }
 
-  /** A name like `heron-482`, never given to another launch while the app runs, so a stale name can't reach a newcomer. */
-  #name(launchId: string): string {
-    const known = this.#names.get(launchId)
-    if (known) return known
-    let name: string
-    do {
-      name = `${ANIMALS[randomInt(ANIMALS.length)] ?? 'agent'}-${randomInt(100, 1000)}`
-    } while (this.#issued.has(name))
-    this.#issued.add(name)
-    this.#names.set(launchId, name)
-    return name
+  #state(launch: LaunchStatus): MailAgent['state'] {
+    const live = launch.session?.telemetry
+    if (!live) return 'starting'
+    if (live.attention) return 'needs-input'
+    if (live.turn?.status === 'working')
+      return this.#workers.stopped(launch.launchId, live.turn.id) ? 'idle' : 'working'
+    return (live.activeSubagents ?? 0) > 0 ? 'working' : 'idle'
   }
 
-  #describe(launch: Status, caller?: string): MailAgent {
-    const live = launch.session?.telemetry
-    const state: MailAgent['state'] = !live
-      ? 'starting'
-      : live.attention
-        ? 'needs-input'
-        : live.turn?.status === 'working' || (live.activeSubagents ?? 0) > 0
-          ? 'working'
-          : 'idle'
+  #describe(launch: LaunchStatus, caller: string | undefined, live: LaunchStatus[]): MailAgent {
     return {
-      name: this.#name(launch.launchId),
+      name: this.#names.of(launch.launchId),
       provider: launch.agent?.provider ?? launch.session?.provider ?? null,
       project: launch.agent?.project ?? null,
       cwd: launch.cwd,
       title: launch.session?.title ?? null,
-      state,
+      state: this.#state(launch),
       receiving: this.#receivers.has(launch.launchId),
-      you: launch.launchId === caller
+      you: launch.launchId === caller,
+      ...this.#workers.describe(launch, caller, live)
     }
   }
 
   #closed(launchId: string): void {
-    const name = this.#names.get(launchId)
+    const name = this.#names.known(launchId)
     for (const socket of this.#launchSockets.get(launchId) ?? []) socket.destroy()
     this.#launchSockets.delete(launchId)
     this.#receivers.delete(launchId)
     const queue = this.#pending.get(launchId) ?? []
     this.#pending.delete(launchId)
-    this.#names.delete(launchId)
+    this.#names.release(launchId)
     for (const entry of queue)
       this.#notice(entry, `${name ?? 'the agent'} closed before reading it`)
+    this.#workers.closed(launchId, name)
+  }
+
+  #appMail(text: string, replyTo: string | null): MailMessage {
+    return { id: randomUUID(), from: MAIL_APP_SENDER, text, replyTo, sentAt: this.#now() }
   }
 
   /** Tells a sender its message went undelivered; notices about notices are dropped. */
   #notice({ message, fromLaunch, toName }: Pending, reason: string): void {
     if (!fromLaunch) return
-    const notice = {
-      id: randomUUID(),
-      from: MAIL_APP_SENDER,
-      text: `Your message ${message.id} to ${toName} was not delivered: ${reason}.`,
-      replyTo: message.id,
-      sentAt: Date.now()
-    }
-    this.#deliver(fromLaunch, notice, null)
+    const text = `Your message ${message.id} to ${toName} was not delivered: ${reason}.`
+    this.#deliver(fromLaunch, this.#appMail(text, message.id), null)
   }
 
   #deliver(launchId: string, message: MailMessage, fromLaunch: string | null): boolean {
@@ -286,7 +219,7 @@ export class AgentMailServer {
       return true
     }
     const queue = this.#pending.get(launchId) ?? []
-    queue.push({ message, fromLaunch, toName: this.#name(launchId) })
+    queue.push({ message, fromLaunch, toName: this.#names.of(launchId) })
     this.#pending.set(launchId, queue)
     return false
   }
@@ -345,7 +278,12 @@ export class AgentMailServer {
       const sockets = this.#launchSockets.get(request.launchId) ?? new Set<Socket>()
       sockets.add(socket)
       this.#launchSockets.set(request.launchId, sockets)
-      reply({ type: 'hello', ok: true, name: this.#name(request.launchId) })
+      reply({
+        type: 'hello',
+        ok: true,
+        name: this.#names.of(request.launchId),
+        worker: this.#workers.leadSessionOf(request.launchId) !== undefined
+      })
       if (request.receive === false) return request.launchId
       this.#receivers.get(request.launchId)?.destroy()
       this.#receivers.set(request.launchId, socket)
@@ -359,35 +297,101 @@ export class AgentMailServer {
       if (typeof id === 'number') reply({ type: 'result', id, ok: false, error: 'invalid' })
       return launchId
     }
-    if (request.type === 'agents') {
-      reply({ type: 'result', id: request.id, ok: true, agents: this.roster(launchId) })
-      return launchId
+    const result = this.#handle(launchId, request)
+    if (result instanceof Promise)
+      void result.then(reply, (error: unknown) => {
+        console.error('Agent mail request failed:', error)
+        reply({ type: 'result', id: request.id, ok: false, error: 'launch-failed' })
+      })
+    else reply(result)
+    return launchId
+  }
+
+  #handle(
+    caller: string,
+    request: Exclude<MailRequest, { type: 'hello' }>
+  ): Result | Promise<Result> {
+    switch (request.type) {
+      case 'agents':
+        return this.#agents(caller, request)
+      case 'send':
+        return this.#send(caller, request)
+      case 'start':
+        return this.#workers.start(caller, request)
+      case 'resume':
+        return this.#workers.resume(caller, request)
+      default:
+        return this.#workers.stopOrClose(caller, request)
     }
-    const recipient = this.#live().find(
-      (launch) => this.#name(launch.launchId) === request.to.trim().toLowerCase()
+  }
+
+  #agents(caller: string, { id, show = 'open' }: Request<'agents'>): Result | Promise<Result> {
+    const agents = show === 'closed' ? [] : this.roster(caller)
+    const closed = show === 'open' ? {} : { closed: this.#workers.closedOf(caller) }
+    const answer = { type: 'result' as const, id, ok: true as const, agents, ...closed }
+    const folders = this.#workers.foldersFor(caller)
+    if (!folders) return answer
+    return folders.then(
+      (names) => ({ ...answer, folders: names }),
+      (error: unknown) => {
+        console.error('Listing workspace folders failed:', error)
+        return answer
+      }
     )
-    if (!recipient) {
-      reply({ type: 'result', id: request.id, ok: false, error: 'unknown-recipient' })
-      return launchId
-    }
-    if (recipient.launchId === launchId) {
-      reply({ type: 'result', id: request.id, ok: false, error: 'self' })
-      return launchId
-    }
-    if ((this.#pending.get(recipient.launchId)?.length ?? 0) >= MAX_PENDING) {
-      reply({ type: 'result', id: request.id, ok: false, error: 'mailbox-full' })
-      return launchId
-    }
+  }
+
+  #send(caller: string, request: Request<'send'>): Result {
+    const refused = (error: MailError): Result => ({
+      type: 'result',
+      id: request.id,
+      ok: false,
+      error
+    })
+    const live = this.#live()
+    const to = request.to.trim().toLowerCase()
+    const callerLead = this.#workers.leadSessionOf(caller)
+    const toLead = to === MAIL_LEAD_ADDRESS && callerLead !== undefined
+    const recipient = toLead
+      ? this.#workers.leadLaunch(callerLead, live)
+      : live.find(
+          (launch) =>
+            this.#names.of(launch.launchId) === to && this.#workers.sees(caller, launch, live)
+        )
+    if (!recipient) return refused(toLead ? 'lead-closed' : 'unknown-recipient')
+    if (recipient.launchId === caller) return refused('self')
+    // Mail between two workers is copied to their lead, so it can't go while the lead is closed.
+    const copyTo =
+      callerLead !== undefined && this.#workers.leadSessionOf(recipient.launchId) === callerLead
+        ? (this.#workers.leadLaunch(callerLead, live) ?? null)
+        : undefined
+    if (copyTo === null) return refused('lead-closed')
+    const full = (launch: LaunchStatus) =>
+      (this.#pending.get(launch.launchId)?.length ?? 0) >= MAX_PENDING
+    if (full(recipient) || (copyTo && full(copyTo))) return refused('mailbox-full')
+    const from = this.#names.of(caller)
+    const toName = this.#names.of(recipient.launchId)
+    if (!this.#rate.allow(from, toName, this.#now())) return refused('rate-limited')
     const message: MailMessage = {
       id: randomUUID(),
-      from: this.#name(launchId),
+      from,
       text: request.text,
       replyTo: request.replyTo ?? null,
-      sentAt: Date.now()
+      sentAt: this.#now()
     }
-    const delivered = this.#deliver(recipient.launchId, message, launchId)
-    reply({ type: 'result', id: request.id, ok: true, messageId: message.id, delivered })
-    return launchId
+    const delivered = this.#deliver(recipient.launchId, message, caller)
+    // Only the lead's copy carries `to` and `cc`: they mark a message as not addressed to its reader.
+    if (copyTo)
+      this.#deliver(
+        copyTo.launchId,
+        {
+          ...message,
+          text: `${COPY_NOTE}\n\n${message.text}`,
+          to: toName,
+          cc: this.#names.of(copyTo.launchId)
+        },
+        null
+      )
+    return { type: 'result', id: request.id, ok: true, messageId: message.id, delivered }
   }
 }
 

@@ -20,12 +20,14 @@ const running = new Map<number, AbortController>()
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 /** Each provider's ACP agent command, from its launch profile in Settings. */
-const LAUNCHES: Record<
-  CommitMessageProvider,
-  (values: Settings, cwd: string) => Promise<ChatAgentCommand>
-> = {
-  claude: (values, cwd) =>
-    claudeAgentCommand(values['agents.claude'], cwd, app.getVersion(), app.getPath('userData'))
+const LAUNCHES: Record<CommitMessageProvider, (cwd: string) => Promise<ChatAgentCommand>> = {
+  claude: async (cwd) =>
+    claudeAgentCommand(
+      await settingsStore.agentProfile('claude'),
+      cwd,
+      app.getVersion(),
+      app.getPath('userData')
+    )
 }
 
 /** The chosen provider's agent command, started in the repository it writes for. */
@@ -33,7 +35,7 @@ async function agentCommand(
   values: Settings,
   cwd: string
 ): Promise<{ command: ChatAgentCommand; cwd: string }> {
-  return { command: await LAUNCHES[values['git.commitMessage.provider']](values, cwd), cwd }
+  return { command: await LAUNCHES[values['git.commitMessage.provider']](cwd), cwd }
 }
 
 /** What went wrong, with how to fix a missing login. */
