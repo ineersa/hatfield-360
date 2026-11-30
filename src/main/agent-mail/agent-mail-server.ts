@@ -137,7 +137,7 @@ export class AgentMailServer {
     const launch = live.find((entry) => entry.launchId === launchId)
     if (!launch) return null
     const { worker, lead } = this.#workers.describe(launch, undefined, live)
-    return { name: this.#names.of(launchId), worker, lead }
+    return { name: this.#names.of(launchId), worker, lead, group: this.#workers.group(launch) }
   }
 
   /** Called when who leads whom changes without a status event of the launches it shows. */

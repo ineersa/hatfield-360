@@ -41,7 +41,7 @@ The app's host is `workerPanes()` (`src/main/agent-mail/worker-panes.ts`):
 - Closed-worker records are in `closed-workers.json` in the app's user data folder.
 - A Claude worker started in a folder Claude doesn't trust yet stops at Claude's trust question until the user answers it in the worker's tab.
 
-The Agents list shows the relation: each stays under its own project; a worker's row has a third line, "heron-482 · lead otter-217" (or "heron-482 · lead closed"), and a lead with open workers has "otter-217 · 2 workers". Every row's tooltip gives the assistant's peer name. Main adds this to each agent session as `peer` (`AgentPeer` in `src/shared/agent-api.ts`).
+The Agents list shows the relation: each stays under its own project; a worker's row has a third line, "heron-482 · lead otter-217" (or "heron-482 · lead closed"), and a lead with open workers has "otter-217 · 2 workers". Every row's tooltip gives the assistant's peer name. A lead with open workers and those workers share one of ten colours on that line (`peer.group`, assigned by the mail server; the theme roles `--peer-group-1` to `-10`). Main adds this to each agent session as `peer` (`AgentPeer` in `src/shared/agent-api.ts`).
 
 ## How it works
 

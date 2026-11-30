@@ -441,6 +441,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       ask,
       startWorker,
       restartMail,
+      peer: (launchId: string) => mail.peer(launchId),
       folders,
       pinned,
       reopened: (...conversation: Parameters<Parameters<WorkerHost['onReopened']>[0]>) =>
@@ -764,6 +765,29 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       turn: { id: 't1', status: 'completed', response: 'Restored and done.' }
     })
     expect(JSON.stringify(await again.next())).toContain('Restored and done.')
+  })
+
+  it('gives each lead with open workers a colour that its workers share', async () => {
+    const { lead, startWorker, peer } = await setup()
+    const alpha = await lead('alpha')
+    const beta = await lead('beta')
+    expect(peer(alpha.credential.launchId)).toEqual({
+      name: alpha.name,
+      worker: false,
+      lead: null,
+      group: null
+    })
+    const first = await startWorker(alpha)
+    const second = await startWorker(beta)
+    expect(peer(alpha.credential.launchId)).toMatchObject({ group: 0 })
+    expect(peer(first.credential.launchId)).toEqual({
+      name: first.name,
+      worker: true,
+      lead: alpha.name,
+      group: 0
+    })
+    expect(peer(beta.credential.launchId)).toMatchObject({ group: 1 })
+    expect(peer(second.credential.launchId)).toMatchObject({ lead: beta.name, group: 1 })
   })
 
   it("moves a lead's open and closed workers with its pane when the pane reports another conversation", async () => {

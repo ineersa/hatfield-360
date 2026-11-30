@@ -24,6 +24,8 @@ export type AgentSchedule = {
   /** Epoch milliseconds, or null when the provider can't predict it. */
   nextRunAt: number | null
 }
+/** How many colours tell leads and their workers apart. */
+export const PEER_GROUP_COUNT = 10
 /** An assistant's place among the app's messaging peers. */
 export type AgentPeer = {
   /** The name other assistants address it by. */
@@ -32,6 +34,8 @@ export type AgentPeer = {
   worker: boolean
   /** A worker's lead by name; null for a lead, and for a worker whose lead is closed. */
   lead: string | null
+  /** The colour, from 0 up to PEER_GROUP_COUNT, a lead with open workers shares with them; null for a peer that neither leads nor is led. */
+  group: number | null
 }
 export type AgentSession = {
   id: string

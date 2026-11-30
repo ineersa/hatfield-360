@@ -128,6 +128,29 @@ export function sessionState(session: AgentSession): keyof typeof statuses | nul
   return session.activity === 'idle' && isScheduled(session) ? 'scheduled' : session.activity
 }
 
+// Written out so the stylesheet build finds each class.
+const PEER_GROUP_COLORS = [
+  'text-peer-group-1',
+  'text-peer-group-2',
+  'text-peer-group-3',
+  'text-peer-group-4',
+  'text-peer-group-5',
+  'text-peer-group-6',
+  'text-peer-group-7',
+  'text-peer-group-8',
+  'text-peer-group-9',
+  'text-peer-group-10'
+] as const
+
+/** The colour a lead shares with its workers. */
+function peerGroupColor(session: AgentSession): string {
+  const group = session.peer?.group
+  return (
+    (group === null || group === undefined ? undefined : PEER_GROUP_COLORS[group]) ??
+    'text-muted-foreground'
+  )
+}
+
 /** How a session relates to the other assistants: a worker names its lead, a lead counts its open workers. */
 export function peerRelation(session: AgentSession, all: AgentSession[]): string | null {
   const peer = session.peer
@@ -290,7 +313,12 @@ export function AgentSessionRows({
                           </span>
                         ) : null}
                         {relation ? (
-                          <span className="type-hint flex min-w-0 items-center gap-1 text-muted-foreground">
+                          <span
+                            className={cn(
+                              'type-hint flex min-w-0 items-center gap-1',
+                              peerGroupColor(session)
+                            )}
+                          >
                             <Network className="size-3.5 shrink-0" aria-hidden />
                             <span className="truncate">{relation}</span>
                           </span>

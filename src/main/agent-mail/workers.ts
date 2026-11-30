@@ -8,6 +8,7 @@ import type {
   MailReply,
   MailRequest
 } from './agent-mail-protocol'
+import { PEER_GROUP_COUNT } from '../../shared/agent-api'
 import { conversationKey } from '../../shared/recent-conversation'
 import { ClosedWorkers } from './closed-workers'
 import type { MailNames } from './mail-names'
@@ -82,6 +83,8 @@ export class Workers {
   readonly #kept = new Map<string, string[]>()
   /** The conversation each user-started launch last reported, to notice its pane moving to another. */
   readonly #conversations = new Map<string, string>()
+  /** The colour each lead with open workers shares with them. */
+  readonly #groups = new Map<string, number>()
 
   constructor(mail: Mailroom) {
     this.#mail = mail
@@ -157,6 +160,24 @@ export class Workers {
         !this.#open.has(caller) &&
         this.#conversationOf(caller, live) === worker.lead
     }
+  }
+
+  /** The colour a launch shows: a lead with open workers and those workers share one. */
+  group(launch: LaunchStatus): number | null {
+    const worker = this.#open.get(launch.launchId)
+    const lead = worker ? worker.lead : conversationOf(launch)
+    const leading = new Set([...this.#open.values()].map((open) => open.lead))
+    if (!lead || !leading.has(lead)) return null
+    for (const key of this.#groups.keys()) if (!leading.has(key)) this.#groups.delete(key)
+    const known = this.#groups.get(lead)
+    if (known !== undefined) return known
+    const used = new Set(this.#groups.values())
+    const free = Array.from({ length: PEER_GROUP_COUNT }, (_, index) => index).find(
+      (index) => !used.has(index)
+    )
+    const group = free ?? this.#groups.size % PEER_GROUP_COUNT
+    this.#groups.set(lead, group)
+    return group
   }
 
   closedOf(caller: string): MailClosedWorker[] {
@@ -374,6 +395,9 @@ export class Workers {
     if (!from || !to || from === to || this.leadLaunch(from, live)) return
     for (const worker of this.#open.values()) if (worker.lead === from) worker.lead = to
     this.#closed?.moveLead(from, to)
+    const group = this.#groups.get(from)
+    this.#groups.delete(from)
+    if (group !== undefined) this.#groups.set(to, group)
     const kept = this.#kept.get(from)
     this.#kept.delete(from)
     if (kept) this.#kept.set(to, [...(this.#kept.get(to) ?? []), ...kept])
