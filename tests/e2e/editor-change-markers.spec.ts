@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { editor, lines, openFile, showView, typeAtEnd } from './editor-page'
+import { editor, lines, openFile, showView, tab, typeAtEnd } from './editor-page'
 import { commitFixture, git } from './git-repository'
 import { saveScreenshot, withApp } from './launch-app'
 
@@ -47,6 +47,8 @@ test('change markers show uncommitted changes, follow typing and revert a block 
         await expect(lines(page)).toContainText('two')
         await expect(markedLines(page, 'modified')).toHaveCount(0)
         await page.keyboard.press('ControlOrMeta+S')
+        // Saved before the app closes: closing with an unsaved file asks first, and the file is read after.
+        await expect(tab(page, 'notes.txt')).toBeVisible()
         await expect(markedLines(page, 'added')).toHaveText(['5', '6'])
       },
       { userDataDir: fixture.userData, env: fixture.env }

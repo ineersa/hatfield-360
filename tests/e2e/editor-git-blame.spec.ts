@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { editor, lines, openFile, showView } from './editor-page'
+import { editor, lines, openFile, showView, tab } from './editor-page'
 import { commitFixture, git, gitOutput } from './git-repository'
 import { saveScreenshot, withApp } from './launch-app'
 
@@ -59,11 +59,19 @@ test("git blame shows the caret's line's commit at its end, follows the caret an
 
         // Saved, the edit is still not committed.
         await page.keyboard.press('ControlOrMeta+S')
+        await expect(tab(page, 'notes.txt')).toBeVisible()
         // The key turns it off again, and the choice is kept in settings.json.
         await page.keyboard.press('Control+Backquote')
         await expect(note(page)).toHaveCount(0)
         await page.keyboard.press('Control+Backquote')
         await expect(note(page)).toHaveText(/^You\s\(Uncommitted\schanges\)$/)
+        // Main writes settings one at a time: once this write is answered, the key's three are on disk.
+        await page.evaluate(() =>
+          Reflect.apply(globalThis.desktop.updateSetting, undefined, [
+            'terminal.gpuAcceleration',
+            false
+          ])
+        )
         expect(
           JSON.parse(await readFile(join(fixture.userData, 'settings.json'), 'utf8'))
         ).toMatchObject({ 'editor.gitBlame': true })
