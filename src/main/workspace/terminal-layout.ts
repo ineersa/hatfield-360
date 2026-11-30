@@ -15,6 +15,13 @@ function nullableString(value: unknown, limit: number): value is string | null {
   return value === null || string(value, limit)
 }
 
+/** Conversation keys (`pinKey`), deduplicated and bounded. */
+function sessionKeys(list: unknown): string[] {
+  return Array.isArray(list)
+    ? [...new Set(list.filter((key): key is string => string(key, 8192)))].slice(0, 256)
+    : []
+}
+
 export function parseTerminalLayout(
   value: unknown,
   runtime = false,
@@ -97,15 +104,15 @@ export function parseTerminalLayout(
           : null
     })
   }
-  const pinned = Array.isArray(value.pinned)
-    ? [...new Set(value.pinned.filter((key): key is string => string(key, 8192)))].slice(0, 256)
-    : []
+  const pinned = sessionKeys(value.pinned)
+  const muted = sessionKeys(value.muted)
   return {
     tabs,
     activeTabId:
       isTerminalId(value.activeTabId) && ids.has(value.activeTabId)
         ? value.activeTabId
         : (tabs[0]?.id ?? null),
-    ...(pinned.length ? { pinned } : {})
+    ...(pinned.length ? { pinned } : {}),
+    ...(muted.length ? { muted } : {})
   }
 }

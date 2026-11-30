@@ -25,6 +25,7 @@ export function hydrateTerminals(workspace: WorkspaceView): void {
     paneByTab: {},
     tabTerminals: {},
     pinned: workspace.terminals?.pinned ?? [],
+    muted: workspace.terminals?.muted ?? [],
     activeTabId: workspace.terminals?.activeTabId ?? null
   })
 }
@@ -46,18 +47,20 @@ function checkpointTerminals(): void {
     const open = new Set(state.tabs.map((tab) => tab.id))
     for (const id of tabs.keys()) if (!open.has(id)) tabs.delete(id)
     // Saved in the order tabs were opened; the strip puts pinned ones first when it draws them.
-    const sent = state.pinned
+    const { pinned, muted } = state
     void window.desktop
       .checkpointTerminals(owner, {
         tabs: state.tabs.flatMap(({ id }) => tabs.get(id) ?? []),
         activeTabId: state.activeTabId,
-        ...(sent.length ? { pinned: sent } : {})
+        ...(pinned.length ? { pinned } : {}),
+        ...(muted.length ? { muted } : {})
       })
       .then((kept) => {
-        // Main drops a pin once no saved pane holds its conversation, e.g. after the agent exited.
+        // Main drops a pin or mute once no saved pane holds its conversation, e.g. after the agent exited.
         if (kept === null || owner !== generation) return
-        const { setPinned } = useTerminalStore.getState()
-        for (const key of sent) if (!kept.includes(key)) setPinned(key, false)
+        const { setPinned, setMuted } = useTerminalStore.getState()
+        for (const key of pinned) if (!kept.includes(key)) setPinned(key, false)
+        for (const key of muted) if (!kept.includes(key)) setMuted(key, false)
       })
       .catch((error: unknown) =>
         notify({
@@ -76,6 +79,7 @@ export function connectTerminalWorkspace(): void {
       state.tabs !== previous.tabs ||
       state.activeTabId !== previous.activeTabId ||
       state.pinned !== previous.pinned ||
+      state.muted !== previous.muted ||
       state.tabTerminals !== previous.tabTerminals
     )
       checkpointTerminals()

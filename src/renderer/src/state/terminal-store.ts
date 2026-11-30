@@ -29,6 +29,9 @@ type TerminalState = {
   /** Pinned conversations, by `pinKey`; saved with the workspace. */
   pinned: string[]
   setPinned: (key: string, pinned: boolean) => void
+  /** Conversations (`pinKey`) whose agent notifications are dropped: no notice, toast or sound. */
+  muted: string[]
+  setMuted: (key: string, muted: boolean) => void
   /** Opens a tab with one shell and shows it in the Agents view. */
   openTerminal: (cwd: string | null, agent?: AgentLaunch) => void
   /** Removes the tab; its panes' shells end as the tab unmounts. */
@@ -61,6 +64,13 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       state.pinned.includes(key) === pinned
         ? state
         : { pinned: pinned ? [...state.pinned, key] : state.pinned.filter((item) => item !== key) }
+    ),
+  muted: [],
+  setMuted: (key, muted) =>
+    set((state) =>
+      state.muted.includes(key) === muted
+        ? state
+        : { muted: muted ? [...state.muted, key] : state.muted.filter((item) => item !== key) }
     ),
   openTerminal: (cwd, agent) => {
     const label = cwd ? folderName(cwd) : 'Terminal'
