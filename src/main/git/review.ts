@@ -197,8 +197,11 @@ export async function listPullRequests(root: string): Promise<PullRequestList> {
     : { status: 'listed', pullRequests }
 }
 
-/** The current branch's open pull request on origin; null when there is none or `gh` can't say. */
-async function currentPullRequest(root: string, github: GitHubRemote): Promise<PullRequest | null> {
+/** The current branch's open pull request on origin and the branch it merges into; null when there is none or `gh` can't say. */
+async function viewCurrentPullRequest(
+  root: string,
+  github: GitHubRemote
+): Promise<{ pullRequest: PullRequest; base: string } | null> {
   const branch = (await query(root, ['branch', '--show-current'])).stdout.trim()
   // Detached, or a name gh would take for an option (git doesn't allow those).
   if (branch === '' || branch.startsWith('-')) return null
@@ -211,7 +214,7 @@ async function currentPullRequest(root: string, github: GitHubRemote): Promise<P
     '--repo',
     repositoryName(github),
     '--json',
-    `${PULL_REQUEST_FIELDS},state,isCrossRepository`
+    `${PULL_REQUEST_FIELDS},state,isCrossRepository,baseRefName`
   ])
   if (run.exitCode !== 0) return null
   try {
@@ -219,10 +222,40 @@ async function currentPullRequest(root: string, github: GitHubRemote): Promise<P
     // A fork's PR from a branch of the same name isn't this branch's.
     if (!isPlainObject(value) || value['state'] !== 'OPEN' || value['isCrossRepository'] !== false)
       return null
-    return pullRequestOf(value)
+    const pullRequest = pullRequestOf(value)
+    const base = value['baseRefName']
+    return pullRequest === null || !text(base) ? null : { pullRequest, base }
   } catch {
     return null
   }
+}
+
+/** How long a branch's pull request base is reused: every focus reads each open file's markers again. */
+const PULL_REQUEST_BASE_TTL_MS = 60_000
+const pullRequestBases = new Map<string, { at: number; base: Promise<string | null> }>()
+
+/**
+ * The branch the current branch's open pull request merges into (`main`), asked of `gh` at most
+ * once a minute per branch and push; null without one, or when `gh` can't say.
+ */
+export async function currentPullRequestBase(root: string): Promise<string | null> {
+  const branch = (await query(root, ['branch', '--show-current'])).stdout.trim()
+  if (branch === '') return null
+  // Opening a pull request pushes the branch: a new push asks again at once.
+  const pushed = await query(root, [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    `refs/remotes/origin/${branch}`
+  ])
+  const key = `${root}\0${branch}\0${pushed.stdout.trim()}`
+  const cached = pullRequestBases.get(key)
+  if (cached && Date.now() - cached.at < PULL_REQUEST_BASE_TTL_MS) return cached.base
+  const base = originOnGitHub(root).then(async (github) =>
+    github === null ? null : ((await viewCurrentPullRequest(root, github))?.base ?? null)
+  )
+  pullRequestBases.set(key, { at: Date.now(), base })
+  return base
 }
 
 export async function repositoryReview(root: string): Promise<RepositoryReview> {
@@ -230,7 +263,8 @@ export async function repositoryReview(root: string): Promise<RepositoryReview> 
   return {
     base,
     github,
-    pullRequest: github === null ? null : await currentPullRequest(root, github)
+    pullRequest:
+      github === null ? null : ((await viewCurrentPullRequest(root, github))?.pullRequest ?? null)
   }
 }
 

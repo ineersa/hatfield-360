@@ -27,6 +27,15 @@ describe('parseSettings', () => {
     })
   })
 
+  it('leaves a retired setting alone instead of calling it unknown', () => {
+    expect(parseSettings('{ "editor.changeMarkers": "off" }', lastGood)).toEqual({
+      values: DEFAULT_SETTINGS,
+      customized: [],
+      editable: true,
+      problems: []
+    })
+  })
+
   it('reads every setting, with comments and trailing commas', () => {
     const text = `{
       // Like VS Code

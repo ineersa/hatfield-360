@@ -1,5 +1,3 @@
-import type { ChangeMarkerBase } from './settings-api'
-
 /** What the editor reads of a file, in bytes: no more crosses from main. */
 export const EDITOR_FILE_LIMITS = {
   /** Larger files open read-only, showing about this much of their start. */
@@ -24,6 +22,9 @@ export type EditorWriteResult =
   | { status: 'saved'; version: string }
   /** The file no longer has the version the text was based on; nothing was written. */
   | { status: 'changed' }
+
+/** Uncommitted changes (against HEAD), or the current branch's pull request (since it left its base). */
+export type ChangeMarkerBase = 'head' | 'pull-request'
 
 /**
  * A file's text at the commit its change markers compare with, or `none`: no markers for a file
@@ -81,7 +82,7 @@ export type EditorApi = {
     /** The version the text was based on, or null to overwrite whatever is there. */
     base: string | null
   ) => Promise<EditorWriteResult>
-  /** The file's text at what its change markers compare with: HEAD, or where the branch left its base. */
+  /** The file's text at what one set of change markers compares with: HEAD, or where the branch's pull request left its base. */
   readBaseText: (path: string, base: ChangeMarkerBase) => Promise<EditorBaseText>
   /** Who last changed each line of `contents`, the editor's text of `path` (unsaved edits included). */
   blameText: (path: string, contents: string) => Promise<EditorBlame>
