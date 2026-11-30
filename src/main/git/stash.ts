@@ -256,9 +256,11 @@ const stashedFile = (
 export async function listStashFiles(root: string, id: unknown): Promise<ChangedFile[]> {
   const stash = stashId(id)
   if ((await stashRef(root, stash)) === null) throw new Error(GONE.output)
-  const [tracked, untracked] = await Promise.all([
-    query(root, ['stash', 'show', '--name-status', '-z', '-M', stash]),
-    query(root, ['stash', 'show', '--only-untracked', '--name-only', '-z', stash])
+  const [tracked, third] = await Promise.all([
+    // Not the user's stash.showIncludeUntracked: untracked files are read apart, as untracked.
+    query(root, ['stash', 'show', '--no-include-untracked', '--name-status', '-z', '-M', stash]),
+    // A stash made without untracked files has no third parent.
+    query(root, ['rev-parse', '--verify', '-q', `${stash}^3`])
   ])
   if (tracked.exitCode !== 0) throw new Error(tracked.output.trim() || 'git stash show failed')
   const files: ChangedFile[] = []
@@ -273,9 +275,18 @@ export async function listStashFiles(root: string, id: unknown): Promise<Changed
       files.push(stashedFile(root, to, kind, kind === 'renamed' ? from : null))
     } else files.push(stashedFile(root, fields[index++] ?? '', kind))
   }
-  // A stash made without untracked files has no third parent: git fails, and there are none.
-  if (untracked.exitCode === 0)
-    for (const path of untracked.stdout.split('\0'))
-      if (path !== '') files.push(stashedFile(root, path, 'untracked'))
+  if (third.exitCode !== 0) return files
+  const untracked = await query(root, [
+    'stash',
+    'show',
+    '--only-untracked',
+    '--name-only',
+    '-z',
+    stash
+  ])
+  if (untracked.exitCode !== 0)
+    throw new Error(untracked.output.trim() || 'git stash show --only-untracked failed')
+  for (const path of untracked.stdout.split('\0'))
+    if (path !== '') files.push(stashedFile(root, path, 'untracked'))
   return files
 }

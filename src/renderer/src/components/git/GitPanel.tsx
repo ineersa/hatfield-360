@@ -67,7 +67,8 @@ function PanelTabs({
           onKeyDown={(event) => {
             if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
             event.preventDefault()
-            const next = TABS[(index + 1) % TABS.length]
+            const step = event.key === 'ArrowLeft' ? TABS.length - 1 : 1
+            const next = TABS[(index + step) % TABS.length]
             if (!next) return
             onTab(next.tab)
             document.getElementById(`git-panel-tab-${next.tab}`)?.focus()

@@ -40,6 +40,8 @@ test('Stash Changes puts only the chosen files aside, and the Stash tab lists, p
   for (const name of ['a.txt', 'b.txt', 'c.txt']) await writeFile(join(repo, name), `${name} two\n`)
   await writeFile(join(repo, 'new.txt'), 'new\n')
   await writeFile(join(repo, 'loose.txt'), 'stays on disk\n')
+  // The user's config can't make the stash's untracked file list twice.
+  git(repo, 'config', 'stash.showIncludeUntracked', 'true')
   try {
     await withApp(
       async (_app, page) => {

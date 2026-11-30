@@ -16,7 +16,7 @@ export type StashDialog =
   | { kind: 'drop'; group: GitGroup; stash: StashEntry }
 
 /** One working tree's stashes, newest first; null while first read. */
-export type RepositoryStashes = { entries: StashEntry[] | null; problem: string | null }
+type RepositoryStashes = { entries: StashEntry[] | null; problem: string | null }
 
 /** The stash chosen in the Stash tab, by its working tree and commit; no `id` yet for a tree still read. */
 type ChosenStash = { root: string; id: string }

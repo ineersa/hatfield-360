@@ -1,5 +1,5 @@
 import { ArchiveRestore, CircleAlert, Eye, Trash2 } from 'lucide-react'
-import { type KeyboardEvent, useEffect, useMemo, useRef } from 'react'
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef } from 'react'
 import { isDeleteKey } from '@/components/files/delete-key'
 import { FileTreeIcon } from '@/components/icons/FileTreeIcon'
 import { RootFolderIcon } from '@/components/icons/RootFolderIcon'
@@ -247,6 +247,8 @@ export function StashView({ groups }: { groups: SourceControlGroup[] | null }): 
   const load = useStashStore((state) => state.load)
   const choose = useStashStore((state) => state.choose)
   const elements = useRef(new Map<string, HTMLElement>())
+  // A root can hold spaces, which would split an aria-labelledby reference.
+  const idPrefix = useId()
   // Ages as of the last read: the list is a moment's look.
   const now = useStashStore((state) => state.readAt)
 
@@ -313,9 +315,9 @@ export function StashView({ groups }: { groups: SourceControlGroup[] | null }): 
         className="group/tree flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2"
         onKeyDown={onKeyDown}
       >
-        {gitGroups.map((group) => {
+        {gitGroups.map((group, groupIndex) => {
           const read = stashes[group.root]
-          const labelId = `stashes-${group.root}`
+          const labelId = `${idPrefix}-${groupIndex}`
           return (
             <div
               key={group.root}
