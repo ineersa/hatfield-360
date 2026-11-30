@@ -19,7 +19,7 @@ async function report(page: Page): Promise<void> {
   await expect(pane.locator('.xterm-rows')).toContainText('ACK start: accepted')
 }
 
-test('a pinned session leads the panel and the strip, asks before closing, and survives a restart', async () => {
+test('a pinned and muted session leads the panel and the strip, asks before closing, and survives a restart', async () => {
   const [projects, cleanProjects] = await makeTempDir('pins')
   const project = join(projects, 'pin-project')
   await mkdir(project)
@@ -57,6 +57,14 @@ test('a pinned session leads the panel and the strip, asks before closing, and s
         await expect(page.getByRole('tab').first()).toHaveAccessibleName(/ · pinned$/)
         await expect(page.getByRole('button', { name: /^Close .* · pinned$/ })).toHaveCount(0)
         await saveScreenshot(page, 'pinned-sessions/pinned')
+        // Muted too: that follows the conversation the same way.
+        await pinnedList(page).getByRole('button', { name: sessionRow }).click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Mute', exact: true }).click()
+        await expect(
+          pinnedList(page)
+            .getByRole('button', { name: sessionRow })
+            .getByRole('img', { name: 'Muted' })
+        ).toBeVisible()
 
         // Close Other Tabs, on the shell opened first, closes the last shell and leaves the pinned tab.
         await page.getByRole('tab').nth(1).click({ button: 'right' })
@@ -85,6 +93,7 @@ test('a pinned session leads the panel and the strip, asks before closing, and s
       'utf8'
     )
     expect(saved).toContain('"pinned"')
+    expect(saved).toContain('"muted"')
 
     await withApp(
       async (_app, page) => {
@@ -94,6 +103,11 @@ test('a pinned session leads the panel and the strip, asks before closing, and s
         await expect(pinnedList(page).getByRole('button', { name: sessionRow })).toBeVisible()
         const tab = page.getByRole('tab').first()
         await expect(tab).toHaveAccessibleName(/ · pinned$/)
+        await expect(
+          pinnedList(page)
+            .getByRole('button', { name: sessionRow })
+            .getByRole('img', { name: 'Muted' })
+        ).toBeVisible()
 
         // Unpinning from the tab gives it its close button back and its place after the shell.
         await tab.click({ button: 'right' })

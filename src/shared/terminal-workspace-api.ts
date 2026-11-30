@@ -29,4 +29,6 @@ export type TerminalLayout = {
   activeTabId: string | null
   /** Pinned conversations (`pinKey`), kept only while one of the saved panes holds them. */
   pinned?: string[]
+  /** Conversations whose agent notifications are dropped (`pinKey`), kept like `pinned`. */
+  muted?: string[]
 }

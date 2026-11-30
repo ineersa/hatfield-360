@@ -557,17 +557,20 @@ class WorkspaceStore {
         }
       }
       for (const tab of tabs) collect(tab.layout)
-      // A pin outlives its pane only as far as the saved layout: a closed conversation drops it.
+      // A pin or mute outlives its pane only as far as the saved layout: a closed conversation drops it.
       const pinned = layout.pinned?.filter((key) => held.has(key)) ?? []
+      const muted = layout.muted?.filter((key) => held.has(key)) ?? []
       layout = {
         tabs,
         activeTabId: layout.activeTabId,
-        ...(pinned.length ? { pinned } : {})
+        ...(pinned.length ? { pinned } : {}),
+        ...(muted.length ? { muted } : {})
       }
-      if (JSON.stringify(workspace.terminals) === JSON.stringify(layout)) return pinned
+      const kept = [...pinned, ...muted]
+      if (JSON.stringify(workspace.terminals) === JSON.stringify(layout)) return kept
       await writeWorkspaceFile(workspace.file, { ...workspace, terminals: layout })
       workspace.terminals = layout
-      return pinned
+      return kept
     })
     this.queue = run.catch(() => undefined)
     return run

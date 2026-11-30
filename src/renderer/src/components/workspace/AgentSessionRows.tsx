@@ -12,6 +12,8 @@ import { cn } from '@/lib/class-names'
 import {
   Activity,
   AlarmClock,
+  Bell,
+  BellOff,
   Check,
   Copy,
   MessageCircle,
@@ -164,6 +166,8 @@ export function AgentSessionRows({
   const selected = useTerminalStore(activeTerminalId)
   const pinned = useTerminalStore((state) => state.pinned)
   const setPinned = useTerminalStore((state) => state.setPinned)
+  const muted = useTerminalStore((state) => state.muted)
+  const setMuted = useTerminalStore((state) => state.setMuted)
   const focusAfterMenu = useRef<string | null>(null)
   const afterMenu = useRef<(() => void) | null>(null)
   return (
@@ -198,6 +202,7 @@ export function AgentSessionRows({
         const current = selected === session.terminalId
         const key = session.process === 'running' ? pinKey(session) : null
         const sessionPinned = isPinned(session, pinned)
+        const sessionMuted = key !== null && muted.includes(key)
         const project = projectName?.(session)
         const go = () => {
           if (selectTerminal(session.terminalId)) return true
@@ -237,6 +242,7 @@ export function AgentSessionRows({
                           )}
                         </span>
                         {status ||
+                        sessionMuted ||
                         session.runningChildren ||
                         session.runningScripts ||
                         repeatCount ? (
@@ -246,6 +252,13 @@ export function AgentSessionRows({
                                 <status.icon className="size-3.5 shrink-0" aria-hidden />
                                 <span className="truncate">{label}</span>
                               </span>
+                            ) : null}
+                            {sessionMuted ? (
+                              <BellOff
+                                role="img"
+                                aria-label="Muted"
+                                className="size-3.5 shrink-0"
+                              />
                             ) : null}
                             {repeatCount ? (
                               <span className="flex shrink-0 items-center gap-0.5">
@@ -317,6 +330,15 @@ export function AgentSessionRows({
                 >
                   {sessionPinned ? <PinOff aria-hidden /> : <Pin aria-hidden />}
                   {sessionPinned ? 'Unpin Session' : 'Pin Session'}
+                </ContextMenuItem>
+                <ContextMenuItem
+                  disabled={key === null}
+                  onSelect={() => {
+                    if (key) setMuted(key, !sessionMuted)
+                  }}
+                >
+                  {sessionMuted ? <Bell aria-hidden /> : <BellOff aria-hidden />}
+                  {sessionMuted ? 'Unmute' : 'Mute'}
                 </ContextMenuItem>
                 {id ? (
                   <ContextMenuItem
