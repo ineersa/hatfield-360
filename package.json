@@ -57,6 +57,7 @@
     "@agentclientprotocol/sdk": "2.9.1",
     "@codingame/monaco-vscode-api": "37.6.1",
     "@codingame/monaco-vscode-bat-default-extension": "37.6.1",
+    "@codingame/monaco-vscode-bulk-edit-service-override": "37.6.1",
     "@codingame/monaco-vscode-configuration-service-override": "37.6.1",
     "@codingame/monaco-vscode-cpp-default-extension": "37.6.1",
     "@codingame/monaco-vscode-csharp-default-extension": "37.6.1",

@@ -2,6 +2,7 @@
 // extension API that language clients run on (in this page, with no extension host worker).
 import { getService, initialize, IWorkbenchThemeService } from '@codingame/monaco-vscode-api'
 import EditorWorker from '@codingame/monaco-vscode-api/workers/editor.worker?worker'
+import getBulkEditServiceOverride from '@codingame/monaco-vscode-bulk-edit-service-override'
 import getConfigurationServiceOverride from '@codingame/monaco-vscode-configuration-service-override'
 import {
   registerExtension,
@@ -62,6 +63,8 @@ await initialize({
   ...getFilesServiceOverride(),
   ...getConfigurationServiceOverride(),
   ...getModelServiceOverride(),
+  // Language servers' workspace edits: files without a tab, and creating, moving and deleting them.
+  ...getBulkEditServiceOverride(),
   ...getLanguagesServiceOverride(),
   // Go to Line, File Structure and the command palette.
   ...getQuickAccessServiceOverride(),

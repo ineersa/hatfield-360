@@ -16,14 +16,19 @@ import {
 import type { EditorFile } from '../../../../shared/editor-api'
 
 const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+
+const parentFolder = (path: string): string => path.slice(0, Math.max(path.lastIndexOf('/'), 1))
+const entryName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 
 const fileError = (message: string, code: FileSystemProviderErrorCode): FileSystemProviderError =>
   FileSystemProviderError.create(message, code)
 
 /**
- * VS Code's view of `file:` URIs: files read through main's guarded editor access, read-only. The
- * editor's text models come from VS Code's text file service through it, so a tab, a peek and a
- * reference list share one model per file; saving and reloading stay with the editor tabs.
+ * VS Code's view of `file:` URIs: files read and changed through main's guarded workspace access.
+ * The editor's text models come from VS Code's text file service through it, so a tab, a peek and a
+ * reference list share one model per file. Tabs save and reload their own files; writes, creations,
+ * moves and deletions here come from a language server's workspace edits.
  */
 export class WorkspaceFileSystem implements IFileSystemProviderWithFileReadWriteCapability {
   readonly capabilities: FileSystemProviderCapabilities =
@@ -60,7 +65,15 @@ export class WorkspaceFileSystem implements IFileSystemProviderWithFileReadWrite
   }
 
   async stat(uri: URI): Promise<IStat> {
-    const file = await this.editorFile(uri)
+    let file: EditorFile
+    try {
+      file = await this.editorFile(uri)
+    } catch (error) {
+      // A folder can't be read as a file; it can be listed.
+      const listing = await window.desktop.listDirectory(uri.fsPath)
+      if (listing.status !== 'ok') throw error
+      return { type: FileType.Directory, ctime: 0, mtime: 0, size: 0 }
+    }
     if (file.kind === 'missing')
       throw fileError(`${uri.fsPath} not found`, FileSystemProviderErrorCode.FileNotFound)
     const size = file.kind === 'text' ? encoder.encode(file.text).byteLength : file.size
@@ -84,21 +97,22 @@ export class WorkspaceFileSystem implements IFileSystemProviderWithFileReadWrite
     return Promise.resolve([])
   }
 
-  writeFile(): Promise<void> {
-    return Promise.reject(
-      fileError('Saved by the editor tabs', FileSystemProviderErrorCode.NoPermissions)
-    )
+  async writeFile(uri: URI, content: Uint8Array): Promise<void> {
+    await window.desktop.writeTextFile(uri.fsPath, decoder.decode(content), null)
   }
 
-  mkdir(): Promise<void> {
-    return this.writeFile()
+  async mkdir(uri: URI): Promise<void> {
+    await window.desktop.createEntry(parentFolder(uri.fsPath), entryName(uri.fsPath), 'directory')
   }
 
-  delete(): Promise<void> {
-    return this.writeFile()
+  /** Into the system trash, so a server's deletion can be undone there. */
+  async delete(uri: URI): Promise<void> {
+    await window.desktop.trashPaths([uri.fsPath])
   }
 
-  rename(): Promise<void> {
-    return this.writeFile()
+  async rename(from: URI, to: URI): Promise<void> {
+    await (parentFolder(from.fsPath) === parentFolder(to.fsPath)
+      ? window.desktop.renamePath(from.fsPath, entryName(to.fsPath))
+      : window.desktop.movePath(from.fsPath, to.fsPath))
   }
 }

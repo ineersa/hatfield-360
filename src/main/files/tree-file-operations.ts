@@ -53,6 +53,24 @@ export async function renameEntry(path: string, name: string, roots: string[]): 
 }
 
 /**
+ * Moves the entry at `path` to `target`, a new path in a folder inside `roots`, and returns
+ * `target`; never replaces another entry.
+ */
+export async function moveEntry(path: string, target: string, roots: string[]): Promise<string> {
+  if (!isAbsolute(target)) throw new Error('Expected an absolute target path')
+  const name = basename(target)
+  const problem = invalidEntryName(name)
+  if (problem !== null) throw new Error(problem)
+  const entry = await resolveChangeableEntry(path, roots)
+  const folder = await resolveInsideRoots(dirname(target), roots)
+  if (folder === null) throw new Error(`${dirname(target)} is not a folder in the workspace`)
+  const destination = join(folder, name)
+  if (await exists(destination)) throw new Error(`${name} already exists`)
+  await rename(entry, destination)
+  return target
+}
+
+/**
  * Creates an empty file or a folder named `name` in `folder` and returns its path. `name` may hold
  * `/`-separated folders, created as needed; the entry itself never replaces an existing one.
  */

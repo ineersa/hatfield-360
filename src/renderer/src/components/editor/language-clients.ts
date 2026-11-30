@@ -1,8 +1,11 @@
 import { MonacoLanguageClient } from 'monaco-languageclient'
-import { commands, Uri } from 'vscode'
+import { commands, Uri, workspace } from 'vscode'
 import {
   AbstractMessageReader,
   AbstractMessageWriter,
+  type ApplyWorkspaceEditParams,
+  ApplyWorkspaceEditRequest,
+  type ApplyWorkspaceEditResult,
   type CancellationToken,
   CloseAction,
   type DataCallback,
@@ -209,6 +212,34 @@ function namedFiles(value: unknown): string[] {
   return []
 }
 
+/**
+ * Applies a server's workspace edit to the workspace. A file it changes that has no tab is saved at
+ * once, as VS Code does after a refactoring: nothing would show it unsaved. A tab's file keeps the
+ * edit unsaved in the tab.
+ */
+async function applyServerEdit(
+  client: MonacoLanguageClient,
+  params: ApplyWorkspaceEditParams
+): Promise<ApplyWorkspaceEditResult> {
+  try {
+    const edit = await client.protocol2CodeConverter.asWorkspaceEdit(params.edit)
+    if (!(await workspace.applyEdit(edit))) return { applied: false }
+    const { tabs } = useEditorTabStore.getState()
+    const untabbed = edit
+      .entries()
+      .map(([uri]) => uri)
+      .filter((uri) => uri.scheme === 'file' && !tabs.some((tab) => tab.path === uri.fsPath))
+    await Promise.all(
+      untabbed.map(async (uri) => {
+        await (await workspace.openTextDocument(uri)).save()
+      })
+    )
+    return { applied: true }
+  } catch (error) {
+    return { applied: false, failureReason: error instanceof Error ? error.message : String(error) }
+  }
+}
+
 /** Server commands registered for the window, each once whichever servers offer it. */
 const registeredCommands = new Set<string>()
 
@@ -334,12 +365,14 @@ function startClient(connection: LanguageServerConnection): Client {
   // The client sends `initialized` before its own progress handler is in place, and a server that
   // asks for progress at once (Intelephense, as it starts indexing) got an error and crashed. Ours
   // is in place before `initialized` and, set again once started, replaces the client's own.
-  const handleProgress = () =>
+  const handleRequests = () => {
     client.onRequest(WorkDoneProgressCreateRequest.type, ({ token }) => trackProgress(entry, token))
-  handleProgress()
+    client.onRequest(ApplyWorkspaceEditRequest.type, (params) => applyServerEdit(client, params))
+  }
+  handleRequests()
   client
     .start()
-    .then(handleProgress)
+    .then(handleRequests)
     .catch((error: unknown) => {
       console.error(`Starting ${connection.server} failed:`, error)
       // Gone already: its tabs closed, or main reported the server stopped or crashed.

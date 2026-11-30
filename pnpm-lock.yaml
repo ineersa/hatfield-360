@@ -257,6 +257,9 @@ importers:
       '@codingame/monaco-vscode-bat-default-extension':
         specifier: 37.6.1
         version: 37.6.1
+      '@codingame/monaco-vscode-bulk-edit-service-override':
+        specifier: 37.6.1
+        version: 37.6.1
       '@codingame/monaco-vscode-configuration-service-override':
         specifier: 37.6.1
         version: 37.6.1

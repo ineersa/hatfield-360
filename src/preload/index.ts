@@ -142,6 +142,7 @@ const desktopApi: DesktopApi = {
   revealPath: (path) => ipcRenderer.invoke(FILE_TREE_CHANNELS.reveal, path),
   trashPaths: (paths) => ipcRenderer.invoke(FILE_TREE_CHANNELS.trash, paths),
   renamePath: (path, name) => ipcRenderer.invoke(FILE_TREE_CHANNELS.rename, path, name),
+  movePath: (path, target) => ipcRenderer.invoke(FILE_TREE_CHANNELS.move, path, target),
   createEntry: (folder, name, kind) =>
     ipcRenderer.invoke(FILE_TREE_CHANNELS.create, folder, name, kind),
   subscribeDirectoryChanges: (callback) => {

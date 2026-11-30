@@ -263,7 +263,9 @@ describe('applyEditRefusal', () => {
         applyEdit({
           documentChanges: [
             { kind: 'create', uri: created },
-            { kind: 'rename', oldUri: created, newUri: inside }
+            { kind: 'rename', oldUri: created, newUri: inside },
+            // Folders an edit creates on the way.
+            { kind: 'create', uri: pathToFileURL(join(folder, 'new', 'deeper', 'c.ts')).href }
           ]
         }),
         workspaceFolders
@@ -273,7 +275,10 @@ describe('applyEditRefusal', () => {
 
   it('refuses an edit, creation or rename that reaches outside the workspace', async () => {
     const created = pathToFileURL(join(work, 'secrets', 'new.ts')).href
+    await symlink(join(work, 'secrets'), join(folder, 'escape'))
+    const throughLink = pathToFileURL(join(folder, 'escape', 'new', 'd.ts')).href
     for (const [edit, named] of [
+      [{ documentChanges: [{ kind: 'create', uri: throughLink }] }, throughLink],
       [{ changes: { [inside]: [insert], [outside]: [insert] } }, outside],
       [
         { documentChanges: [{ textDocument: { uri: outside, version: 1 }, edits: [insert] }] },

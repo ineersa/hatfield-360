@@ -1,7 +1,8 @@
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { basename } from 'node:path'
+import { lstat } from 'node:fs/promises'
+import { basename, dirname } from 'node:path'
 import { isPlainObject } from '../../shared/plain-object'
-import { resolveTargetInsideRoots } from '../files/path-containment'
+import { resolveInsideRoots, resolveTargetInsideRoots } from '../files/path-containment'
 
 type JsonObject = Record<string, unknown>
 
@@ -52,6 +53,28 @@ async function fileUriInside(uri: string, roots: string[]): Promise<boolean> {
     return false
   }
   return (await resolveTargetInsideRoots(path, roots)) !== null
+}
+
+/**
+ * Whether a `file:` URI an edit writes to leads inside `roots`: its nearest existing ancestor, links
+ * followed, is inside them, as an edit may create folders on the way.
+ */
+async function editTargetInside(uri: string, roots: string[]): Promise<boolean> {
+  if (!uri.startsWith('file:')) return false
+  let path: string
+  try {
+    path = fileURLToPath(uri)
+  } catch {
+    return false
+  }
+  for (let each = path; ; each = dirname(each)) {
+    const exists = await lstat(each).then(
+      () => true,
+      () => false
+    )
+    if (exists) return (await resolveInsideRoots(each, roots)) !== null
+    if (dirname(each) === each) return false
+  }
 }
 
 const rootUri = (root: string): string => pathToFileURL(root).href
@@ -139,7 +162,7 @@ export async function applyEditRefusal(
   const changes = isPlainObject(edit) && isPlainObject(edit['changes']) ? edit['changes'] : {}
   const named = [...Object.keys(changes), ...uris(edit)]
   const roots = await folders()
-  const inside = await Promise.all(named.map((uri) => fileUriInside(uri, roots)))
+  const inside = await Promise.all(named.map((uri) => editTargetInside(uri, roots)))
   const outside = named.find((_, index) => !inside[index])
   return outside === undefined
     ? undefined
