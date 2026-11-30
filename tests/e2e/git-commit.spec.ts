@@ -755,7 +755,7 @@ test('Review and Log run hunk in tabs in the Git view, which close when hunk end
         const review = page.getByRole('tabpanel', { name: 'Review · app' })
         // Against HEAD, not the index, so staged changes are reviewed too.
         await expect(review.locator('.xterm-rows')).toContainText(
-          `fake hunk diff --watch HEAD in ${repo}`
+          `fake hunk diff --watch --exclude-untracked HEAD in ${repo}`
         )
         await expect(page.getByRole('main', { name: 'Git' }).getByRole('tab')).toHaveText([
           'Review · app'
