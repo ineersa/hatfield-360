@@ -16,13 +16,15 @@ export type WorkerLaunch = {
   resume?: string
 }
 
-/** A closed worker its lead can resume, kept under the lead's provider session ID. */
+/** A closed worker its lead can resume, kept under the lead's conversation. */
 export type WorkerRecord = {
   lead: string
   name: string
   provider: MailProvider
   sessionId: string
+  /** The workspace folder's name, for showing, and its path, which says where the conversation lives. */
   folder: string
+  path: string
 }
 
 /** What the mail server needs from the rest of the app to run workers. */
@@ -31,8 +33,15 @@ export type WorkerHost = {
   launch: (request: WorkerLaunch) => Promise<string>
   /** Interrupts the launch's current turn. */
   stopTurn: (launchId: string) => Promise<void>
-  /** Closes the launch's pane. */
-  closePane: (launchId: string) => Promise<void>
+  /** Closes the launch's pane; false when it stays open because the user pinned it. */
+  closePane: (launchId: string) => Promise<boolean>
+  /** Calls back, before the program starts, when the app reopens a conversation outside resume_worker. */
+  onReopened: (
+    listener: (
+      launchId: string,
+      conversation: { provider: MailProvider; sessionId: string; cwd: string }
+    ) => void
+  ) => void
   folders: () => Promise<WorkspaceFolder[]>
   /** Open workers allowed per lead; 0 turns workers off. */
   cap: () => number

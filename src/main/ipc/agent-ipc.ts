@@ -10,7 +10,11 @@ import {
   type AgentProvider
 } from '../../shared/agent-api'
 import { workerLaunchArgs } from '../agent-mail/worker-launch-args'
-import { takeWorkerTicket } from '../agent-mail/worker-panes'
+import {
+  answerWorkerClose,
+  takeWorkerTicket,
+  workerConversationReopened
+} from '../agent-mail/worker-panes'
 import { isPlainObject } from '../../shared/plain-object'
 import { agentSnapshot, trackAgentSessions } from '../agent-status/agent-sessions'
 import { worktreeStore } from '../git/worktree-store'
@@ -97,6 +101,11 @@ export function registerAgentIpc(): void {
   )
   handleTrusted(AGENT_CHANNELS.get, (event) => agentSnapshot(event.sender))
   handleTrusted(AGENT_CHANNELS.recent, (_event, generation) => recentCatalog(generation))
+  handleTrusted(AGENT_CHANNELS.workerClose, (event, ticket, closed) => {
+    if (typeof ticket !== 'string' || typeof closed !== 'boolean')
+      throw new Error('Invalid worker close answer.')
+    answerWorkerClose(event.sender, ticket, closed)
+  })
   handleTrusted(AGENT_CHANNELS.launch, async (event, value) => {
     if (
       !isPlainObject(value) ||
@@ -189,7 +198,9 @@ export function registerAgentIpc(): void {
         },
         saved.agent.project,
         { ...size, cwd: directory },
-        id
+        id,
+        (launchId) =>
+          workerConversationReopened(launchId, { provider, sessionId: id, cwd: directory })
       )
     }
     if (isTerminalId(target.sourceTerminalId)) {

@@ -275,6 +275,7 @@ const ERRORS: Record<string, string> = {
     'You have no worker by that name. Run list_peers with show "all" to see your open and closed workers.',
   'not-your-worker': 'That peer is not one of your workers.',
   'not-working': 'That worker is not working, so there is no turn to stop.',
+  pinned: 'The user pinned that worker, so it stays open.',
   'launch-failed': 'Hatfield 360 could not open the worker pane.'
 }
 

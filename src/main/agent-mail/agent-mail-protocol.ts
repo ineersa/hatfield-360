@@ -86,6 +86,7 @@ export type MailError =
   | 'unknown-worker'
   | 'not-your-worker'
   | 'not-working'
+  | 'pinned'
   | 'launch-failed'
 
 export type MailReply =
@@ -121,6 +122,7 @@ const MAIL_ERRORS: readonly unknown[] = [
   'unknown-worker',
   'not-your-worker',
   'not-working',
+  'pinned',
   'launch-failed'
 ] satisfies MailError[]
 

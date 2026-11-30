@@ -54,7 +54,8 @@ export type AgentSnapshot = {
 /** Main asks the window to open a pane for a worker, or to close a worker's pane. */
 export type AgentWorkerRequest =
   | { kind: 'open'; provider: AgentProvider; ticket: string; cwd: string }
-  | { kind: 'close'; terminalId: string }
+  /** The window answers a close with `answerWorkerClose`: a pane the user pinned stays open. */
+  | { kind: 'close'; terminalId: string; ticket: string }
 export type AgentNotification = {
   ownerWindowFocusedAndVisible: boolean
   provider: AgentProvider
@@ -74,7 +75,8 @@ export const AGENT_CHANNELS = {
   get: 'agent:get',
   changed: 'agent:changed',
   notification: 'agent:notification',
-  worker: 'agent:worker'
+  worker: 'agent:worker',
+  workerClose: 'agent:worker-close'
 } as const
 export type AgentApi = {
   launchAgent: (request: AgentLaunch & { cols: number; rows: number }) => Promise<TerminalSession>
@@ -82,5 +84,6 @@ export type AgentApi = {
   getAgentSessions: () => Promise<AgentSnapshot>
   subscribeAgentNotifications: (callback: (notice: AgentNotification) => void) => () => void
   subscribeWorkerRequests: (callback: (request: AgentWorkerRequest) => void) => () => void
+  answerWorkerClose: (ticket: string, closed: boolean) => Promise<void>
   subscribeAgentSessions: (callback: (snapshot: AgentSnapshot) => void) => () => void
 }

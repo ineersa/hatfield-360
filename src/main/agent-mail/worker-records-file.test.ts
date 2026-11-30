@@ -19,7 +19,8 @@ describe('workerRecordsFile', () => {
     name: 'otter-217',
     provider: 'claude' as const,
     sessionId: 'worker-session',
-    folder: 'app'
+    folder: 'app',
+    path: '/work/app'
   }
 
   it('returns what was saved', async () => {
@@ -40,7 +41,13 @@ describe('workerRecordsFile', () => {
     const path = await file()
     await writeFile(
       path,
-      JSON.stringify([otter, { ...otter, provider: 'other' }, { ...otter, sessionId: '' }, 'text'])
+      JSON.stringify([
+        otter,
+        { ...otter, provider: 'other' },
+        { ...otter, sessionId: '' },
+        { ...otter, path: undefined },
+        'text'
+      ])
     )
     expect(await workerRecordsFile(() => path).load()).toEqual([otter])
   })

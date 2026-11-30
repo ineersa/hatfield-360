@@ -146,10 +146,11 @@ export function TerminalTabBody({
         else if (command === 'split-down') panes.splitPane(activePane.id, 'horizontal')
         else requestClosePane(activePane.id)
       },
-      closeTerminal: (id) => {
+      closeTerminal: (id, ask) => {
         const pane = findTerminal(id)
         if (!pane) return false
-        requestClosePane(pane.id)
+        if (ask) requestClosePane(pane.id)
+        else panes.closePane(pane.id)
         return true
       },
       selectTerminal: (id) => {

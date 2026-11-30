@@ -307,6 +307,10 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
   async function setup(options: { cap?: number } = {}) {
     let now = 1_000_000_000
     let records: WorkerRecord[] = []
+    const folders = FOLDERS.map((folder) => ({ ...folder }))
+    /** Launches whose panes the user pinned. */
+    const pinned = new Set<string>()
+    const reopening: { listener?: Parameters<WorkerHost['onReopened']>[0] } = {}
     const status = new AgentStatusServer()
     const launches: { request: WorkerLaunch; credential: Credential }[] = []
     // Launches the way the app does: a registered status launch whose credentials the pane inherits.
@@ -321,8 +325,15 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
         return credential.launchId
       },
       stopTurn: async () => undefined,
-      closePane: async (launchId) => status.revokeLaunch(launchId),
-      folders: async () => FOLDERS,
+      closePane: async (launchId) => {
+        if (pinned.has(launchId)) return false
+        status.revokeLaunch(launchId)
+        return true
+      },
+      onReopened: (listener) => {
+        reopening.listener = listener
+      },
+      folders: async () => folders,
       cap: () => options.cap ?? 4,
       loadRecords: async () => records,
       saveRecords: async (saved) => {
@@ -381,13 +392,17 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       return { ...client, name: hello.name, worker: hello.worker }
     }
     /** An assistant the user started, whose conversation has reported its session ID. */
-    const lead = async (project: string, sessionId = `${project}-session`) => {
+    const lead = async (
+      project: string,
+      sessionId = `${project}-session`,
+      provider: 'claude' | 'hatfield' = 'claude'
+    ) => {
       const credential = status.registerLaunch({
         terminalId: project,
         cwd: `/work/${project}`,
-        agent: { provider: 'claude', project }
+        agent: { provider, project }
       })
-      await snapshot(credential, sessionId)
+      await snapshot(credential, sessionId, { provider })
       return { ...(await connect(credential)), credential }
     }
     let nextId = 100
@@ -426,6 +441,10 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       ask,
       startWorker,
       restartMail,
+      folders,
+      pinned,
+      reopened: (...conversation: Parameters<Parameters<WorkerHost['onReopened']>[0]>) =>
+        reopening.listener?.(...conversation),
       advance: (ms: number) => {
         now += ms
       },
@@ -558,16 +577,13 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     const two = await startWorker(alpha)
     const sent = await ask(one, { type: 'send', to: two.name, text: 'Which file is yours?' })
     expect(sent).toMatchObject({ ok: true, delivered: true })
-    expect(await two.next()).toMatchObject({
+    const original = await two.next()
+    expect(original).toMatchObject({
       type: 'mail',
-      message: {
-        id: sent.messageId,
-        from: one.name,
-        to: two.name,
-        cc: alpha.name,
-        text: 'Which file is yours?'
-      }
+      message: { id: sent.messageId, from: one.name, text: 'Which file is yours?' }
     })
+    // Only the lead's copy is marked: `cc` tells its reader the message isn't addressed to it.
+    expect(original.message).not.toHaveProperty('cc')
     expect(await alpha.next()).toMatchObject({
       type: 'mail',
       message: {
@@ -707,31 +723,95 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     })
   })
 
-  it("makes a worker's conversation reopened in its folder that worker again, as after an app restart", async () => {
-    const { lead, startWorker, ask, snapshot, connect, restartMail } = await setup()
+  it("knows a closed worker's conversation reopened in its folder as that worker before its first hello, as after an app restart", async () => {
+    const { lead, startWorker, ask, snapshot, connect, restartMail, status, reopened } =
+      await setup()
     const alpha = await lead('alpha')
     const worker = await startWorker(alpha)
     await snapshot(worker.credential, 'worker-session')
-    // The new server knows it only as a closed worker; its launch stands for the restored pane.
+    // The new server knows it only as a closed worker.
     await restartMail()
+    status.revokeLaunch(worker.credential.launchId)
     const again = await connect(alpha.credential)
-    await snapshot(alpha.credential, 'alpha-session')
-    // The same session ID in another folder is another conversation: Hatfield's IDs are small numbers.
-    await lead('beta', 'worker-session')
-    await snapshot(worker.credential, 'worker-session', { turn: { id: 't1', status: 'working' } })
+    const reopen = (cwd: string) => {
+      const credential = status.registerLaunch({
+        terminalId: `reopened-${cwd}`,
+        cwd,
+        agent: { provider: 'claude', project: cwd }
+      })
+      reopened(credential.launchId, { provider: 'claude', sessionId: 'worker-session', cwd })
+      return credential
+    }
+    // The same conversation ID in another folder is another conversation.
+    expect(await connect(reopen('/work/alpha'))).toMatchObject({ worker: false })
+    const restored = reopen('/work/docs')
+    // No status event yet: the role is known from the reopening alone.
+    expect(await connect(restored)).toMatchObject({ name: worker.name, worker: true })
     expect(await ask(again, { type: 'agents', show: 'all' })).toMatchObject({
       agents: [
         { name: again.name },
-        { name: worker.name, worker: true, yours: true, lead: again.name },
-        { project: 'beta', worker: false }
+        { worker: false },
+        { name: worker.name, worker: true, yours: true, lead: again.name }
       ],
       closed: []
     })
-    await snapshot(worker.credential, 'worker-session', {
+    // It reopens on its last turn, which the lead already heard about.
+    await snapshot(restored, 'worker-session', {
+      turn: { id: 'old', status: 'completed', response: 'Old reply.' }
+    })
+    await snapshot(restored, 'worker-session', { turn: { id: 't1', status: 'working' } })
+    await snapshot(restored, 'worker-session', {
       turn: { id: 't1', status: 'completed', response: 'Restored and done.' }
     })
     expect(JSON.stringify(await again.next())).toContain('Restored and done.')
-    expect(await connect(worker.credential)).toMatchObject({ name: worker.name, worker: true })
+  })
+
+  it('refuses to resume a worker whose folder was replaced by another of the same name', async () => {
+    const { lead, startWorker, ask, snapshot, folders } = await setup()
+    const alpha = await lead('alpha')
+    const worker = await startWorker(alpha)
+    await snapshot(worker.credential, 'worker-session')
+    expect(await ask(alpha, { type: 'close', name: worker.name })).toMatchObject({ ok: true })
+    folders.splice(0, folders.length, { name: 'docs', path: '/elsewhere/docs' })
+    expect(await ask(alpha, { type: 'resume', name: worker.name })).toMatchObject({
+      ok: false,
+      error: 'unknown-folder'
+    })
+  })
+
+  it('keeps apart the workers of two Hatfield leads whose session IDs are the same in different folders', async () => {
+    const { lead, startWorker, ask } = await setup()
+    const alpha = await lead('alpha', '42', 'hatfield')
+    const beta = await lead('beta', '42', 'hatfield')
+    const worker = await startWorker(alpha)
+    expect(await ask(beta, { type: 'agents' })).toMatchObject({
+      agents: [{ name: alpha.name }, { name: beta.name }]
+    })
+    expect(await ask(beta, { type: 'close', name: worker.name })).toMatchObject({
+      ok: false,
+      error: 'unknown-worker'
+    })
+    expect(await ask(worker, { type: 'send', to: 'lead', text: 'Whose am I?' })).toMatchObject({
+      ok: true,
+      delivered: true
+    })
+    expect(await alpha.next()).toMatchObject({ message: { from: worker.name } })
+  })
+
+  it('leaves a worker the user pinned open and counted when its lead closes it', async () => {
+    const { lead, startWorker, ask, pinned } = await setup({ cap: 1 })
+    const alpha = await lead('alpha')
+    const worker = await startWorker(alpha)
+    pinned.add(worker.credential.launchId)
+    expect(await ask(alpha, { type: 'close', name: worker.name })).toMatchObject({
+      ok: false,
+      error: 'pinned'
+    })
+    expect(
+      await ask(alpha, { type: 'start', provider: 'claude', folder: 'docs', prompt: 'More.' })
+    ).toMatchObject({ ok: false, error: 'cap-reached' })
+    pinned.delete(worker.credential.launchId)
+    expect(await ask(alpha, { type: 'close', name: worker.name })).toMatchObject({ ok: true })
   })
 
   it("refuses stop and close of someone else's worker, and stop of a worker that isn't working", async () => {

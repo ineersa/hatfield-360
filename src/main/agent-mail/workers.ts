@@ -8,6 +8,7 @@ import type {
   MailReply,
   MailRequest
 } from './agent-mail-protocol'
+import { conversationKey } from '../../shared/recent-conversation'
 import { ClosedWorkers } from './closed-workers'
 import type { MailNames } from './mail-names'
 import type { WorkerHost, WorkerLaunch } from './worker-host'
@@ -24,11 +25,14 @@ type Turn = Extract<StatusEvent, { kind: 'session.snapshot' }>['turn']
 type Request<T extends MailRequest['type']> = Extract<MailRequest, { type: T }>
 
 type OpenWorker = {
-  /** The lead's provider session ID, so the link outlives the lead's launch. */
+  /** The lead's conversation, so the link outlives the lead's launch. */
   lead: string
   provider: MailProvider
   folder: string
+  path: string
   sessionId: string | undefined
+  /** The conversation a resumed or restored worker must report; another one is not this worker's. */
+  expects: string | undefined
   /** Whether a status event has been seen, so a turn already over when it opened isn't reported. */
   seen: boolean
   /** The last turn whose end the lead was told about. */
@@ -48,6 +52,16 @@ type Mailroom = {
 }
 
 const KEPT_NOTICES_PER_LEAD = 20
+
+/** A launch's conversation: its provider and session ID, and for Hatfield, whose IDs repeat across projects, its folder. */
+function conversationOf(launch: LaunchStatus): string | undefined {
+  const provider = launch.agent?.provider ?? launch.session?.provider
+  if (!launch.session || !provider) return undefined
+  return (
+    conversationKey({ provider, providerSessionId: launch.session.id, cwd: launch.cwd }) ??
+    undefined
+  )
+}
 
 const refused = (id: number, error: MailError): Result => ({ type: 'result', id, ok: false, error })
 const isProvider = (value: string): value is MailProvider =>
@@ -71,6 +85,7 @@ export class Workers {
 
   use(host: WorkerHost): void {
     this.#host = host
+    host.onReopened((launchId, conversation) => this.#reopened(launchId, conversation))
     this.#closed = new ClosedWorkers((records) => host.saveRecords(records))
   }
 
@@ -88,9 +103,9 @@ export class Workers {
 
   /** The app is stopping: the workers still open close with it, and stay resumable. */
   async shelve(): Promise<void> {
-    for (const [launchId, { lead, provider, folder, sessionId }] of this.#open) {
+    for (const [launchId, { lead, provider, folder, path, sessionId }] of this.#open) {
       const name = this.#mail.names.known(launchId)
-      if (name && sessionId) this.#closed?.add({ lead, name, provider, sessionId, folder })
+      if (name && sessionId) this.#closed?.add({ lead, name, provider, sessionId, folder, path })
     }
     this.#open.clear()
     await this.#closed?.saved()
@@ -107,8 +122,10 @@ export class Workers {
   }
 
   /** The open launch of a lead's conversation, if any. */
-  leadLaunch(session: string, live: LaunchStatus[]): LaunchStatus | undefined {
-    return live.find((launch) => !this.#open.has(launch.launchId) && launch.session?.id === session)
+  leadLaunch(lead: string, live: LaunchStatus[]): LaunchStatus | undefined {
+    return live.find(
+      (launch) => !this.#open.has(launch.launchId) && conversationOf(launch) === lead
+    )
   }
 
   /** User-started peers see each other and their own workers; a worker sees its lead and its lead's other workers. */
@@ -116,8 +133,8 @@ export class Workers {
     if (launch.launchId === caller) return true
     const own = this.#open.get(caller)
     const other = this.#open.get(launch.launchId)
-    if (own) return other ? other.lead === own.lead : launch.session?.id === own.lead
-    return !other || other.lead === this.#sessionOf(caller, live)
+    if (own) return other ? other.lead === own.lead : conversationOf(launch) === own.lead
+    return !other || other.lead === this.#conversationOf(caller, live)
   }
 
   describe(
@@ -134,12 +151,14 @@ export class Workers {
       yours:
         caller !== undefined &&
         !this.#open.has(caller) &&
-        this.#sessionOf(caller, live) === worker.lead
+        this.#conversationOf(caller, live) === worker.lead
     }
   }
 
   closedOf(caller: string): MailClosedWorker[] {
-    const session = this.#open.has(caller) ? undefined : this.#sessionOf(caller, this.#mail.live())
+    const session = this.#open.has(caller)
+      ? undefined
+      : this.#conversationOf(caller, this.#mail.live())
     if (!session || !this.#closed) return []
     return this.#closed
       .of(session)
@@ -156,9 +175,11 @@ export class Workers {
   observe(launchId: string, event: StatusEvent): void {
     const worker = this.#open.get(launchId)
     if (!worker) {
-      this.#returned(launchId, event.sessionId)
+      this.#returned(launchId)
       return
     }
+    if (worker.expects !== undefined && event.sessionId !== worker.expects) return
+    worker.expects = undefined
     worker.sessionId = event.sessionId
     if (event.kind === 'session.snapshot') this.#settle(launchId, worker, event.turn)
   }
@@ -169,8 +190,8 @@ export class Workers {
     if (!worker || !name) return
     this.#open.delete(launchId)
     this.#mail.names.reserve(name)
-    const { lead, provider, folder, sessionId } = worker
-    if (sessionId) this.#closed?.add({ lead, name, provider, sessionId, folder })
+    const { lead, provider, folder, path, sessionId } = worker
+    if (sessionId) this.#closed?.add({ lead, name, provider, sessionId, folder, path })
     if (!worker.closedByLead)
       this.#tellLead(lead, workerClosedNotice(name, sessionId !== undefined))
   }
@@ -205,7 +226,8 @@ export class Workers {
     const folders = await lead.host.folders()
     const record = this.#closed?.find(lead.session, request.name.trim().toLowerCase())
     if (!record) return refused(request.id, 'unknown-worker')
-    const folder = folders.find((entry) => entry.name === record.folder)
+    // The same folder, not one of the same name: a conversation ID means another conversation elsewhere.
+    const folder = folders.find((entry) => entry.path === record.path)
     if (!folder) return refused(request.id, 'unknown-folder')
     if (!this.#reserve(lead.session, lead.host.cap())) return refused(request.id, 'cap-reached')
     // Taken out while it opens, so a second resume of the same worker can't start it twice.
@@ -254,11 +276,16 @@ export class Workers {
       if (turn?.status === 'working') worker.stoppedTurn = turn.id
     } else {
       worker.closedByLead = true
+      let closed: boolean
       try {
-        await lead.host.closePane(target.launchId)
+        closed = await lead.host.closePane(target.launchId)
       } catch (error) {
         worker.closedByLead = false
         return gone(request.id, error)
+      }
+      if (!closed) {
+        worker.closedByLead = false
+        return refused(request.id, 'pinned')
       }
     }
     return { type: 'result', id: request.id, ok: true, worker: name }
@@ -283,7 +310,9 @@ export class Workers {
       lead: lead.session,
       provider: launch.provider,
       folder: launch.folder.name,
+      path: launch.folder.path,
       sessionId,
+      expects: sessionId,
       seen: false,
       settledTurn: undefined,
       stoppedTurn: undefined,
@@ -329,57 +358,50 @@ export class Workers {
       )
   }
 
-  /** A user-started launch reported its conversation: a lead gets the notices kept for it, and a closed worker's conversation is that worker again. */
-  #returned(launchId: string, session: string): void {
-    const kept = this.#kept.get(session)
-    this.#kept.delete(session)
-    for (const text of kept ?? []) this.#mail.tell(launchId, text)
-    this.#adopt(launchId, session).catch((error: unknown) =>
-      console.error('Restoring a worker failed:', error)
-    )
-  }
-
-  /** A closed worker's conversation reopened outside resume_worker, as the app does for its pane after a restart. */
-  async #adopt(launchId: string, session: string): Promise<void> {
-    const host = this.#host
-    const closed = this.#closed
-    const launch = this.#mail.live().find((entry) => entry.launchId === launchId)
-    const provider = launch?.agent?.provider
-    const records = provider ? (closed?.ofConversation(provider, session) ?? []) : []
-    if (!host || !closed || !launch || !records.length) return
-    const folders = await host.folders()
-    const record = records.find(
-      ({ folder }) => folders.find((entry) => entry.name === folder)?.path === launch.cwd
-    )
-    if (!record) return
-    if (this.#open.has(launchId) || closed.find(record.lead, record.name) !== record) return
-    closed.remove(record)
-    this.#mail.names.assign(launchId, record.name)
-    const worker: OpenWorker = {
-      lead: record.lead,
-      provider: record.provider,
-      folder: record.folder,
-      sessionId: session,
-      // It reopens on its last turn, which its lead already heard about.
-      seen: false,
-      settledTurn: undefined,
-      stoppedTurn: undefined,
-      closedByLead: false
-    }
-    this.#open.set(launchId, worker)
-    this.#settle(launchId, worker, launch.session?.telemetry?.turn ?? null)
+  /** A lead's conversation is open: it gets the notices kept for it. */
+  #returned(launchId: string): void {
+    const lead = this.#conversationOf(launchId, this.#mail.live())
+    const kept = lead && this.#kept.get(lead)
+    if (!lead || !kept) return
+    this.#kept.delete(lead)
+    for (const text of kept) this.#mail.tell(launchId, text)
   }
 
   #asLead(caller: string): MailError | { host: WorkerHost; session: string } {
     if (this.#open.has(caller)) return 'not-a-lead'
     const host = this.#host
     if (!host) return 'workers-off'
-    const session = this.#sessionOf(caller, this.#mail.live())
+    const session = this.#conversationOf(caller, this.#mail.live())
     return session ? { host, session } : 'no-session'
   }
 
-  #sessionOf(launchId: string, live: LaunchStatus[]): string | undefined {
-    return live.find((launch) => launch.launchId === launchId)?.session?.id
+  #conversationOf(launchId: string, live: LaunchStatus[]): string | undefined {
+    const launch = live.find((entry) => entry.launchId === launchId)
+    return launch && conversationOf(launch)
+  }
+
+  /** A closed worker's conversation reopened in its folder outside resume_worker, as the app does for its pane after a restart: it is that worker again, before its program starts. */
+  #reopened(
+    launchId: string,
+    { provider, sessionId, cwd }: { provider: MailProvider; sessionId: string; cwd: string }
+  ): void {
+    const record = this.#closed?.ofConversation(provider, sessionId, cwd)
+    if (!record || this.#open.has(launchId)) return
+    this.#closed?.remove(record)
+    this.#mail.names.assign(launchId, record.name)
+    this.#open.set(launchId, {
+      lead: record.lead,
+      provider,
+      folder: record.folder,
+      path: record.path,
+      sessionId,
+      expects: sessionId,
+      // It reopens on its last turn, which its lead already heard about.
+      seen: false,
+      settledTurn: undefined,
+      stoppedTurn: undefined,
+      closedByLead: false
+    })
   }
 
   #reserve(session: string, cap: number): boolean {

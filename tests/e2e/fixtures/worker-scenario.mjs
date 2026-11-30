@@ -61,7 +61,17 @@ const report = (sessionId, turn) =>
 
 // The app restores the lead's pane after a restart by resuming its conversation.
 const lead = !options.length || (options.length === 2 && options[1] === LEAD_SESSION)
-if (!lead) {
+if (options.length === 2 && options[1] === WORKER_SESSION) {
+  // The app restored the worker's pane: its first hello, before any status event, already says worker.
+  const mail = createConnection({ path: mailPath }, () =>
+    mail.write(`${JSON.stringify({ type: 'hello', launchId, token })}\n`)
+  )
+  mail.setEncoding('utf8')
+  const hello = await new Promise((resolve) => mail.once('data', resolve))
+  print(`Restored worker: ${JSON.parse(hello.split('\n')[0]).worker}`)
+  await report(WORKER_SESSION, null)
+  for await (const line of createInterface({ input: process.stdin, terminal: false })) void line
+} else if (!lead) {
   const resumed = options[0] === '--resume'
   const expected = resumed
     ? ['--resume', WORKER_SESSION, 'Go on.']
@@ -125,7 +135,8 @@ if (!lead) {
     }),
     close: () => ({ type: 'close', name: worker }),
     resume: () => ({ type: 'resume', name: worker, prompt: 'Go on.' }),
-    closed: () => ({ type: 'agents', show: 'closed' })
+    closed: () => ({ type: 'agents', show: 'closed' }),
+    workers: () => ({ type: 'agents' })
   }
   for await (const command of createInterface({ input: process.stdin, terminal: false })) {
     const request = requests[command]?.()
@@ -133,10 +144,14 @@ if (!lead) {
     const reply = await ask(request)
     if (reply.worker) worker = reply.worker
     if (command === 'closed') worker = reply.closed?.[0]?.name ?? worker
+    const mine = reply.agents?.filter((agent) => agent.yours) ?? []
+    if (command === 'workers') worker = mine[0]?.name ?? worker
     print(
       command === 'closed'
         ? `Closed workers: ${reply.closed?.length}`
-        : `${command}: ${reply.ok ? 'ok' : reply.error}`
+        : command === 'workers'
+          ? `Open workers: ${mine.length}`
+          : `${command}: ${reply.ok ? 'ok' : reply.error}`
     )
   }
 }

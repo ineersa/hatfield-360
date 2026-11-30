@@ -62,6 +62,8 @@ const desktopApi: DesktopApi = {
     ipcRenderer.on(AGENT_CHANNELS.worker, listener)
     return () => ipcRenderer.removeListener(AGENT_CHANNELS.worker, listener)
   },
+  answerWorkerClose: (ticket, closed) =>
+    ipcRenderer.invoke(AGENT_CHANNELS.workerClose, ticket, closed),
   subscribeAgentSessions: (callback) => {
     const listener = (_event: unknown, snapshot: AgentSnapshot): void => callback(snapshot)
     ipcRenderer.on(AGENT_CHANNELS.changed, listener)

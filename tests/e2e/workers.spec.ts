@@ -6,10 +6,10 @@ import { makeTempDir, withApp } from './launch-app'
 
 const fixture = resolve(__dirname, 'fixtures/worker-scenario.mjs')
 
-/** Types a command into the lead's pane, which is the first tab's. */
-async function tell(page: Page, command: string) {
-  await page.getByRole('tab').first().click()
-  await page.getByTestId('terminal-pane').first().click()
+/** Types a command into the lead's pane; its tab is the first unless a pinned one leads the strip. */
+async function tell(page: Page, command: string, tab = 0) {
+  await page.getByRole('tab').nth(tab).click()
+  await page.getByRole('tabpanel').getByTestId('terminal-pane').click()
   await page.keyboard.type(command)
   await page.keyboard.press('Enter')
 }
@@ -54,6 +54,18 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
         await expect(shown).toContainText('Worker started with its options')
         await expect(shown).toContainText('Folder: worker-folder')
 
+        // A worker the user pinned stays open, and its lead is told so.
+        await tabs.nth(1).click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Pin Session' }).click()
+        await expect(tabs.first()).toHaveAccessibleName(/ · pinned$/)
+        await tell(page, 'close', 1)
+        await expect(lead).toContainText('close: pinned')
+        await expect(tabs).toHaveCount(2)
+        await tabs.first().click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Unpin Session' }).click()
+        await expect(tabs.nth(1)).toBeVisible()
+        await expect(page.getByRole('tab', { name: / · pinned$/ })).toHaveCount(0)
+
         await tell(page, 'close')
         await expect(lead).toContainText('close: ok')
         await expect(tabs).toHaveCount(1)
@@ -66,24 +78,30 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
         await expect(tabs).toHaveCount(2)
         await tabs.nth(1).click()
         await expect(shown).toContainText('Worker resumed its conversation')
-        await tell(page, 'close')
-        await expect(lead).toContainText('close: ok')
-        await expect(tabs).toHaveCount(1)
       },
       { userDataDir }
     )
-    // After a restart the lead's restored conversation still has its closed worker and can resume it.
+    // After a restart the lead's restored conversation has its workers back, open and closed.
     await withApp(
       async (_app, page) => {
         const tabs = page.getByRole('tab')
-        const lead = page.getByTestId('terminal-pane').first().locator('.xterm-rows')
+        const shown = page.getByRole('tabpanel').getByTestId('terminal-pane').locator('.xterm-rows')
+        // The worker left open is restored as that worker, known before its first status event.
+        await expect(tabs).toHaveCount(2)
+        await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
+        await expect(shown).toContainText('Restored worker: true')
+        await tabs.first().click()
+        await expect(shown).toContainText('Lead ready')
+        await tell(page, 'workers')
+        await expect(shown).toContainText('Open workers: 1')
+        await tell(page, 'close')
+        await expect(shown).toContainText('close: ok')
         await expect(tabs).toHaveCount(1)
-        await expect(lead).toContainText('Lead ready')
         await tell(page, 'closed')
-        await expect(lead).toContainText('Closed workers: 1')
+        await expect(shown).toContainText('Closed workers: 1')
         await tell(page, 'resume')
-        await expect(lead).toContainText('resume: ok')
-        await expect(lead).toContainText('Reply: Went on')
+        await expect(shown).toContainText('resume: ok')
+        await expect(shown).toContainText('Reply: Went on')
         await expect(tabs).toHaveCount(2)
       },
       { userDataDir }

@@ -10,8 +10,8 @@ import { workspaceStore } from '../workspace/workspace-store'
 import type { WorkerHost, WorkerLaunch } from './worker-host'
 import { workerRecordsFile } from './worker-records-file'
 
-/** How long the window has to open a worker's pane before its lead is told the start failed. */
-const OPEN_LIMIT_MS = 30_000
+/** How long the window has to open or close a worker's pane before its lead is told it failed. */
+const WINDOW_LIMIT_MS = 30_000
 
 type Ticket = {
   owner: WebContents
@@ -33,6 +33,25 @@ export function takeWorkerTicket(
   clearTimeout(ticket.timer)
   return ticket
 }
+
+type Close = { owner: WebContents; settle: (closed: boolean) => void }
+const closes = new Map<string, Close & { timer: ReturnType<typeof setTimeout> }>()
+
+/** The window's answer to a close it was asked for: whether the pane closed. */
+export function answerWorkerClose(owner: WebContents, id: string, closed: boolean): void {
+  const close = closes.get(id)
+  if (close?.owner !== owner) return
+  closes.delete(id)
+  clearTimeout(close.timer)
+  close.settle(closed)
+}
+
+type Reopened = Parameters<WorkerHost['onReopened']>[0]
+let reopened: Reopened | undefined
+
+/** The app is reopening a conversation in a pane: a closed worker's is that worker again. */
+export const workerConversationReopened: Reopened = (launchId, conversation) =>
+  reopened?.(launchId, conversation)
 
 function send(owner: WebContents, request: AgentWorkerRequest): void {
   if (!owner.isDestroyed()) owner.send(AGENT_CHANNELS.worker, request)
@@ -64,7 +83,7 @@ export function workerPanes(): WorkerHost {
         const timer = setTimeout(() => {
           tickets.delete(id)
           settle({ error: new Error("The window didn't open the worker's pane.") })
-        }, OPEN_LIMIT_MS)
+        }, WINDOW_LIMIT_MS)
         tickets.set(id, { owner, request, settle, timer })
         send(owner, {
           kind: 'open',
@@ -84,8 +103,18 @@ export function workerPanes(): WorkerHost {
     closePane: (launchId) => {
       const pane = launchPane(launchId)
       if (!pane) return Promise.reject(new Error("The worker's pane is gone."))
-      send(pane.owner, { kind: 'close', terminalId: pane.terminalId })
-      return Promise.resolve()
+      return new Promise((resolve, reject) => {
+        const ticket = randomUUID()
+        const timer = setTimeout(() => {
+          closes.delete(ticket)
+          reject(new Error("The window didn't answer the worker's close."))
+        }, WINDOW_LIMIT_MS)
+        closes.set(ticket, { owner: pane.owner, settle: resolve, timer })
+        send(pane.owner, { kind: 'close', terminalId: pane.terminalId, ticket })
+      })
+    },
+    onReopened: (listener) => {
+      reopened = listener
     },
     folders: async () =>
       (await workspaceStore.view()).folders

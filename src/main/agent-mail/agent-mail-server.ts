@@ -353,12 +353,21 @@ export class AgentMailServer {
       from,
       text: request.text,
       replyTo: request.replyTo ?? null,
-      sentAt: this.#now(),
-      ...(copyTo ? { to: toName, cc: this.#names.of(copyTo.launchId) } : {})
+      sentAt: this.#now()
     }
     const delivered = this.#deliver(recipient.launchId, message, caller)
+    // Only the lead's copy carries `to` and `cc`: they mark a message as not addressed to its reader.
     if (copyTo)
-      this.#deliver(copyTo.launchId, { ...message, text: `${COPY_NOTE}\n\n${message.text}` }, null)
+      this.#deliver(
+        copyTo.launchId,
+        {
+          ...message,
+          text: `${COPY_NOTE}\n\n${message.text}`,
+          to: toName,
+          cc: this.#names.of(copyTo.launchId)
+        },
+        null
+      )
     return { type: 'result', id: request.id, ok: true, messageId: message.id, delivered }
   }
 }
