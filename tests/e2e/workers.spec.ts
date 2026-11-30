@@ -57,9 +57,10 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
         await expect(lead).toContainText('hidden: unknown-folder')
         // The Agents list shows who leads whom.
         await expect(
-          page.getByRole('button', { name: /· [a-z]+-\d+ · worker of [a-z]+-\d+$/ })
+          page.getByRole('button', { name: /· [a-z]+-\d+ · lead [a-z]+-\d+$/ })
         ).toBeVisible()
         await expect(page.getByRole('button', { name: /· [a-z]+-\d+ · 1 worker$/ })).toBeVisible()
+        await page.screenshot({})
         await page.screenshot({})
         await tabs.nth(1).click()
         await expect(shown).toContainText('Worker started with its options')

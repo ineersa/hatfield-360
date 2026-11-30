@@ -133,9 +133,7 @@ export function peerRelation(session: AgentSession, all: AgentSession[]): string
   const peer = session.peer
   if (!peer) return null
   if (peer.worker)
-    return peer.lead
-      ? `${peer.name} · worker of ${peer.lead}`
-      : `${peer.name} · worker, lead closed`
+    return peer.lead ? `${peer.name} · lead ${peer.lead}` : `${peer.name} · lead closed`
   const workers = all.filter((other) => other.peer?.worker && other.peer.lead === peer.name).length
   return workers ? `${peer.name} · ${workers} ${workers === 1 ? 'worker' : 'workers'}` : null
 }
@@ -195,8 +193,6 @@ export function AgentSessionRows({
         const repeatCount =
           state === 'scheduled' ? (scheduleCount > 1 ? scheduleCount : 0) : scheduleCount
         const relation = peerRelation(session, all)
-        // The name sits on the title line, so the line below carries only the role.
-        const role = relation && session.peer ? relation.slice(session.peer.name.length + 3) : null
         const accessibleName = [providerIdentity, title, label, relation]
           .filter(Boolean)
           .join(' · ')
@@ -257,30 +253,16 @@ export function AgentSessionRows({
                               displayName
                             )}
                           </span>
-                          {role && session.peer ? (
-                            <span className="type-hint shrink-0 text-muted-foreground">
-                              {session.peer.name}
-                            </span>
-                          ) : null}
                         </span>
                         {status ||
-                        role ||
                         session.runningChildren ||
                         session.runningScripts ||
                         repeatCount ? (
                           <span className="type-hint flex min-w-0 items-center gap-2.5 text-muted-foreground">
                             {status ? (
-                              <span
-                                className={cn('flex shrink-0 items-center gap-1', status.color)}
-                              >
+                              <span className={cn('flex min-w-0 items-center gap-1', status.color)}>
                                 <status.icon className="size-3.5 shrink-0" aria-hidden />
                                 <span className="truncate">{label}</span>
-                              </span>
-                            ) : null}
-                            {role ? (
-                              <span className="flex min-w-0 items-center gap-1">
-                                <Network className="size-3.5 shrink-0" aria-hidden />
-                                <span className="truncate">{role}</span>
                               </span>
                             ) : null}
                             {repeatCount ? (
@@ -305,6 +287,12 @@ export function AgentSessionRows({
                                 {session.runningScripts}
                               </span>
                             ) : null}
+                          </span>
+                        ) : null}
+                        {relation ? (
+                          <span className="type-hint flex min-w-0 items-center gap-1 text-muted-foreground">
+                            <Network className="size-3.5 shrink-0" aria-hidden />
+                            <span className="truncate">{relation}</span>
                           </span>
                         ) : null}
                       </span>
