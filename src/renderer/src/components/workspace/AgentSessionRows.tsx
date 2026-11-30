@@ -132,7 +132,10 @@ export function sessionState(session: AgentSession): keyof typeof statuses | nul
 export function peerRelation(session: AgentSession, all: AgentSession[]): string | null {
   const peer = session.peer
   if (!peer) return null
-  if (peer.worker) return peer.lead ? `Worker of ${peer.lead}` : 'Worker · lead closed'
+  if (peer.worker)
+    return peer.lead
+      ? `${peer.name} · worker of ${peer.lead}`
+      : `${peer.name} · worker, lead closed`
   const workers = all.filter((other) => other.peer?.worker && other.peer.lead === peer.name).length
   return workers ? `${peer.name} · ${workers} ${workers === 1 ? 'worker' : 'workers'}` : null
 }
@@ -192,6 +195,8 @@ export function AgentSessionRows({
         const repeatCount =
           state === 'scheduled' ? (scheduleCount > 1 ? scheduleCount : 0) : scheduleCount
         const relation = peerRelation(session, all)
+        // The name sits on the title line, so the line below carries only the role.
+        const role = relation && session.peer ? relation.slice(session.peer.name.length + 3) : null
         const accessibleName = [providerIdentity, title, label, relation]
           .filter(Boolean)
           .join(' · ')
@@ -206,8 +211,7 @@ export function AgentSessionRows({
           session.runningScripts !== null && `Background scripts: ${session.runningScripts}`,
           session.worktree && session.worktree !== session.cwd && `Worktree: ${session.worktree}`,
           session.cwd,
-          session.peer && `Peer name: ${session.peer.name}`,
-          session.peer?.worker && relation
+          relation ?? (session.peer && `Peer name: ${session.peer.name}`)
         ]
           .filter(Boolean)
           .join(' · ')
@@ -242,32 +246,41 @@ export function AgentSessionRows({
                         className="size-session-icon"
                       />
                       <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate">
-                          {prefix ? (
-                            <>
-                              <span className="text-muted-foreground">{prefix}</span>
-                              {title}
-                            </>
-                          ) : (
-                            displayName
-                          )}
+                        <span className="flex min-w-0 items-baseline gap-2">
+                          <span className="min-w-0 flex-1 truncate">
+                            {prefix ? (
+                              <>
+                                <span className="text-muted-foreground">{prefix}</span>
+                                {title}
+                              </>
+                            ) : (
+                              displayName
+                            )}
+                          </span>
+                          {role && session.peer ? (
+                            <span className="type-hint shrink-0 text-muted-foreground">
+                              {session.peer.name}
+                            </span>
+                          ) : null}
                         </span>
                         {status ||
-                        relation ||
+                        role ||
                         session.runningChildren ||
                         session.runningScripts ||
                         repeatCount ? (
                           <span className="type-hint flex min-w-0 items-center gap-2.5 text-muted-foreground">
                             {status ? (
-                              <span className={cn('flex min-w-0 items-center gap-1', status.color)}>
+                              <span
+                                className={cn('flex shrink-0 items-center gap-1', status.color)}
+                              >
                                 <status.icon className="size-3.5 shrink-0" aria-hidden />
                                 <span className="truncate">{label}</span>
                               </span>
                             ) : null}
-                            {relation ? (
+                            {role ? (
                               <span className="flex min-w-0 items-center gap-1">
                                 <Network className="size-3.5 shrink-0" aria-hidden />
-                                <span className="truncate">{relation}</span>
+                                <span className="truncate">{role}</span>
                               </span>
                             ) : null}
                             {repeatCount ? (

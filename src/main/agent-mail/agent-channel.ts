@@ -80,7 +80,7 @@ const LEAD_TOOLS = [
   {
     name: 'start_worker',
     description:
-      'Start a worker: a new assistant in its own Hatfield 360 pane, in a folder of the open workspace, with your prompt as its first turn. Returns its name. You are told when its turn finishes, with its reply.',
+      'Start a worker: a new assistant in its own Hatfield 360 pane, in a project folder of the open workspace, with your prompt as its first turn. Returns its name. You are told when its turn finishes, with its reply.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -91,7 +91,7 @@ const LEAD_TOOLS = [
         },
         folder: {
           type: 'string',
-          description: 'A workspace folder name, as list_peers lists it under folders.'
+          description: 'A project folder name, as list_peers lists it under folders.'
         },
         prompt: {
           type: 'string',
@@ -270,7 +270,7 @@ const ERRORS: Record<string, string> = {
     "Your session hasn't reported to Hatfield 360 yet. Try again after your current turn.",
   'unknown-provider': 'The provider must be "claude" or "hatfield".',
   'unknown-folder':
-    'That is not a folder of the open workspace. Run list_peers to see the folders you can use.',
+    'That is not a project folder of the open workspace. Run list_peers to see the folders you can use.',
   'unknown-worker':
     'You have no worker by that name. Run list_peers with show "all" to see your open and closed workers.',
   'not-your-worker': 'That peer is not one of your workers.',

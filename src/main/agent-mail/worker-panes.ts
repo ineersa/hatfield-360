@@ -118,7 +118,8 @@ export function workerPanes(): WorkerHost {
     },
     folders: async () =>
       (await workspaceStore.view()).folders
-        .filter((folder) => !folder.missing)
+        // Only folders shown in Projects: the Agents list groups by them, so a worker is listed under its own.
+        .filter((folder) => folder.kind === 'project' && !folder.missing)
         .map(({ name, path }) => ({ name, path })),
     cap: () => cap,
     loadRecords: records.load,

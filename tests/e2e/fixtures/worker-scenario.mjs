@@ -133,6 +133,7 @@ if (options.length === 2 && options[1] === WORKER_SESSION) {
       model: 'haiku',
       reasoning: 'low'
     }),
+    hidden: () => ({ type: 'start', provider: 'claude', folder: 'hidden-folder', prompt: TASK }),
     close: () => ({ type: 'close', name: worker }),
     resume: () => ({ type: 'resume', name: worker, prompt: 'Go on.' }),
     closed: () => ({ type: 'agents', show: 'closed' }),

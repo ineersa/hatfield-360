@@ -18,10 +18,12 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
   const [dir, cleanup] = await makeTempDir('workers')
   const project = join(dir, 'lead-project')
   const folder = join(dir, 'worker-folder')
-  await Promise.all([mkdir(project), mkdir(folder)])
+  const hidden = join(dir, 'hidden-folder')
+  await Promise.all([mkdir(project), mkdir(folder), mkdir(hidden)])
   const [userDataDir, cleanUserData] = await seedWorkspace([
     { path: project, kind: 'project' },
-    { path: folder, kind: 'folder' }
+    { path: folder, kind: 'project' },
+    { path: hidden, kind: 'folder' }
   ])
   try {
     await writeFile(
@@ -50,9 +52,15 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
         // It opened in a tab of its own, behind the lead's.
         await expect(tabs).toHaveCount(2)
         await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
+        // A folder hidden from Projects takes no worker: the Agents list would have no place for it.
+        await tell(page, 'hidden')
+        await expect(lead).toContainText('hidden: unknown-folder')
         // The Agents list shows who leads whom.
-        await expect(page.getByRole('button', { name: /· Worker of [a-z]+-\d+$/ })).toBeVisible()
+        await expect(
+          page.getByRole('button', { name: /· [a-z]+-\d+ · worker of [a-z]+-\d+$/ })
+        ).toBeVisible()
         await expect(page.getByRole('button', { name: /· [a-z]+-\d+ · 1 worker$/ })).toBeVisible()
+        await page.screenshot({})
         await tabs.nth(1).click()
         await expect(shown).toContainText('Worker started with its options')
         await expect(shown).toContainText('Folder: worker-folder')
