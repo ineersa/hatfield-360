@@ -18,10 +18,11 @@ describe('pythonConfiguration', () => {
     await writeFile(join(root, name, 'pyvenv.cfg'), 'home = /usr/bin\n')
   }
 
-  it('names a `venv` folder to ty as the folder, never its interpreter', async () => {
+  it("names a `venv` folder to ty as the folder, never its interpreter, below the project's own config", async () => {
     await makeVenv('venv')
+    // VIRTUAL_ENV, not ty's editor settings, which would override an environment its config chooses.
     expect(await pythonConfiguration(root)).toEqual({
-      settings: { ty: { configuration: { environment: { python: join(root, 'venv') } } } }
+      environment: { VIRTUAL_ENV: join(root, 'venv') }
     })
   })
 

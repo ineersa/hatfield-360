@@ -141,7 +141,11 @@ class LanguageServerSessions {
     )
     const child = spawn(file, args, {
       cwd: root,
-      env: command.node ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : process.env,
+      env: {
+        ...process.env,
+        ...configuration.environment,
+        ...(command.node ? { ELECTRON_RUN_AS_NODE: '1' } : {})
+      },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
     })

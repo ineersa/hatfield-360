@@ -19,6 +19,8 @@ export type ServerConfiguration = {
   initializationOptions?: JsonObject
   /** Answers to the server's `workspace/configuration` requests, also pushed once it starts. */
   settings?: JsonObject
+  /** Variables added to the server process's environment. */
+  environment?: Record<string, string>
 }
 
 /** How to start a server: a script run on Electron's own Node, or an executable. */
@@ -224,8 +226,9 @@ async function tyTypeshed(): Promise<string[]> {
 }
 
 /**
- * ty finds a project's `.venv` itself, but not a `venv` folder, so it is named for it. As a folder,
- * which ty reads; its interpreter, the repository's own file, is never run.
+ * ty finds a project's `.venv` itself, but not a `venv` folder, so it is named for it in
+ * `VIRTUAL_ENV`, which an environment the project's ty config chooses still overrides. ty reads the
+ * folder; its interpreter, the repository's own file, is never run.
  */
 export async function pythonConfiguration(root: string): Promise<ServerConfiguration> {
   const venv = join(root, 'venv')
@@ -233,9 +236,7 @@ export async function pythonConfiguration(root: string): Promise<ServerConfigura
     exists(join(root, '.venv')),
     exists(join(venv, 'pyvenv.cfg'))
   ])
-  return !dotVenv && plainVenv
-    ? { settings: { ty: { configuration: { environment: { python: venv } } } } }
-    : {}
+  return !dotVenv && plainVenv ? { environment: { VIRTUAL_ENV: venv } } : {}
 }
 
 /** Go's standard library and module cache, as the user's `go` reports them; none without Go. */
