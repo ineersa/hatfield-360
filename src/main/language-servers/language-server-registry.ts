@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { unpackedPath } from '../asar-unpacked-path'
 import { constants } from 'node:fs'
-import { access, readdir } from 'node:fs/promises'
+import { access, mkdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, parse } from 'node:path'
@@ -19,6 +19,8 @@ export type ServerConfiguration = {
   initializationOptions?: JsonObject
   /** Answers to the server's `workspace/configuration` requests, also pushed once it starts. */
   settings?: JsonObject
+  /** Variables set in the server process's environment; null removes one the app inherited. */
+  environment?: Record<string, string | null>
 }
 
 /** How to start a server: a script run on Electron's own Node, or an executable. */
@@ -55,26 +57,6 @@ const exists = (path: string): Promise<boolean> =>
     () => true,
     () => false
   )
-
-/**
- * The `site-packages` folders of the project's virtualenv (`.venv` or `venv` in its root), found by
- * listing it. Its interpreter is the repository's own file, so it is never run.
- */
-async function virtualenvPackages(root: string): Promise<string[]> {
-  for (const folder of ['.venv', 'venv']) {
-    const venv = join(root, folder)
-    const candidates =
-      process.platform === 'win32'
-        ? [join(venv, 'Lib', 'site-packages')]
-        : (await readdir(join(venv, 'lib')).catch(() => []))
-            .filter((name) => /^python\d/.test(name))
-            .map((name) => join(venv, 'lib', name, 'site-packages'))
-    const present = await Promise.all(candidates.map(exists))
-    const found = candidates.filter((_, index) => present[index])
-    if (found.length > 0) return found
-  }
-  return []
-}
 
 /** A tool that hangs or waits on the network (a toolchain download) gives up and counts as missing. */
 const TOOL_TIMEOUT_MS = 10_000
@@ -159,7 +141,7 @@ async function intelephenseConfiguration(
 
 /**
  * A script run on the app's own Node; `resolve` finds it lazily, as a literal path tools can follow.
- * Packaged, a script unpacked from the asar runs from there (basedpyright changes into its own folder).
+ * Packaged, a script unpacked from the asar runs from there.
  */
 const nodeScript =
   (resolve: () => string, ...args: string[]) =>
@@ -217,7 +199,7 @@ const onPath =
 
 /**
  * Where Python finds modules (its standard library, site-packages, `PYTHONPATH`), as the user's
- * `python3` reports it: basedpyright resolves imports there when typeshed has no stub. In home,
+ * `python3` reports it: ty resolves imports there when typeshed has no stub. In home,
  * only Python's own folders count.
  */
 async function pythonSources(): Promise<string[]> {
@@ -226,6 +208,43 @@ async function pythonSources(): Promise<string[]> {
   const [home = homedir()] = await realRoots([homedir()])
   const folders = await realRoots(python.path)
   return folders.filter((folder) => isPythonLibraryFolder(folder, home))
+}
+
+const tyCommand = onPath('ty', ['server'], 'Install it with `uv tool install ty`.')
+
+/**
+ * Where ty writes out the typeshed stubs built into it, for Go to Definition to open. Made here if
+ * missing, as library folders are found once per run and ty writes it only on its first lookup;
+ * nothing is made without ty.
+ */
+async function tyTypeshed(): Promise<string[]> {
+  if ('missing' in (await tyCommand())) return []
+  // XDG says a relative path is ignored, as ty does.
+  const xdg = process.env['XDG_CACHE_HOME']
+  const cache = xdg !== undefined && isAbsolute(xdg) ? xdg : join(homedir(), '.cache')
+  const folder = join(cache, 'ty', 'vendored', 'typeshed')
+  return mkdir(folder, { recursive: true }).then(
+    () => [folder],
+    () => []
+  )
+}
+
+/**
+ * ty finds a project's `.venv` itself, but not a `venv` folder, so it is named for it in
+ * `VIRTUAL_ENV`, which an environment the project's ty config chooses still overrides. ty reads the
+ * folder; its interpreter, the repository's own file, is never run. An environment active in the
+ * shell the app was started from belongs to some other project, so ty never inherits it (without a
+ * project environment it still finds that shell's `python` on PATH).
+ */
+export async function pythonConfiguration(root: string): Promise<ServerConfiguration> {
+  const venv = join(root, 'venv')
+  const [dotVenv, plainVenv] = await Promise.all([
+    exists(join(root, '.venv')),
+    exists(join(venv, 'pyvenv.cfg'))
+  ])
+  return {
+    environment: { VIRTUAL_ENV: !dotVenv && plainVenv ? venv : null, CONDA_PREFIX: null }
+  }
 }
 
 /** Go's standard library and module cache, as the user's `go` reports them; none without Go. */
@@ -239,23 +258,6 @@ async function goSources(): Promise<string[]> {
     return stdout.split(/\r?\n/).filter(Boolean)
   } catch {
     return []
-  }
-}
-
-/**
- * basedpyright runs the interpreter it is given, or else the project's own `.venv/bin/python`: a
- * file from the repository. So it always gets the user's interpreter (or, without one, a venv
- * folder, which stops it looking), and the project's packages as extra import paths.
- */
-export async function pythonConfiguration(root: string): Promise<ServerConfiguration> {
-  const [python, packages] = await Promise.all([userPython(), virtualenvPackages(root)])
-  return {
-    settings: {
-      python: {
-        ...(python ? { pythonPath: python.executable } : { venvPath: root }),
-        analysis: { extraPaths: packages }
-      }
-    }
   }
 }
 
@@ -310,15 +312,9 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
   {
     name: 'Python',
     languages: ['python'],
-    command: nodeScript(() => require.resolve('basedpyright/langserver.index.js'), '--stdio'),
-    librarySources: async () => [
-      ...(await packageFolder(
-        () => require.resolve('basedpyright/package.json'),
-        'dist',
-        'typeshed-fallback'
-      )()),
-      ...(await pythonSources())
-    ],
+    // ty finds the project's virtualenv and the interpreter on PATH by their files, never running one.
+    command: tyCommand,
+    librarySources: async () => [...(await tyTypeshed()), ...(await pythonSources())],
     configure: (root) => pythonConfiguration(root)
   },
   {

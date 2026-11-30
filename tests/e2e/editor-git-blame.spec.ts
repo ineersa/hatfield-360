@@ -65,12 +65,9 @@ test("git blame shows the caret's line's commit at its end, follows the caret an
         await expect(note(page)).toHaveCount(0)
         await page.keyboard.press('Control+Backquote')
         await expect(note(page)).toHaveText(/^You\s\(Uncommitted\schanges\)$/)
-        // Main writes settings one at a time: once this write is answered, the key's three are on disk.
+        // Main writes settings.json one change at a time: once this unchanged one is written, the key's is too.
         await page.evaluate(() =>
-          Reflect.apply(globalThis.desktop.updateSetting, undefined, [
-            'terminal.gpuAcceleration',
-            false
-          ])
+          globalThis.desktop.updateSetting('terminal.gpuAcceleration', false)
         )
         expect(
           JSON.parse(await readFile(join(fixture.userData, 'settings.json'), 'utf8'))

@@ -15,7 +15,8 @@ import {
 } from '@/components/workspace/WorkspaceNotices'
 import { TrashDialog } from '@/components/files/TrashDialog'
 import { type FileTargets, useSourceControlStore } from '@/state/source-control-store'
-import { useStashStore } from '@/state/stash-store'
+import { type GitPanelTab, useStashStore } from '@/state/stash-store'
+import { cn } from '@/lib/class-names'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import { useWorktreeStore } from '@/state/worktree-store'
 import { ActionFailureNotice } from './ActionFailureNotice'
@@ -33,10 +34,58 @@ import { RollbackDialog } from './RollbackDialog'
 import { AbortOperationDialog } from './AbortOperationDialog'
 import { BranchDialogs } from './BranchDialogs'
 import { StashDialogs } from './StashDialogs'
+import { StashView } from './StashView'
 import { ReviewDialogs } from './ReviewDialogs'
 import { useRepositoryReviews } from './use-repository-reviews'
 
 const ICON = 'size-4.5'
+
+const TABS: { tab: GitPanelTab; label: string }[] = [
+  { tab: 'commit', label: 'Commit' },
+  { tab: 'stash', label: 'Stash' }
+]
+
+/** Commit and Stash, as the panel's title; the arrow keys move between them. */
+function PanelTabs({
+  tab,
+  onTab
+}: {
+  tab: GitPanelTab
+  onTab: (tab: GitPanelTab) => void
+}): React.JSX.Element {
+  return (
+    <div role="tablist" aria-label="Git" className="flex min-w-0 flex-1 items-center gap-0.5">
+      {TABS.map((entry, index) => (
+        <button
+          key={entry.tab}
+          id={`git-panel-tab-${entry.tab}`}
+          type="button"
+          role="tab"
+          aria-selected={entry.tab === tab}
+          tabIndex={entry.tab === tab ? 0 : -1}
+          onClick={() => onTab(entry.tab)}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+            event.preventDefault()
+            const step = event.key === 'ArrowLeft' ? TABS.length - 1 : 1
+            const next = TABS[(index + step) % TABS.length]
+            if (!next) return
+            onTab(next.tab)
+            document.getElementById(`git-panel-tab-${next.tab}`)?.focus()
+          }}
+          className={cn(
+            'type-panel-title truncate rounded-component px-2 py-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+            entry.tab === tab
+              ? 'bg-selection-inactive text-foreground'
+              : 'text-muted-foreground hover:bg-hover hover:text-foreground'
+          )}
+        >
+          {entry.label}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 /**
  * Git side panel: each working tree's changes to check, commit, push, pull or roll back. Nothing
@@ -48,6 +97,8 @@ export function GitPanel(): React.JSX.Element {
   const checked = useSourceControlStore((state) => state.checked)
   const toAdd = useSourceControlStore((state) => state.toAdd)
   const openStash = useStashStore((state) => state.openStash)
+  const tab = useStashStore((state) => state.tab)
+  const showTab = useStashStore((state) => state.showTab)
   const collapsed = useSourceControlStore((state) => state.collapsed)
   const unversionedOpen = useSourceControlStore((state) => state.unversionedOpen)
   const openFolders = useSourceControlStore((state) => state.openFolders)
@@ -109,8 +160,8 @@ export function GitPanel(): React.JSX.Element {
 
   return (
     <>
-      <div className="flex h-panel-header shrink-0 items-center gap-1 pt-1 pr-2 pl-4">
-        <h2 className="type-panel-title min-w-0 flex-1 truncate">Commit</h2>
+      <div className="flex h-panel-header shrink-0 items-center gap-1 pt-1 pr-2 pl-2">
+        <PanelTabs tab={tab} onTab={showTab} />
         <PanelHeaderButton
           label="Refresh"
           busy={running === 'refresh'}
@@ -119,64 +170,83 @@ export function GitPanel(): React.JSX.Element {
         >
           <RefreshCw className={ICON} strokeWidth={1.75} aria-hidden />
         </PanelHeaderButton>
-        <PanelHeaderButton
-          label="Pull"
-          busy={running === 'pull'}
-          disabled={pulling.blocked !== null || (busy && running !== 'pull')}
-          onClick={() => void pull()}
-          tip={pulling.blocked ?? pulling.tip}
-        >
-          <ArrowDownToLine className={ICON} strokeWidth={1.75} aria-hidden />
-        </PanelHeaderButton>
-        <PanelHeaderButton
-          label="Rollback"
-          busy={running === 'rollback'}
-          disabled={checkedCount === 0 || (busy && running !== 'rollback')}
-          onClick={() => setRollingBack(checkedTargets)}
-          tip={checkedCount === 0 ? 'Check the files to roll back' : 'Roll back checked files…'}
-        >
-          <Undo2 className={ICON} strokeWidth={1.75} aria-hidden />
-        </PanelHeaderButton>
-        <PanelHeaderButton
-          label="Stash Changes"
-          busy={running === 'stash'}
-          disabled={stashing.target === null || (busy && running !== 'stash')}
-          onClick={() => stashing.target && openStash(stashing.target)}
-          tip={
-            stashing.target === null
-              ? (stashing.blocked ?? 'Check the files to stash')
-              : `Stash the chosen files of ${stashing.target.group.name}…`
-          }
-        >
-          <Archive className={ICON} strokeWidth={1.75} aria-hidden />
-        </PanelHeaderButton>
-        <PanelHeaderButton label="Expand All" onClick={expandAll}>
-          <ChevronsUpDown className={ICON} strokeWidth={1.75} aria-hidden />
-        </PanelHeaderButton>
-        <PanelHeaderButton label="Collapse All" onClick={collapseAll}>
-          <ChevronsDownUp className={ICON} strokeWidth={1.75} aria-hidden />
-        </PanelHeaderButton>
+        {tab === 'commit' ? (
+          <>
+            <PanelHeaderButton
+              label="Pull"
+              busy={running === 'pull'}
+              disabled={pulling.blocked !== null || (busy && running !== 'pull')}
+              onClick={() => void pull()}
+              tip={pulling.blocked ?? pulling.tip}
+            >
+              <ArrowDownToLine className={ICON} strokeWidth={1.75} aria-hidden />
+            </PanelHeaderButton>
+            <PanelHeaderButton
+              label="Rollback"
+              busy={running === 'rollback'}
+              disabled={checkedCount === 0 || (busy && running !== 'rollback')}
+              onClick={() => setRollingBack(checkedTargets)}
+              tip={checkedCount === 0 ? 'Check the files to roll back' : 'Roll back checked files…'}
+            >
+              <Undo2 className={ICON} strokeWidth={1.75} aria-hidden />
+            </PanelHeaderButton>
+            <PanelHeaderButton
+              label="Stash Changes"
+              busy={running === 'stash'}
+              disabled={stashing.target === null || (busy && running !== 'stash')}
+              onClick={() => stashing.target && openStash(stashing.target)}
+              tip={
+                stashing.target === null
+                  ? (stashing.blocked ?? 'Check the files to stash')
+                  : `Stash the chosen files of ${stashing.target.group.name}…`
+              }
+            >
+              <Archive className={ICON} strokeWidth={1.75} aria-hidden />
+            </PanelHeaderButton>
+            <PanelHeaderButton label="Expand All" onClick={expandAll}>
+              <ChevronsUpDown className={ICON} strokeWidth={1.75} aria-hidden />
+            </PanelHeaderButton>
+            <PanelHeaderButton label="Collapse All" onClick={collapseAll}>
+              <ChevronsDownUp className={ICON} strokeWidth={1.75} aria-hidden />
+            </PanelHeaderButton>
+          </>
+        ) : null}
         <HidePanelButton view="git" />
       </div>
-      {problem ? <WorkspaceProblemBanner problem={problem} /> : null}
-      {workspace && workspace.folders.length === 0 && !problem ? (
-        <div className="flex-1">
-          <OpenFolderEmptyState message="Open a project folder to see its changes and commit them here." />
-        </div>
-      ) : groups === null ? (
-        <div className="flex-1">
-          <ChangesLoading />
-        </div>
-      ) : (
-        <ChangesTree
-          rows={rows}
-          onRollback={setRollingBack}
-          onTrash={(group, files) => setTrashing({ group, files })}
-          onAbort={setAborting}
-        />
-      )}
-      {failure ? <ActionFailureNotice failure={failure} onDismiss={dismissFailure} /> : null}
-      <CommitBox />
+      <div
+        role="tabpanel"
+        aria-labelledby={`git-panel-tab-${tab}`}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        {problem ? <WorkspaceProblemBanner problem={problem} /> : null}
+        {tab === 'stash' ? (
+          <>
+            <StashView groups={groups} />
+            {failure ? <ActionFailureNotice failure={failure} onDismiss={dismissFailure} /> : null}
+          </>
+        ) : (
+          <>
+            {workspace && workspace.folders.length === 0 && !problem ? (
+              <div className="flex-1">
+                <OpenFolderEmptyState message="Open a project folder to see its changes and commit them here." />
+              </div>
+            ) : groups === null ? (
+              <div className="flex-1">
+                <ChangesLoading />
+              </div>
+            ) : (
+              <ChangesTree
+                rows={rows}
+                onRollback={setRollingBack}
+                onTrash={(group, files) => setTrashing({ group, files })}
+                onAbort={setAborting}
+              />
+            )}
+            {failure ? <ActionFailureNotice failure={failure} onDismiss={dismissFailure} /> : null}
+            <CommitBox />
+          </>
+        )}
+      </div>
       {rollingBack ? (
         <RollbackDialog
           targets={rollingBack}

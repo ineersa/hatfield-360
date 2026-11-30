@@ -36,7 +36,9 @@ test('activity bar switches between the Agents, Files and Git views', async () =
     await expect(page.getByRole('main', { name: 'Files' })).toContainText('has no folders yet')
 
     await viewButton(page, 'Git').click()
-    await expect(sidePanel(page, 'Git').getByRole('heading')).toHaveText('Commit')
+    await expect(
+      sidePanel(page, 'Git').getByRole('tab', { name: 'Commit', exact: true })
+    ).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('main', { name: 'Git' })).toContainText('has no folders yet')
 
     await viewButton(page, 'Agents').hover()

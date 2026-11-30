@@ -1,4 +1,4 @@
-import { lstat, mkdir, rename, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { isPathInside, realRoots, resolveInsideRoots } from './path-containment'
 
@@ -51,6 +51,43 @@ export async function renameEntry(path: string, name: string, roots: string[]): 
   await rename(entry, target)
   return join(dirname(path), name)
 }
+
+/**
+ * Moves the entry at `path` to `target`, a new path in a folder inside `roots`, and returns
+ * `target`; never replaces another entry.
+ */
+export async function moveEntry(path: string, target: string, roots: string[]): Promise<string> {
+  if (!isAbsolute(target)) throw new Error('Expected an absolute target path')
+  const name = basename(target)
+  const problem = invalidEntryName(name)
+  if (problem !== null) throw new Error(problem)
+  const entry = await resolveChangeableEntry(path, roots)
+  const folder = await resolveInsideRoots(dirname(target), roots)
+  if (folder === null) throw new Error(`${dirname(target)} is not a folder in the workspace`)
+  const destination = join(folder, name)
+  // The name is taken by an empty entry of the same kind first, which fails if anything is there
+  // and is all the move then replaces: checking and renaming would replace what came in between.
+  const folderEntry = (await lstat(entry)).isDirectory()
+  try {
+    await (folderEntry ? mkdir(destination) : writeFile(destination, '', { flag: 'wx' }))
+  } catch (error) {
+    if (errorCode(error) === 'EEXIST') throw new Error(`${name} already exists`, { cause: error })
+    throw error
+  }
+  try {
+    await rename(entry, destination)
+  } catch (error) {
+    await (folderEntry ? rmdir(destination) : unlink(destination)).catch(() => undefined)
+    if (errorCode(error) === 'EXDEV') {
+      throw new Error(`${name} can't be moved to another disk`, { cause: error })
+    }
+    throw error
+  }
+  return target
+}
+
+const errorCode = (error: unknown): unknown =>
+  error instanceof Error && 'code' in error ? error.code : undefined
 
 /**
  * Creates an empty file or a folder named `name` in `folder` and returns its path. `name` may hold

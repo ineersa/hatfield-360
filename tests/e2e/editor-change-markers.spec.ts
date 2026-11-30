@@ -60,37 +60,3 @@ test('change markers show uncommitted changes, follow typing and revert a block 
     await fixture.cleanup()
   }
 })
-
-test("change markers compare with the branch's base when set, switched live in Settings", async () => {
-  const fixture = await commitFixture()
-  try {
-    await writeFile(join(fixture.repo, 'notes.txt'), NOTES)
-    git(fixture.repo, 'add', 'notes.txt')
-    git(fixture.repo, 'commit', '-q', '-m', 'Add notes')
-    git(fixture.repo, 'push', '-q')
-    // Line 1 changed on the branch, line 5 changed and not committed.
-    git(fixture.repo, 'switch', '-q', '-c', 'feature')
-    await writeFile(join(fixture.repo, 'notes.txt'), 'ONE\ntwo\nthree\nfour\nfive\n')
-    git(fixture.repo, 'commit', '-q', '-am', 'Change line one')
-    await writeFile(join(fixture.repo, 'notes.txt'), 'ONE\ntwo\nthree\nfour\nFIVE\n')
-    await writeFile(
-      join(fixture.userData, 'settings.json'),
-      '{ "terminal.gpuAcceleration": false, "editor.changeMarkers": "branch" }'
-    )
-    await withApp(
-      async (_app, page) => {
-        await showView(page, 'Files')
-        await openFile(page, 'app feature', 'notes.txt')
-        await expect(markedLines(page, 'modified')).toHaveText(['1', '5'])
-
-        await page.getByRole('button', { name: 'Settings', exact: true }).click()
-        await page.getByText('Uncommitted changes (HEAD)', { exact: true }).click()
-        await page.getByRole('button', { name: 'Close Settings' }).click()
-        await expect(markedLines(page, 'modified')).toHaveText(['5'])
-      },
-      { userDataDir: fixture.userData, env: fixture.env }
-    )
-  } finally {
-    await fixture.cleanup()
-  }
-})

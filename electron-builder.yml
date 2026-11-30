@@ -14,12 +14,10 @@ files:
   # bundled Claude Code, a package per platform of a few hundred MB, is left out.
   - '!node_modules/@anthropic-ai/claude-agent-sdk-*/**'
 # Executables run from real files, not from the asar: node-pty's native addon, spawn-helper (macOS),
-# TypeScript's native language server and ripgrep. basedpyright changes its working directory to its own
-# folder, which can't be inside an asar; it has no dependencies to take along.
+# TypeScript's native language server and ripgrep.
 asarUnpack:
   - node_modules/node-pty/**
   - node_modules/@typescript/**
-  - node_modules/basedpyright/**
   # ripgrep, for Find in Files: its binary comes in a package per platform.
   - node_modules/@vscode/ripgrep*/**
   - resources/hunk/**

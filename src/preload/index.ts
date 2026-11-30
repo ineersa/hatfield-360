@@ -136,6 +136,7 @@ const desktopApi: DesktopApi = {
   generateCommitMessage: (request) => ipcRenderer.invoke(COMMIT_MESSAGE_CHANNELS.generate, request),
   cancelCommitMessage: () => ipcRenderer.invoke(COMMIT_MESSAGE_CHANNELS.cancel),
   listStashes: (root) => ipcRenderer.invoke(STASH_CHANNELS.list, root),
+  listStashFiles: (root, id) => ipcRenderer.invoke(STASH_CHANNELS.files, root, id),
   stashChanges: (request) => ipcRenderer.invoke(STASH_CHANNELS.push, request),
   unstash: (root, id, pop) => ipcRenderer.invoke(STASH_CHANNELS.apply, root, id, pop),
   dropStash: (root, id) => ipcRenderer.invoke(STASH_CHANNELS.drop, root, id),
@@ -154,6 +155,7 @@ const desktopApi: DesktopApi = {
   revealPath: (path) => ipcRenderer.invoke(FILE_TREE_CHANNELS.reveal, path),
   trashPaths: (paths) => ipcRenderer.invoke(FILE_TREE_CHANNELS.trash, paths),
   renamePath: (path, name) => ipcRenderer.invoke(FILE_TREE_CHANNELS.rename, path, name),
+  movePath: (path, target) => ipcRenderer.invoke(FILE_TREE_CHANNELS.move, path, target),
   createEntry: (folder, name, kind) =>
     ipcRenderer.invoke(FILE_TREE_CHANNELS.create, folder, name, kind),
   subscribeDirectoryChanges: (callback) => {

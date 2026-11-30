@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   createEntry,
   invalidEntryName,
+  moveEntry,
   outermostPaths,
   renameEntry,
   resolveChangeableEntry
@@ -54,6 +55,25 @@ describe.skipIf(process.platform === 'win32')('changing tree entries', () => {
   })
 
   afterEach(() => rm(dir, { recursive: true, force: true }))
+
+  it('moves an entry to another folder inside the roots, never over one or out of them', async () => {
+    await mkdir(join(root, 'lib'))
+    const target = join(root, 'lib', 'a.ts')
+    await expect(moveEntry(join(root, 'src', 'a.ts'), target, [root])).resolves.toBe(target)
+    expect(await readFile(target, 'utf8')).toBe('a')
+    expect(await readdir(join(root, 'src'))).toEqual(['b.ts'])
+
+    await expect(moveEntry(join(root, 'src', 'b.ts'), target, [root])).rejects.toThrow(
+      'a.ts already exists'
+    )
+    await symlink(outside, join(root, 'outside-link'))
+    for (const away of [join(outside, 'b.ts'), join(root, 'outside-link', 'b.ts')]) {
+      await expect(moveEntry(join(root, 'src', 'b.ts'), away, [root])).rejects.toThrow(
+        'is not a folder in the workspace'
+      )
+    }
+    expect(await readdir(outside)).toEqual(['secret.txt'])
+  })
 
   it('resolves an entry inside a root', async () => {
     const path = join(root, 'src', 'a.ts')

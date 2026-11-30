@@ -32,7 +32,8 @@ import { terminalSessions } from './terminal-sessions'
 
 const HUNK_ARGS: Record<HunkKind, (root: string, target: unknown) => Promise<string[]>> = {
   // Compared with HEAD, not the index, so staged changes show too, as the Commit panel lists them.
-  review: async (root) => ['diff', '--watch', await diffBase(root)],
+  // Untracked files stay out: the Commit panel lists them apart, under Unversioned Files.
+  review: async (root) => ['diff', '--watch', '--exclude-untracked', await diffBase(root)],
   log: () => Promise.resolve(['log']),
   stash: async (root, target) => ['stash', 'show', await stashToShow(root, target)],
   // From where the branch left the base: the base's own later commits don't show.

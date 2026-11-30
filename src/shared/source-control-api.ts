@@ -264,8 +264,8 @@ export type SourceControlApi = {
    */
   cancelSourceControlAction: () => Promise<void>
   /**
-   * `hunk diff --watch HEAD` (review: every change the Commit panel lists, staged or not; the empty
-   * tree before the first commit), `hunk log` or `hunk stash show` for one stash, in a terminal
+   * `hunk diff --watch --exclude-untracked HEAD` (review: every tracked change the Commit panel
+   * lists, staged or not; the empty tree before the first commit), `hunk log` or `hunk stash show` for one stash, in a terminal
    * driven by the terminal API.
    */
   launchHunk: (request: HunkLaunchRequest) => Promise<HunkLaunch>

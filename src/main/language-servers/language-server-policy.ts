@@ -1,7 +1,8 @@
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { basename } from 'node:path'
+import { lstat } from 'node:fs/promises'
+import { basename, dirname } from 'node:path'
 import { isPlainObject } from '../../shared/plain-object'
-import { resolveTargetInsideRoots } from '../files/path-containment'
+import { resolveInsideRoots, resolveTargetInsideRoots } from '../files/path-containment'
 
 type JsonObject = Record<string, unknown>
 
@@ -11,36 +12,15 @@ export type ClientVerdict =
   | { action: 'drop'; reason: string }
 
 /**
- * Requests and notifications a page may send; anything else could reconfigure or redirect the
- * server. Shutting it down is main's alone, so `shutdown` and `exit` are not among them, and so is
- * `workspace/executeCommand`: a server's commands can run programs (gopls runs `go test`).
+ * The page's messages main keeps from its server: main starts and stops the server and sets its
+ * folders and settings (the page's client would push empty ones). Every other LSP message goes on.
  */
-const CLIENT_METHODS: (string | RegExp)[] = [
-  'initialize',
-  'initialized',
-  '$/cancelRequest',
-  '$/setTrace',
-  /^textDocument\//,
-  /^notebookDocument\//,
-  /^callHierarchy\//,
-  /^typeHierarchy\//,
-  /\/resolve$/,
-  'workspace/symbol',
-  'workspace/diagnostic',
-  'workspace/didChangeWatchedFiles',
-  'workspace/willCreateFiles',
-  'workspace/didCreateFiles',
-  'workspace/willRenameFiles',
-  'workspace/didRenameFiles',
-  'workspace/willDeleteFiles',
-  'workspace/didDeleteFiles',
-  'window/workDoneProgress/cancel'
-]
-
-const allowedMethod = (method: string): boolean =>
-  CLIENT_METHODS.some((allowed) =>
-    typeof allowed === 'string' ? allowed === method : allowed.test(method)
-  )
+const MAIN_OWNED_METHODS = new Set([
+  'shutdown',
+  'exit',
+  'workspace/didChangeConfiguration',
+  'workspace/didChangeWorkspaceFolders'
+])
 
 const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/i
 
@@ -55,6 +35,14 @@ function uris(value: unknown, key = ''): string[] {
   return []
 }
 
+/** Every `file:` URI string anywhere in `value`. */
+function fileStrings(value: unknown): string[] {
+  if (typeof value === 'string') return value.startsWith('file:') ? [value] : []
+  if (Array.isArray(value)) return value.flatMap(fileStrings)
+  if (isPlainObject(value)) return Object.values(value).flatMap(fileStrings)
+  return []
+}
+
 /** Whether a `file:` URI leads inside `roots` once links are followed (a new file by its folder). */
 async function fileUriInside(uri: string, roots: string[]): Promise<boolean> {
   if (!uri.startsWith('file:')) return false
@@ -65,6 +53,28 @@ async function fileUriInside(uri: string, roots: string[]): Promise<boolean> {
     return false
   }
   return (await resolveTargetInsideRoots(path, roots)) !== null
+}
+
+/**
+ * Whether a `file:` URI an edit writes to leads inside `roots`: its nearest existing ancestor, links
+ * followed, is inside them, as an edit may create folders on the way.
+ */
+async function editTargetInside(uri: string, roots: string[]): Promise<boolean> {
+  if (!uri.startsWith('file:')) return false
+  let path: string
+  try {
+    path = fileURLToPath(uri)
+  } catch {
+    return false
+  }
+  for (let each = path; ; each = dirname(each)) {
+    const exists = await lstat(each).then(
+      () => true,
+      () => false
+    )
+    if (exists) return (await resolveInsideRoots(each, roots)) !== null
+    if (dirname(each) === each) return false
+  }
 }
 
 const rootUri = (root: string): string => pathToFileURL(root).href
@@ -107,10 +117,10 @@ export async function clientMessageVerdict(
       ? { action: 'forward', message }
       : { action: 'drop', reason: 'neither a request nor a response' }
   }
-  if (typeof method !== 'string' || !allowedMethod(method)) {
+  if (typeof method !== 'string' || MAIN_OWNED_METHODS.has(method)) {
     return {
       action: 'drop',
-      reason: typeof method === 'string' ? `${method} isn't allowed` : 'its method is not a name'
+      reason: typeof method === 'string' ? `${method} is main's` : 'its method is not a name'
     }
   }
   if (method === 'initialize') {
@@ -122,12 +132,45 @@ export async function clientMessageVerdict(
       }
     }
   }
-  const named = uris(message['params'])
+  const { params } = message
+  const named = [
+    ...uris(params),
+    // A command's arguments are the server's own; a document in them may be a bare string.
+    ...(method === 'workspace/executeCommand' && isPlainObject(params)
+      ? fileStrings(params['arguments'])
+      : [])
+  ]
   const inside = await Promise.all(named.map((uri) => fileUriInside(uri, folders)))
   const outside = named.find((_, index) => !inside[index])
   return outside === undefined
     ? { action: 'forward', message }
     : { action: 'drop', reason: `${outside} is outside the workspace folders` }
+}
+
+/**
+ * Main's refusal of a server's `workspace/applyEdit` that would change, create, rename or delete a
+ * file outside `folders` (the workspace's); undefined for anything else, which goes on to the page.
+ */
+export async function applyEditRefusal(
+  message: JsonObject,
+  folders: () => Promise<string[]>
+): Promise<JsonObject | undefined> {
+  const { id, method, params } = message
+  if (method !== 'workspace/applyEdit' || id === undefined) return undefined
+  const edit = isPlainObject(params) ? params['edit'] : undefined
+  // `changes` is keyed by the documents it edits.
+  const changes = isPlainObject(edit) && isPlainObject(edit['changes']) ? edit['changes'] : {}
+  const named = [...Object.keys(changes), ...uris(edit)]
+  const roots = await folders()
+  const inside = await Promise.all(named.map((uri) => editTargetInside(uri, roots)))
+  const outside = named.find((_, index) => !inside[index])
+  return outside === undefined
+    ? undefined
+    : {
+        jsonrpc: '2.0',
+        id,
+        result: { applied: false, failureReason: `${outside} is outside the workspace folders` }
+      }
 }
 
 /** The value at a dotted `section` of `settings` (the whole object for no section), or null. */

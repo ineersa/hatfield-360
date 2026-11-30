@@ -4,6 +4,9 @@ import { AGENT_PROVIDERS, type AgentNotification } from '../../../shared/agent-a
 import { AGENT_SOUND_KEYS } from '../../../shared/agent-sound-catalog'
 import { playAgentNotificationSound } from '@/lib/agent-notification-sound'
 import { useSettingsStore } from './settings-store'
+import { pinKey } from '../../../shared/pinned-session'
+import { useAgentSessionStore } from './agent-session-store'
+import { useTerminalStore } from './terminal-store'
 import { shouldShowAgentToast } from './agent-toast-policy'
 import { notify, type NotificationSeverity } from './notification-store'
 
@@ -12,6 +15,24 @@ const stateNotices = {
   completed: { title: 'Agent turn completed', severity: 'info' },
   failed: { title: 'Agent turn failed', severity: 'error' }
 } satisfies Record<string, { title: string; severity: NotificationSeverity }>
+
+/** Whether the user muted the conversation this notice comes from. */
+function isMuted(
+  notice: Pick<AgentNotification, 'provider' | 'providerSessionId' | 'terminalId'>
+): boolean {
+  const { muted } = useTerminalStore.getState()
+  if (muted.length === 0) return false
+  const session = useAgentSessionStore
+    .getState()
+    .sessions.find(
+      (each) =>
+        each.terminalId === notice.terminalId &&
+        each.provider === notice.provider &&
+        each.providerSessionId === notice.providerSessionId
+    )
+  const key = session ? pinKey(session) : null
+  return key !== null && muted.includes(key)
+}
 
 function soundsEnabled(): boolean {
   const { loaded, values } = useSettingsStore.getState()
@@ -26,6 +47,7 @@ export function receiveAgentNotification({
   ownerWindowFocusedAndVisible,
   message
 }: AgentNotification): void {
+  if (isMuted({ provider, providerSessionId, terminalId })) return
   const { displayName } = agentSessionIdentity({ provider, providerSessionId, title })
   const source = `${AGENT_PROVIDERS[provider]} · ${displayName}`
   const explicit = message.kind === 'explicit'

@@ -118,6 +118,8 @@ test('recent workspaces open from the welcome screen, reopen at launch and close
         await expect(recentList(page).getByRole('button', { name: 'gone (missing)' })).toHaveCount(
           0
         )
+        // Main saves Recent before the page lists it again, so both removals are on disk once listed.
+        await expect(recentList(page).getByRole('button', { name: 'old (missing)' })).toHaveCount(0)
         expect(await readJson(join(userData, 'state.json'))).toEqual({
           version: 1,
           current: null,

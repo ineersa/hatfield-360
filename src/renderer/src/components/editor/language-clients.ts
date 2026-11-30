@@ -1,13 +1,23 @@
+import {
+  isEqualOrParent,
+  joinPath,
+  relativePath
+} from '@codingame/monaco-vscode-api/vscode/vs/base/common/resources'
+import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri'
 import { MonacoLanguageClient } from 'monaco-languageclient'
-import { Uri } from 'vscode'
+import { commands, Uri, workspace } from 'vscode'
 import {
   AbstractMessageReader,
   AbstractMessageWriter,
+  type ApplyWorkspaceEditParams,
+  ApplyWorkspaceEditRequest,
+  type ApplyWorkspaceEditResult,
   type CancellationToken,
   CloseAction,
   type DataCallback,
   type Disposable,
   ErrorAction,
+  ExecuteCommandRequest,
   type Message,
   type SymbolInformation,
   WorkDoneProgress,
@@ -18,6 +28,7 @@ import {
   WorkspaceSymbolRequest
 } from 'vscode-languageclient/browser'
 import { restartDelay } from '@/lib/restart-backoff'
+import { useEditorTabStore } from '@/state/editor-tab-store'
 import { useLanguageServerStore } from '@/state/language-server-store'
 import { notify } from '@/state/notification-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
@@ -28,6 +39,7 @@ import type {
   LanguageServerStatus
 } from '../../../../shared/language-server-api'
 import type { WorkspaceSymbol } from '../../../../shared/workspace-symbol-hits'
+import { takeCommandOffers } from './server-command-offers'
 
 /** Messages main relays from one server connection. */
 class ConnectionReader extends AbstractMessageReader {
@@ -50,11 +62,17 @@ class ConnectionReader extends AbstractMessageReader {
 }
 
 class ConnectionWriter extends AbstractMessageWriter {
+  /** The id of the client's `initialize` request, whose answer lists the server's commands. */
+  initializeId: unknown
+
   constructor(private readonly id: string) {
     super()
   }
 
   async write(message: Message): Promise<void> {
+    if ('method' in message && message.method === 'initialize' && 'id' in message) {
+      this.initializeId = message.id
+    }
     try {
       await window.desktop.sendLanguageServerMessage(this.id, message)
     } catch (error) {
@@ -68,11 +86,14 @@ class ConnectionWriter extends AbstractMessageWriter {
 type Client = {
   connection: LanguageServerConnection
   reader: ConnectionReader
+  writer: ConnectionWriter
   client: MonacoLanguageClient
   files: Set<string>
   state: 'starting' | 'ready'
   /** The server's work in progress (indexing), by its token, in the order it began. */
   progress: Map<string | number, { title: string; message?: string; percentage?: number }>
+  /** The commands its server offers, by the registration offering them; the page runs them for it. */
+  commands: Map<string, string[]>
 }
 
 const clients = new Map<string, Client>()
@@ -170,9 +191,144 @@ function restartAfterCrash(entry: Client, log: string | undefined): void {
   }, delay)
 }
 
-window.desktop.subscribeLanguageServerMessages((id, message) =>
-  clients.get(id)?.reader.receive(message)
-)
+window.desktop.subscribeLanguageServerMessages((id, message) => {
+  const entry = clients.get(id)
+  if (!entry) return
+  if (!isPlainObject(message)) {
+    entry.reader.receive(message)
+    return
+  }
+  const taken = takeCommandOffers(message, entry.writer.initializeId)
+  for (const registration of taken.offers.unregistered) entry.commands.delete(registration)
+  for (const { id: registration, commands: names } of taken.offers.registered) {
+    entry.commands.set(registration, names)
+    for (const name of names) registerServerCommand(name, entry.connection.server)
+  }
+  entry.reader.receive(taken.message)
+})
+
+const offersCommand = (entry: Client, name: string): boolean =>
+  [...entry.commands.values()].some((names) => names.includes(name))
+
+/** The files a command's arguments name, as `file:` URIs anywhere in them. */
+function namedFiles(value: unknown): string[] {
+  if (typeof value === 'string') return value.startsWith('file:') ? [Uri.parse(value).fsPath] : []
+  if (Array.isArray(value)) return value.flatMap(namedFiles)
+  if (isPlainObject(value)) return Object.values(value).flatMap(namedFiles)
+  return []
+}
+
+/** Where `uri` is once the edit's moves (of it or a folder holding it) are done; null if deleted. */
+function afterMoves(
+  uri: URI,
+  changes: ApplyWorkspaceEditParams['edit']['documentChanges']
+): URI | null {
+  let now: URI | null = uri
+  for (const change of changes ?? []) {
+    if (now === null || !('kind' in change) || change.kind === 'create') continue
+    const from = URI.parse(change.kind === 'rename' ? change.oldUri : change.uri)
+    const inside: string | undefined = isEqualOrParent(now, from)
+      ? relativePath(from, now)
+      : undefined
+    if (inside === undefined) continue
+    if (change.kind === 'delete') now = null
+    else now = inside === '' ? URI.parse(change.newUri) : joinPath(URI.parse(change.newUri), inside)
+  }
+  return now
+}
+
+/**
+ * Applies a server's workspace edit to the workspace. A file it changes that has no tab is saved at
+ * once, as VS Code does after a refactoring: nothing would show it unsaved. A tab's file keeps the
+ * edit unsaved in the tab.
+ */
+async function applyServerEdit(
+  client: MonacoLanguageClient,
+  params: ApplyWorkspaceEditParams
+): Promise<ApplyWorkspaceEditResult> {
+  try {
+    const edit = await client.protocol2CodeConverter.asWorkspaceEdit(params.edit)
+    if (!(await workspace.applyEdit(edit))) return { applied: false }
+    const { tabs } = useEditorTabStore.getState()
+    // A file moved after its text was edited is saved where it went (a tab there follows it).
+    const untabbed = edit
+      .entries()
+      .flatMap(([uri]) => afterMoves(URI.from(uri), params.edit.documentChanges) ?? [])
+      .filter((uri) => uri.scheme === 'file' && !tabs.some((tab) => tab.path === uri.fsPath))
+    await Promise.all(
+      untabbed.map(async (uri) => {
+        await (await workspace.openTextDocument(Uri.from(uri))).save()
+      })
+    )
+    return { applied: true }
+  } catch (error) {
+    return { applied: false, failureReason: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/** Server commands registered for the window, each once whichever servers offer it. */
+const registeredCommands = new Set<string>()
+
+/** A server's command whose name is already the editor's own stays the editor's; the rest are taken. */
+function registerServerCommand(name: string, server: string): void {
+  if (registeredCommands.has(name)) return
+  registeredCommands.add(name)
+  try {
+    commands.registerCommand(name, (...args: unknown[]) => runServerCommand(name, args))
+  } catch (error) {
+    console.warn(`The ${server} language server's command ${name} isn't available:`, error)
+  }
+}
+
+/** The server offering a command that serves `path`: the one its tab uses, else the deepest root holding it. */
+function serverFor(path: string, offering: Client[]): Client | undefined {
+  const connection = fileConnections.get(path)
+  const attached = offering.find((each) => each.connection.id === connection)
+  if (attached) return attached
+  const file = URI.file(path)
+  return offering
+    .filter((each) => isEqualOrParent(file, URI.file(each.connection.root)))
+    .toSorted((a, b) => b.connection.root.length - a.connection.root.length)[0]
+}
+
+/**
+ * Runs a server command on the server of a file its arguments name, never another root's; with no
+ * file named, on the active editor file's server (where code actions and lenses are picked), else
+ * on the latest one started that offers it.
+ */
+async function runServerCommand(name: string, args: unknown[]): Promise<unknown> {
+  const offering = [...clients.values()].filter((entry) => offersCommand(entry, name))
+  const named = namedFiles(args)
+  const { activePath } = useEditorTabStore.getState()
+  const entry =
+    named.length > 0
+      ? named.map((path) => serverFor(path, offering)).find((each) => each !== undefined)
+      : ((activePath === null ? undefined : serverFor(activePath, offering)) ?? offering.at(-1))
+  if (!entry) {
+    notify({
+      severity: 'info',
+      title:
+        named.length > 0
+          ? 'No running language server for the files this command names offers it'
+          : 'No running language server offers this command',
+      body: name
+    })
+    return undefined
+  }
+  try {
+    return await entry.client.sendRequest(ExecuteCommandRequest.type, {
+      command: name,
+      arguments: args
+    })
+  } catch (error) {
+    notify({
+      severity: 'error',
+      title: `The ${entry.connection.server} language server couldn't run ${name}`,
+      body: error instanceof Error ? error.message : String(error)
+    })
+    return undefined
+  }
+}
 window.desktop.subscribeLanguageServerStatus((status: LanguageServerStatus) => {
   const done = closing.get(status.id)
   if (done && (status.state === 'failed' || status.state === 'stopped')) {
@@ -219,6 +375,7 @@ useWorktreeStore.subscribe((state, previous) => {
 
 function startClient(connection: LanguageServerConnection): Client {
   const reader = new ConnectionReader()
+  const writer = new ConnectionWriter(connection.id)
   const root = Uri.file(connection.root)
   const client = new MonacoLanguageClient({
     name: `${connection.server} (${connection.root})`,
@@ -237,27 +394,47 @@ function startClient(connection: LanguageServerConnection): Client {
         closed: () => ({ action: CloseAction.DoNotRestart, handled: true })
       }
     },
-    messageTransports: { reader, writer: new ConnectionWriter(connection.id) }
+    messageTransports: { reader, writer }
   })
   const entry: Client = {
     connection,
     reader,
+    writer,
     client,
     files: new Set(),
     state: 'starting',
-    progress: new Map()
+    progress: new Map(),
+    commands: new Map()
   }
   clients.set(connection.id, entry)
   // The client sends `initialized` before its own progress handler is in place, and a server that
   // asks for progress at once (Intelephense, as it starts indexing) got an error and crashed. Ours
   // is in place before `initialized` and, set again once started, replaces the client's own.
-  const handleProgress = () =>
+  const handleRequests = () => {
     client.onRequest(WorkDoneProgressCreateRequest.type, ({ token }) => trackProgress(entry, token))
-  handleProgress()
+    client.onRequest(ApplyWorkspaceEditRequest.type, (params) => applyServerEdit(client, params))
+  }
+  handleRequests()
   client
     .start()
-    .then(handleProgress)
-    .catch((error: unknown) => console.error(`Starting ${connection.server} failed:`, error))
+    .then(handleRequests)
+    .catch((error: unknown) => {
+      console.error(`Starting ${connection.server} failed:`, error)
+      // Gone already: its tabs closed, or main reported the server stopped or crashed.
+      if (clients.get(connection.id) !== entry) return
+      // Its server is given back, so a file opened again starts a new one.
+      for (const path of entry.files) fileConnections.delete(path)
+      release(connection.id)
+      showStatus(entry.files, connection.server, 'failed')
+      notify({
+        severity: 'error',
+        title: `The ${connection.server} language server couldn't be used`,
+        body: [
+          `Its editor client for ${connection.root} didn't start: ${error instanceof Error ? error.message : String(error)}`,
+          'Close and reopen its files to try again.'
+        ].join('\n')
+      })
+    })
   return entry
 }
 

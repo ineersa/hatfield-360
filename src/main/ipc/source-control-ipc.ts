@@ -27,7 +27,7 @@ import {
   pushBranch,
   rollbackChanges
 } from '../git/source-control'
-import { dropStash, listStashes, stashChanges, unstash } from '../git/stash'
+import { dropStash, listStashes, listStashFiles, stashChanges, unstash } from '../git/stash'
 import { STASH_CHANNELS } from '../../shared/stash-api'
 import { REVIEW_CHANNELS } from '../../shared/review-api'
 import { listPullRequests, repositoryReview } from '../git/review'
@@ -205,6 +205,10 @@ export function registerSourceControlIpc(): void {
 
   handleTrusted(STASH_CHANNELS.list, async (_event, root) =>
     listStashes((await workingTree(root)).root)
+  )
+
+  handleTrusted(STASH_CHANNELS.files, async (_event, root, id) =>
+    listStashFiles((await workingTree(root)).root, id)
   )
 
   handleTrusted(STASH_CHANNELS.push, async (event, request) => {

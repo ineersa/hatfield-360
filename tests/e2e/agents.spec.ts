@@ -862,6 +862,46 @@ test('agent notifications follow accepted transitions and open only the owning t
   }
 })
 
+test('a muted agent session adds no notifications until it is unmuted', async () => {
+  test.skip(process.platform === 'win32', 'The agent reporting transport is Unix only')
+  const { userDataDir, cleanup } = await seed()
+  try {
+    await withApp(
+      async (_app, page) => {
+        await launch(page, 'Hatfield')
+        const hatfield = page
+          .getByRole('tabpanel', { name: 'Hatfield' })
+          .getByTestId('terminal-pane')
+        await startFocusedScenario(page, hatfield)
+        await command(page, hatfield, 'title')
+        await command(page, hatfield, 'tool')
+        const row = page.getByRole('button', { name: /^Hatfield (?:#|·)/ })
+        const menu = async (item: string) => {
+          await row.click({ button: 'right' })
+          await page.getByRole('menuitem', { name: item, exact: true }).click()
+        }
+        await menu('Mute')
+        await expect(row.getByRole('img', { name: 'Muted' })).toBeVisible()
+        await command(page, hatfield, 'wait')
+        await menu('Unmute')
+        await expect(row.getByRole('img', { name: 'Muted' })).toHaveCount(0)
+        await command(page, hatfield, 'message')
+        await page.getByRole('button', { name: /^Notifications(?: \(\d+\))?$/ }).click()
+        const panel = page.getByRole('complementary', { name: 'Notifications panel' })
+        // The needs-input report came first; only the one after unmuting is kept.
+        await expect(panel.getByRole('listitem', { name: 'Review available' })).toBeVisible()
+        await expect(
+          panel.getByRole('list', { name: 'Notifications', exact: true }).locator(':scope > li')
+        ).toHaveCount(1)
+        await expect(page.getByRole('alert', { name: 'Agent needs input' })).toHaveCount(0)
+      },
+      { userDataDir }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
 test('scheduled runs show on the row and finish without a completion notice', async () => {
   test.skip(process.platform === 'win32', 'The agent reporting transport is Unix only')
   const { userDataDir, cleanup } = await seed()

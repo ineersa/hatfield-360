@@ -1,4 +1,10 @@
 import type { IReference } from '@codingame/monaco-vscode-api/vscode/vs/base/common/lifecycle'
+import {
+  isEqualOrParent,
+  joinPath,
+  relativePath
+} from '@codingame/monaco-vscode-api/vscode/vs/base/common/resources'
+import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri'
 import type { ITextFileEditorModel } from '@codingame/monaco-vscode-api/vscode/vs/workbench/services/textfile/common/textfiles'
 import { registerFileSystemOverlay } from '@codingame/monaco-vscode-files-service-override'
 import { mainErrorMessage } from '@/lib/main-error-message'
@@ -44,6 +50,22 @@ function releaseModel(document: EditorDocument): void {
 
 const files = new WorkspaceFileSystem((path) => held.has(path) || loading.has(path))
 registerFileSystemOverlay(1, files)
+
+/** Unsaved text of tabs whose files a server moved, for the tab at the new path once it loads. */
+const carried = new Map<string, string>()
+
+// A tab follows its file when a language server moves it (or a folder holding it), unsaved edits too.
+files.onDidMove(({ from, to }) => {
+  for (const tab of useEditorTabStore.getState().tabs) {
+    const uri = URI.file(tab.path)
+    const inside = isEqualOrParent(uri, from) ? relativePath(from, uri) : undefined
+    if (inside === undefined) continue
+    const target = (inside === '' ? to : joinPath(to, inside)).fsPath
+    const document = documents.get(tab.path)
+    if (document && isEdited(document)) carried.set(target, document.model.getValue())
+    useEditorTabStore.getState().retarget(tab.path, target)
+  }
+})
 
 export const editorDocument = (path: string): monaco.editor.ITextModel | undefined =>
   documents.get(path)?.model
@@ -96,6 +118,9 @@ export async function loadDocument(path: string): Promise<void> {
     }
     reference.object.onDidChangeDirty(() => setDirty(path, isEdited(document)))
     documents.set(path, document)
+    const unsaved = carried.get(path)
+    carried.delete(path)
+    if (unsaved !== undefined && !document.readOnly) replaceText(model, unsaved)
     if (!document.readOnly) void attachLanguageServer(path, model.getLanguageId())
     setLoad(path, {
       status: 'ready',

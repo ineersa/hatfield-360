@@ -15,7 +15,6 @@ import {
   COMMIT_MESSAGE_PROVIDERS,
   DEFAULT_SETTINGS,
   FONT_SIZE_RANGE,
-  CHANGE_MARKERS,
   ICON_THEMES,
   LIBRARIAN_TIMEOUT_RANGE,
   WORKERS_PER_LEAD_RANGE,
@@ -170,13 +169,15 @@ const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = 
   'editor.fontFamily': fontFamily,
   'editor.fontSize': fontSize,
   'editor.lineHeight': lineHeight,
-  'editor.changeMarkers': oneOf(CHANGE_MARKERS.map((each) => each.value)),
   'editor.gitBlame': flag,
   'workbench.iconTheme': oneOf(ICON_THEMES),
   'workbench.colorTheme': oneOf(ids(APP_THEMES)),
   'editor.colorTheme': oneOf(ids(EDITOR_THEMES)),
   'terminal.colorTheme': oneOf(ids(TERMINAL_THEMES))
 }
+
+/** Settings that no longer exist, left alone in older files: change markers now follow the pull request. */
+const RETIRED_SETTINGS = new Set(['editor.changeMarkers'])
 
 export const isSettingKey = (key: string): key is SettingKey => Object.hasOwn(CHECKS, key)
 
@@ -264,7 +265,7 @@ export function parseSettings(text: string, lastGood: Settings): ParsedSettings 
       const profile = PROFILE_KEYS.find((each) => each === key)
       if (!usable && profile) unusableProfiles.push(profile)
       customized.push(key)
-    } else {
+    } else if (!RETIRED_SETTINGS.has(key)) {
       problems.push(`Unknown setting "${key}".`)
     }
   }

@@ -58,7 +58,9 @@ test('o in a hunk tab opens the line under its marker in the editor, a deleted l
         await page.getByRole('button', { name: 'Review app' }).click()
         const panel = page.getByRole('tabpanel', { name: 'Review · app' })
         const review = panel.locator('.xterm-rows')
-        await expect(review).toContainText('fake hunk diff --watch HEAD: o Open in Hatfield')
+        await expect(review).toContainText(
+          'fake hunk diff --watch --exclude-untracked HEAD: o Open in Hatfield'
+        )
         const choose = async (selection: string): Promise<void> => {
           await showGit(page)
           await panel.locator('.xterm-screen').click()
