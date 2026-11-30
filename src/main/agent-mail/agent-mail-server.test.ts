@@ -709,10 +709,8 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       provider: 'claude',
       folder: { name: 'docs', path: '/work/docs' },
       resume: 'worker-session',
-      prompt: 'Go on.',
-      // What its lead chose at the start, again: the Settings arguments would otherwise replace it.
-      model: 'haiku',
-      reasoning: 'low'
+      // No model or reasoning: the conversation keeps its own, though its lead chose them at the start.
+      prompt: 'Go on.'
     })
     const back = await connect(relaunched.credential)
     expect(back).toMatchObject({ name: worker.name, worker: true })

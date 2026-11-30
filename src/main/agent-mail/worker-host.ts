@@ -25,9 +25,6 @@ export type WorkerRecord = {
   /** The workspace folder's name, for showing, and its path, which says where the conversation lives. */
   folder: string
   path: string
-  /** The model and reasoning its lead last chose for it, if any. */
-  model?: string
-  reasoning?: string
 }
 
 /** What the mail server needs from the rest of the app to run workers. */

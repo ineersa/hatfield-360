@@ -26,9 +26,8 @@ describe('workerRecordsFile', () => {
   it('returns what was saved', async () => {
     const path = await file()
     const records = workerRecordsFile(() => path)
-    const chosen = { ...otter, name: 'newt-664', model: 'haiku', reasoning: 'low' }
-    await records.save([otter, chosen])
-    expect(await workerRecordsFile(() => path).load()).toEqual([otter, chosen])
+    await records.save([otter])
+    expect(await workerRecordsFile(() => path).load()).toEqual([otter])
   })
 
   it('holds nothing when the file is missing or is not JSON', async () => {

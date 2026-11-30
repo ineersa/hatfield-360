@@ -8,19 +8,10 @@ const text = (value: unknown): value is string =>
 
 function record(value: unknown): WorkerRecord | undefined {
   if (!isPlainObject(value)) return undefined
-  const { lead, name, provider, sessionId, folder, path, model, reasoning } = value
+  const { lead, name, provider, sessionId, folder, path } = value
   if (provider !== 'claude' && provider !== 'hatfield') return undefined
   return text(lead) && text(name) && text(sessionId) && text(folder) && text(path)
-    ? {
-        lead,
-        name,
-        provider,
-        sessionId,
-        folder,
-        path,
-        ...(text(model) ? { model } : {}),
-        ...(text(reasoning) ? { reasoning } : {})
-      }
+    ? { lead, name, provider, sessionId, folder, path }
     : undefined
 }
 

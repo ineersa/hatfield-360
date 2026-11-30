@@ -74,13 +74,13 @@ if (options.length === 2 && options[1] === WORKER_SESSION) {
 } else if (!lead) {
   const resumed = options[0] === '--resume'
   const expected = resumed
-    ? // A resume without a model or reasoning passes again what the lead chose at the start.
-      ['--resume', WORKER_SESSION, '--model', 'haiku', '--effort', 'low', 'Go on.']
+    ? // A resume without a model or reasoning adds neither: the conversation keeps its own.
+      ['--resume', WORKER_SESSION, 'Go on.']
     : ['--model', 'haiku', '--effort', 'low']
   const prompt = resumed ? undefined : options[4]
   if (
     expected.some((value, index) => options[index] !== value) ||
-    options.length !== (resumed ? 7 : 5) ||
+    options.length !== (resumed ? 3 : 5) ||
     last.length !== 2 ||
     (!resumed && !(prompt?.startsWith('You are a worker') && prompt.endsWith(`\n${TASK}`)))
   )

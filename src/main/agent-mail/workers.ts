@@ -41,9 +41,6 @@ type OpenWorker = {
   /** The turn its lead stopped: an interrupted turn isn't reported as over, so it would stay working. */
   stoppedTurn: string | undefined
   closedByLead: boolean
-  /** What its lead last chose, passed again on resume: the Settings arguments would otherwise replace them. */
-  model: string | undefined
-  reasoning: string | undefined
 }
 
 type Mailroom = {
@@ -277,10 +274,8 @@ export class Workers {
           folder,
           resume: record.sessionId,
           ...(request.prompt === undefined ? {} : { prompt: request.prompt }),
-          ...options({
-            model: request.model ?? record.model,
-            reasoning: request.reasoning ?? record.reasoning
-          })
+          // Without them the conversation keeps its own, which the user may have changed in its pane.
+          ...options(request)
         },
         record.sessionId
       )
@@ -351,9 +346,7 @@ export class Workers {
       seen: sessionId === undefined,
       settledTurn: undefined,
       stoppedTurn: undefined,
-      closedByLead: false,
-      model: launch.model,
-      reasoning: launch.reasoning
+      closedByLead: false
     }
     this.#open.set(launchId, worker)
     this.#mail.changed()
@@ -456,9 +449,7 @@ export class Workers {
       seen: false,
       settledTurn: undefined,
       stoppedTurn: undefined,
-      closedByLead: false,
-      model: record.model,
-      reasoning: record.reasoning
+      closedByLead: false
     })
     this.#mail.changed()
   }
@@ -491,17 +482,8 @@ export class Workers {
   }
 
   #record(worker: OpenWorker, name: string): void {
-    const { lead, provider, folder, path, sessionId, model, reasoning } = worker
-    if (sessionId)
-      this.#closed?.add({
-        lead,
-        name,
-        provider,
-        sessionId,
-        folder,
-        path,
-        ...options({ model, reasoning })
-      })
+    const { lead, provider, folder, path, sessionId } = worker
+    if (sessionId) this.#closed?.add({ lead, name, provider, sessionId, folder, path })
   }
 
   #reserve(session: string, cap: number): boolean {
@@ -526,7 +508,7 @@ function gone(id: number, error: unknown): Result {
   return refused(id, 'unknown-worker')
 }
 
-function options(request: { model?: string | undefined; reasoning?: string | undefined }) {
+function options(request: { model?: string; reasoning?: string }) {
   return {
     ...(request.model === undefined ? {} : { model: request.model }),
     ...(request.reasoning === undefined ? {} : { reasoning: request.reasoning })
