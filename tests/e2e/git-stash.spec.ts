@@ -12,7 +12,14 @@ const selectToAdd = (page: Page, path: string) =>
   changes(page).getByRole('checkbox', { name: `Select ${path} to add`, exact: true })
 const stashButton = (page: Page) => page.getByRole('button', { name: 'Stash Changes', exact: true })
 const dialog = (page: Page) => page.getByRole('alertdialog')
-const stashes = (page: Page) => dialog(page).getByRole('radio')
+const panelTab = (page: Page, name: 'Commit' | 'Stash') =>
+  page.getByRole('tab', { name, exact: true })
+const stashes = (page: Page) => page.getByRole('listbox', { name: 'Stashes' })
+const stashOption = (page: Page, name: string) =>
+  stashes(page).getByRole('option', { name, exact: true })
+const stashedFiles = (page: Page) =>
+  page.getByRole('region', { name: 'Stashed files' }).getByRole('listitem')
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
 async function repositoryMenu(page: Page, action: string): Promise<void> {
   await row(page, 'app').click({ button: 'right' })
@@ -27,7 +34,7 @@ async function stash(page: Page, message: string): Promise<void> {
   await expect(dialog(page)).toHaveCount(0)
 }
 
-test('Stash Changes puts only the chosen files aside, and Unstash Changes pops, applies and drops them', async () => {
+test('Stash Changes puts only the chosen files aside, and the Stash tab lists, pops, applies and drops them', async () => {
   const fixture = await commitFixture()
   const { repo } = fixture
   for (const name of ['a.txt', 'b.txt', 'c.txt']) await writeFile(join(repo, name), `${name} two\n`)
@@ -69,39 +76,47 @@ test('Stash Changes puts only the chosen files aside, and Unstash Changes pops, 
         expect(await readFile(join(repo, 'loose.txt'), 'utf8')).toBe('stays on disk\n')
         expect(gitOutput(repo, 'stash', 'list', '--format=%gs')).toBe('On main: half done')
 
-        // Unstash lists it with its branch and age; Pop brings the files back and removes it.
-        await repositoryMenu(page, 'Unstash Changes…')
-        await expect(dialog(page)).toContainText('Unstash Changes · app')
-        await expect(stashes(page)).toHaveCount(1)
-        await expect(stashes(page).first()).toBeChecked()
-        await expect(dialog(page).getByRole('radiogroup')).toContainText('half done')
-        await expect(dialog(page).getByRole('radiogroup')).toContainText(
-          /main · (\d+[mhd] ago|yesterday)/
+        // Show Stashes opens the Stash tab on it: its branch, age and files; Pop brings them back.
+        await repositoryMenu(page, 'Show Stashes')
+        await expect(panelTab(page, 'Stash')).toHaveAttribute('aria-selected', 'true')
+        await expect(stashes(page).getByRole('option')).toHaveCount(1)
+        await expect(stashOption(page, 'half done')).toHaveAttribute('aria-selected', 'true')
+        await expect(stashOption(page, 'half done')).toHaveAccessibleDescription(
+          /^main · (\d+[mhd] ago|yesterday)$/
         )
-        await saveScreenshot(page, 'git-unstash-dialog')
-        await dialog(page).getByRole('button', { name: 'Pop', exact: true }).click()
-        await expect(row(page, 'a.txt')).toBeVisible()
-        await expect(row(page, 'b.txt')).toBeVisible()
+        await expect(stashedFiles(page)).toHaveText([
+          /^a\.txt.*modified/,
+          /^b\.txt.*modified/,
+          /^new\.txt.*untracked/
+        ])
+        await saveScreenshot(page, 'git-stash-tab')
+        await button(page, 'Pop').click()
+        await expect(stashes(page)).toContainText('No stashes')
+        await expect(page.getByRole('region', { name: 'Stashed files' })).toHaveCount(0)
         expect(await readFile(join(repo, 'new.txt'), 'utf8')).toBe('new\n')
         expect(gitOutput(repo, 'stash', 'list')).toBe('')
+        await panelTab(page, 'Commit').click()
+        await expect(row(page, 'a.txt')).toBeVisible()
+        await expect(row(page, 'b.txt')).toBeVisible()
 
         // Apply brings it back and keeps it.
         await include(page, 'a.txt').click()
         await stash(page, 'only a')
         await expect(row(page, 'a.txt')).toHaveCount(0)
-        await repositoryMenu(page, 'Unstash Changes…')
-        await dialog(page).getByRole('button', { name: 'Apply', exact: true }).click()
+        await panelTab(page, 'Stash').click()
+        await expect(stashOption(page, 'only a')).toHaveAttribute('aria-selected', 'true')
+        await button(page, 'Apply').click()
+        await panelTab(page, 'Commit').click()
         await expect(row(page, 'a.txt')).toBeVisible()
         expect(gitOutput(repo, 'stash', 'list', '--format=%gs')).toBe('On main: only a')
 
         // Drop asks first, then the list shows what is left.
-        await repositoryMenu(page, 'Unstash Changes…')
-        await dialog(page).getByRole('button', { name: 'Drop…' }).click()
+        await panelTab(page, 'Stash').click()
+        await button(page, 'Drop stash…').click()
         await expect(dialog(page)).toContainText('Drop “only a”?')
         await dialog(page).getByRole('button', { name: 'Drop', exact: true }).click()
-        await expect(dialog(page)).toContainText('app has no stashes.')
+        await expect(stashes(page)).toContainText('No stashes')
         expect(gitOutput(repo, 'stash', 'list')).toBe('')
-        await dialog(page).getByRole('button', { name: 'Close' }).click()
         await expect(page.getByRole('alert')).toHaveCount(0)
       },
       { userDataDir: fixture.userData, env: fixture.env }
@@ -126,10 +141,12 @@ test('a conflicting pop shows git’s output, lists the conflict and keeps the s
         await writeFile(join(repo, 'a.txt'), 'committed\n')
         git(repo, 'commit', '-q', '-am', 'Change a')
 
-        await repositoryMenu(page, 'Unstash Changes…')
-        await dialog(page).getByRole('button', { name: 'Pop', exact: true }).click()
+        await panelTab(page, 'Stash').click()
+        await button(page, 'Pop').click()
         const failure = page.getByRole('alert').filter({ hasText: 'Pop failed in app' })
         await expect(failure).toContainText('CONFLICT')
+        await expect(stashOption(page, 'mine')).toBeVisible()
+        await panelTab(page, 'Commit').click()
         await expect(row(page, 'a.txt')).toHaveAccessibleDescription('conflicted')
         expect(gitOutput(repo, 'stash', 'list', '--format=%gs')).toBe('On main: mine')
       },
@@ -140,7 +157,7 @@ test('a conflicting pop shows git’s output, lists the conflict and keeps the s
   }
 })
 
-test('View shows the chosen stash in a hunk tab', async () => {
+test("the Stash tab lists the chosen stash's files and View shows it in a hunk tab", async () => {
   const fixture = await commitFixture()
   const { repo } = fixture
   const [bin, cleanBin] = await makeTempDir('bin')
@@ -158,22 +175,24 @@ test('View shows the chosen stash in a hunk tab', async () => {
         await stash(page, 'newer')
 
         // The older stash is stash@{1} now: hunk is given that, not the newest.
-        await repositoryMenu(page, 'Unstash Changes…')
-        await dialog(page).getByText('older', { exact: true }).click()
-        await expect(dialog(page).getByRole('radio', { name: /older/ })).toBeChecked()
-        await dialog(page).getByRole('button', { name: 'View', exact: true }).click()
+        await panelTab(page, 'Stash').click()
+        await expect(stashes(page).getByRole('option')).toHaveText([/^newer/, /^older/])
+        await stashOption(page, 'older').click()
+        await expect(stashedFiles(page)).toHaveText([/^a\.txt.*modified/])
+        await button(page, 'View in hunk').click()
         const view = page.getByRole('tabpanel', { name: 'Stash · app · older' })
         await expect(view.locator('.xterm-rows')).toContainText(
           `fake hunk stash show stash@{1} in ${repo}`
         )
 
-        // Popped, the stash can't be shown again: its tab closes.
-        await repositoryMenu(page, 'Unstash Changes…')
-        await dialog(page).getByText('older', { exact: true }).click()
-        await dialog(page).getByRole('button', { name: 'Pop', exact: true }).click()
-        await expect(row(page, 'a.txt')).toBeVisible()
+        // Popped, the stash can't be shown again: its tab closes, and the newer one is chosen.
+        await stashOption(page, 'older').click()
+        await button(page, 'Pop').click()
         await expect(page.getByRole('tab', { name: /^Stash · app · older/ })).toHaveCount(0)
         await expect(view).toHaveCount(0)
+        await expect(stashOption(page, 'newer')).toHaveAttribute('aria-selected', 'true')
+        await panelTab(page, 'Commit').click()
+        await expect(row(page, 'a.txt')).toBeVisible()
       },
       {
         userDataDir: fixture.userData,

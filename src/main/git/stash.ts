@@ -1,4 +1,5 @@
-import type { GitOutcome } from '../../shared/source-control-api'
+import { join } from 'node:path'
+import type { ChangedFile, ChangeKind, GitOutcome } from '../../shared/source-control-api'
 import { MAX_STASH_MESSAGE_LENGTH, type StashEntry } from '../../shared/stash-api'
 import {
   bothSides,
@@ -225,4 +226,56 @@ export async function stashToShow(root: string, id: unknown): Promise<string> {
   const ref = await stashRef(root, stashId(id))
   if (ref === null) throw new Error(GONE.output)
   return ref
+}
+
+/** Git's status letter (R and C carry a score) for each kind a stash can hold. */
+const STASHED_KINDS: Record<string, ChangeKind> = {
+  M: 'modified',
+  T: 'modified',
+  A: 'added',
+  D: 'deleted',
+  R: 'renamed',
+  C: 'added'
+}
+
+const stashedFile = (
+  root: string,
+  path: string,
+  kind: ChangeKind,
+  originalPath: string | null = null
+): ChangedFile => ({
+  path,
+  absolutePath: join(root, ...path.split('/')),
+  originalPath,
+  kind,
+  nestedRepository: false,
+  folder: false
+})
+
+/** The files the stash `id` holds, tracked ones in git's order, then those it took untracked. */
+export async function listStashFiles(root: string, id: unknown): Promise<ChangedFile[]> {
+  const stash = stashId(id)
+  if ((await stashRef(root, stash)) === null) throw new Error(GONE.output)
+  const [tracked, untracked] = await Promise.all([
+    query(root, ['stash', 'show', '--name-status', '-z', '-M', stash]),
+    query(root, ['stash', 'show', '--only-untracked', '--name-only', '-z', stash])
+  ])
+  if (tracked.exitCode !== 0) throw new Error(tracked.output.trim() || 'git stash show failed')
+  const files: ChangedFile[] = []
+  const fields = tracked.stdout.split('\0')
+  for (let index = 0; index < fields.length;) {
+    const status = fields[index++] ?? ''
+    if (status === '') continue
+    const kind = STASHED_KINDS[status.charAt(0)] ?? 'modified'
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const from = fields[index++] ?? ''
+      const to = fields[index++] ?? ''
+      files.push(stashedFile(root, to, kind, kind === 'renamed' ? from : null))
+    } else files.push(stashedFile(root, fields[index++] ?? '', kind))
+  }
+  // A stash made without untracked files has no third parent: git fails, and there are none.
+  if (untracked.exitCode === 0)
+    for (const path of untracked.stdout.split('\0'))
+      if (path !== '') files.push(stashedFile(root, path, 'untracked'))
+  return files
 }

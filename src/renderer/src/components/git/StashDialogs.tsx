@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -9,13 +9,10 @@ import {
   AlertDialogTitle
 } from '@/components/ui/alert-dialog'
 import { Input } from '@/components/ui/input'
-import { Spinner } from '@/components/ui/spinner'
-import { agoText } from '@/lib/elapsed-time'
 import { useSourceControlStore } from '@/state/source-control-store'
 import { type StashDialog, useStashStore } from '@/state/stash-store'
-import { MAX_STASH_MESSAGE_LENGTH, type StashEntry } from '../../../../shared/stash-api'
+import { MAX_STASH_MESSAGE_LENGTH } from '../../../../shared/stash-api'
 import { ChangedFileList } from './ChangedFileList'
-import { ChoiceList } from './ChoiceList'
 
 const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 
@@ -42,7 +39,7 @@ function StashChangesDialog({
           targets={[{ group, files: [...files, ...untracked] }]}
         />
         <AlertDialogDescription>
-          {`Puts ${count(files.length + untracked.length, 'file')} of ${group.name} aside and returns ${files.length + untracked.length === 1 ? 'it' : 'them'} to the last commit${untracked.length > 0 ? ' (a new file leaves the disk)' : ''}. Other changes stay. Unstash Changes brings ${files.length + untracked.length === 1 ? 'it' : 'them'} back.`}
+          {`Puts ${count(files.length + untracked.length, 'file')} of ${group.name} aside and returns ${files.length + untracked.length === 1 ? 'it' : 'them'} to the last commit${untracked.length > 0 ? ' (a new file leaves the disk)' : ''}. Other changes stay. The Stash tab brings ${files.length + untracked.length === 1 ? 'it' : 'them'} back.`}
         </AlertDialogDescription>
         <Input
           aria-label="Stash message"
@@ -62,91 +59,6 @@ function StashChangesDialog({
           <AlertDialogAction primary disabled={busy} onClick={submit}>
             Stash
           </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
-}
-
-/** The working tree's stashes, newest first, one chosen to view, apply, pop or drop. */
-function UnstashDialog({
-  dialog
-}: {
-  dialog: Extract<StashDialog, { kind: 'unstash' }>
-}): React.JSX.Element {
-  const close = useStashStore((state) => state.close)
-  const unstash = useStashStore((state) => state.unstash)
-  const view = useStashStore((state) => state.view)
-  const openDrop = useStashStore((state) => state.openDrop)
-  const busy = useSourceControlStore((state) => state.running !== null)
-  const [picked, setPicked] = useState<string | null>(null)
-  const labelId = useId()
-  const { group, stashes, problem } = dialog
-  const chosen: StashEntry | undefined =
-    stashes?.find((entry) => entry.id === picked) ?? stashes?.[0]
-  // Ages as of opening: the list is a moment's look.
-  const [now] = useState(Date.now)
-  return (
-    <AlertDialog open onOpenChange={(open) => !open && close()}>
-      <AlertDialogContent>
-        <AlertDialogTitle id={labelId}>{`Unstash Changes · ${group.name}`}</AlertDialogTitle>
-        {stashes === null ? (
-          <p className="type-body flex items-center gap-2">
-            <Spinner className="size-4" aria-hidden />
-            Reading the stashes…
-          </p>
-        ) : problem !== null ? (
-          <p role="alert" className="type-body text-error">
-            {`Couldn't read the stashes: ${problem}`}
-          </p>
-        ) : stashes.length === 0 ? (
-          <AlertDialogDescription>{`${group.name} has no stashes.`}</AlertDialogDescription>
-        ) : (
-          <>
-            <ChoiceList
-              labelledBy={labelId}
-              name="stash"
-              choices={stashes.map((entry) => ({
-                id: entry.id,
-                label: entry.message,
-                hint: [
-                  entry.detached ? 'detached HEAD' : entry.branch,
-                  agoText(entry.createdAt, now)
-                ]
-                  .filter((part) => part !== null)
-                  .join(' · ')
-              }))}
-              chosen={chosen?.id ?? null}
-              onChoose={setPicked}
-            />
-            <AlertDialogDescription>
-              Apply brings the changes back and keeps the stash; Pop also removes it. A conflict
-              keeps the stash and lists the files to resolve.
-            </AlertDialogDescription>
-          </>
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel>{chosen ? 'Cancel' : 'Close'}</AlertDialogCancel>
-          {chosen ? (
-            <>
-              <AlertDialogAction onClick={() => view(chosen)}>View</AlertDialogAction>
-              <AlertDialogAction
-                disabled={busy}
-                onClick={(event) => {
-                  event.preventDefault()
-                  openDrop(chosen)
-                }}
-              >
-                Drop…
-              </AlertDialogAction>
-              <AlertDialogAction disabled={busy} onClick={() => void unstash(chosen, false)}>
-                Apply
-              </AlertDialogAction>
-              <AlertDialogAction primary disabled={busy} onClick={() => void unstash(chosen, true)}>
-                Pop
-              </AlertDialogAction>
-            </>
-          ) : null}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -180,14 +92,12 @@ function DropStashDialog({
   )
 }
 
-/** The Stash, Unstash or Drop dialog the Commit panel asked for. */
+/** The Stash or Drop dialog the Git panel asked for. */
 export function StashDialogs(): React.JSX.Element | null {
   const dialog = useStashStore((state) => state.dialog)
   if (dialog === null) return null
-  if (dialog.kind === 'stash')
-    return <StashChangesDialog key={dialog.target.group.root} dialog={dialog} />
-  return dialog.kind === 'unstash' ? (
-    <UnstashDialog key={dialog.group.root} dialog={dialog} />
+  return dialog.kind === 'stash' ? (
+    <StashChangesDialog key={dialog.target.group.root} dialog={dialog} />
   ) : (
     <DropStashDialog key={dialog.stash.id} dialog={dialog} />
   )
