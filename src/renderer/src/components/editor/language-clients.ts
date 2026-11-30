@@ -53,11 +53,17 @@ class ConnectionReader extends AbstractMessageReader {
 }
 
 class ConnectionWriter extends AbstractMessageWriter {
+  /** The id of the client's `initialize` request, whose answer lists the server's commands. */
+  initializeId: unknown
+
   constructor(private readonly id: string) {
     super()
   }
 
   async write(message: Message): Promise<void> {
+    if ('method' in message && message.method === 'initialize' && 'id' in message) {
+      this.initializeId = message.id
+    }
     try {
       await window.desktop.sendLanguageServerMessage(this.id, message)
     } catch (error) {
@@ -71,13 +77,14 @@ class ConnectionWriter extends AbstractMessageWriter {
 type Client = {
   connection: LanguageServerConnection
   reader: ConnectionReader
+  writer: ConnectionWriter
   client: MonacoLanguageClient
   files: Set<string>
   state: 'starting' | 'ready'
   /** The server's work in progress (indexing), by its token, in the order it began. */
   progress: Map<string | number, { title: string; message?: string; percentage?: number }>
-  /** The commands its server offers, which the page registers and runs for it. */
-  commands: Set<string>
+  /** The commands its server offers, by the registration offering them; the page runs them for it. */
+  commands: Map<string, string[]>
 }
 
 const clients = new Map<string, Client>()
@@ -182,13 +189,25 @@ window.desktop.subscribeLanguageServerMessages((id, message) => {
     entry.reader.receive(message)
     return
   }
-  const offers = takeCommandOffers(message)
-  for (const name of offers.commands) {
-    entry.commands.add(name)
-    registerServerCommand(name)
+  const taken = takeCommandOffers(message, entry.writer.initializeId)
+  for (const registration of taken.offers.unregistered) entry.commands.delete(registration)
+  for (const { id: registration, commands: names } of taken.offers.registered) {
+    entry.commands.set(registration, names)
+    for (const name of names) registerServerCommand(name)
   }
-  entry.reader.receive(offers.message)
+  entry.reader.receive(taken.message)
 })
+
+const offersCommand = (entry: Client, name: string): boolean =>
+  [...entry.commands.values()].some((names) => names.includes(name))
+
+/** The files a command's arguments name, as `file:` URIs anywhere in them. */
+function namedFiles(value: unknown): string[] {
+  if (typeof value === 'string') return value.startsWith('file:') ? [Uri.parse(value).fsPath] : []
+  if (Array.isArray(value)) return value.flatMap(namedFiles)
+  if (isPlainObject(value)) return Object.values(value).flatMap(namedFiles)
+  return []
+}
 
 /** Server commands registered for the window, each once whichever servers offer it. */
 const registeredCommands = new Set<string>()
@@ -200,14 +219,18 @@ function registerServerCommand(name: string): void {
 }
 
 /**
- * Runs a server command on the server of the file it was picked in (code actions and lenses belong
- * to the active editor's file), else on the latest one started that offers it.
+ * Runs a server command on the server of the file its arguments name, else of the active editor's
+ * file (where code actions and lenses are picked), else on the latest one started that offers it.
  */
 async function runServerCommand(name: string, args: unknown[]): Promise<unknown> {
-  const offering = [...clients.values()].filter((entry) => entry.commands.has(name))
+  const offering = [...clients.values()].filter((entry) => offersCommand(entry, name))
   const { activePath } = useEditorTabStore.getState()
-  const active = activePath === null ? undefined : fileConnections.get(activePath)
-  const entry = offering.find((each) => each.connection.id === active) ?? offering.at(-1)
+  const files = [...namedFiles(args), ...(activePath === null ? [] : [activePath])]
+  const connections = files.flatMap((path) => fileConnections.get(path) ?? [])
+  const entry =
+    connections
+      .map((id) => offering.find((each) => each.connection.id === id))
+      .find((each) => each !== undefined) ?? offering.at(-1)
   if (!entry) {
     notify({
       severity: 'info',
@@ -276,6 +299,7 @@ useWorktreeStore.subscribe((state, previous) => {
 
 function startClient(connection: LanguageServerConnection): Client {
   const reader = new ConnectionReader()
+  const writer = new ConnectionWriter(connection.id)
   const root = Uri.file(connection.root)
   const client = new MonacoLanguageClient({
     name: `${connection.server} (${connection.root})`,
@@ -294,16 +318,17 @@ function startClient(connection: LanguageServerConnection): Client {
         closed: () => ({ action: CloseAction.DoNotRestart, handled: true })
       }
     },
-    messageTransports: { reader, writer: new ConnectionWriter(connection.id) }
+    messageTransports: { reader, writer }
   })
   const entry: Client = {
     connection,
     reader,
+    writer,
     client,
     files: new Set(),
     state: 'starting',
     progress: new Map(),
-    commands: new Set()
+    commands: new Map()
   }
   clients.set(connection.id, entry)
   // The client sends `initialized` before its own progress handler is in place, and a server that

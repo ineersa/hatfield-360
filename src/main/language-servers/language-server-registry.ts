@@ -212,11 +212,30 @@ async function pythonSources(): Promise<string[]> {
  * Where ty writes out the typeshed stubs built into it, for Go to Definition to open. Made here if
  * missing, as library folders are found once per run and ty writes it only on its first lookup.
  */
-async function tyTypeshed(): Promise<string> {
-  const cache = process.env['XDG_CACHE_HOME'] || join(homedir(), '.cache')
+async function tyTypeshed(): Promise<string[]> {
+  // XDG says a relative path is ignored, as ty does.
+  const xdg = process.env['XDG_CACHE_HOME']
+  const cache = xdg !== undefined && isAbsolute(xdg) ? xdg : join(homedir(), '.cache')
   const folder = join(cache, 'ty', 'vendored', 'typeshed')
-  await mkdir(folder, { recursive: true })
-  return folder
+  return mkdir(folder, { recursive: true }).then(
+    () => [folder],
+    () => []
+  )
+}
+
+/**
+ * ty finds a project's `.venv` itself, but not a `venv` folder, so it is named for it. As a folder,
+ * which ty reads; its interpreter, the repository's own file, is never run.
+ */
+export async function pythonConfiguration(root: string): Promise<ServerConfiguration> {
+  const venv = join(root, 'venv')
+  const [dotVenv, plainVenv] = await Promise.all([
+    exists(join(root, '.venv')),
+    exists(join(venv, 'pyvenv.cfg'))
+  ])
+  return !dotVenv && plainVenv
+    ? { settings: { ty: { configuration: { environment: { python: venv } } } } }
+    : {}
 }
 
 /** Go's standard library and module cache, as the user's `go` reports them; none without Go. */
@@ -286,7 +305,8 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
     languages: ['python'],
     // ty finds the project's virtualenv and the interpreter on PATH by their files, never running one.
     command: onPath('ty', ['server'], 'Install it with `uv tool install ty`.'),
-    librarySources: async () => [await tyTypeshed(), ...(await pythonSources())]
+    librarySources: async () => [...(await tyTypeshed()), ...(await pythonSources())],
+    configure: (root) => pythonConfiguration(root)
   },
   {
     name: 'PHP',
