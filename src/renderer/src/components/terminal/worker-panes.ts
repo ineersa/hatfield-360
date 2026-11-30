@@ -13,8 +13,11 @@ export function receiveWorkerRequest(request: AgentWorkerRequest): void {
       useAgentSessionStore.getState().sessions,
       useTerminalStore.getState().pinned
     )
-    const closed = pinned.length === 0 && closeTerminal(request.terminalId, false)
-    void window.desktop.answerWorkerClose(request.ticket, closed).catch(() => undefined)
+    // A pane that is already gone counts as closed.
+    if (pinned.length === 0) closeTerminal(request.terminalId, false)
+    void window.desktop
+      .answerWorkerClose(request.ticket, pinned.length === 0)
+      .catch(() => undefined)
     return
   }
   useTerminalStore

@@ -22,7 +22,7 @@ export function workerLaunchArgs(
     ...(resume === undefined ? [] : ['--resume', resume]),
     ...(model === undefined ? [] : ['--model', model]),
     ...(reasoning === undefined ? [] : ['--effort', reasoning]),
-    // Claude takes the prompt as a bare argument: a leading space keeps one starting with a dash from reading as an option.
-    ...(prompt === undefined ? [] : [prompt.startsWith('-') ? ` ${prompt}` : prompt])
+    // Claude takes the prompt as a bare argument: a leading space keeps a dash from reading as an option and a tilde from expanding to the home folder.
+    ...(prompt === undefined ? [] : [/^[-~]/.test(prompt) ? ` ${prompt}` : prompt])
   ]
 }

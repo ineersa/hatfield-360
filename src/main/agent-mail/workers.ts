@@ -34,7 +34,7 @@ type OpenWorker = {
   sessionId: string | undefined
   /** The conversation a resumed or restored worker must report; another one is not this worker's. */
   expects: string | undefined
-  /** Whether a status event has been seen, so a turn already over when it opened isn't reported. */
+  /** False until the first status event of a resumed or reopened worker, whose last turn is old news. */
   seen: boolean
   /** The last turn whose end the lead was told about. */
   settledTurn: string | undefined
@@ -76,6 +76,7 @@ export class Workers {
   #host: WorkerHost | undefined
   #closed: ClosedWorkers | undefined
   /** Open workers by launch ID. */
+  readonly #exits = new Map<string, () => void>()
   readonly #open = new Map<string, OpenWorker>()
   /** Starts and resumes in flight per lead session, so they count toward the cap before they open. */
   readonly #starting = new Map<string, number>()
@@ -219,6 +220,9 @@ export class Workers {
     this.#mail.names.reserve(name)
     const { lead, provider, folder, path, sessionId } = worker
     if (sessionId) this.#closed?.add({ lead, name, provider, sessionId, folder, path })
+    this.#exits.get(launchId)?.()
+    this.#exits.delete(launchId)
+    this.#mail.changed()
     if (!worker.closedByLead)
       this.#tellLead(lead, workerClosedNotice(name, sessionId !== undefined))
   }
@@ -303,17 +307,22 @@ export class Workers {
       if (turn?.status === 'working') worker.stoppedTurn = turn.id
     } else {
       worker.closedByLead = true
+      // The answer waits for the exit, so the lead can resume the worker as soon as it is told.
+      const exited = new Promise<void>((resolve) => this.#exits.set(target.launchId, resolve))
       let closed: boolean
       try {
         closed = await lead.host.closePane(target.launchId)
       } catch (error) {
         worker.closedByLead = false
+        this.#exits.delete(target.launchId)
         return gone(request.id, error)
       }
       if (!closed) {
         worker.closedByLead = false
+        this.#exits.delete(target.launchId)
         return refused(request.id, 'pinned')
       }
+      await exited
     }
     return { type: 'result', id: request.id, ok: true, worker: name }
   }
@@ -340,7 +349,7 @@ export class Workers {
       path: launch.folder.path,
       sessionId,
       expects: sessionId,
-      seen: false,
+      seen: sessionId === undefined,
       settledTurn: undefined,
       stoppedTurn: undefined,
       closedByLead: false

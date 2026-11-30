@@ -7,6 +7,9 @@ export class PairRateLimit {
 
   /** Records a message and says whether it is within the limit. */
   allow(from: string, to: string, now: number): boolean {
+    // Names are never reused, so a pair that went quiet would otherwise stay for good.
+    for (const [pair, sent] of this.#sent)
+      if (sent.every((at) => now - at >= WINDOW_MS)) this.#sent.delete(pair)
     const key = JSON.stringify([from, to])
     const recent = (this.#sent.get(key) ?? []).filter((at) => now - at < WINDOW_MS)
     if (recent.length >= LIMIT) {

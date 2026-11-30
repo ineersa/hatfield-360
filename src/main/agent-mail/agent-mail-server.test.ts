@@ -569,6 +569,12 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     const closed = await alpha.next()
     expect(closed).toMatchObject({ message: { from: MAIL_APP_SENDER } })
     expect(JSON.stringify(closed)).toContain(`${worker.name} closed`)
+
+    const quick = await startWorker(alpha)
+    await snapshot(quick.credential, 'quick-session', {
+      turn: { id: 'q1', status: 'completed', response: 'Done at once.' }
+    })
+    expect(JSON.stringify(await alpha.next())).toContain('Done at once.')
   })
 
   it('delivers mail between two workers and copies it to their lead, and refuses it while the lead is closed', async () => {

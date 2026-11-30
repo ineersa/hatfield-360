@@ -31,6 +31,9 @@ describe('workerLaunchArgs', () => {
 
   it('keeps a Claude prompt that starts with a dash from reading as an option', () => {
     expect(workerLaunchArgs('claude', { prompt: '--help me' })).toEqual([' --help me'])
+    expect(workerLaunchArgs('claude', { prompt: '~/plan.md is stale' })).toEqual([
+      ' ~/plan.md is stale'
+    ])
   })
 
   it('adds nothing for a resume without a prompt, model or reasoning beyond the conversation', () => {
