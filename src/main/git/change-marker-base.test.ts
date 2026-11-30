@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { changeMarkerBase } from './change-marker-base'
+import { baseTextAgainst, changeMarkerBase } from './change-marker-base'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'hatfield-markers-')))
 const repo = join(root, 'repo')
@@ -58,15 +58,24 @@ describe('changeMarkerBase', () => {
     })
   })
 
-  it("compares with where the branch left main for the branch's changes", async () => {
-    expect(await changeMarkerBase(join(repo, 'src/app.ts'), 'branch')).toEqual({
+  it("compares with where the branch left its pull request's base for the pull request's changes", async () => {
+    expect(await baseTextAgainst(join(repo, 'src/app.ts'), 'main')).toEqual({
       status: 'text',
       text: 'one\ntwo\n'
     })
     // Added on the branch: all of it is new.
-    expect(await changeMarkerBase(join(repo, 'src/added.ts'), 'branch')).toEqual({
+    expect(await baseTextAgainst(join(repo, 'src/added.ts'), 'main')).toEqual({
       status: 'text',
       text: ''
+    })
+    // A base that exists nowhere here leaves nothing to compare with.
+    expect(await baseTextAgainst(join(repo, 'src/app.ts'), 'gone')).toEqual({ status: 'none' })
+  })
+
+  it('has no pull request markers without a pull request', async () => {
+    // No GitHub origin here, so no pull request is looked up.
+    expect(await changeMarkerBase(join(repo, 'src/app.ts'), 'pull-request')).toEqual({
+      status: 'none'
     })
   })
 

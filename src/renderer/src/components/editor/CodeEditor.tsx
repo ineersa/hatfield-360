@@ -10,7 +10,7 @@ import {
   setEditorSelectionSource
 } from '@/state/editor-selection'
 import { editorViewState, setEditorViewState } from '@/state/editor-view-states'
-import { setChangeMarkers } from './change-markers'
+import { watchChangeMarkers } from './change-markers'
 import { editorDocument, saveDocument } from './editor-documents'
 import { editorColorTheme, type MenuColors } from './editor-color-theme'
 import { installEditorKeymap } from './editor-keymap'
@@ -101,14 +101,13 @@ export function CodeEditor({
   const fontFamily = useSettingsStore((state) => state.values['editor.fontFamily'])
   const fontSize = useSettingsStore((state) => state.values['editor.fontSize'])
   const lineHeight = useSettingsStore((state) => state.values['editor.lineHeight'])
-  const changeMarkers = useSettingsStore((state) => state.values['editor.changeMarkers'])
   const gitBlame = useSettingsStore((state) => state.values['editor.gitBlame'])
   const reveal = useEditorTabStore((state) => state.reveal)
   const scheme = useEditorScheme(themeId)
   const appTheme = useSyncExternalStore(subscribeAppTheme, appThemeId)
 
-  useEffect(() => setChangeMarkers(changeMarkers), [changeMarkers])
   useEffect(() => setGitBlame(gitBlame), [gitBlame])
+  useEffect(watchChangeMarkers, [])
 
   // One theme for all editors, set before the editor is first shown with it.
   const [themed, setThemed] = useState(false)

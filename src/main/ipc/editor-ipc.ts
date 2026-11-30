@@ -28,7 +28,7 @@ const rootPaths = async (): Promise<string[]> =>
 
 /** Change markers only for files in a project or worktree: plain folders aren't git's. */
 async function baseText(path: string, base: unknown): Promise<EditorBaseText> {
-  if (base !== 'head' && base !== 'branch') throw new Error('Expected head or branch')
+  if (base !== 'head' && base !== 'pull-request') throw new Error('Expected head or pull-request')
   const real = await resolveInsideRoots(path, await gitRootPaths())
   return real === null ? { status: 'none' } : changeMarkerBase(real, base)
 }
