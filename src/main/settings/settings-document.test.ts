@@ -107,16 +107,25 @@ describe('parseSettings', () => {
     }
   })
 
-  it('refuses a model or reasoning option in the arguments, and takes it as the value of another option', () => {
-    for (const [args, option] of [
-      [['--model', 'haiku'], '--model'],
-      [['--verbose', '--model=llama_cpp/flash'], '--model'],
-      [['--effort', 'low'], '--effort'],
-      [['--reasoning=high'], '--reasoning']
+  it('leaves a model or reasoning option out of a profile and reports it, keeping the program and the rest', () => {
+    for (const [args, kept, option] of [
+      [['--model', 'haiku', '--verbose'], ['--verbose'], '--model'],
+      [['--verbose', '--model=llama_cpp/flash'], ['--verbose'], '--model'],
+      [['--effort', 'low'], [], '--effort'],
+      [['--reasoning=high', '--label', 'x'], ['--label', 'x'], '--reasoning']
     ] as const) {
-      expect(refused({ executable: 'claude', args })).toThrow(
-        `"agents.claude" arguments must not contain ${option}: it would replace each resumed conversation's own choice. Choose it in the agent itself.`
-      )
+      const text = JSON.stringify({
+        'agents.hatfield': { executable: 'hatfield-safe', args, env: { FOO: 'bar' } }
+      })
+      const parsed = parseSettings(text, lastGood)
+      expect(parsed.values['agents.hatfield']).toEqual({
+        executable: 'hatfield-safe',
+        args: kept,
+        env: { FOO: 'bar' }
+      })
+      expect(parsed.problems).toEqual([
+        `"agents.hatfield" arguments must not contain ${option}: it would replace each resumed conversation's own choice, so it is left out. Choose it in the agent itself.`
+      ])
     }
     const profile = {
       executable: 'claude',

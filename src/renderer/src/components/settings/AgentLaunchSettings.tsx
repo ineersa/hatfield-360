@@ -49,7 +49,7 @@ function ProfileFields({ provider }: { provider: AgentProvider }): React.JSX.Ele
       return
     }
     const checked = checkAgentProfile({ executable, args, env })
-    if ('problem' in checked) {
+    if (!('value' in checked) || checked.problem !== undefined) {
       setError(`${label} ${checked.problem}.`)
       return
     }
