@@ -7,6 +7,7 @@ import { mainErrorMessage } from '@/lib/main-error-message'
 
 /** A shell resizes once the size settles, not on every frame of a window or divider drag. */
 const RESIZE_SETTLE_MS = 60
+const UNPAINTED_START_MS = 1000
 
 export type PaneShell = {
   /** Ends the shell (if it still runs) and stops listening. */
@@ -74,66 +75,68 @@ export function startPaneProgram(pane: ManagedPane, program: PaneProgram): PaneS
     }, RESIZE_SETTLE_MS)
   })
 
-  // Two frames: the pane's first fit runs on the next one, so the program starts at the real size.
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      if (disposed) return
-      program
-        .start({ cols: terminal.cols, rows: terminal.rows })
-        .then((started) => {
-          if (!started) return
-          const { session, size } = started
-          if (disposed) {
-            void window.desktop.killTerminal(session.id)
-            return
-          }
-          sessionId = session.id
-          pane.container.dataset.terminalId = session.id
-          pane.container.dataset.pid = String(session.pid)
-          program.onStarted?.()
-          stopListening = listenToSession(session.id, {
-            // Acknowledged once xterm has parsed it, so main reads the shell only as fast as it draws.
-            data: (data) =>
-              terminal.write(data, () => {
-                void window.desktop
-                  .ackTerminalOutput(session.id, data.length)
-                  .catch(() => undefined)
-              }),
-            exit: (exit) => {
-              exited = true
-              if (!exit.error && !exit.signal && (program.endsOnAnyExitCode || exit.exitCode === 0))
-                program.onEnded()
-              else {
-                showExited(pane, exit)
-                program.onFailedExit?.(exit)
-              }
+  let begun = false
+  const begin = (): void => {
+    if (begun || disposed) return
+    begun = true
+    program
+      .start({ cols: terminal.cols, rows: terminal.rows })
+      .then((started) => {
+        if (!started) return
+        const { session, size } = started
+        if (disposed) {
+          void window.desktop.killTerminal(session.id)
+          return
+        }
+        sessionId = session.id
+        pane.container.dataset.terminalId = session.id
+        pane.container.dataset.pid = String(session.pid)
+        program.onStarted?.()
+        stopListening = listenToSession(session.id, {
+          // Acknowledged once xterm has parsed it, so main reads the shell only as fast as it draws.
+          data: (data) =>
+            terminal.write(data, () => {
+              void window.desktop.ackTerminalOutput(session.id, data.length).catch(() => undefined)
+            }),
+          exit: (exit) => {
+            exited = true
+            if (!exit.error && !exit.signal && (program.endsOnAnyExitCode || exit.exitCode === 0))
+              program.onEnded()
+            else {
+              showExited(pane, exit)
+              program.onFailedExit?.(exit)
             }
-          })
-          for (const data of typedBeforeStart.splice(0)) {
-            void window.desktop.writeTerminal(session.id, data).catch(() => undefined)
-          }
-          // The pane may have been resized while the program was starting.
-          if (terminal.cols !== size.cols || terminal.rows !== size.rows) {
-            void window.desktop
-              .resizeTerminal(session.id, terminal.cols, terminal.rows)
-              .catch(() => undefined)
           }
         })
-        .catch((error: unknown) => {
-          if (disposed) return
-          exited = true
-          pane.container.dataset.exited = 'true'
-          program.onStartFailed?.(error)
-          terminal.write(
-            `\x1b[31mThe ${program.name} couldn't start: ${mainErrorMessage(error)}\x1b[0m\r\n`
-          )
-        })
-    })
-  )
+        for (const data of typedBeforeStart.splice(0)) {
+          void window.desktop.writeTerminal(session.id, data).catch(() => undefined)
+        }
+        // The pane may have been resized while the program was starting.
+        if (terminal.cols !== size.cols || terminal.rows !== size.rows) {
+          void window.desktop
+            .resizeTerminal(session.id, terminal.cols, terminal.rows)
+            .catch(() => undefined)
+        }
+      })
+      .catch((error: unknown) => {
+        if (disposed) return
+        exited = true
+        pane.container.dataset.exited = 'true'
+        program.onStartFailed?.(error)
+        terminal.write(
+          `\x1b[31mThe ${program.name} couldn't start: ${mainErrorMessage(error)}\x1b[0m\r\n`
+        )
+      })
+  }
+  // Two frames: the pane's first fit runs on the next one, so the program starts at the real size.
+  requestAnimationFrame(() => requestAnimationFrame(begin))
+  // A minimized window paints no frames: a worker opened then starts anyway, and is resized when shown.
+  const unpainted = setTimeout(begin, UNPAINTED_START_MS)
 
   return {
     dispose: () => {
       disposed = true
+      clearTimeout(unpainted)
       if (resizeTimer) clearTimeout(resizeTimer)
       onData.dispose()
       onResize.dispose()

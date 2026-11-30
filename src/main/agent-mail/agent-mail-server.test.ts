@@ -661,7 +661,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       await setup({ cap: 1 })
     const alpha = await lead('alpha')
     const beta = await lead('beta')
-    const worker = await startWorker(alpha)
+    const worker = await startWorker(alpha, { model: 'haiku', reasoning: 'low' })
     await snapshot(worker.credential, 'worker-session')
     expect(await ask(alpha, { type: 'close', name: worker.name })).toMatchObject({
       ok: true,
@@ -709,7 +709,10 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       provider: 'claude',
       folder: { name: 'docs', path: '/work/docs' },
       resume: 'worker-session',
-      prompt: 'Go on.'
+      prompt: 'Go on.',
+      // What its lead chose at the start, again: the Settings arguments would otherwise replace it.
+      model: 'haiku',
+      reasoning: 'low'
     })
     const back = await connect(relaunched.credential)
     expect(back).toMatchObject({ name: worker.name, worker: true })

@@ -45,7 +45,13 @@ export function agentSnapshot(owner: WebContents): AgentSnapshot {
       .filter((record) => record.owner === owner)
       .map(({ session }) => {
         const launchId = session.process === 'running' ? launchOf.get(session.id) : undefined
-        return { ...session, peer: launchId ? agentMailServer.peer(launchId) : null }
+        return {
+          ...session,
+          ...(launchId && agentMailServer.stopped(launchId)
+            ? { activity: 'idle' as const, tool: null }
+            : {}),
+          peer: launchId ? agentMailServer.peer(launchId) : null
+        }
       })
   }
 }

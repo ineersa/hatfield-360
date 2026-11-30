@@ -140,7 +140,13 @@ export class AgentMailServer {
     return { name: this.#names.of(launchId), worker, lead, group: this.#workers.group(launch) }
   }
 
-  /** Called when who leads whom changes without a status event of the launches it shows. */
+  /** Whether the launch's lead stopped the turn it still reports as working: an interrupted turn isn't always reported as over. */
+  stopped(launchId: string): boolean {
+    const turn = this.#live().find((entry) => entry.launchId === launchId)?.session?.telemetry?.turn
+    return turn?.status === 'working' && this.#workers.stopped(launchId, turn.id)
+  }
+
+  /** Called when who leads whom, or a stopped worker's state, changes without a status event. */
   onPeersChanged(listener: () => void): void {
     this.#peersChanged = listener
   }

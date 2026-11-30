@@ -41,6 +41,9 @@ type OpenWorker = {
   /** The turn its lead stopped: an interrupted turn isn't reported as over, so it would stay working. */
   stoppedTurn: string | undefined
   closedByLead: boolean
+  /** What its lead last chose, passed again on resume: the Settings arguments would otherwise replace them. */
+  model: string | undefined
+  reasoning: string | undefined
 }
 
 type Mailroom = {
@@ -77,6 +80,7 @@ export class Workers {
   #closed: ClosedWorkers | undefined
   /** Open workers by launch ID. */
   readonly #exits = new Map<string, () => void>()
+  readonly #closing = new Map<string, Promise<boolean>>()
   readonly #open = new Map<string, OpenWorker>()
   /** Starts and resumes in flight per lead session, so they count toward the cap before they open. */
   readonly #starting = new Map<string, number>()
@@ -111,9 +115,9 @@ export class Workers {
 
   /** The app is stopping: the workers still open close with it, and stay resumable. */
   async shelve(): Promise<void> {
-    for (const [launchId, { lead, provider, folder, path, sessionId }] of this.#open) {
+    for (const [launchId, worker] of this.#open) {
       const name = this.#mail.names.known(launchId)
-      if (name && sessionId) this.#closed?.add({ lead, name, provider, sessionId, folder, path })
+      if (name) this.#record(worker, name)
     }
     this.#open.clear()
     await this.#closed?.saved()
@@ -218,10 +222,9 @@ export class Workers {
     if (!worker || !name) return
     this.#open.delete(launchId)
     this.#mail.names.reserve(name)
-    const { lead, provider, folder, path, sessionId } = worker
-    if (sessionId) this.#closed?.add({ lead, name, provider, sessionId, folder, path })
+    const { lead, sessionId } = worker
+    this.#record(worker, name)
     this.#exits.get(launchId)?.()
-    this.#exits.delete(launchId)
     this.#mail.changed()
     if (!worker.closedByLead)
       this.#tellLead(lead, workerClosedNotice(name, sessionId !== undefined))
@@ -274,7 +277,10 @@ export class Workers {
           folder,
           resume: record.sessionId,
           ...(request.prompt === undefined ? {} : { prompt: request.prompt }),
-          ...options(request)
+          ...options({
+            model: request.model ?? record.model,
+            reasoning: request.reasoning ?? record.reasoning
+          })
         },
         record.sessionId
       )
@@ -304,25 +310,18 @@ export class Workers {
       } catch (error) {
         return gone(request.id, error)
       }
-      if (turn?.status === 'working') worker.stoppedTurn = turn.id
+      if (turn?.status === 'working') {
+        worker.stoppedTurn = turn.id
+        this.#mail.changed()
+      }
     } else {
-      worker.closedByLead = true
-      // The answer waits for the exit, so the lead can resume the worker as soon as it is told.
-      const exited = new Promise<void>((resolve) => this.#exits.set(target.launchId, resolve))
       let closed: boolean
       try {
-        closed = await lead.host.closePane(target.launchId)
+        closed = await this.#close(lead.host, target.launchId, worker)
       } catch (error) {
-        worker.closedByLead = false
-        this.#exits.delete(target.launchId)
         return gone(request.id, error)
       }
-      if (!closed) {
-        worker.closedByLead = false
-        this.#exits.delete(target.launchId)
-        return refused(request.id, 'pinned')
-      }
-      await exited
+      if (!closed) return refused(request.id, 'pinned')
     }
     return { type: 'result', id: request.id, ok: true, worker: name }
   }
@@ -352,7 +351,9 @@ export class Workers {
       seen: sessionId === undefined,
       settledTurn: undefined,
       stoppedTurn: undefined,
-      closedByLead: false
+      closedByLead: false,
+      model: launch.model,
+      reasoning: launch.reasoning
     }
     this.#open.set(launchId, worker)
     this.#mail.changed()
@@ -455,16 +456,57 @@ export class Workers {
       seen: false,
       settledTurn: undefined,
       stoppedTurn: undefined,
-      closedByLead: false
+      closedByLead: false,
+      model: record.model,
+      reasoning: record.reasoning
     })
     this.#mail.changed()
   }
 
+  /** Closes the worker's pane and waits for its exit, once however many closes ask; false when it stays open. */
+  #close(host: WorkerHost, launchId: string, worker: OpenWorker): Promise<boolean> {
+    const pending = this.#closing.get(launchId)
+    if (pending) return pending
+    const closing = (async () => {
+      worker.closedByLead = true
+      // The answer waits for the exit, so the lead can resume the worker as soon as it is told.
+      const exited = new Promise<void>((resolve) => this.#exits.set(launchId, resolve))
+      try {
+        if (!(await host.closePane(launchId))) {
+          worker.closedByLead = false
+          return false
+        }
+        await exited
+        return true
+      } catch (error) {
+        worker.closedByLead = false
+        throw error
+      } finally {
+        this.#exits.delete(launchId)
+        this.#closing.delete(launchId)
+      }
+    })()
+    this.#closing.set(launchId, closing)
+    return closing
+  }
+
+  #record(worker: OpenWorker, name: string): void {
+    const { lead, provider, folder, path, sessionId, model, reasoning } = worker
+    if (sessionId)
+      this.#closed?.add({
+        lead,
+        name,
+        provider,
+        sessionId,
+        folder,
+        path,
+        ...options({ model, reasoning })
+      })
+  }
+
   #reserve(session: string, cap: number): boolean {
-    // A worker its lead closed has given up its slot, though its pane takes a moment to go.
-    const open = [...this.#open.values()].filter(
-      (worker) => worker.lead === session && !worker.closedByLead
-    ).length
+    // A worker being closed keeps its slot until it is gone: the close may yet be refused.
+    const open = [...this.#open.values()].filter((worker) => worker.lead === session).length
     const starting = this.#starting.get(session) ?? 0
     if (open + starting >= cap) return false
     this.#starting.set(session, starting + 1)
@@ -484,7 +526,7 @@ function gone(id: number, error: unknown): Result {
   return refused(id, 'unknown-worker')
 }
 
-function options(request: { model?: string; reasoning?: string }) {
+function options(request: { model?: string | undefined; reasoning?: string | undefined }) {
   return {
     ...(request.model === undefined ? {} : { model: request.model }),
     ...(request.reasoning === undefined ? {} : { reasoning: request.reasoning })
