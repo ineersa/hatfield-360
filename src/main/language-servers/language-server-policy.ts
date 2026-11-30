@@ -11,36 +11,15 @@ export type ClientVerdict =
   | { action: 'drop'; reason: string }
 
 /**
- * Requests and notifications a page may send; anything else could reconfigure or redirect the
- * server. Shutting it down is main's alone, so `shutdown` and `exit` are not among them, and so is
- * `workspace/executeCommand`: a server's commands can run programs (gopls runs `go test`).
+ * The page's messages main keeps from its server: main starts and stops the server and sets its
+ * folders and settings (the page's client would push empty ones). Every other LSP message goes on.
  */
-const CLIENT_METHODS: (string | RegExp)[] = [
-  'initialize',
-  'initialized',
-  '$/cancelRequest',
-  '$/setTrace',
-  /^textDocument\//,
-  /^notebookDocument\//,
-  /^callHierarchy\//,
-  /^typeHierarchy\//,
-  /\/resolve$/,
-  'workspace/symbol',
-  'workspace/diagnostic',
-  'workspace/didChangeWatchedFiles',
-  'workspace/willCreateFiles',
-  'workspace/didCreateFiles',
-  'workspace/willRenameFiles',
-  'workspace/didRenameFiles',
-  'workspace/willDeleteFiles',
-  'workspace/didDeleteFiles',
-  'window/workDoneProgress/cancel'
-]
-
-const allowedMethod = (method: string): boolean =>
-  CLIENT_METHODS.some((allowed) =>
-    typeof allowed === 'string' ? allowed === method : allowed.test(method)
-  )
+const MAIN_OWNED_METHODS = new Set([
+  'shutdown',
+  'exit',
+  'workspace/didChangeConfiguration',
+  'workspace/didChangeWorkspaceFolders'
+])
 
 const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/i
 
@@ -52,6 +31,14 @@ function uris(value: unknown, key = ''): string[] {
   if (typeof value === 'string') return /uri$/i.test(key) && URI_SCHEME.test(value) ? [value] : []
   if (Array.isArray(value)) return value.flatMap((each) => uris(each, key))
   if (isPlainObject(value)) return Object.entries(value).flatMap(([name, each]) => uris(each, name))
+  return []
+}
+
+/** Every `file:` URI string anywhere in `value`. */
+function fileStrings(value: unknown): string[] {
+  if (typeof value === 'string') return value.startsWith('file:') ? [value] : []
+  if (Array.isArray(value)) return value.flatMap(fileStrings)
+  if (isPlainObject(value)) return Object.values(value).flatMap(fileStrings)
   return []
 }
 
@@ -107,10 +94,10 @@ export async function clientMessageVerdict(
       ? { action: 'forward', message }
       : { action: 'drop', reason: 'neither a request nor a response' }
   }
-  if (typeof method !== 'string' || !allowedMethod(method)) {
+  if (typeof method !== 'string' || MAIN_OWNED_METHODS.has(method)) {
     return {
       action: 'drop',
-      reason: typeof method === 'string' ? `${method} isn't allowed` : 'its method is not a name'
+      reason: typeof method === 'string' ? `${method} is main's` : 'its method is not a name'
     }
   }
   if (method === 'initialize') {
@@ -122,7 +109,14 @@ export async function clientMessageVerdict(
       }
     }
   }
-  const named = uris(message['params'])
+  const { params } = message
+  const named = [
+    ...uris(params),
+    // A command's arguments are the server's own; a document in them may be a bare string.
+    ...(method === 'workspace/executeCommand' && isPlainObject(params)
+      ? fileStrings(params['arguments'])
+      : [])
+  ]
   const inside = await Promise.all(named.map((uri) => fileUriInside(uri, folders)))
   const outside = named.find((_, index) => !inside[index])
   return outside === undefined
@@ -130,31 +124,30 @@ export async function clientMessageVerdict(
     : { action: 'drop', reason: `${outside} is outside the workspace folders` }
 }
 
-/** Without the server's commands: the page can't run them, and its client registers them window-wide, so a second server's clashed. */
-export function serverMessageForPage(message: JsonObject, initializeId: unknown): JsonObject {
-  const { id, method, params, result } = message
-  if (
-    method === undefined &&
-    initializeId !== undefined &&
-    id === initializeId &&
-    isPlainObject(result) &&
-    isPlainObject(result['capabilities'])
-  ) {
-    const { executeCommandProvider: _offered, ...capabilities } = result['capabilities']
-    return { ...message, result: { ...result, capabilities } }
-  }
-  if (
-    method === 'client/registerCapability' &&
-    isPlainObject(params) &&
-    Array.isArray(params['registrations'])
-  ) {
-    const registrations = params['registrations'].filter(
-      (registration: unknown) =>
-        !(isPlainObject(registration) && registration['method'] === 'workspace/executeCommand')
-    )
-    return { ...message, params: { ...params, registrations } }
-  }
-  return message
+/**
+ * Main's refusal of a server's `workspace/applyEdit` that would change, create, rename or delete a
+ * file outside `folders` (the workspace's); undefined for anything else, which goes on to the page.
+ */
+export async function applyEditRefusal(
+  message: JsonObject,
+  folders: () => Promise<string[]>
+): Promise<JsonObject | undefined> {
+  const { id, method, params } = message
+  if (method !== 'workspace/applyEdit' || id === undefined) return undefined
+  const edit = isPlainObject(params) ? params['edit'] : undefined
+  // `changes` is keyed by the documents it edits.
+  const changes = isPlainObject(edit) && isPlainObject(edit['changes']) ? edit['changes'] : {}
+  const named = [...Object.keys(changes), ...uris(edit)]
+  const roots = await folders()
+  const inside = await Promise.all(named.map((uri) => fileUriInside(uri, roots)))
+  const outside = named.find((_, index) => !inside[index])
+  return outside === undefined
+    ? undefined
+    : {
+        jsonrpc: '2.0',
+        id,
+        result: { applied: false, failureReason: `${outside} is outside the workspace folders` }
+      }
 }
 
 /** The value at a dotted `section` of `settings` (the whole object for no section), or null. */

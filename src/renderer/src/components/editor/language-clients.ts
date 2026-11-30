@@ -1,5 +1,5 @@
 import { MonacoLanguageClient } from 'monaco-languageclient'
-import { Uri } from 'vscode'
+import { commands, Uri } from 'vscode'
 import {
   AbstractMessageReader,
   AbstractMessageWriter,
@@ -8,6 +8,7 @@ import {
   type DataCallback,
   type Disposable,
   ErrorAction,
+  ExecuteCommandRequest,
   type Message,
   type SymbolInformation,
   WorkDoneProgress,
@@ -18,6 +19,7 @@ import {
   WorkspaceSymbolRequest
 } from 'vscode-languageclient/browser'
 import { restartDelay } from '@/lib/restart-backoff'
+import { useEditorTabStore } from '@/state/editor-tab-store'
 import { useLanguageServerStore } from '@/state/language-server-store'
 import { notify } from '@/state/notification-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
@@ -28,6 +30,7 @@ import type {
   LanguageServerStatus
 } from '../../../../shared/language-server-api'
 import type { WorkspaceSymbol } from '../../../../shared/workspace-symbol-hits'
+import { takeCommandOffers } from './server-command-offers'
 
 /** Messages main relays from one server connection. */
 class ConnectionReader extends AbstractMessageReader {
@@ -73,6 +76,8 @@ type Client = {
   state: 'starting' | 'ready'
   /** The server's work in progress (indexing), by its token, in the order it began. */
   progress: Map<string | number, { title: string; message?: string; percentage?: number }>
+  /** The commands its server offers, which the page registers and runs for it. */
+  commands: Set<string>
 }
 
 const clients = new Map<string, Client>()
@@ -170,9 +175,61 @@ function restartAfterCrash(entry: Client, log: string | undefined): void {
   }, delay)
 }
 
-window.desktop.subscribeLanguageServerMessages((id, message) =>
-  clients.get(id)?.reader.receive(message)
-)
+window.desktop.subscribeLanguageServerMessages((id, message) => {
+  const entry = clients.get(id)
+  if (!entry) return
+  if (!isPlainObject(message)) {
+    entry.reader.receive(message)
+    return
+  }
+  const offers = takeCommandOffers(message)
+  for (const name of offers.commands) {
+    entry.commands.add(name)
+    registerServerCommand(name)
+  }
+  entry.reader.receive(offers.message)
+})
+
+/** Server commands registered for the window, each once whichever servers offer it. */
+const registeredCommands = new Set<string>()
+
+function registerServerCommand(name: string): void {
+  if (registeredCommands.has(name)) return
+  registeredCommands.add(name)
+  commands.registerCommand(name, (...args: unknown[]) => runServerCommand(name, args))
+}
+
+/**
+ * Runs a server command on the server of the file it was picked in (code actions and lenses belong
+ * to the active editor's file), else on the latest one started that offers it.
+ */
+async function runServerCommand(name: string, args: unknown[]): Promise<unknown> {
+  const offering = [...clients.values()].filter((entry) => entry.commands.has(name))
+  const { activePath } = useEditorTabStore.getState()
+  const active = activePath === null ? undefined : fileConnections.get(activePath)
+  const entry = offering.find((each) => each.connection.id === active) ?? offering.at(-1)
+  if (!entry) {
+    notify({
+      severity: 'info',
+      title: 'No running language server offers this command',
+      body: name
+    })
+    return undefined
+  }
+  try {
+    return await entry.client.sendRequest(ExecuteCommandRequest.type, {
+      command: name,
+      arguments: args
+    })
+  } catch (error) {
+    notify({
+      severity: 'error',
+      title: `The ${entry.connection.server} language server couldn't run ${name}`,
+      body: error instanceof Error ? error.message : String(error)
+    })
+    return undefined
+  }
+}
 window.desktop.subscribeLanguageServerStatus((status: LanguageServerStatus) => {
   const done = closing.get(status.id)
   if (done && (status.state === 'failed' || status.state === 'stopped')) {
@@ -245,7 +302,8 @@ function startClient(connection: LanguageServerConnection): Client {
     client,
     files: new Set(),
     state: 'starting',
-    progress: new Map()
+    progress: new Map(),
+    commands: new Set()
   }
   clients.set(connection.id, entry)
   // The client sends `initialized` before its own progress handler is in place, and a server that

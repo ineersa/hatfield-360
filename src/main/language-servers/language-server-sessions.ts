@@ -11,13 +11,14 @@ import {
   type LanguageServerStatus
 } from '../../shared/language-server-api'
 import { isPlainObject } from '../../shared/plain-object'
+import { fileRoots } from '../files/file-roots'
 import { isPathInside } from '../files/path-containment'
 import { type ProjectChange, watchProject } from '../files/project-watch'
 import { exitFailure, failureNotice } from './language-server-exit'
 import { openServerLog, type ServerLog } from './language-server-log'
 import {
   clientMessageVerdict,
-  serverMessageForPage,
+  applyEditRefusal,
   serverRequestAnswer
 } from './language-server-policy'
 import type {
@@ -48,6 +49,8 @@ type Session = {
   initializeId: unknown
   /** The page's messages still being checked, so they reach the server in order. */
   queue: Promise<void>
+  /** The server's messages still being checked, so they reach the page in order. */
+  fromServer: Promise<void>
   /** Set once main starts shutting the server down; only main ever does. */
   stopping: Promise<void> | null
   /** Resolves when the server answers main's `shutdown`. */
@@ -85,7 +88,11 @@ const key = (owner: WebContents, server: string, root: string): string =>
   JSON.stringify([owner.id, server, root])
 
 class LanguageServerSessions {
-  constructor(private readonly logFolder: () => string) {}
+  constructor(
+    private readonly logFolder: () => string,
+    /** The workspace's folders, the only place a server's edits may change. */
+    private readonly workspaceFolders: () => Promise<string[]>
+  ) {}
 
   private readonly sessions = new Map<string, Session>()
   private readonly byKey = new Map<string, Session>()
@@ -151,6 +158,7 @@ class LanguageServerSessions {
       logFile,
       initializeId: undefined,
       queue: Promise.resolve(),
+      fromServer: Promise.resolve(),
       stopping: null,
       shutDown: () => undefined,
       failure: null,
@@ -267,11 +275,15 @@ class LanguageServerSessions {
       session.shutDown()
       return
     }
-    const answer = serverRequestAnswer(
-      message,
-      session.connection.root,
-      session.configuration.settings ?? {}
-    )
+    session.fromServer = session.fromServer
+      .then(() => this.relay(session, message))
+      .catch((error: unknown) => console.error('Relaying a language server message failed:', error))
+  }
+
+  private async relay(session: Session, message: Record<string, unknown>): Promise<void> {
+    const answer =
+      serverRequestAnswer(message, session.connection.root, session.configuration.settings ?? {}) ??
+      (await applyEditRefusal(message, this.workspaceFolders))
     if (answer) {
       void write(session.writer, answer).catch(() => undefined)
       return
@@ -293,12 +305,7 @@ class LanguageServerSessions {
         this.status(session, 'ready')
       }
     }
-    this.toPage(
-      session,
-      LANGUAGE_SERVER_CHANNELS.message,
-      session.connection.id,
-      serverMessageForPage(message, session.initializeId)
-    )
+    this.toPage(session, LANGUAGE_SERVER_CHANNELS.message, session.connection.id, message)
   }
 
   /** Tells the server about files changed on disk, as a client watching its project would. */
@@ -383,6 +390,7 @@ class LanguageServerSessions {
   }
 }
 
-export const languageServerSessions = new LanguageServerSessions(() =>
-  join(app.getPath('logs'), 'language-servers')
+export const languageServerSessions = new LanguageServerSessions(
+  () => join(app.getPath('logs'), 'language-servers'),
+  async () => (await fileRoots.current()).map((root) => root.path)
 )

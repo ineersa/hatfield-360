@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { expect, type Page, test } from '@playwright/test'
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
-import { editor, openFile, showView } from './editor-page'
+import { editor, openFile, showView, tab } from './editor-page'
 import { makeTempDir, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
 
@@ -211,6 +211,105 @@ test('two folders each get a working server of the same language, though the ser
         await expect(page.locator('.monaco-hover:not(.hidden)')).toContainText('hover from second')
       },
       { userDataDir: userData, env: { PATH: bin } }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanDir()
+    await cleanBin()
+  }
+})
+
+/**
+ * A `gopls` whose code lenses run its commands: "Mark" inserts a line naming the folder of the server
+ * that ran it, "Escape" edits OUTSIDE_FILE and then notes in the file whether that edit was applied.
+ */
+const LENS_SERVER = `
+const { pathToFileURL } = require('node:url')
+let buffer = Buffer.alloc(0)
+let root = ''
+let pending = null
+const send = (message) => {
+  const body = JSON.stringify({ jsonrpc: '2.0', ...message })
+  process.stdout.write('Content-Length: ' + Buffer.byteLength(body) + '\\r\\n\\r\\n' + body)
+}
+const insert = (uri, text) => ({ changes: { [uri]: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: text }] } })
+const lens = (title, command, uri) => ({ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, command: { title, command, arguments: [uri] } })
+const handle = (message) => {
+  if (message.method === 'initialize') {
+    root = message.params.rootPath.split('/').pop()
+    send({ id: message.id, result: { capabilities: { textDocumentSync: 1, codeLensProvider: {}, executeCommandProvider: { commands: ['fake.mark', 'fake.escape'] } } } })
+  } else if (message.method === 'textDocument/codeLens') {
+    const uri = message.params.textDocument.uri
+    send({ id: message.id, result: [lens('Mark ' + root, 'fake.mark', uri), lens('Escape ' + root, 'fake.escape', uri)] })
+  } else if (message.method === 'workspace/executeCommand') {
+    const [uri] = message.params.arguments
+    if (message.params.command === 'fake.mark') send({ id: 'mark', method: 'workspace/applyEdit', params: { edit: insert(uri, '// marked by ' + root + '\\n') } })
+    else {
+      pending = uri
+      send({ id: 'escape', method: 'workspace/applyEdit', params: { edit: insert(pathToFileURL(process.env.OUTSIDE_FILE).href, 'escaped\\n') } })
+    }
+    send({ id: message.id, result: null })
+  } else if (message.id === 'escape') {
+    const outcome = message.result && message.result.applied ? 'applied' : 'refused'
+    send({ id: 'note', method: 'workspace/applyEdit', params: { edit: insert(pending, '// outside edit ' + outcome + '\\n') } })
+  } else if (message.method === 'exit') process.exit(0)
+  else if (message.id !== undefined && message.method) send({ id: message.id, result: null })
+}
+process.stdin.on('data', (chunk) => {
+  buffer = Buffer.concat([buffer, chunk])
+  for (;;) {
+    const end = buffer.indexOf('\\r\\n\\r\\n')
+    if (end < 0) return
+    const length = Number(/Content-Length: (\\d+)/i.exec(buffer.subarray(0, end).toString())[1])
+    if (buffer.length < end + 4 + length) return
+    handle(JSON.parse(buffer.subarray(end + 4, end + 4 + length).toString()))
+    buffer = buffer.subarray(end + 4 + length)
+  }
+})
+`
+
+const lens = (page: Page, title: string) =>
+  editor(page).locator('.codelens-decoration a', { hasText: title })
+
+test("a server's commands run from its code lenses, each on its own folder's server, and can't edit outside the workspace", async () => {
+  const [dir, cleanDir] = await makeTempDir('language-server-lenses')
+  const real = await realpath(dir)
+  const names = ['first', 'second']
+  for (const name of names) {
+    await mkdir(join(real, name))
+    await writeFile(join(real, name, 'go.mod'), `module example.com/${name}\n`)
+    await writeFile(join(real, name, `${name}.go`), 'package main\n')
+  }
+  const outsideFile = join(real, 'outside.txt')
+  await writeFile(outsideFile, 'untouched\n')
+  const [userData, cleanUserData] = await seedWorkspace(
+    names.map((name) => ({ path: join(real, name), kind: 'folder' as const }))
+  )
+  const [bin, cleanBin] = await makeTempDir('fake-gopls')
+  await writeFile(join(bin, 'gopls'), `#!${process.execPath}\n${LENS_SERVER}`, { mode: 0o755 })
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showView(page, 'Files')
+        await openFile(page, 'first', 'first.go')
+        await openFile(page, 'second', 'second.go')
+        // Both servers offer fake.mark; the one for the file it was picked in runs it.
+        await lens(page, 'Mark second').click()
+        await expect(editor(page)).toContainText('// marked by second')
+        // Saved, so quitting doesn't ask about unsaved changes.
+        await page.keyboard.press('ControlOrMeta+S')
+        await expect(tab(page, 'second.go')).toBeVisible()
+        await tab(page, 'first.go').click()
+        await lens(page, 'Mark first').click()
+        await expect(editor(page)).toContainText('// marked by first')
+
+        await lens(page, 'Escape first').click()
+        await expect(editor(page)).toContainText('// outside edit refused')
+        expect(await readFile(outsideFile, 'utf8')).toBe('untouched\n')
+        await page.keyboard.press('ControlOrMeta+S')
+        await expect(tab(page, 'first.go')).toBeVisible()
+      },
+      { userDataDir: userData, env: { PATH: bin, OUTSIDE_FILE: outsideFile } }
     )
   } finally {
     await cleanUserData()

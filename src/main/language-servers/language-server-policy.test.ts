@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   clientMessageVerdict,
-  serverMessageForPage,
+  applyEditRefusal,
   serverRequestAnswer
 } from './language-server-policy'
 
@@ -149,14 +149,22 @@ describe('clientMessageVerdict', () => {
     expect((await verdict({ id: 1, method: 'textDocument/hover' })).action).toBe('drop')
   })
 
-  it("drops a server command, which can run programs (gopls' tests)", async () => {
+  it('forwards server commands and requests of methods only one server knows', async () => {
     const runTests = {
       jsonrpc: '2.0',
       id: 4,
       method: 'workspace/executeCommand',
       params: { command: 'gopls.run_tests', arguments: [{ URI: inside, Tests: ['TestA'] }] }
     }
-    expect((await verdict(runTests)).action).toBe('drop')
+    expect(await verdict(runTests)).toEqual({ action: 'forward', message: runTests })
+    const own = { jsonrpc: '2.0', id: 5, method: 'gopls/packages', params: {} }
+    expect(await verdict(own)).toEqual({ action: 'forward', message: own })
+    // A command naming a document outside the workspace is still dropped.
+    const elsewhere = {
+      ...runTests,
+      params: { command: 'gopls.run_tests', arguments: [{ URI: outside }] }
+    }
+    expect((await verdict(elsewhere)).action).toBe('drop')
   })
 
   it("rewrites initialize with main's root and options, keeping only the page's capabilities", async () => {
@@ -231,37 +239,63 @@ describe('serverRequestAnswer', () => {
   })
 })
 
-describe('serverMessageForPage', () => {
-  it("leaves out the server's commands, from its initialize answer and later registrations", () => {
-    const answer = {
-      jsonrpc: '2.0',
-      id: 1,
-      result: {
-        capabilities: { hoverProvider: true, executeCommandProvider: { commands: ['a.import'] } },
-        serverInfo: { name: 'a' }
-      }
+const workspaceFolders = () => Promise.resolve([folder])
+const applyEdit = (edit: unknown) => ({
+  jsonrpc: '2.0',
+  id: 'e',
+  method: 'workspace/applyEdit',
+  params: { edit }
+})
+
+describe('applyEditRefusal', () => {
+  const insert = {
+    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+    newText: 'x'
+  }
+
+  it('lets edits, creations and renames inside the workspace go on to the page', async () => {
+    const created = pathToFileURL(join(folder, 'src', 'b.ts')).href
+    expect(
+      await applyEditRefusal(applyEdit({ changes: { [inside]: [insert] } }), workspaceFolders)
+    ).toBe(undefined)
+    expect(
+      await applyEditRefusal(
+        applyEdit({
+          documentChanges: [
+            { kind: 'create', uri: created },
+            { kind: 'rename', oldUri: created, newUri: inside }
+          ]
+        }),
+        workspaceFolders
+      )
+    ).toBe(undefined)
+  })
+
+  it('refuses an edit, creation or rename that reaches outside the workspace', async () => {
+    const created = pathToFileURL(join(work, 'secrets', 'new.ts')).href
+    for (const [edit, named] of [
+      [{ changes: { [inside]: [insert], [outside]: [insert] } }, outside],
+      [
+        { documentChanges: [{ textDocument: { uri: outside, version: 1 }, edits: [insert] }] },
+        outside
+      ],
+      [{ documentChanges: [{ kind: 'create', uri: created }] }, created],
+      [{ documentChanges: [{ kind: 'rename', oldUri: inside, newUri: outside }] }, outside]
+    ] as const) {
+      expect(await applyEditRefusal(applyEdit(edit), workspaceFolders)).toEqual({
+        jsonrpc: '2.0',
+        id: 'e',
+        result: { applied: false, failureReason: `${named} is outside the workspace folders` }
+      })
     }
-    expect(serverMessageForPage(answer, 1)).toEqual({
-      jsonrpc: '2.0',
-      id: 1,
-      result: { capabilities: { hoverProvider: true }, serverInfo: { name: 'a' } }
-    })
-    // Another request's answer is the page's own business.
-    expect(serverMessageForPage(answer, 2)).toBe(answer)
-    const register = {
-      jsonrpc: '2.0',
-      id: 'r',
-      method: 'client/registerCapability',
-      params: {
-        registrations: [
-          { id: '1', method: 'workspace/executeCommand', registerOptions: { commands: ['a.x'] } },
-          { id: '2', method: 'workspace/didChangeWatchedFiles' }
-        ]
-      }
-    }
-    expect(serverMessageForPage(register, 1)).toEqual({
-      ...register,
-      params: { registrations: [{ id: '2', method: 'workspace/didChangeWatchedFiles' }] }
-    })
+  })
+
+  it('leaves every other message alone', async () => {
+    expect(
+      await applyEditRefusal(
+        { jsonrpc: '2.0', id: 1, method: 'window/showMessageRequest' },
+        workspaceFolders
+      )
+    ).toBe(undefined)
   })
 })
