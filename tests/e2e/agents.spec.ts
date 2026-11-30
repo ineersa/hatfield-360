@@ -619,6 +619,32 @@ test('an explicit launch inherits Bash startup exports and the profile environme
   }
 })
 
+test("a launch profile settings.json sets but that can't be used starts nothing, not the default program", async () => {
+  const { userDataDir, cleanup } = await seed()
+  try {
+    // A whole command line in the executable: refused, as the Settings page would.
+    await writeFile(
+      join(userDataDir, 'settings.json'),
+      JSON.stringify({
+        'terminal.gpuAcceleration': false,
+        'agents.hatfield': { executable: 'pi-bwrap hatfield', args: [] }
+      })
+    )
+    await withApp(
+      async (_app, page) => {
+        await launch(page, 'Hatfield')
+        const pane = page.getByRole('tabpanel', { name: 'Hatfield' }).getByTestId('terminal-pane')
+        await expect(output(pane)).toContainText(
+          "The Hatfield launch profile in settings.json can't be used, so nothing is started. Fix it in Settings."
+        )
+      },
+      { userDataDir }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
 test('agent launch settings are validated and a missing executable keeps diagnostics until the pane closes', async () => {
   const { userDataDir, cleanup } = await seed()
   const missing = join(userDataDir, 'missing-agent-command')

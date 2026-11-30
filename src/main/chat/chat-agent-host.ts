@@ -36,9 +36,9 @@ class ChatAgentHost {
     const { values } = await settingsStore.view()
     const session = new ChatAgentSession(
       {
-        command: () =>
+        command: async () =>
           claudeAgentCommand(
-            values['agents.claude'],
+            await settingsStore.agentProfile('claude'),
             cwd,
             app.getVersion(),
             app.getPath('userData')

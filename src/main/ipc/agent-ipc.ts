@@ -35,7 +35,6 @@ async function recentCatalog(
   if (generation !== workspace.terminalGeneration) throw new Error('The workspace has changed.')
   const projects = worktreeStore.view()
   const now = Date.now()
-  const settings = await settingsStore.view()
   const [claude, hatfield] = await Promise.all([
     provider === 'hatfield'
       ? Promise.resolve({ sessions: [], errors: [] })
@@ -48,7 +47,15 @@ async function recentCatalog(
         ),
     provider === 'claude'
       ? Promise.resolve({ sessions: [], errors: [], scopeAliases: new Map<string, string>() })
-      : listHatfieldCatalog(workspace.folders, projects, settings.values['agents.hatfield'], now)
+      : settingsStore.agentProfile('hatfield').then(
+          (profile) => listHatfieldCatalog(workspace.folders, projects, profile, now),
+          // The catalog runs the profile's program: with no usable profile nothing is run.
+          (error: unknown) => ({
+            sessions: [],
+            errors: [error instanceof Error ? error.message : String(error)],
+            scopeAliases: new Map<string, string>()
+          })
+        )
   ])
   if (generation !== (await workspaceStore.view()).terminalGeneration)
     throw new Error('The workspace has changed.')
@@ -68,7 +75,7 @@ const isConversationId = (provider: AgentProvider, id: string): boolean =>
 
 /** The provider's profile, for a launch that chooses the conversation, prompt and folder itself. */
 async function conversationProfile(provider: AgentProvider): Promise<AgentProfile> {
-  const profile = (await settingsStore.view()).values[`agents.${provider}`]
+  const profile = await settingsStore.agentProfile(provider)
   const directClaudePrompt =
     provider === 'claude' &&
     basename(profile.executable) === 'claude' &&
@@ -233,8 +240,7 @@ export function registerAgentIpc(): void {
       )
         throw new Error('Choose a worktree belonging to this project.')
     }
-    const settings = await settingsStore.view()
-    return launch(event.sender, provider, settings.values[`agents.${provider}`], project, {
+    return launch(event.sender, provider, await settingsStore.agentProfile(provider), project, {
       ...size,
       cwd: await existingDirectory(cwd)
     })

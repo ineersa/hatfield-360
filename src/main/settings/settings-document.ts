@@ -36,7 +36,12 @@ export type ParsedSettings = {
   editable: boolean
   /** One line per problem, in file order; empty when the file is fine. */
   problems: string[]
+  /** Launch profiles the file sets but that can't be used: nothing may be launched in their place. */
+  unusableProfiles: AgentProfileKey[]
 }
+
+export type AgentProfileKey = 'agents.hatfield' | 'agents.claude'
+const PROFILE_KEYS: readonly AgentProfileKey[] = ['agents.hatfield', 'agents.claude']
 
 /** A checked value, or why it was rejected. A clamped value is used but still reported. */
 type Checked<T> = { value: T; problem?: string } | { problem: string }
@@ -203,11 +208,12 @@ function applySetting<K extends SettingKey>(
   raw: unknown,
   lastGood: Pick<Settings, K>,
   problems: string[]
-): void {
+): boolean {
   const checked = CHECKS[key](raw)
   // A bad value keeps what was in effect, so a half-typed edit doesn't reset the app.
   values[key] = 'value' in checked ? checked.value : lastGood[key]
   if (checked.problem) problems.push(`"${key}" ${checked.problem}.`)
+  return 'value' in checked
 }
 
 /**
@@ -216,9 +222,21 @@ function applySetting<K extends SettingKey>(
  */
 export function parseSettings(text: string, lastGood: Settings): ParsedSettings {
   if (text.trim() === '') {
-    return { values: { ...DEFAULT_SETTINGS }, customized: [], editable: true, problems: [] }
+    return {
+      values: { ...DEFAULT_SETTINGS },
+      customized: [],
+      editable: true,
+      problems: [],
+      unusableProfiles: []
+    }
   }
-  const unchanged = { values: lastGood, customized: [], editable: false }
+  // An unreadable file may hold profiles: the ones in force could be the defaults, not the user's.
+  const unchanged = {
+    values: lastGood,
+    customized: [],
+    editable: false,
+    unusableProfiles: [...PROFILE_KEYS]
+  }
   const errors: ParseError[] = []
   const data: unknown = parse(text, errors, { allowTrailingComma: true })
   const [error] = errors
@@ -239,9 +257,12 @@ export function parseSettings(text: string, lastGood: Settings): ParsedSettings 
   const values: Settings = { ...DEFAULT_SETTINGS }
   const customized: SettingKey[] = []
   const problems: string[] = []
+  const unusableProfiles: AgentProfileKey[] = []
   for (const [key, raw] of Object.entries(data)) {
     if (isSettingKey(key)) {
-      applySetting(values, key, raw, lastGood, problems)
+      const usable = applySetting(values, key, raw, lastGood, problems)
+      const profile = PROFILE_KEYS.find((each) => each === key)
+      if (!usable && profile) unusableProfiles.push(profile)
       customized.push(key)
     } else {
       problems.push(`Unknown setting "${key}".`)
@@ -251,7 +272,7 @@ export function parseSettings(text: string, lastGood: Settings): ParsedSettings 
   for (const key of duplicates) {
     problems.push(`"${key}" is set more than once; the last one is used. Remove the others.`)
   }
-  return { values, customized, editable: duplicates.length === 0, problems }
+  return { values, customized, editable: duplicates.length === 0, problems, unusableProfiles }
 }
 
 /** A value from the Settings page: checked like the file's, clamped sizes accepted, anything else refused. */

@@ -73,7 +73,7 @@ export async function answerHunkQuestions(
   try {
     const { values } = await settingsStore.view()
     const command = await claudeAgentCommand(
-      values['agents.claude'],
+      await settingsStore.agentProfile('claude'),
       root,
       app.getVersion(),
       app.getPath('userData')
