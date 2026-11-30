@@ -287,7 +287,7 @@ export function AgentSessionRows({
                           ) : (
                             <span className="truncate">
                               {session.providerSessionId === null && session.process === 'running'
-                                ? 'Starting'
+                                ? 'No session yet'
                                 : sessionDescription(session)}
                             </span>
                           )}
