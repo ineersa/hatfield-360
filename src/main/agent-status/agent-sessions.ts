@@ -329,7 +329,9 @@ export function trackAgentSessions(
     request: { cwd: string; cols: number; rows: number },
     expectedSessionId?: string,
     /** Called with the launch ID as soon as the launch is registered, before its program starts. */
-    registered?: (launchId: string) => void
+    registered?: (launchId: string) => void,
+    /** Arguments that must end the command, after the channel's. */
+    last: readonly string[] = []
   ) => {
     if (process.platform === 'win32' && /\.(cmd|bat|ps1)[. ]*$/i.test(profile.executable)) {
       throw new Error(
@@ -372,7 +374,7 @@ export function trackAgentSessions(
         id: terminalId,
         project,
         ...profile,
-        args: channel ? [...profile.args, ...claudeChannelArgs()] : profile.args,
+        args: [...profile.args, ...(channel ? claudeChannelArgs() : []), ...last],
         ...(channel ? { confirm: CHANNEL_WARNING_OPTION } : {}),
         env: {
           ...profile.env,

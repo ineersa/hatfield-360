@@ -10,15 +10,18 @@ describe('workerLaunchArgs', () => {
         reasoning: 'low',
         prompt: 'fix the test\n--then report'
       })
-    ).toEqual([
-      '--resume=42',
-      '--model=llama_cpp/flash',
-      '--reasoning=low',
-      '--prompt=fix the test\n--then report'
-    ])
+    ).toEqual({
+      options: [
+        '--resume=42',
+        '--model=llama_cpp/flash',
+        '--reasoning=low',
+        '--prompt=fix the test\n--then report'
+      ],
+      last: []
+    })
   })
 
-  it('passes a Claude worker its options, then the prompt as the bare argument', () => {
+  it('passes a Claude worker its options, and the prompt last after a double dash', () => {
     expect(
       workerLaunchArgs('claude', {
         resume: 'abc',
@@ -26,18 +29,27 @@ describe('workerLaunchArgs', () => {
         reasoning: 'high',
         prompt: 'fix the test'
       })
-    ).toEqual(['--resume', 'abc', '--model', 'haiku', '--effort', 'high', 'fix the test'])
+    ).toEqual({
+      options: ['--resume', 'abc', '--model', 'haiku', '--effort', 'high'],
+      last: ['--', 'fix the test']
+    })
   })
 
-  it('keeps a Claude prompt that starts with a dash from reading as an option', () => {
-    expect(workerLaunchArgs('claude', { prompt: '--help me' })).toEqual([' --help me'])
-    expect(workerLaunchArgs('claude', { prompt: '~/plan.md is stale' })).toEqual([
+  it('keeps a Claude prompt that starts with a tilde from expanding to the home folder', () => {
+    expect(workerLaunchArgs('claude', { prompt: '~/plan.md is stale' }).last).toEqual([
+      '--',
       ' ~/plan.md is stale'
     ])
   })
 
   it('adds nothing for a resume without a prompt, model or reasoning beyond the conversation', () => {
-    expect(workerLaunchArgs('claude', { resume: 'abc' })).toEqual(['--resume', 'abc'])
-    expect(workerLaunchArgs('hatfield', { resume: '42' })).toEqual(['--resume=42'])
+    expect(workerLaunchArgs('claude', { resume: 'abc' })).toEqual({
+      options: ['--resume', 'abc'],
+      last: []
+    })
+    expect(workerLaunchArgs('hatfield', { resume: '42' })).toEqual({
+      options: ['--resume=42'],
+      last: []
+    })
   })
 })

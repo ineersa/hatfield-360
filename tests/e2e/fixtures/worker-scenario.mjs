@@ -18,13 +18,13 @@ const TASK = 'Count the files.'
 const print = (message) => process.stdout.write(`${message}\n`)
 
 const channelAt = process.argv.indexOf('--mcp-config')
-if (
-  channelAt === -1 ||
-  process.argv[channelAt + 2] !== '--dangerously-load-development-channels' ||
-  process.argv.length !== channelAt + 4
-)
-  throw new Error('Expected the h360 channel arguments last')
-const [kept, ...options] = process.argv.slice(2, channelAt)
+if (channelAt === -1 || process.argv[channelAt + 2] !== '--dangerously-load-development-channels')
+  throw new Error('Expected the h360 channel arguments')
+// A prompt comes last, after `--`, so no option before it can take it as a value.
+const last = process.argv.slice(channelAt + 4)
+if (last.length && (last.length !== 2 || last[0] !== '--'))
+  throw new Error('Expected only a double dash and the prompt after the channel arguments')
+const [kept, ...options] = [...process.argv.slice(2, channelAt), ...last.slice(1)]
 if (kept !== 'kept') throw new Error("Expected the profile's own argument first")
 
 let sequence = 0
@@ -80,6 +80,7 @@ if (options.length === 2 && options[1] === WORKER_SESSION) {
   if (
     expected.some((value, index) => options[index] !== value) ||
     options.length !== (resumed ? 3 : 5) ||
+    last.length !== 2 ||
     (!resumed && !(prompt?.startsWith('You are a worker') && prompt.endsWith(`\n${TASK}`)))
   )
     throw new Error(`Unexpected worker options: ${JSON.stringify(options)}`)

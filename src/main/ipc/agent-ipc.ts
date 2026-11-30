@@ -124,14 +124,16 @@ export function registerAgentIpc(): void {
         if (request.resume !== undefined && !isConversationId(provider, request.resume))
           throw new Error("The worker's conversation ID is unavailable.")
         const profile = await conversationProfile(provider)
+        const added = workerLaunchArgs(provider, request)
         const terminal = await launch(
           event.sender,
           provider,
-          { ...profile, args: [...profile.args, ...workerLaunchArgs(provider, request)] },
+          { ...profile, args: [...profile.args, ...added.options] },
           request.folder.path,
           { ...size, cwd: await existingDirectory(request.folder.path) },
           request.resume,
-          (launchId) => settle({ launchId })
+          (launchId) => settle({ launchId }),
+          added.last
         )
         settle({
           error: new Error("Agent status isn't available, so the worker can't be reached.")

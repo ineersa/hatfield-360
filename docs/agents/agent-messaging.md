@@ -36,7 +36,7 @@ The mail server decides all of this; it reaches the rest of the app through a `W
 
 The app's host is `workerPanes()` (`src/main/agent-mail/worker-panes.ts`):
 
-- To open a pane, main sends the lead's window an `agent:worker` event with a one-time ticket. The renderer opens a background tab (the lead's tab stays selected) whose launch target is `{ worker: ticket }`; the launch handler takes the ticket and adds the worker's options to the configured profile's arguments (`worker-launch-args.ts`): Claude `--resume <id> --model <m> --effort <r> <prompt>`, Hatfield `--resume=<id> --model=<m> --reasoning=<r> --prompt=<p>`. A ticket no window uses within 30 seconds fails the start.
+- To open a pane, main sends the lead's window an `agent:worker` event with a one-time ticket. The renderer opens a background tab (the lead's tab stays selected) whose launch target is `{ worker: ticket }`; the launch handler takes the ticket and adds the worker's options to the configured profile's arguments (`worker-launch-args.ts`): Claude `--resume <id> --model <m> --effort <r>`, with the prompt at the very end of the command as `-- <prompt>` (after the channel arguments, so an option of the profile that takes several values, such as `--add-dir`, can't take it), Hatfield `--resume=<id> --model=<m> --reasoning=<r> --prompt=<p>`. A ticket no window uses within 30 seconds fails the start.
 - The cap is the `agents.workersPerLead` setting (0 to 8, default 4).
 - Closed-worker records are in `closed-workers.json` in the app's user data folder.
 - A Claude worker started in a folder Claude doesn't trust yet stops at Claude's trust question until the user answers it in the worker's tab.
