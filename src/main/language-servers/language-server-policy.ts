@@ -130,12 +130,7 @@ export async function clientMessageVerdict(
     : { action: 'drop', reason: `${outside} is outside the workspace folders` }
 }
 
-/**
- * A server's message as the page gets it, without the commands the server offers: the page can't
- * run them (`workspace/executeCommand` is dropped), and its client registers each one window-wide,
- * so a second server of the same language failed to start on names the first already took.
- * `initializeId` is the page's `initialize` request, whose answer lists them.
- */
+/** Without the server's commands: the page can't run them, and its client registers them window-wide, so a second server's clashed. */
 export function serverMessageForPage(message: JsonObject, initializeId: unknown): JsonObject {
   const { id, method, params, result } = message
   if (
