@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { editor, openFile, showView, tab } from './editor-page'
 import { makeTempDir, withApp } from './launch-app'
@@ -222,8 +222,8 @@ test('two folders each get a working server of the same language, though the ser
 /**
  * A `gopls` whose code lenses run its commands: "Mark" inserts a line naming the folder of the server
  * that ran it, "Escape" edits OUTSIDE_FILE and "Refactor" creates `extracted.go`, edits `other.go`
- * and moves `old.go` to `moved/old.go`; each of the last two then notes in the file whether its
- * edit was applied.
+ * and `old.go` and moves `old.go` to `moved/old.go`; each of those two then notes in the file
+ * whether its edit was applied. "Linked" runs Mark on `linked/outside.txt` in the folder.
  */
 const LENS_SERVER = `
 const { pathToFileURL } = require('node:url')
@@ -245,7 +245,7 @@ const handle = (message) => {
     send({ id: message.id, result: { capabilities: { textDocumentSync: 1, codeLensProvider: {}, executeCommandProvider: { commands: ['fake.mark', 'fake.escape', 'fake.refactor'] } } } })
   } else if (message.method === 'textDocument/codeLens') {
     const uri = message.params.textDocument.uri
-    send({ id: message.id, result: [lens('Mark ' + root, 'fake.mark', uri), lens('Escape ' + root, 'fake.escape', uri), lens('Refactor ' + root, 'fake.refactor', uri)] })
+    send({ id: message.id, result: [lens('Mark ' + root, 'fake.mark', uri), lens('Escape ' + root, 'fake.escape', uri), lens('Refactor ' + root, 'fake.refactor', uri), lens('Linked ' + root, 'fake.mark', inRoot('linked', 'outside.txt'))] })
   } else if (message.method === 'workspace/executeCommand') {
     const [uri] = message.params.arguments
     if (message.params.command === 'fake.mark') send({ id: 'mark', method: 'workspace/applyEdit', params: { edit: insert(uri, '// marked by ' + root + '\\n') } })
@@ -256,6 +256,7 @@ const handle = (message) => {
         { kind: 'create', uri: inRoot('extracted.go') },
         { textDocument: { uri: inRoot('extracted.go'), version: null }, edits: [{ range: { start, end: start }, newText: 'package main // extracted\\n' }] },
         { textDocument: { uri: inRoot('other.go'), version: null }, edits: [{ range: { start, end: start }, newText: '// edited without a tab\\n' }] },
+        { textDocument: { uri: inRoot('old.go'), version: null }, edits: [{ range: { start, end: start }, newText: '// edited, then moved\\n' }] },
         { kind: 'rename', oldUri: inRoot('old.go'), newUri: inRoot('moved', 'old.go') }
       ] } } })
     } else {
@@ -297,6 +298,7 @@ test("a server's commands run from its code lenses, each on its own folder's ser
   }
   const outsideFile = join(real, 'outside.txt')
   await writeFile(outsideFile, 'untouched\n')
+  await symlink(real, join(real, 'first', 'linked'))
   const [userData, cleanUserData] = await seedWorkspace(
     names.map((name) => ({ path: join(real, name), kind: 'folder' as const }))
   )
@@ -321,6 +323,12 @@ test("a server's commands run from its code lenses, each on its own folder's ser
         await lens(page, 'Escape first').click()
         await expect(editor(page)).toContainText('// outside edit refused')
         expect(await readFile(outsideFile, 'utf8')).toBe('untouched\n')
+
+        // A command naming a file that a link leads out of the workspace is never sent, and says so.
+        await lens(page, 'Linked first').click()
+        await expect(
+          page.getByRole('alert').filter({ hasText: "couldn't run fake.mark" })
+        ).toContainText('outside the workspace folders')
         await page.keyboard.press('ControlOrMeta+S')
         await expect(tab(page, 'first.go')).toBeVisible()
       },
@@ -333,7 +341,7 @@ test("a server's commands run from its code lenses, each on its own folder's ser
   }
 })
 
-test("a server's refactoring creates, edits and moves files that have no tab, and saves them", async () => {
+test("a server's refactoring creates, edits and moves files, saving those without a tab, and a moved file's tab follows it", async () => {
   const [dir, cleanDir] = await makeTempDir('language-server-refactor')
   const project = join(await realpath(dir), 'project')
   await mkdir(project)
@@ -348,6 +356,7 @@ test("a server's refactoring creates, edits and moves files that have no tab, an
     await withApp(
       async (_app, page) => {
         await showView(page, 'Files')
+        await openFile(page, 'project', 'old.go')
         await openFile(page, 'project', 'main.go')
         await lens(page, 'Refactor project').click()
         // The server notes the outcome once the edit, saves included, is done.
@@ -364,6 +373,15 @@ test("a server's refactoring creates, edits and moves files that have no tab, an
         expect(await readFile(join(project, 'old.go'), 'utf8').catch(() => 'gone')).toBe('gone')
         await page.keyboard.press('ControlOrMeta+S')
         await expect(tab(page, 'main.go')).toBeVisible()
+        // old.go's tab shows it where it went, with the server's edit unsaved; saving writes it there.
+        await tab(page, 'old.go, unsaved').click()
+        await expect(editor(page)).toContainText('// edited, then moved')
+        await page.keyboard.press('ControlOrMeta+S')
+        await expect(tab(page, 'old.go')).toBeVisible()
+        expect(await readFile(join(project, 'moved', 'old.go'), 'utf8')).toBe(
+          '// edited, then moved\npackage main // old\n'
+        )
+        expect(await readFile(join(project, 'old.go'), 'utf8').catch(() => 'gone')).toBe('gone')
       },
       { userDataDir: userData, env: { PATH: bin } }
     )

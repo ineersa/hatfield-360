@@ -57,6 +57,8 @@ type EditorTabState = {
   activate: (path: string) => void
   /** Moves a tab to another tab's place in the bar. */
   move: (path: string, before: string) => void
+  /** The tab's file was moved to `to`: the tab shows it there, in its place (closed if `to` has one). */
+  retarget: (from: string, to: string) => void
   /** Closes the tab, dropping unsaved changes; the neighbour to its right becomes active. */
   close: (path: string) => void
   setLoad: (path: string, load: EditorTabLoad) => void
@@ -94,6 +96,15 @@ export const useEditorTabStore = create<EditorTabState>((set) => ({
       const tabs = state.tabs.filter((tab) => tab.path !== path)
       tabs.splice(to, 0, moved)
       return { tabs }
+    }),
+  retarget: (from, to) =>
+    set((state) => {
+      const moved = state.tabs.find((tab) => tab.path === from)
+      if (!moved) return state
+      const tabs = state.tabs.some((tab) => tab.path === to)
+        ? state.tabs.filter((tab) => tab !== moved)
+        : state.tabs.map((tab) => (tab === moved ? { ...newTab(to), preview: moved.preview } : tab))
+      return { tabs, activePath: state.activePath === from ? to : state.activePath }
     }),
   close: (path) =>
     set((state) => {

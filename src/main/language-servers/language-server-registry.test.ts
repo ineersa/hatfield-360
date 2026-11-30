@@ -22,14 +22,15 @@ describe('pythonConfiguration', () => {
     await makeVenv('venv')
     // VIRTUAL_ENV, not ty's editor settings, which would override an environment its config chooses.
     expect(await pythonConfiguration(root)).toEqual({
-      environment: { VIRTUAL_ENV: join(root, 'venv') }
+      environment: { VIRTUAL_ENV: join(root, 'venv'), CONDA_PREFIX: null }
     })
   })
 
-  it('leaves ty to find `.venv` itself, or no environment at all', async () => {
-    expect(await pythonConfiguration(root)).toEqual({})
+  it("leaves ty to find `.venv` itself, or no environment at all, never the app's own", async () => {
+    const inherited = { environment: { VIRTUAL_ENV: null, CONDA_PREFIX: null } }
+    expect(await pythonConfiguration(root)).toEqual(inherited)
     await makeVenv('venv')
     await makeVenv('.venv')
-    expect(await pythonConfiguration(root)).toEqual({})
+    expect(await pythonConfiguration(root)).toEqual(inherited)
   })
 })

@@ -19,8 +19,8 @@ export type ServerConfiguration = {
   initializationOptions?: JsonObject
   /** Answers to the server's `workspace/configuration` requests, also pushed once it starts. */
   settings?: JsonObject
-  /** Variables added to the server process's environment. */
-  environment?: Record<string, string>
+  /** Variables set in the server process's environment; null removes one the app inherited. */
+  environment?: Record<string, string | null>
 }
 
 /** How to start a server: a script run on Electron's own Node, or an executable. */
@@ -210,11 +210,15 @@ async function pythonSources(): Promise<string[]> {
   return folders.filter((folder) => isPythonLibraryFolder(folder, home))
 }
 
+const tyCommand = onPath('ty', ['server'], 'Install it with `uv tool install ty`.')
+
 /**
  * Where ty writes out the typeshed stubs built into it, for Go to Definition to open. Made here if
- * missing, as library folders are found once per run and ty writes it only on its first lookup.
+ * missing, as library folders are found once per run and ty writes it only on its first lookup;
+ * nothing is made without ty.
  */
 async function tyTypeshed(): Promise<string[]> {
+  if ('missing' in (await tyCommand())) return []
   // XDG says a relative path is ignored, as ty does.
   const xdg = process.env['XDG_CACHE_HOME']
   const cache = xdg !== undefined && isAbsolute(xdg) ? xdg : join(homedir(), '.cache')
@@ -228,7 +232,9 @@ async function tyTypeshed(): Promise<string[]> {
 /**
  * ty finds a project's `.venv` itself, but not a `venv` folder, so it is named for it in
  * `VIRTUAL_ENV`, which an environment the project's ty config chooses still overrides. ty reads the
- * folder; its interpreter, the repository's own file, is never run.
+ * folder; its interpreter, the repository's own file, is never run. An environment active in the
+ * shell the app was started from belongs to some other project, so ty never inherits it (without a
+ * project environment it still finds that shell's `python` on PATH).
  */
 export async function pythonConfiguration(root: string): Promise<ServerConfiguration> {
   const venv = join(root, 'venv')
@@ -236,7 +242,9 @@ export async function pythonConfiguration(root: string): Promise<ServerConfigura
     exists(join(root, '.venv')),
     exists(join(venv, 'pyvenv.cfg'))
   ])
-  return !dotVenv && plainVenv ? { environment: { VIRTUAL_ENV: venv } } : {}
+  return {
+    environment: { VIRTUAL_ENV: !dotVenv && plainVenv ? venv : null, CONDA_PREFIX: null }
+  }
 }
 
 /** Go's standard library and module cache, as the user's `go` reports them; none without Go. */
@@ -305,7 +313,7 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
     name: 'Python',
     languages: ['python'],
     // ty finds the project's virtualenv and the interpreter on PATH by their files, never running one.
-    command: onPath('ty', ['server'], 'Install it with `uv tool install ty`.'),
+    command: tyCommand,
     librarySources: async () => [...(await tyTypeshed()), ...(await pythonSources())],
     configure: (root) => pythonConfiguration(root)
   },

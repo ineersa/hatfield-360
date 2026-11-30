@@ -3,6 +3,11 @@ import {
   Disposable,
   type IDisposable
 } from '@codingame/monaco-vscode-api/vscode/vs/base/common/lifecycle'
+import {
+  basename,
+  dirname,
+  isEqual
+} from '@codingame/monaco-vscode-api/vscode/vs/base/common/resources'
 import type { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri'
 import {
   FileSystemProviderCapabilities,
@@ -10,16 +15,16 @@ import {
   FileSystemProviderErrorCode,
   FileType,
   type IFileChange,
+  type IFileDeleteOptions,
+  type IFileOverwriteOptions,
   type IFileSystemProviderWithFileReadWriteCapability,
+  type IFileWriteOptions,
   type IStat
 } from '@codingame/monaco-vscode-api/vscode/vs/platform/files/common/files'
 import type { EditorFile } from '../../../../shared/editor-api'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
-
-const parentFolder = (path: string): string => path.slice(0, Math.max(path.lastIndexOf('/'), 1))
-const entryName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 
 const fileError = (message: string, code: FileSystemProviderErrorCode): FileSystemProviderError =>
   FileSystemProviderError.create(message, code)
@@ -37,6 +42,11 @@ export class WorkspaceFileSystem implements IFileSystemProviderWithFileReadWrite
   readonly onDidChangeFile = new Emitter<readonly IFileChange[]>().event
   /** Files a tab has just read, handed to VS Code instead of reading them again. */
   private readonly primed = new Map<string, EditorFile>()
+  private readonly moved = new Emitter<{ from: URI; to: URI }>()
+  /** A file or folder was moved or renamed here, by a language server's workspace edit. */
+  readonly onDidMove = this.moved.event
+  /** The version each file was last read at here; writing it back never replaces a newer one. */
+  private readonly versions = new Map<string, string>()
 
   /** @param holds Whether a tab holds the file: main keeps watching it after VS Code's read. */
   constructor(private readonly holds: (path: string) => boolean) {}
@@ -81,9 +91,15 @@ export class WorkspaceFileSystem implements IFileSystemProviderWithFileReadWrite
   }
 
   async readFile(uri: URI): Promise<Uint8Array> {
+    // A tab saves its file itself, so the version its read primed would soon be stale.
+    const forTab = this.primed.has(uri.fsPath)
     const file = await this.editorFile(uri)
-    if (file.kind === 'missing')
+    if (file.kind === 'missing') {
+      this.versions.delete(uri.fsPath)
       throw fileError(`${uri.fsPath} not found`, FileSystemProviderErrorCode.FileNotFound)
+    }
+    if (forTab) this.versions.delete(uri.fsPath)
+    else this.versions.set(uri.fsPath, file.version)
     if (file.kind === 'binary')
       throw fileError(`${uri.fsPath} is binary`, FileSystemProviderErrorCode.Unavailable)
     return encoder.encode(file.text)
@@ -97,22 +113,57 @@ export class WorkspaceFileSystem implements IFileSystemProviderWithFileReadWrite
     return Promise.resolve([])
   }
 
-  async writeFile(uri: URI, content: Uint8Array): Promise<void> {
-    await window.desktop.writeTextFile(uri.fsPath, decoder.decode(content), null)
+  /** Whether a file or folder is at `uri`. */
+  private async exists(uri: URI): Promise<boolean> {
+    try {
+      await this.stat(uri)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * A file read here is written back over the version it was read at only, so a change made on disk
+   * since then is never lost; a file never read here is new, or replaced as `opts` allow.
+   */
+  async writeFile(uri: URI, content: Uint8Array, opts: IFileWriteOptions): Promise<void> {
+    const path = uri.fsPath
+    const base = this.versions.get(path) ?? null
+    if (base === null && !(opts.create && opts.overwrite)) {
+      const exists = await this.exists(uri)
+      if (exists && !opts.overwrite)
+        throw fileError(`${path} already exists`, FileSystemProviderErrorCode.FileExists)
+      if (!exists && !opts.create)
+        throw fileError(`${path} not found`, FileSystemProviderErrorCode.FileNotFound)
+    }
+    const written = await window.desktop.writeTextFile(path, decoder.decode(content), base)
+    if (written.status === 'changed')
+      throw fileError(
+        `${path} changed on disk since it was read`,
+        FileSystemProviderErrorCode.Unknown
+      )
+    this.versions.set(path, written.version)
   }
 
   async mkdir(uri: URI): Promise<void> {
-    await window.desktop.createEntry(parentFolder(uri.fsPath), entryName(uri.fsPath), 'directory')
+    await window.desktop.createEntry(dirname(uri).fsPath, basename(uri), 'directory')
   }
 
   /** Into the system trash, so a server's deletion can be undone there. */
-  async delete(uri: URI): Promise<void> {
+  async delete(uri: URI, _opts: IFileDeleteOptions): Promise<void> {
     await window.desktop.trashPaths([uri.fsPath])
+    this.versions.delete(uri.fsPath)
   }
 
-  async rename(from: URI, to: URI): Promise<void> {
-    await (parentFolder(from.fsPath) === parentFolder(to.fsPath)
-      ? window.desktop.renamePath(from.fsPath, entryName(to.fsPath))
+  /** A target the move may overwrite goes to the trash first, as a deletion would. */
+  async rename(from: URI, to: URI, opts: IFileOverwriteOptions): Promise<void> {
+    if (opts.overwrite && (await this.exists(to)))
+      await this.delete(to, { recursive: true, useTrash: true, atomic: false })
+    await (isEqual(dirname(from), dirname(to))
+      ? window.desktop.renamePath(from.fsPath, basename(to))
       : window.desktop.movePath(from.fsPath, to.fsPath))
+    this.versions.delete(from.fsPath)
+    this.moved.fire({ from, to })
   }
 }

@@ -1,3 +1,9 @@
+import {
+  isEqualOrParent,
+  joinPath,
+  relativePath
+} from '@codingame/monaco-vscode-api/vscode/vs/base/common/resources'
+import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri'
 import { MonacoLanguageClient } from 'monaco-languageclient'
 import { commands, Uri, workspace } from 'vscode'
 import {
@@ -196,7 +202,7 @@ window.desktop.subscribeLanguageServerMessages((id, message) => {
   for (const registration of taken.offers.unregistered) entry.commands.delete(registration)
   for (const { id: registration, commands: names } of taken.offers.registered) {
     entry.commands.set(registration, names)
-    for (const name of names) registerServerCommand(name)
+    for (const name of names) registerServerCommand(name, entry.connection.server)
   }
   entry.reader.receive(taken.message)
 })
@@ -212,6 +218,25 @@ function namedFiles(value: unknown): string[] {
   return []
 }
 
+/** Where `uri` is once the edit's moves (of it or a folder holding it) are done; null if deleted. */
+function afterMoves(
+  uri: URI,
+  changes: ApplyWorkspaceEditParams['edit']['documentChanges']
+): URI | null {
+  let now: URI | null = uri
+  for (const change of changes ?? []) {
+    if (now === null || !('kind' in change) || change.kind === 'create') continue
+    const from = URI.parse(change.kind === 'rename' ? change.oldUri : change.uri)
+    const inside: string | undefined = isEqualOrParent(now, from)
+      ? relativePath(from, now)
+      : undefined
+    if (inside === undefined) continue
+    if (change.kind === 'delete') now = null
+    else now = inside === '' ? URI.parse(change.newUri) : joinPath(URI.parse(change.newUri), inside)
+  }
+  return now
+}
+
 /**
  * Applies a server's workspace edit to the workspace. A file it changes that has no tab is saved at
  * once, as VS Code does after a refactoring: nothing would show it unsaved. A tab's file keeps the
@@ -225,13 +250,14 @@ async function applyServerEdit(
     const edit = await client.protocol2CodeConverter.asWorkspaceEdit(params.edit)
     if (!(await workspace.applyEdit(edit))) return { applied: false }
     const { tabs } = useEditorTabStore.getState()
+    // A file moved after its text was edited is saved where it went (a tab there follows it).
     const untabbed = edit
       .entries()
-      .map(([uri]) => uri)
+      .flatMap(([uri]) => afterMoves(URI.from(uri), params.edit.documentChanges) ?? [])
       .filter((uri) => uri.scheme === 'file' && !tabs.some((tab) => tab.path === uri.fsPath))
     await Promise.all(
       untabbed.map(async (uri) => {
-        await (await workspace.openTextDocument(uri)).save()
+        await (await workspace.openTextDocument(Uri.from(uri))).save()
       })
     )
     return { applied: true }
@@ -243,29 +269,48 @@ async function applyServerEdit(
 /** Server commands registered for the window, each once whichever servers offer it. */
 const registeredCommands = new Set<string>()
 
-function registerServerCommand(name: string): void {
+/** A server's command whose name is already the editor's own stays the editor's; the rest are taken. */
+function registerServerCommand(name: string, server: string): void {
   if (registeredCommands.has(name)) return
   registeredCommands.add(name)
-  commands.registerCommand(name, (...args: unknown[]) => runServerCommand(name, args))
+  try {
+    commands.registerCommand(name, (...args: unknown[]) => runServerCommand(name, args))
+  } catch (error) {
+    console.warn(`The ${server} language server's command ${name} isn't available:`, error)
+  }
+}
+
+/** The server offering a command that serves `path`: the one its tab uses, else the deepest root holding it. */
+function serverFor(path: string, offering: Client[]): Client | undefined {
+  const connection = fileConnections.get(path)
+  const attached = offering.find((each) => each.connection.id === connection)
+  if (attached) return attached
+  const file = URI.file(path)
+  return offering
+    .filter((each) => isEqualOrParent(file, URI.file(each.connection.root)))
+    .toSorted((a, b) => b.connection.root.length - a.connection.root.length)[0]
 }
 
 /**
- * Runs a server command on the server of the file its arguments name, else of the active editor's
- * file (where code actions and lenses are picked), else on the latest one started that offers it.
+ * Runs a server command on the server of a file its arguments name, never another root's; with no
+ * file named, on the active editor file's server (where code actions and lenses are picked), else
+ * on the latest one started that offers it.
  */
 async function runServerCommand(name: string, args: unknown[]): Promise<unknown> {
   const offering = [...clients.values()].filter((entry) => offersCommand(entry, name))
+  const named = namedFiles(args)
   const { activePath } = useEditorTabStore.getState()
-  const files = [...namedFiles(args), ...(activePath === null ? [] : [activePath])]
-  const connections = files.flatMap((path) => fileConnections.get(path) ?? [])
   const entry =
-    connections
-      .map((id) => offering.find((each) => each.connection.id === id))
-      .find((each) => each !== undefined) ?? offering.at(-1)
+    named.length > 0
+      ? named.map((path) => serverFor(path, offering)).find((each) => each !== undefined)
+      : ((activePath === null ? undefined : serverFor(activePath, offering)) ?? offering.at(-1))
   if (!entry) {
     notify({
       severity: 'info',
-      title: 'No running language server offers this command',
+      title:
+        named.length > 0
+          ? 'No running language server for the files this command names offers it'
+          : 'No running language server offers this command',
       body: name
     })
     return undefined
