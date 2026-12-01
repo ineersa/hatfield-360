@@ -20,16 +20,16 @@ export function git(cwd: string, ...args: string[]): void {
   )
 }
 
-/** A repository `app` with one commit on `main`, in a fresh folder (resolved, as git prints it). */
-export async function makeRepo(): Promise<{
+/** A repository (`app` on `main` by default) with one commit, in a fresh folder (resolved, as git prints it). */
+export async function makeRepo({ name = 'app', branch = 'main' } = {}): Promise<{
   projects: string
   repo: string
   cleanup: () => Promise<void>
 }> {
   const [dir, cleanup] = await makeTempDir('projects')
   const projects = await realpath(dir)
-  const repo = join(projects, 'app')
-  git(projects, 'init', '-q', '-b', 'main', repo)
+  const repo = join(projects, name)
+  git(projects, 'init', '-q', '-b', branch, repo)
   git(repo, 'commit', '-q', '--allow-empty', '-m', 'first')
   return { projects, repo, cleanup }
 }

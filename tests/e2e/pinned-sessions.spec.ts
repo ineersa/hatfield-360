@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+import { makeRepo } from './git-repository'
+import { saveScreenshot, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
 
 const fixture = resolve(__dirname, 'fixtures/agent-scenario.mjs')
@@ -20,9 +21,10 @@ async function report(page: Page): Promise<void> {
 }
 
 test('a pinned and muted session leads the panel and the strip, asks before closing, and survives a restart', async () => {
-  const [projects, cleanProjects] = await makeTempDir('pins')
-  const project = join(projects, 'pin-project')
-  await mkdir(project)
+  const { repo: project, cleanup: cleanProjects } = await makeRepo({
+    name: 'pin-project',
+    branch: 'pin-branch'
+  })
   const folders = [{ path: project, kind: 'project' as const }]
   const [userDataDir, cleanUserData] = await seedWorkspace(folders)
   await writeFile(
@@ -49,10 +51,16 @@ test('a pinned and muted session leads the panel and the strip, asks before clos
         await page.getByRole('menuitem', { name: 'Open Terminal Here' }).click()
         await expect(page.getByRole('tab')).toHaveCount(3)
 
+        // The project row shows its branch once git has listed it, before the row is pinned.
+        await expect(projectRow).toContainText('pin-branch')
         await projectList(page).getByRole('button', { name: sessionRow }).click({ button: 'right' })
         await page.getByRole('menuitem', { name: 'Pin Session' }).click()
         await expect(pinnedList(page).getByRole('button', { name: sessionRow })).toBeVisible()
         await expect(projectList(page).getByRole('button', { name: sessionRow })).toHaveCount(0)
+        // A pinned row, listed away from its project, says which project and branch it runs in.
+        await expect(pinnedList(page).getByRole('button', { name: sessionRow })).toContainText(
+          'pin-projectpin-branch'
+        )
         // The pinned tab moves ahead of the shell opened before it, and has no close button.
         await expect(page.getByRole('tab').first()).toHaveAccessibleName(/ · pinned$/)
         await expect(page.getByRole('button', { name: /^Close .* · pinned$/ })).toHaveCount(0)

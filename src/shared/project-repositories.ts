@@ -41,3 +41,34 @@ export function innerRepositoryOf(
   }
   return null
 }
+
+/** The working tree of any of the project's repositories that holds `path`: the innermost, as repositories nest. */
+function worktreeOf(project: ProjectWorktrees | undefined, path: string): Worktree | null {
+  let found: Worktree | null = null
+  for (const repository of projectRepositories(project)) {
+    if (repository.status !== 'git') continue
+    for (const tree of repository.worktrees) {
+      if (within(path, tree.path) && tree.path.length > (found?.path.length ?? -1)) found = tree
+    }
+  }
+  return found
+}
+
+/**
+ * The working tree a session of the project runs in. Main places a session by resolved path, so its
+ * worktree is trusted first; a cwd reached through a symlink matches no tree by path, and is then
+ * taken to be the project's own checkout.
+ */
+export function sessionWorktree(
+  project: ProjectWorktrees | undefined,
+  session: { cwd: string; worktree: string | null }
+): Worktree | null {
+  const trees = projectRepositories(project).flatMap((repository) =>
+    repository.status === 'git' ? repository.worktrees : []
+  )
+  return (
+    trees.find((tree) => tree.path === session.worktree) ??
+    worktreeOf(project, session.cwd) ??
+    (session.worktree === null ? (trees.find((tree) => tree.project) ?? null) : null)
+  )
+}
