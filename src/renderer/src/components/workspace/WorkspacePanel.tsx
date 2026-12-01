@@ -62,7 +62,8 @@ import type {
 import {
   innerRepositoryOf,
   linkedWorktrees,
-  projectRepositories
+  projectRepositories,
+  sessionWorktree
 } from '../../../../shared/project-repositories'
 
 const worktreeLabel = (worktree: Worktree): string =>
@@ -656,10 +657,14 @@ export function WorkspacePanel(): React.JSX.Element {
               <ul aria-label="Pinned sessions">
                 <AgentSessionRows
                   sessions={pinnedRows}
-                  projectName={(session) =>
-                    folders.find((folder) => folder.path === session.project)?.name ??
-                    'Other terminals'
-                  }
+                  location={(session) => {
+                    const folder = folders.find((each) => each.path === session.project)
+                    const tree = folder ? sessionWorktree(projects[folder.path], session) : null
+                    return {
+                      project: folder?.name ?? 'Other terminals',
+                      branch: tree ? worktreeLabel(tree) : null
+                    }
+                  }}
                 />
               </ul>
             </section>

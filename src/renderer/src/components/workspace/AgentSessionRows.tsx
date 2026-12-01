@@ -17,6 +17,8 @@ import {
   Check,
   Copy,
   MessageCircle,
+  Folder,
+  GitBranch,
   Network,
   Pin,
   PinOff,
@@ -189,13 +191,16 @@ export function agentSessionIdentity(
   return { title, displayName, providerIdentity }
 }
 
+/** Where a session runs: its project's name and the branch of the working tree it is in. */
+export type SessionLocation = { project: string; branch: string | null }
+
 export function AgentSessionRows({
   sessions,
-  projectName
+  location
 }: {
   sessions: AgentSession[]
-  /** Names each row's project, for a list that mixes projects. */
-  projectName?: (session: AgentSession) => string
+  /** Gives each row a line saying where it runs, for a list that mixes projects. */
+  location?: (session: AgentSession) => SessionLocation
 }): React.JSX.Element {
   const selected = useTerminalStore(activeTerminalId)
   const all = useAgentSessionStore((state) => state.sessions)
@@ -220,6 +225,7 @@ export function AgentSessionRows({
         const repeatCount =
           state === 'scheduled' ? (scheduleCount > 1 ? scheduleCount : 0) : scheduleCount
         const relation = peerRelation(session, all)
+        const place = location?.(session)
         const accessibleName = [providerIdentity, title, label, relation]
           .filter(Boolean)
           .join(' · ')
@@ -234,6 +240,7 @@ export function AgentSessionRows({
           session.runningScripts !== null && `Background scripts: ${session.runningScripts}`,
           session.worktree && session.worktree !== session.cwd && `Worktree: ${session.worktree}`,
           session.cwd,
+          place?.branch && `Branch: ${place.branch}`,
           relation ?? (session.peer && `Peer name: ${session.peer.name}`)
         ]
           .filter(Boolean)
@@ -242,7 +249,6 @@ export function AgentSessionRows({
         const key = session.process === 'running' ? pinKey(session) : null
         const sessionPinned = isPinned(session, pinned)
         const sessionMuted = key !== null && muted.includes(key)
-        const project = projectName?.(session)
         const go = () => {
           if (selectTerminal(session.terminalId)) return true
           notify({ severity: 'warning', title: 'Terminal is no longer available' })
@@ -333,12 +339,19 @@ export function AgentSessionRows({
                             <span className="truncate">{relation}</span>
                           </span>
                         ) : null}
+                        {place ? (
+                          <span className="type-hint flex min-w-0 items-center gap-1 text-muted-foreground">
+                            <Folder className="size-3.5 shrink-0" aria-hidden />
+                            <span className="min-w-0 truncate">{place.project}</span>
+                            {place.branch ? (
+                              <>
+                                <GitBranch className="ml-1.5 size-3.5 shrink-0" aria-hidden />
+                                <span className="min-w-0 truncate">{place.branch}</span>
+                              </>
+                            ) : null}
+                          </span>
+                        ) : null}
                       </span>
-                      {project ? (
-                        <span className="type-hint max-w-24 shrink-0 truncate text-muted-foreground">
-                          {project}
-                        </span>
-                      ) : null}
                     </button>
                   </TooltipTrigger>
                 </ContextMenuTrigger>
