@@ -1,0 +1,534 @@
+// Design prototype for #135: three mailbox layouts over sample mail, opened by `#mailbox-a|b|c`.
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Bell,
+  Clock,
+  CornerDownRight,
+  CornerUpLeft,
+  Mail,
+  Search,
+  Undo2,
+  Users
+} from 'lucide-react'
+import { Dialog } from 'radix-ui'
+import { useEffect, useState } from 'react'
+import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
+import { cn } from '@/lib/class-names'
+
+type Direction = 'sent' | 'received' | 'copy' | 'notice'
+type Mail = {
+  id: string
+  direction: Direction
+  /** The other peer; for a copy, the sender. */
+  peer: string
+  /** A copy's recipient. */
+  to?: string
+  at: string
+  replyTo?: string
+  state?: { kind: 'queued' | 'returned'; reason: string }
+  text: string
+}
+
+const ME = 'otter-217'
+const MAIL: Mail[] = [
+  {
+    id: '3f2a9c1e-5b7d-4e21-9a0c-7d1e2b6f4a10',
+    direction: 'notice',
+    peer: 'hatfield-360',
+    at: '14:02',
+    text: 'heron-042 started in hatfield-360-worktrees/issue-135 (Hatfield).'
+  },
+  {
+    id: '8c41d2e0-1f3a-4b9e-8d27-0e5c9a3b7f62',
+    direction: 'sent',
+    peer: 'heron-042',
+    at: '14:03',
+    text: 'Read issue #135 and tell me every delivery outcome the mail server can report for a message, with the code path for each.'
+  },
+  {
+    id: 'b7e05f93-2c6d-48a1-b3f4-6a9d0e1c8b25',
+    direction: 'received',
+    peer: 'heron-042',
+    at: '14:06',
+    replyTo: '8c41d2e0-1f3a-4b9e-8d27-0e5c9a3b7f62',
+    text: 'Three outcomes: delivered (recipient receiving), queued (recipient connected but not receiving yet), returned (lead-closed, unknown-peer, rate-limited). All three are decided in agent-mail-server.ts deliver(); nothing records them after the event is written.'
+  },
+  {
+    id: '1d9e7a64-0b2c-4f85-a6e3-9c7b5d2f0e48',
+    direction: 'copy',
+    peer: 'wren-881',
+    to: 'heron-042',
+    at: '14:09',
+    text: 'Which bound did you pick for the per-peer log? I need it for the IPC type.'
+  },
+  {
+    id: 'e4c6b2a0-7f1d-4c93-b8e5-2a0f6d9c3b71',
+    direction: 'copy',
+    peer: 'heron-042',
+    to: 'wren-881',
+    at: '14:10',
+    replyTo: '1d9e7a64-0b2c-4f85-a6e3-9c7b5d2f0e48',
+    text: '500 per peer, oldest dropped first.'
+  },
+  {
+    id: '5a8f3e1b-9c2d-4067-a1b4-e8d7c0f9b236',
+    direction: 'sent',
+    peer: 'wren-881',
+    at: '14:12',
+    state: { kind: 'queued', reason: "wren-881 isn't receiving yet" },
+    text: 'Stop after the IPC contract is declared; leave the dialog to me.'
+  },
+  {
+    id: 'c0b9d8e7-3a4f-4b12-9e6d-5f1a2c8b7d03',
+    direction: 'sent',
+    peer: 'kestrel-310',
+    at: '14:13',
+    state: { kind: 'returned', reason: 'kestrel-310 is closed' },
+    text: 'Are you still on the worktree cleanup?'
+  },
+  {
+    id: '7e1f0a2b-6c5d-4d38-b9a7-1e3c4f5d6a89',
+    direction: 'notice',
+    peer: 'hatfield-360',
+    at: '14:18',
+    text: "heron-042's turn ended: “Recorded outcomes in a bounded per-peer log; tests pass.”"
+  },
+  {
+    id: '2b3c4d5e-8f9a-4b01-8c2d-3e4f5a6b7c8d',
+    direction: 'received',
+    peer: 'wren-881',
+    at: '14:21',
+    replyTo: '5a8f3e1b-9c2d-4067-a1b4-e8d7c0f9b236',
+    text: 'Done: MailboxHistory and subscribeMailbox are declared in src/shared/agent-mail-api.ts. Stopping here.'
+  }
+]
+
+const PEER_COLOR: Record<string, string> = {
+  'heron-042': 'text-peer-group-2',
+  'wren-881': 'text-peer-group-5',
+  'kestrel-310': 'text-peer-group-8',
+  'hatfield-360': 'text-muted-foreground'
+}
+const directions: Record<Direction, { label: string; icon: typeof Mail }> = {
+  sent: { label: 'Sent', icon: ArrowUpRight },
+  received: { label: 'Received', icon: ArrowDownLeft },
+  copy: { label: 'Copy', icon: Users },
+  notice: { label: 'Notice', icon: Bell }
+}
+const byId = new Map(MAIL.map((mail) => [mail.id, mail]))
+const short = (id: string): string => id.slice(0, 8)
+
+const chipClass =
+  'type-hint inline-flex h-6 items-center gap-1 rounded-component border border-separator px-1.5 hover:bg-hover'
+const chipOn = 'border-ring bg-hover text-foreground'
+
+function Peer({ name, className }: { name: string; className?: string }): React.JSX.Element {
+  return <span className={cn(PEER_COLOR[name] ?? 'text-foreground', className)}>{name}</span>
+}
+
+function State({ mail }: { mail: Mail }): React.JSX.Element | null {
+  if (!mail.state) return null
+  const queued = mail.state.kind === 'queued'
+  const Icon = queued ? Clock : Undo2
+  return (
+    <span
+      className={cn(
+        'type-hint inline-flex items-center gap-1 rounded-component border px-1.5',
+        queued
+          ? 'border-warning-border bg-warning-background text-warning'
+          : 'border-error-border bg-error-background text-error'
+      )}
+      title={mail.state.reason}
+    >
+      <Icon className="size-3.5" aria-hidden />
+      {queued ? 'Queued' : 'Returned'}
+    </span>
+  )
+}
+
+function SearchField({ placeholder }: { placeholder: string }): React.JSX.Element {
+  return (
+    <div className="flex h-control min-w-0 flex-1 items-center gap-2.5 rounded-button border border-input-border bg-input px-2.5 focus-within:border-ring">
+      <Search className="size-4.5 shrink-0 text-muted-foreground" aria-hidden />
+      <input
+        type="text"
+        aria-label="Filter mail"
+        placeholder={placeholder}
+        className="type-body min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+      />
+    </div>
+  )
+}
+
+function Title({ children }: { children?: React.ReactNode }): React.JSX.Element {
+  return (
+    <div className="flex items-center gap-2">
+      <AgentProviderIcon provider="claude" className="size-4" />
+      <Dialog.Title className="type-section-title">
+        Mailbox<span className="text-muted-foreground"> · </span>
+        {ME}
+      </Dialog.Title>
+      <span className="type-hint">lead of heron-042, wren-881</span>
+      <span className="flex-1" />
+      {children}
+    </div>
+  )
+}
+
+function Footer({ keys }: { keys: string }): React.JSX.Element {
+  return (
+    <div className="type-hint flex items-center gap-4 border-t border-separator px-4 py-2">
+      <span className="truncate">Mail kept since the app started · latest 500 per agent</span>
+      <span className="flex-1" />
+      <span className="whitespace-nowrap">{keys}</span>
+    </div>
+  )
+}
+
+/** A: a log of one-line rows, with the selected message read in full below. */
+function LogVariant(): React.JSX.Element {
+  const [selected, setSelected] = useState('b7e05f93-2c6d-48a1-b3f4-6a9d0e1c8b25')
+  const mail = byId.get(selected)
+  const original = mail?.replyTo ? byId.get(mail.replyTo) : undefined
+  return (
+    <>
+      <div className="flex flex-col gap-2.5 border-b border-separator px-4 pt-3 pb-3">
+        <Title />
+        <div className="flex items-center gap-2">
+          <SearchField placeholder="Filter by text or message ID" />
+        </div>
+        <div className="flex items-center gap-1">
+          {(['All', 'Sent', 'Received', 'Copies', 'Notices'] as const).map((label) => (
+            <button key={label} type="button" className={cn(chipClass, label === 'All' && chipOn)}>
+              {label}
+            </button>
+          ))}
+          <span className="mx-1 h-4 w-px bg-separator" aria-hidden />
+          {['heron-042', 'wren-881', 'kestrel-310'].map((name) => (
+            <button key={name} type="button" className={chipClass}>
+              <Peer name={name} />
+            </button>
+          ))}
+          <span className="flex-1" />
+          <span className="type-hint">9 messages, newest last</span>
+        </div>
+      </div>
+      <ul aria-label="Mail" className="min-h-0 flex-1 overflow-y-auto py-1">
+        {MAIL.map((each) => {
+          const { icon: Icon, label } = directions[each.direction]
+          const isSelected = each.id === selected
+          return (
+            <li
+              key={each.id}
+              aria-current={isSelected || undefined}
+              onMouseDown={() => setSelected(each.id)}
+              className={cn(
+                'grid h-list-row grid-cols-[3rem_1.25rem_12.5rem_1fr_auto] items-center gap-2 px-4',
+                isSelected ? 'bg-selection-inactive' : 'hover:bg-row-hover'
+              )}
+            >
+              <span className="type-hint tabular-nums">{each.at}</span>
+              <Icon className="size-4 text-muted-foreground" aria-label={label} />
+              <span className="type-body truncate">
+                {each.direction === 'copy' ? (
+                  <>
+                    <Peer name={each.peer} />
+                    <span className="text-muted-foreground"> → </span>
+                    <Peer name={each.to ?? ''} />
+                  </>
+                ) : (
+                  <Peer name={each.peer} />
+                )}
+              </span>
+              <span className="type-body flex min-w-0 items-center gap-1.5">
+                {each.replyTo ? (
+                  <CornerDownRight className="size-3.5 shrink-0 text-muted-foreground" aria-label="Reply" />
+                ) : null}
+                <span
+                  className={cn('truncate', each.direction === 'notice' && 'text-muted-foreground')}
+                >
+                  {each.text}
+                </span>
+              </span>
+              <State mail={each} />
+            </li>
+          )
+        })}
+      </ul>
+      {mail ? (
+        <section
+          aria-label="Message"
+          className="flex max-h-[45%] shrink-0 flex-col gap-2.5 overflow-y-auto border-t border-separator bg-island px-4 py-3"
+        >
+          <div className="type-hint flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="text-foreground">
+              {mail.direction === 'sent' ? (
+                <>
+                  Sent to <Peer name={mail.peer} />
+                </>
+              ) : (
+                <>
+                  {directions[mail.direction].label} from <Peer name={mail.peer} />
+                </>
+              )}
+            </span>
+            <span className="tabular-nums">Today {mail.at}</span>
+            <span className="font-mono">ID {short(mail.id)}</span>
+            <State mail={mail} />
+          </div>
+          {original ? (
+            <button
+              type="button"
+              onClick={() => setSelected(original.id)}
+              className="type-hint flex min-w-0 items-start gap-1.5 rounded-component border border-separator px-2 py-1.5 text-left hover:bg-hover"
+            >
+              <CornerUpLeft className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              <span className="min-w-0">
+                <span className="text-foreground">
+                  In reply to {original.direction === 'sent' ? 'your' : `${original.peer}'s`} message
+                  of {original.at}
+                </span>
+                <span className="line-clamp-1">{original.text}</span>
+              </span>
+            </button>
+          ) : null}
+          <p className="type-body break-words whitespace-pre-wrap text-foreground">{mail.text}</p>
+        </section>
+      ) : null}
+      <Footer keys="↑↓ select · ↵ go to original · Esc close" />
+    </>
+  )
+}
+
+/** B: correspondents on the left, the conversation with one of them on the right. */
+function ConversationVariant(): React.JSX.Element {
+  const correspondents = [
+    { name: 'All mail', count: 9, icon: Mail },
+    { name: 'heron-042', count: 4 },
+    { name: 'wren-881', count: 4 },
+    { name: 'kestrel-310', count: 1 },
+    { name: 'App notices', count: 2, icon: Bell }
+  ]
+  return (
+    <>
+      <div className="flex flex-col gap-2.5 border-b border-separator px-4 pt-3 pb-3">
+        <Title />
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <nav aria-label="Correspondents" className="flex w-52 shrink-0 flex-col gap-px border-r border-separator p-2">
+          {correspondents.map(({ name, count, icon: Icon }) => (
+            <button
+              key={name}
+              type="button"
+              aria-current={name === 'All mail' || undefined}
+              className={cn(
+                'type-body flex h-tree-row items-center gap-2 rounded-component px-2 text-left',
+                name === 'All mail' ? 'bg-selection-inactive' : 'hover:bg-row-hover'
+              )}
+            >
+              {Icon ? (
+                <Icon className="size-4 text-muted-foreground" aria-hidden />
+              ) : (
+                <AgentProviderIcon
+                  provider={name === 'heron-042' ? 'hatfield' : 'claude'}
+                  className="size-4"
+                />
+              )}
+              {Icon ? <span className="flex-1">{name}</span> : <Peer name={name} className="flex-1" />}
+              <span className="type-hint tabular-nums">{count}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="border-b border-separator px-4 py-2.5">
+            <SearchField placeholder="Filter this mail" />
+          </div>
+          <ol aria-label="Mail" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
+            <li className="type-hint text-center">Today</li>
+            {MAIL.map((mail) => {
+              const original = mail.replyTo ? byId.get(mail.replyTo) : undefined
+              if (mail.direction === 'notice')
+                return (
+                  <li key={mail.id} className="type-hint flex items-center justify-center gap-1.5 px-8 text-center">
+                    <Bell className="size-3.5 shrink-0" aria-hidden />
+                    <span>{mail.text}</span>
+                    <span className="tabular-nums">· {mail.at}</span>
+                  </li>
+                )
+              const mine = mail.direction === 'sent'
+              return (
+                <li key={mail.id} className={cn('flex flex-col gap-1', mine ? 'items-end' : 'items-start')}>
+                  <span className="type-hint flex items-center gap-1.5">
+                    {mine ? (
+                      <>
+                        to <Peer name={mail.peer} />
+                      </>
+                    ) : mail.direction === 'copy' ? (
+                      <>
+                        <Users className="size-3.5" aria-hidden />
+                        copy · <Peer name={mail.peer} /> → <Peer name={mail.to ?? ''} />
+                      </>
+                    ) : (
+                      <Peer name={mail.peer} />
+                    )}
+                    <span className="tabular-nums">· {mail.at}</span>
+                    <State mail={mail} />
+                  </span>
+                  <div
+                    className={cn(
+                      'flex max-w-[78%] flex-col gap-1.5 rounded-island border px-3 py-2',
+                      mine
+                        ? 'border-separator bg-selection-inactive'
+                        : mail.direction === 'copy'
+                          ? 'border-dashed border-separator'
+                          : 'border-separator bg-island'
+                    )}
+                  >
+                    {original ? (
+                      <button
+                        type="button"
+                        className="type-hint flex min-w-0 items-center gap-1.5 text-left hover:text-foreground"
+                      >
+                        <CornerUpLeft className="size-3.5 shrink-0" aria-hidden />
+                        <span className="truncate">{original.text}</span>
+                      </button>
+                    ) : null}
+                    <p className="type-body break-words whitespace-pre-wrap text-foreground">{mail.text}</p>
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
+        </div>
+      </div>
+      <Footer keys="↑↓ correspondent · Esc close" />
+    </>
+  )
+}
+
+type Thread = { root: Mail; replies: Mail[] }
+
+function threads(): Thread[] {
+  const rootOf = (mail: Mail): Mail => {
+    const parent = mail.replyTo ? byId.get(mail.replyTo) : undefined
+    return parent ? rootOf(parent) : mail
+  }
+  const grouped = new Map<string, Thread>()
+  for (const mail of MAIL) {
+    const root = rootOf(mail)
+    const thread = grouped.get(root.id) ?? { root, replies: [] }
+    if (mail !== root) thread.replies.push(mail)
+    grouped.set(root.id, thread)
+  }
+  return [...grouped.values()]
+}
+
+function ThreadMessage({ mail, reply }: { mail: Mail; reply: boolean }): React.JSX.Element {
+  const { icon: Icon, label } = directions[mail.direction]
+  return (
+    <div className={cn('flex flex-col gap-1', reply && 'ml-6 border-l border-separator pl-4')}>
+      <div className="type-hint flex items-center gap-1.5">
+        <Icon className="size-3.5" aria-label={label} />
+        {mail.direction === 'sent' ? (
+          <>
+            <span className="text-foreground">{ME}</span> → <Peer name={mail.peer} />
+          </>
+        ) : mail.direction === 'copy' ? (
+          <>
+            <Peer name={mail.peer} /> → <Peer name={mail.to ?? ''} />
+            <span>(copy)</span>
+          </>
+        ) : mail.direction === 'notice' ? (
+          <span>Hatfield 360</span>
+        ) : (
+          <>
+            <Peer name={mail.peer} /> → <span className="text-foreground">{ME}</span>
+          </>
+        )}
+        <span className="tabular-nums">· {mail.at}</span>
+        <span className="font-mono">· {short(mail.id)}</span>
+        <State mail={mail} />
+      </div>
+      <p
+        className={cn(
+          'type-body break-words whitespace-pre-wrap',
+          mail.direction === 'notice' ? 'text-muted-foreground' : 'text-foreground'
+        )}
+      >
+        {mail.text}
+      </p>
+    </div>
+  )
+}
+
+/** C: mail grouped into reply threads, each answer under the message it answers. */
+function ThreadsVariant(): React.JSX.Element {
+  return (
+    <>
+      <div className="flex flex-col gap-2.5 border-b border-separator px-4 pt-3 pb-3">
+        <Title />
+        <div className="flex items-center gap-2">
+          <SearchField placeholder="Filter by text, peer or message ID" />
+          <button
+            type="button"
+            className="type-button flex h-control shrink-0 items-center gap-1.5 rounded-button border border-button-border bg-button px-2.5 hover:bg-hover"
+          >
+            <Users className="size-4" aria-hidden />
+            Every peer
+          </button>
+        </div>
+        <div className="flex items-center gap-1">
+          <button type="button" className={cn(chipClass, chipOn)}>
+            Threads
+          </button>
+          <button type="button" className={chipClass}>
+            Timeline
+          </button>
+          <span className="flex-1" />
+          <span className="type-hint">6 threads · 9 messages · 1 queued · 1 returned</span>
+        </div>
+      </div>
+      <ol aria-label="Threads" className="flex min-h-0 flex-1 flex-col divide-y divide-separator overflow-y-auto">
+        {threads().map(({ root, replies }) => (
+          <li key={root.id} className="flex flex-col gap-3 px-4 py-3">
+            <ThreadMessage mail={root} reply={false} />
+            {replies.map((mail) => (
+              <ThreadMessage key={mail.id} mail={mail} reply />
+            ))}
+          </li>
+        ))}
+      </ol>
+      <Footer keys="↑↓ thread · Esc close" />
+    </>
+  )
+}
+
+const VARIANTS = { a: LogVariant, b: ConversationVariant, c: ThreadsVariant }
+
+export function MailboxPrototype(): React.JSX.Element {
+  const read = (): keyof typeof VARIANTS | null => {
+    const id = /^#mailbox-([abc])$/.exec(window.location.hash)?.[1]
+    return id === 'a' || id === 'b' || id === 'c' ? id : null
+  }
+  const [variant, setVariant] = useState(read)
+  useEffect(() => {
+    const changed = (): void => setVariant(read())
+    window.addEventListener('hashchange', changed)
+    return () => window.removeEventListener('hashchange', changed)
+  }, [])
+  const Variant = variant ? VARIANTS[variant] : null
+  return (
+    <Dialog.Root open={Variant !== null}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="fixed top-[8vh] left-1/2 z-50 flex h-[84vh] w-[min(60rem,calc(100vw-4rem))] -translate-x-1/2 flex-col overflow-hidden rounded-popup border border-dialog-border bg-dialog shadow-lg outline-none"
+        >
+          {Variant ? <Variant /> : null}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
