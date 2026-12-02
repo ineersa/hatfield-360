@@ -285,7 +285,8 @@ export class Workers {
       this.#mail.names.of(launchId),
       this.#mail.queued(launchId),
       !observation.capabilities.includes('turn.ended'),
-      baseline || worker.closedByLead
+      baseline,
+      worker.closedByLead
     )
     if (event.kind === 'session.snapshot') worker.seen = true
     if (notice) this.#tellLead(worker.lead, notice)

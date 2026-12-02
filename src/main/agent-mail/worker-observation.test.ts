@@ -33,6 +33,37 @@ const idle: StatusEvent = {
 }
 
 describe('worker state-change notices', () => {
+  it('retains ordinary notice history during a pending close while delivering context warnings', () => {
+    const observation = new WorkerObservation()
+    const prompt: StatusEvent = {
+      ...envelope,
+      kind: 'prompt.submitted',
+      origin: 'user',
+      text: { text: 'Continue', totalLength: 8, truncated: false }
+    }
+    expect(observation.observe(prompt, 'otter', false, false, false, true)).toBeUndefined()
+    expect(observation.lastNotice).toBe(
+      "A prompt was submitted in worker otter's pane (by the user):\nContinue"
+    )
+    expect(
+      observation.observe(
+        { ...idle, context: { usedTokens: 80, windowTokens: 100 } },
+        'otter',
+        false,
+        true,
+        false,
+        true
+      )
+    ).toBe('Worker otter has used 80% of its context (80 of 100 tokens).')
+    expect(
+      observation.observe(
+        { ...idle, context: { usedTokens: 90, windowTokens: 100 } },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+  })
+
   it('uses exact integer percentages for ordinary counts and safe-integer boundary reports', () => {
     const observation = new WorkerObservation()
     observation.observe(

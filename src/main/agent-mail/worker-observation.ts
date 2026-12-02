@@ -180,7 +180,8 @@ export class WorkerObservation {
     name: string,
     queued: boolean,
     legacy = false,
-    suppressOtherNotices = false
+    baseline = false,
+    closing = false
   ): string | undefined {
     if (this.#session !== event.sessionId || this.#epoch !== event.sessionEpoch) {
       this.#context = null
@@ -358,9 +359,9 @@ export class WorkerObservation {
         notice = `A prompt was submitted in worker ${name}'s pane (${event.origin === 'user' ? 'by the user' : 'origin unknown'}):\n${reportedText(event.text)}`
         break
     }
-    if (suppressOtherNotices) notice = undefined
+    if (baseline) notice = undefined
     if (contextNotice) notice = notice ? `${contextNotice}\n${notice}` : contextNotice
     if (notice) this.lastNotice = notice
-    return notice
+    return closing ? contextNotice : notice
   }
 }
