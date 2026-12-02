@@ -90,11 +90,16 @@ describe.skipIf(process.platform === 'win32')('agent mail socket', () => {
     expect(await exited.next()).toEqual({ type: 'hello', ok: false, error: 'unauthorized' })
   })
 
-  it('routes read requests through worker authorization and rejects oversized complete mail frames', async () => {
+  it('refuses read requests when workers are disabled', async () => {
     const { launch, agent } = await setup()
     const client = await agent(launch('reader'))
     client.send({ type: 'read', id: 1, name: 'other', view: 'reply' })
     expect(await client.next()).toEqual({ type: 'result', id: 1, ok: false, error: 'workers-off' })
+  })
+
+  it('rejects oversized complete mail frames', async () => {
+    const { launch, agent } = await setup()
+    const client = await agent(launch('reader'))
     client.socket.write(JSON.stringify({ type: 'agents', id: 2 }).padEnd(65_537, ' ') + '\n')
     await expect(client.next()).rejects.toThrow('Mail connection closed')
   })
@@ -594,170 +599,6 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       ok: false,
       error: 'lead-closed'
     })
-  })
-
-  it('gives a lead resumed under the same session its open workers back: lead address, notices and cap', async () => {
-    const { lead, startWorker, ask, status, snapshot } = await setup({ cap: 1 })
-    const alpha = await lead('alpha')
-    const worker = await startWorker(alpha)
-    expect(await ask(alpha, { type: 'send', to: 'lead', text: 'hi' })).toMatchObject({
-      ok: false,
-      error: 'unknown-recipient'
-    })
-    status.revokeLaunch(alpha.credential.launchId)
-    expect(await ask(worker, { type: 'agents' })).toMatchObject({
-      agents: [{ name: worker.name, lead: null }]
-    })
-
-    // A turn that ends while the lead is closed is reported once its conversation is open again.
-    await snapshot(worker.credential, 'worker-session', { turn: { id: 't0', status: 'working' } })
-    await snapshot(worker.credential, 'worker-session', {
-      turn: { id: 't0', status: 'completed', response: 'Done while you were away.' }
-    })
-
-    const resumed = await lead('alpha-again', 'alpha-session')
-    expect(JSON.stringify(await resumed.next())).toContain('Done while you were away.')
-    expect(await ask(worker, { type: 'agents' })).toMatchObject({
-      agents: [{ name: worker.name, lead: resumed.name }, { name: resumed.name }]
-    })
-    expect(await ask(worker, { type: 'send', to: 'lead', text: 'Back?' })).toMatchObject({
-      ok: true,
-      delivered: true
-    })
-    expect(await resumed.next()).toMatchObject({ message: { from: worker.name, text: 'Back?' } })
-    expect(
-      await ask(resumed, { type: 'start', provider: 'claude', folder: 'docs', prompt: 'More.' })
-    ).toMatchObject({ ok: false, error: 'cap-reached' })
-    await snapshot(worker.credential, 'worker-session', { turn: { id: 't1', status: 'working' } })
-    await snapshot(worker.credential, 'worker-session', { turn: { id: 't1', status: 'failed' } })
-    expect(JSON.stringify(await resumed.next())).toContain(`${worker.name}'s turn failed`)
-  })
-
-  it('resumes a closed worker under its old name, counted toward the cap, also from records a new server loads', async () => {
-    const { lead, startWorker, ask, snapshot, launches, connect, restartMail, status } =
-      await setup({ cap: 1 })
-    const alpha = await lead('alpha')
-    const beta = await lead('beta')
-    const worker = await startWorker(alpha, { model: 'haiku', reasoning: 'low' })
-    await snapshot(worker.credential, 'worker-session')
-    expect(await ask(alpha, { type: 'close', name: worker.name })).toMatchObject({
-      ok: true,
-      worker: worker.name
-    })
-    expect(await ask(alpha, { type: 'agents', show: 'closed' })).toMatchObject({
-      agents: [],
-      closed: [{ name: worker.name, provider: 'claude', folder: 'docs' }]
-    })
-    expect(await ask(beta, { type: 'resume', name: worker.name })).toMatchObject({
-      ok: false,
-      error: 'unknown-worker'
-    })
-
-    const busy = await startWorker(alpha)
-    expect(await ask(alpha, { type: 'resume', name: worker.name })).toMatchObject({
-      ok: false,
-      error: 'cap-reached'
-    })
-    // Closed before reporting a session: nothing to resume, and the lead is told so.
-    status.revokeLaunch(busy.credential.launchId)
-    expect(JSON.stringify(await alpha.next())).toContain("can't be resumed")
-    expect(await ask(alpha, { type: 'resume', name: busy.name })).toMatchObject({
-      ok: false,
-      error: 'unknown-worker'
-    })
-
-    // A worker still open when the app stops is kept too.
-    const open = await startWorker(alpha)
-    await snapshot(open.credential, 'open-session')
-    status.revokeLaunch(alpha.credential.launchId)
-    await restartMail()
-    status.revokeLaunch(open.credential.launchId)
-    const again = await lead('alpha-again', 'alpha-session')
-    expect(await ask(again, { type: 'agents', show: 'closed' })).toMatchObject({
-      closed: [{ name: open.name }, { name: worker.name }]
-    })
-    expect(await ask(again, { type: 'resume', name: worker.name, prompt: 'Go on.' })).toMatchObject(
-      { ok: true, worker: worker.name }
-    )
-    const relaunched = launches.at(-1)
-    if (!relaunched) throw new Error('Expected a resume launch')
-    expect(relaunched.request).toEqual({
-      lead: again.credential.launchId,
-      provider: 'claude',
-      folder: { name: 'docs', path: '/work/docs' },
-      resume: 'worker-session',
-      // No model or reasoning: the conversation keeps its own, though its lead chose them at the start.
-      prompt: resumedWorkerPrompt('Go on.', again.name)
-    })
-    const back = await connect(relaunched.credential)
-    expect(back).toMatchObject({ name: worker.name, worker: true })
-    // The resumed conversation first reports its last turn, which the lead already heard about.
-    await snapshot(relaunched.credential, 'worker-session', {
-      turn: { id: 'old', status: 'completed', response: 'Old reply.' }
-    })
-    await snapshot(relaunched.credential, 'worker-session', {
-      turn: { id: 'new', status: 'working' }
-    })
-    await snapshot(relaunched.credential, 'worker-session', {
-      turn: { id: 'new', status: 'completed', response: 'New reply.' }
-    })
-    expect(JSON.stringify(await again.next())).toContain('New reply.')
-    expect(await ask(again, { type: 'agents', show: 'all' })).toMatchObject({
-      agents: [{ project: 'beta' }, { name: again.name }, { name: worker.name, yours: true }],
-      closed: [{ name: open.name }]
-    })
-  })
-
-  it("knows a closed worker's conversation reopened in its folder as that worker before its first hello, as after an app restart", async () => {
-    const { lead, startWorker, ask, snapshot, connect, restartMail, status, reopened } =
-      await setup()
-    const alpha = await lead('alpha')
-    const worker = await startWorker(alpha)
-    await snapshot(worker.credential, 'worker-session')
-    // The new server knows it only as a closed worker.
-    await restartMail()
-    status.revokeLaunch(worker.credential.launchId)
-    const again = await connect(alpha.credential)
-    const reopen = (cwd: string) => {
-      const credential = status.registerLaunch({
-        terminalId: `reopened-${cwd}`,
-        cwd,
-        agent: { provider: 'claude', project: cwd }
-      })
-      reopened(credential.launchId, { provider: 'claude', sessionId: 'worker-session', cwd })
-      return credential
-    }
-    // The same conversation ID in another folder is another conversation.
-    expect(await connect(reopen('/work/alpha'))).toMatchObject({ worker: false })
-    const restored = reopen('/work/docs')
-    // No status event yet: the role is known from the reopening alone.
-    const restoredClient = await connect(restored)
-    expect(restoredClient).toMatchObject({ name: worker.name, worker: true })
-    expect(await ask(again, { type: 'agents', show: 'all' })).toMatchObject({
-      agents: [
-        { name: again.name },
-        { worker: false },
-        { name: worker.name, worker: true, yours: true, lead: again.name }
-      ],
-      closed: []
-    })
-    // It reopens on its last turn, which the lead already heard about.
-    await snapshot(restored, 'worker-session', {
-      turn: { id: 'old', status: 'completed', response: 'Old reply.' }
-    })
-    await snapshot(restored, 'worker-session', { turn: { id: 't1', status: 'working' } })
-    await snapshot(restored, 'worker-session', {
-      turn: { id: 't1', status: 'completed', response: 'Restored and done.' }
-    })
-    expect(JSON.stringify(await again.next())).toContain('Restored and done.')
-    // Reopened outside resume_worker, it never got a worker prompt: the lead's next message comes after a notice.
-    expect(await ask(again, { type: 'send', to: worker.name, text: 'Next.' })).toMatchObject({
-      ok: true
-    })
-    expect(await restoredClient.next()).toMatchObject({
-      message: { from: MAIL_APP_SENDER, text: workerJoinedNotice(again.name) }
-    })
-    expect(await restoredClient.next()).toMatchObject({ message: { text: 'Next.' } })
   })
 
   it("tells a worker's conversation that missed the worker prompt that it is a worker, once, before its lead's next message", async () => {

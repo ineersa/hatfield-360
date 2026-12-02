@@ -277,6 +277,8 @@ const ERRORS: Record<string, string> = {
   'lead-closed':
     "Your lead's pane is closed, so the message can't be delivered or copied to it. It reaches the lead again once the user resumes the lead's conversation.",
   'not-a-lead': 'Workers cannot start, resume, stop or close workers.',
+  'ownership-conflict':
+    "This conversation's workers belong to another live lead. Your existing worker group remains owned by this pane; resume its conversation to use those tools.",
   'workers-off': 'Workers are turned off in Hatfield 360 Settings.',
   'cap-reached':
     'You have as many open workers as Settings allows. Close one with close_worker first.',
@@ -411,6 +413,8 @@ async function callTool(params: unknown) {
         'Invalid read request or stale cursor. Check the view and limit; restart from the first page without a cursor.',
         true
       )
+    if (!result.ok && result.error === 'rate-limited')
+      return text('Another worker read is in progress. Try again after it finishes.', true)
     return result.ok && 'reading' in result ? text(JSON.stringify(result.reading)) : refusal(result)
   }
   if (name === 'resume_worker' || name === 'stop_worker' || name === 'close_worker') {

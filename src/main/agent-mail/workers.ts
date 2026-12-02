@@ -13,7 +13,8 @@ import type {
 import { PEER_GROUP_COUNT } from '../../shared/agent-api'
 import { conversationKey } from '../../shared/recent-conversation'
 import { ClosedWorkers } from './closed-workers'
-import { WorkerObservation } from './worker-observation'
+import { reportedText, WorkerObservation } from './worker-observation'
+import { LeadOwnership } from './lead-ownership'
 import { readPage, scalarLength, scalarSlice } from './worker-reading'
 import { readHatfieldReply, readWorkerTranscript } from './worker-transcript'
 import type { MailNames } from './mail-names'
@@ -90,6 +91,8 @@ export class Workers {
   readonly #closing = new Map<string, Promise<boolean>>()
   readonly #open = new Map<string, OpenWorker>()
   readonly #retired = new Map<string, { worker: OpenWorker; launch: LaunchStatus }>()
+  readonly #ownership = new LeadOwnership()
+  readonly #resuming = new Set<string>()
   #reading = false
   /** Starts and resumes in flight per lead session, so they count toward the cap before they open. */
   readonly #starting = new Map<string, number>()
@@ -155,9 +158,19 @@ export class Workers {
 
   /** The open launch of a lead's conversation, if any. */
   leadLaunch(lead: string, live: LaunchStatus[]): LaunchStatus | undefined {
-    return live.find(
-      (launch) => !this.#open.has(launch.launchId) && conversationOf(launch) === lead
-    )
+    const owner = this.#ownership.owner(lead, this.#leadLaunches(live))
+    return live.find((launch) => launch.launchId === owner)
+  }
+
+  #leadLaunches(live: LaunchStatus[]) {
+    return live
+      .filter((launch) => !this.#open.has(launch.launchId))
+      .map((launch) => ({
+        launchId: launch.launchId,
+        conversation: conversationOf(launch),
+        resumed:
+          launch.resumedSessionId !== undefined && launch.resumedSessionId === launch.session?.id
+      }))
   }
 
   /** User-started peers see each other and their own workers; a worker sees its lead and its lead's other workers. */
@@ -165,8 +178,11 @@ export class Workers {
     if (launch.launchId === caller) return true
     const own = this.#open.get(caller)
     const other = this.#open.get(launch.launchId)
-    if (own) return other ? other.lead === own.lead : conversationOf(launch) === own.lead
-    return !other || other.lead === this.#conversationOf(caller, live)
+    if (own)
+      return other
+        ? other.lead === own.lead
+        : this.leadLaunch(own.lead, live)?.launchId === launch.launchId
+    return !other || this.leadLaunch(other.lead, live)?.launchId === caller
   }
 
   describe(
@@ -180,10 +196,7 @@ export class Workers {
     return {
       worker: true,
       lead: lead ? this.#mail.names.of(lead.launchId) : null,
-      yours:
-        caller !== undefined &&
-        !this.#open.has(caller) &&
-        this.#conversationOf(caller, live) === worker.lead
+      yours: caller !== undefined && !this.#open.has(caller) && lead?.launchId === caller
     }
   }
 
@@ -209,7 +222,12 @@ export class Workers {
     const session = this.#open.has(caller)
       ? undefined
       : this.#conversationOf(caller, this.#mail.live())
-    if (!session || !this.#closed) return []
+    if (
+      !session ||
+      !this.#closed ||
+      this.leadLaunch(session, this.#mail.live())?.launchId !== caller
+    )
+      return []
     return this.#closed
       .of(session)
       .map(({ name, provider, folder }) => ({ name, provider, folder }))
@@ -295,13 +313,13 @@ export class Workers {
     this.#record(worker, name)
     const kept = new Set(this.#closed?.names() ?? [])
     for (const retired of this.#retired.keys())
-      if (!kept.has(retired)) this.#retired.delete(retired)
+      if (!kept.has(retired) && !this.#resuming.has(retired)) this.#retired.delete(retired)
     this.#exits.get(launchId)?.()
     this.#mail.changed()
     const observation = (worker.observation ??= new WorkerObservation())
     observation.closed(reason, error)
     if (!worker.closedByLead && !observation.endNotified) {
-      const notice = `${workerClosedNotice(name, sessionId !== undefined)} Exit: ${observation.exitReason ?? 'not reported'}. Last error: ${observation.lastError?.text ?? 'not reported'}.`
+      const notice = `${workerClosedNotice(name, sessionId !== undefined)} Exit: ${observation.exitReason ?? 'not reported'}. Last reported error: ${reportedText(observation.lastError)}`
       observation.lastNotice = notice
       this.#tellLead(lead, notice)
     }
@@ -364,6 +382,7 @@ export class Workers {
     if (!folder) return refused(request.id, 'unknown-folder')
     if (!this.#reserve(lead.session, lead.host.cap())) return refused(request.id, 'cap-reached')
     // Taken out while it opens, so a second resume of the same worker can't start it twice.
+    this.#resuming.add(record.name)
     this.#closed?.remove(record)
     try {
       const result = await this.#launch(
@@ -386,6 +405,7 @@ export class Workers {
       if (!result.ok) this.#closed?.add(record)
       return result
     } finally {
+      this.#resuming.delete(record.name)
       this.#release(lead.session)
     }
   }
@@ -434,7 +454,8 @@ export class Workers {
             target.cwd,
             request.includeToolOutput ?? false,
             request.cursor,
-            request.limit ?? 4000
+            request.limit ?? 4000,
+            target.claudeConfigDir
           )
         )
       return result({
@@ -448,6 +469,7 @@ export class Workers {
     if (view === 'reply') {
       let reply = stored?.text ?? null
       let total = replyLengthKnown ? (stored?.totalLength ?? null) : null
+      let generation = ''
       if (
         (!stored || stored.truncated) &&
         transcript &&
@@ -458,8 +480,9 @@ export class Workers {
       ) {
         const recovered = await readHatfieldReply(transcript, session, target.cwd, replyTurn)
         if (recovered !== null) {
-          reply = recovered
-          total = scalarLength(recovered)
+          reply = recovered.text
+          total = scalarLength(recovered.text)
+          generation = recovered.generation
         }
       }
       return result(
@@ -469,7 +492,7 @@ export class Workers {
           request.cursor,
           request.limit ?? 4000,
           total,
-          `${session ?? ''}:${replyTurn ?? ''}`
+          `${session ?? ''}:${replyTurn ?? ''}:${generation}`
         )
       )
     }
@@ -509,8 +532,16 @@ export class Workers {
       lastError:
         observation.lastError === null
           ? null
-          : scalarSlice(observation.lastError.text, 0, 500)?.text,
+          : {
+              text: scalarSlice(observation.lastError.text, 0, 500)?.text,
+              totalLength: observation.lastError.totalLength,
+              truncated:
+                observation.lastError.truncated || scalarLength(observation.lastError.text) > 500
+            },
+      inputCount: observation.inputCount,
+      inputOverflow: observation.inputOverflow,
       input: observation.input && {
+        inputType: observation.input.inputType,
         tool: observation.input.tool,
         requestId: observation.input.requestId,
         promptAvailable: observation.input.prompt !== null
@@ -680,9 +711,10 @@ export class Workers {
   #followed(launchId: string): void {
     const live = this.#mail.live()
     const to = this.#conversationOf(launchId, live)
-    const from = this.#conversations.get(launchId)
+    const from = this.#ownership.conversation(launchId) ?? this.#conversations.get(launchId)
     if (to) this.#conversations.set(launchId, to)
-    if (!from || !to || from === to || this.leadLaunch(from, live)) return
+    if (!from || !to || from === to) return
+    if (!this.#ownership.move(from, to, launchId)) return
     for (const worker of this.#open.values()) if (worker.lead === from) worker.lead = to
     for (const { worker } of this.#retired.values()) if (worker.lead === from) worker.lead = to
     this.#closed?.moveLead(from, to)
@@ -699,7 +731,7 @@ export class Workers {
   #returned(launchId: string): void {
     const lead = this.#conversationOf(launchId, this.#mail.live())
     const kept = lead && this.#kept.get(lead)
-    if (!lead || !kept) return
+    if (!lead || !kept || this.leadLaunch(lead, this.#mail.live())?.launchId !== launchId) return
     this.#kept.delete(lead)
     for (const text of kept) this.#mail.tell(launchId, text)
   }
@@ -709,7 +741,15 @@ export class Workers {
     const host = this.#host
     if (!host) return 'workers-off'
     const session = this.#conversationOf(caller, this.#mail.live())
-    return session ? { host, session } : 'no-session'
+    if (!session) return 'no-session'
+    const owner = this.leadLaunch(session, this.#mail.live())
+    if (owner && owner.launchId !== caller) return 'ownership-conflict'
+    const hasWorkers =
+      [...this.#open.values()].some((worker) => worker.lead === session) ||
+      (this.#closed?.of(session).length ?? 0) > 0
+    return this.#ownership.claim(session, caller, this.#leadLaunches(this.#mail.live()), hasWorkers)
+      ? { host, session }
+      : 'not-a-lead'
   }
 
   #conversationOf(launchId: string, live: LaunchStatus[]): string | undefined {

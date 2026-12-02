@@ -1,6 +1,6 @@
 import { open, realpath, type FileHandle } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { basename, isAbsolute, join, relative } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import { TextDecoder } from 'node:util'
 import type { MailProvider, WorkerRead } from './agent-mail-protocol'
@@ -90,7 +90,7 @@ function entries(value: unknown, provider: MailProvider, session: string, tools:
 
 async function generation(file: FileHandle): Promise<{ size: number; generation: string }> {
   const info = await file.stat()
-  if (!info.isFile()) throw new Error('Transcript is not a regular file.')
+  if (!info.isFile()) throw new TranscriptFailure('Transcript is not a regular file.')
   return {
     size: info.size,
     generation: createHash('sha256')
@@ -104,17 +104,21 @@ async function source(
   path: string,
   provider: MailProvider,
   session: string,
-  cwd: string
+  cwd: string,
+  claudeConfigDir?: string
 ): Promise<Source> {
-  if (!isAbsolute(path)) throw new Error('Transcript location is not absolute.')
+  if (!isAbsolute(path)) throw new TranscriptFailure('Transcript location is not absolute.')
   const resolved = await realpath(path)
+  if (provider === 'claude' && claudeConfigDir === undefined)
+    throw new TranscriptFailure('Trusted Claude configuration location is unavailable.')
   if (
     provider === 'claude'
-      ? basename(resolved) !== `${session}.jsonl`
+      ? relative(await realpath(claudeConfigDir ?? ''), resolved) !==
+        join('projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${session}.jsonl`)
       : relative(await realpath(cwd), resolved) !==
         join('.hatfield', 'sessions', session, 'events.jsonl')
   )
-    throw new Error('Transcript location does not match the worker session.')
+    throw new TranscriptFailure('Transcript location does not match the worker session.')
   const file = await open(
     resolved,
     constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW
@@ -127,50 +131,64 @@ async function source(
   }
 }
 
-async function lineBefore(
-  file: FileHandle,
-  end: number
-): Promise<{ line: string; start: number; terminated: boolean }> {
-  let position = end
-  const chunks: Buffer[] = []
-  let length = 0
-  let terminated = false
-  while (position > 0) {
-    const start = Math.max(0, position - 64 * 1024)
-    const chunk = Buffer.alloc(position - start)
-    const { bytesRead } = await file.read(chunk, 0, chunk.length, start)
-    if (bytesRead !== chunk.length)
-      throw new Error('Transcript changed while reading; restart the page.')
-    let last = chunk.length
-    if (position === end && chunk[last - 1] === 10) {
-      last--
-      terminated = true
-    }
-    const newline = last === 0 ? -1 : chunk.lastIndexOf(10, last - 1)
-    const piece = chunk.subarray(newline < 0 ? 0 : newline + 1, last)
-    length += piece.length
-    if (length > MAX_RECORD_BYTES)
-      throw new Error('Transcript record exceeds the 1 MiB read bound.')
-    chunks.unshift(piece)
-    if (newline >= 0)
-      return {
-        line: new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)),
-        start: start + newline + 1,
-        terminated
+class TranscriptFailure extends Error {}
+
+class BackwardRecords {
+  #chunk: Buffer = Buffer.alloc(0)
+  #start = 0
+  bytesRead = 0
+  constructor(readonly file: FileHandle) {}
+
+  async before(end: number): Promise<{ line: string; start: number; terminated: boolean }> {
+    let position = end
+    const chunks: Buffer[] = []
+    let length = 0
+    let terminated = false
+    while (position > 0) {
+      if (position <= this.#start || position > this.#start + this.#chunk.length) {
+        this.#start = Math.max(0, position - 64 * 1024)
+        this.#chunk = Buffer.alloc(position - this.#start)
+        const result = await this.file.read(this.#chunk, 0, this.#chunk.length, this.#start)
+        this.bytesRead += result.bytesRead
+        if (result.bytesRead !== this.#chunk.length)
+          throw new TranscriptFailure('Transcript changed while reading; restart the page.')
       }
-    position = start
-  }
-  return {
-    line: new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)),
-    start: 0,
-    terminated
+      let last = position - this.#start
+      if (position === end && this.#chunk[last - 1] === 10) {
+        last--
+        terminated = true
+      }
+      const newline = last === 0 ? -1 : this.#chunk.lastIndexOf(10, last - 1)
+      const piece = this.#chunk.subarray(newline < 0 ? 0 : newline + 1, last)
+      length += piece.length
+      if (length > MAX_RECORD_BYTES)
+        throw new TranscriptFailure('Transcript record exceeds the 1 MiB read bound.')
+      chunks.unshift(piece)
+      if (newline >= 0)
+        return {
+          line: terminated
+            ? new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
+            : '',
+          start: this.#start + newline + 1,
+          terminated
+        }
+      position = this.#start
+    }
+    return {
+      line: terminated
+        ? new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
+        : '',
+      start: 0,
+      terminated
+    }
   }
 }
 
 function unavailable(view: WorkerRead['view'], error: unknown): WorkerRead {
   return {
     view,
-    content: error instanceof Error ? error.message : 'Transcript unavailable.',
+    content:
+      error instanceof TranscriptFailure ? error.message : 'Transcript unavailable or malformed.',
     nextCursor: null,
     totalLength: null,
     incomplete: true
@@ -185,11 +203,13 @@ export async function readWorkerTranscript(
   cwd: string,
   tools: boolean,
   cursor?: string,
-  limit = 4000
+  limit = 4000,
+  claudeConfigDir?: string
 ): Promise<WorkerRead | null> {
   let opened: Source | undefined
   try {
-    opened = await source(path, provider, session, cwd)
+    opened = await source(path, provider, session, cwd, claudeConfigDir)
+    const records = new BackwardRecords(opened.file)
     let position = opened.size
     let offset = 0
     if (cursor !== undefined) {
@@ -206,10 +226,10 @@ export async function readWorkerTranscript(
     }
     let content = ''
     let remaining = limit
-    let scanned = 0
-    while (position > 0 && remaining > 0 && scanned < 4 * 1024 * 1024) {
-      const record = await lineBefore(opened.file, position)
-      scanned += position - record.start
+    let unfinishedTail = false
+    while (position > 0 && remaining > 0 && records.bytesRead < 4 * 1024 * 1024) {
+      const record = await records.before(position)
+      if (!record.terminated) unfinishedTail = true
       let rendered = ''
       if (record.terminated && record.line.trim())
         rendered = entries(JSON.parse(record.line) as unknown, provider, session, tools)
@@ -217,7 +237,7 @@ export async function readWorkerTranscript(
           .map((entry) => JSON.stringify(entry) + '\n')
           .join('')
       if (!record.terminated && position !== opened.size)
-        throw new Error('Malformed transcript boundary.')
+        throw new TranscriptFailure('Malformed transcript boundary.')
       const page = scalarSlice(rendered, offset, remaining)
       if (!page) return null
       content += page.text
@@ -234,7 +254,7 @@ export async function readWorkerTranscript(
       view: 'transcript',
       content,
       totalLength: null,
-      incomplete: position > 0,
+      incomplete: position > 0 || unfinishedTail,
       nextCursor:
         position > 0 ? `t:${opened.generation}:${tools ? 1 : 0}:${position}:${offset}` : null
     }
@@ -251,16 +271,17 @@ export async function readHatfieldReply(
   session: string,
   cwd: string,
   turnId: string
-): Promise<string | null> {
+): Promise<{ text: string; generation: string } | null> {
   let opened: Source | undefined
   try {
     if (!/^[1-9]\d*$/.test(turnId)) return null
     opened = await source(path, 'hatfield', session, cwd)
+    const records = new BackwardRecords(opened.file)
     let position = opened.size
     let terminal = false
     let reply: string | null = null
-    while (position > 0 && opened.size - position < 32 * 1024 * 1024) {
-      const record = await lineBefore(opened.file, position)
+    while (position > 0 && records.bytesRead < 32 * 1024 * 1024) {
+      const record = await records.before(position)
       position = record.start
       if (!record.terminated || !record.line.trim()) continue
       const value: unknown = JSON.parse(record.line)
@@ -275,9 +296,15 @@ export async function readHatfieldReply(
         return value.type === 'turn_advanced' &&
           terminal &&
           (await generation(opened.file)).generation === opened.generation
-          ? reply
+          ? reply === null
+            ? null
+            : { text: reply, generation: opened.generation }
           : null
       if (value.seq < Number(turnId)) return null
+      if (value.type === 'turn_advanced' && value.payload.resumes_execution === true) {
+        terminal = false
+        reply = null
+      }
       if (value.type === 'agent_end') {
         terminal = true
         reply = null

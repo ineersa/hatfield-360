@@ -12,7 +12,7 @@ export function matchesDeliveredText(
   )
 }
 
-function reportedText(value: BoundedText | null | undefined): string {
+export function reportedText(value: BoundedText | null | undefined): string {
   if (!value) return 'Provider does not report this information.'
   return (
     value.text +
@@ -38,7 +38,14 @@ export class WorkerObservation {
   lastNotice: string | null = null
   lastError: BoundedText | null = null
   exitReason: string | null = null
-  input: Extract<StatusEvent, { kind: 'input.requested' }> | null = null
+  #activeInputs = new Map<string, Extract<StatusEvent, { kind: 'input.requested' }>>()
+  inputOverflow = false
+  get input() {
+    return this.#activeInputs.values().next().value ?? null
+  }
+  get inputCount() {
+    return this.#activeInputs.size
+  }
   ended = false
   endNotified = false
   pendingWork: boolean | null = null
@@ -48,6 +55,7 @@ export class WorkerObservation {
   #terminal: string | null = null
   #settled = new Set<string>()
   #inputs = new Set<string>()
+  #backgroundKinds = new Set<'subagents' | 'scripts' | 'schedules'>()
   #suppressed: { turn: string; background: boolean } | null = null
 
   retained(): WorkerObservation {
@@ -67,7 +75,8 @@ export class WorkerObservation {
     this.state = 'idle'
     this.turnStartedAt = null
     this.pendingWork = false
-    this.input = null
+    this.#activeInputs.clear()
+    this.inputOverflow = false
     this.#suppressed = null
     if (reason !== undefined) this.exitReason = reason
     if (error !== undefined)
@@ -82,10 +91,15 @@ export class WorkerObservation {
     if (this.#settled.has(turnId)) return undefined
     remember(this.#settled, turnId)
     this.#terminal = turnId
+    this.reply = null
+    this.replyTurn = turnId
+    this.replyReason = 'cancelled'
+    this.replyLengthKnown = true
     this.state = 'idle'
     this.turnStartedAt = null
     this.pendingWork = false
-    this.input = null
+    this.#activeInputs.clear()
+    this.inputOverflow = false
     this.#suppressed = null
     this.lastNotice = `Worker ${name}'s turn was cancelled by lead.`
     return this.lastNotice
@@ -100,16 +114,24 @@ export class WorkerObservation {
   ): string | undefined {
     this.#turn = turn
     this.#terminal = turn
-    this.state = this.pendingWork === true ? 'working' : 'idle'
-    this.input = null
+    this.state =
+      this.input || this.inputOverflow
+        ? 'needs-input'
+        : this.pendingWork === true
+          ? 'working'
+          : 'idle'
     this.turnStartedAt = null
     if (this.#settled.has(turn)) return undefined
-    if (reason === 'completed' && (this.pendingWork === true || queued)) {
+    if (
+      reason === 'completed' &&
+      (this.pendingWork === true || queued || this.input !== null || this.inputOverflow)
+    ) {
       this.#suppressed = { turn, background: this.pendingWork === true }
       return undefined
     }
     this.#suppressed = null
     remember(this.#settled, turn)
+    if (this.pendingWork === false) this.#backgroundKinds.clear()
     if (reason === 'completed')
       return turnCompletedNotice(
         name,
@@ -136,27 +158,52 @@ export class WorkerObservation {
           (event.activeSubagents ?? 0) > 0 ||
           (event.backgroundScripts ?? 0) > 0 ||
           (event.schedules?.length ?? 0) > 0
-        const empty =
-          event.activeSubagents === 0 && event.backgroundScripts === 0 && !event.schedules?.length
         if (turn?.status === 'working' && this.#turn !== turn.id) {
           this.#turn = turn.id
           this.#terminal = null
           this.#suppressed = null
           this.turnStartedAt = Date.now()
           this.pendingWork = null
+          this.#backgroundKinds.clear()
           this.ended = false
           this.endNotified = false
           this.state = 'working'
         }
-        if (event.attention) this.state = 'needs-input'
-        else if (this.#terminal === turn?.id && !this.input)
+        if ((event.activeSubagents ?? 0) > 0) this.#backgroundKinds.add('subagents')
+        if ((event.backgroundScripts ?? 0) > 0) this.#backgroundKinds.add('scripts')
+        if ((event.schedules?.length ?? 0) > 0) this.#backgroundKinds.add('schedules')
+        const schedulesEmpty = Array.isArray(event.schedules) && event.schedules.length === 0
+        const empty =
+          !positive &&
+          ((event.activeSubagents === 0 && event.backgroundScripts === 0 && schedulesEmpty) ||
+            (this.#backgroundKinds.size > 0 &&
+              [...this.#backgroundKinds].every((kind) =>
+                kind === 'subagents'
+                  ? event.activeSubagents === 0
+                  : kind === 'scripts'
+                    ? event.backgroundScripts === 0
+                    : schedulesEmpty
+              )))
+        if (event.attention || this.input || this.inputOverflow) this.state = 'needs-input'
+        else if (
+          turn?.status === 'working' &&
+          this.#terminal !== turn.id &&
+          !this.input &&
+          !this.inputOverflow
+        )
+          this.state = 'working'
+        else if (this.#terminal === turn?.id && !this.input && !this.inputOverflow)
           this.state = positive || this.pendingWork === true ? 'working' : 'idle'
         if (
           legacy &&
           turn &&
           (turn.status === 'completed' || turn.status === 'failed' || turn.status === 'cancelled')
         ) {
-          if (this.replyTurn !== turn.id || turn.response !== undefined) {
+          const sameReply = this.replyTurn === turn.id
+          if (
+            !sameReply ||
+            (turn.response !== undefined && (!this.replyLengthKnown || this.reply === null))
+          ) {
             this.reply =
               turn.response === undefined
                 ? null
@@ -169,7 +216,13 @@ export class WorkerObservation {
             this.replyReason = turn.status
             this.replyLengthKnown = false
           }
-          this.pendingWork = positive ? true : empty ? false : null
+          this.pendingWork = positive
+            ? true
+            : empty
+              ? false
+              : sameReply && this.pendingWork === true
+                ? true
+                : null
           notice = this.#finish(
             name,
             turn.id,
@@ -186,6 +239,7 @@ export class WorkerObservation {
           turn.status === 'completed' &&
           !event.attention &&
           !this.input &&
+          !this.inputOverflow &&
           !queued &&
           !positive &&
           (empty || !suppressed.background)
@@ -198,15 +252,29 @@ export class WorkerObservation {
       case 'input.requested':
         if (this.#inputs.has(event.requestId)) break
         remember(this.#inputs, event.requestId)
-        this.input = event
+        if (this.#activeInputs.size < 128) this.#activeInputs.set(event.requestId, event)
+        else this.inputOverflow = true
         this.state = 'needs-input'
-        notice = `Worker ${name} needs input${event.tool ? ` for ${event.tool}` : ''}:\n${reportedText(event.prompt)}`
+        notice = `Worker ${name} needs input (${event.inputType})${event.tool ? ` for ${event.tool}` : ''}:\n${reportedText(event.prompt)}`
         break
       case 'input.resolved':
-        if (this.input?.requestId === event.requestId) {
-          this.input = null
+        if (this.#activeInputs.delete(event.requestId)) {
           this.state =
-            this.#turn === null ? 'starting' : this.#terminal === this.#turn ? 'idle' : 'working'
+            this.input || this.inputOverflow
+              ? 'needs-input'
+              : this.#turn === null
+                ? 'starting'
+                : this.#terminal === this.#turn && this.pendingWork !== true
+                  ? 'idle'
+                  : 'working'
+          if (
+            !this.input &&
+            !this.inputOverflow &&
+            this.#suppressed &&
+            !this.#suppressed.background &&
+            !queued
+          )
+            notice = this.#finish(name, this.#suppressed.turn, 'completed', false, null)
         }
         break
       case 'turn.ended':

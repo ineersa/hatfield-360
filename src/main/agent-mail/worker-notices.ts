@@ -48,12 +48,12 @@ export function turnCompletedNotice(
   totalLength?: number
 ): string {
   if (response === undefined)
-    return `Worker ${worker} finished its turn. The provider does not report its reply.`
+    return `Worker ${worker} finished its turn and is idle. The provider does not report its reply.`
   const characters = Array.from(response)
   const length = totalLength ?? characters.length
   const shown = characters.slice(0, REPLY_LIMIT).join('')
   if (totalLength === undefined)
-    return `Worker ${worker} finished its turn. Legacy preview (${characters.length} characters reported; full length unavailable). Its reply:\n\n${shown}`
+    return `Worker ${worker} finished its turn and is idle. Legacy preview (${characters.length} characters reported; full length unavailable). Its reply:\n\n${shown}`
   return `Worker ${worker} finished its turn and is idle (${length} characters total; ${Math.max(0, length - Array.from(shown).length)} omitted; read_worker returns the rest). Its reply:\n\n${shown}`
 }
 

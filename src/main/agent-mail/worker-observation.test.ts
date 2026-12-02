@@ -28,6 +28,7 @@ const idle: StatusEvent = {
   attention: null,
   activeSubagents: 0,
   backgroundScripts: 0,
+  schedules: [],
   tool: null
 }
 
@@ -207,5 +208,74 @@ describe('worker state-change notices', () => {
         false
       )
     ).toContain('797 omitted')
+  })
+
+  it('clears snapshot-only attention when the same working turn resumes', () => {
+    const observation = new WorkerObservation()
+    observation.observe(
+      {
+        ...idle,
+        turn: { id: 'turn', status: 'working' },
+        attention: { id: 'request', reason: 'permission' }
+      },
+      'otter',
+      false
+    )
+    expect(observation.state).toBe('needs-input')
+    observation.observe({ ...idle, turn: { id: 'turn', status: 'working' } }, 'otter', false)
+    expect(observation.state).toBe('working')
+  })
+
+  it('retains other active inputs when the newest request resolves', () => {
+    const observation = new WorkerObservation()
+    const input = {
+      ...envelope,
+      kind: 'input.requested' as const,
+      requestId: 'first',
+      inputType: 'permission' as const,
+      tool: null,
+      prompt: null
+    }
+    expect(observation.observe(input, 'otter', false)).toContain('(permission)')
+    observation.observe({ ...input, requestId: 'second' }, 'otter', false)
+    observation.observe(
+      { ...envelope, kind: 'input.resolved', requestId: 'second' },
+      'otter',
+      false
+    )
+    expect(observation.input?.requestId).toBe('first')
+    expect(observation.inputCount).toBe(1)
+    expect(observation.state).toBe('needs-input')
+  })
+
+  it('does not treat unknown inventories as clearing known background work', () => {
+    const observation = new WorkerObservation()
+    expect(
+      observation.observe({ ...idle, activeSubagents: 1 }, 'otter', false, true)
+    ).toBeUndefined()
+    expect(
+      observation.observe(
+        { ...idle, activeSubagents: null, backgroundScripts: null, schedules: null },
+        'otter',
+        false,
+        true
+      )
+    ).toBeUndefined()
+    expect(observation.pendingWork).toBe(true)
+    expect(observation.observe(idle, 'otter', false, true)).toContain('and is idle')
+  })
+
+  it('preserves a rich retained reply when resume first supplies a legacy preview', () => {
+    const observation = new WorkerObservation()
+    observation.observe(ended, 'otter', false)
+    const retained = observation.retained()
+    retained.observe(
+      { ...idle, turn: { id: 'turn', status: 'completed', response: 'D' } },
+      'otter',
+      false,
+      true
+    )
+    expect(retained.reply).toEqual({ text: 'Done', totalLength: 4, truncated: false })
+    expect(retained.replyLengthKnown).toBe(true)
   })
 })

@@ -107,6 +107,7 @@ export type MailError =
   | 'rate-limited'
   | 'lead-closed'
   | 'not-a-lead'
+  | 'ownership-conflict'
   | 'workers-off'
   | 'cap-reached'
   | 'no-session'
@@ -150,6 +151,7 @@ const MAIL_ERRORS: readonly unknown[] = [
   'rate-limited',
   'lead-closed',
   'not-a-lead',
+  'ownership-conflict',
   'workers-off',
   'cap-reached',
   'no-session',

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { isPathInside } from '../files/path-containment'
 import type { WebContents } from 'electron'
 import type {
@@ -350,6 +352,17 @@ export function trackAgentSessions(
       ? agentStatusServer.registerLaunch({
           terminalId,
           cwd: request.cwd,
+          ...(expectedSessionId === undefined ? {} : { resumedSessionId: expectedSessionId }),
+          ...(provider === 'claude'
+            ? {
+                claudeConfigDir: resolve(
+                  request.cwd,
+                  profile.env.CLAUDE_CONFIG_DIR ??
+                    process.env.CLAUDE_CONFIG_DIR ??
+                    join(profile.env.HOME ?? homedir(), '.claude')
+                )
+              }
+            : {}),
           agent: { provider, project }
         })
       : undefined
