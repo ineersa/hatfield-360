@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Hatfield sets cwd to the task worktree at review, and the merged primary checkout at completion.
-pnpm install --frozen-lockfile
+bash "$(dirname -- "${BASH_SOURCE[0]}")/install-dependencies.sh"
 # On Linux the E2E tests get an X server of their own when xvfb is installed: Electron needs one
 # without a display, and on the user's desktop the tests would share its clipboard.
 if [[ "$(uname -s)" == Linux ]] && command -v xvfb-run >/dev/null; then
