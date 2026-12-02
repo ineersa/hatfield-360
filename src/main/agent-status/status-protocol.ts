@@ -72,7 +72,11 @@ const snapshotFields = {
   backgroundScripts: nullable(count),
   tool: nullable(text(128))
 }
-export type SessionTelemetry = Validated<typeof snapshotFields> & { schedules: Schedule[] | null }
+const context = shape({ usedTokens: epochMs, windowTokens: nullable(sequence) })
+export type SessionContext = { usedTokens: number; windowTokens: number | null }
+type SnapshotDetails = { context?: SessionContext | null; model?: string | null }
+export type SessionTelemetry = Validated<typeof snapshotFields> &
+  SnapshotDetails & { schedules: Schedule[] | null }
 const boolean = (value: unknown): value is boolean => typeof value === 'boolean'
 const boundedShape = shape({ text: text(4000), totalLength: epochMs, truncated: boolean })
 const boundedText = (
@@ -132,7 +136,7 @@ type Envelope = Validated<typeof envelope> & { version: 1; at?: string }
 type Request = {
   [K in Kind]: Envelope & { kind: K } & Validated<(typeof events)[K]> &
     (K extends 'session.snapshot'
-      ? { title?: string | null; schedules?: Schedule[] | null }
+      ? SnapshotDetails & { title?: string | null; schedules?: Schedule[] | null }
       : K extends 'session.ended'
         ? { reason?: string | null; error?: BoundedText | null }
         : unknown)
@@ -172,7 +176,7 @@ export function parseRegistration(value: Record<string, unknown>) {
 export type Registration = NonNullable<ReturnType<typeof parseRegistration>>
 
 export type StatusReply =
-  | { ok: true; status: 'accepted' | 'duplicate' | 'stale' }
+  | { ok: true; status: 'accepted' | 'duplicate' | 'stale'; capabilities?: string[] }
   | {
       ok: false
       error: 'invalid' | 'version' | 'unauthorized' | 'conflict' | 'state' | 'limit' | 'unavailable'
@@ -198,7 +202,12 @@ function validRequest(value: Record<string, unknown>): value is Request {
   const optional: Record<string, Validator> = {
     at: text(64),
     ...(value.kind === 'session.snapshot'
-      ? { title: nullable(text(1024)), schedules: nullable(schedules) }
+      ? {
+          title: nullable(text(1024)),
+          schedules: nullable(schedules),
+          context: nullable(context),
+          model: nullable(text(200))
+        }
       : value.kind === 'session.ended'
         ? { reason: nullable(text(128)), error: nullable(boundedText) }
         : {})

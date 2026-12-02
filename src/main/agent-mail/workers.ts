@@ -280,16 +280,16 @@ export class Workers {
     worker.sessionId = event.sessionId
     const observation = (worker.observation ??= new WorkerObservation())
     const baseline = event.kind === 'session.snapshot' && !worker.seen
-    const previousNotice = observation.lastNotice
     const notice = observation.observe(
       event,
       this.#mail.names.of(launchId),
       this.#mail.queued(launchId),
-      !observation.capabilities.includes('turn.ended')
+      !observation.capabilities.includes('turn.ended'),
+      baseline,
+      worker.closedByLead
     )
     if (event.kind === 'session.snapshot') worker.seen = true
-    if (baseline) observation.lastNotice = previousNotice
-    if (notice && !baseline && !worker.closedByLead) this.#tellLead(worker.lead, notice)
+    if (notice) this.#tellLead(worker.lead, notice)
   }
 
   observedState(launchId: string): MailAgent['state'] | undefined {
@@ -508,8 +508,8 @@ export class Workers {
       running: state === 'working' || state === 'needs-input' ? (telemetry?.tool ?? null) : null,
       turnElapsedMs:
         observation.turnStartedAt === null ? null : Date.now() - observation.turnStartedAt,
-      contextUsed: null,
-      model: null,
+      contextUsed: observation.reportedStatus.contextUsed,
+      model: observation.reportedStatus.model,
       cwd: target.cwd,
       lastNotice:
         observation.lastNotice === null ? null : scalarSlice(observation.lastNotice, 0, 500)?.text,
@@ -517,8 +517,7 @@ export class Workers {
         observation.lastNotice === null ? null : scalarLength(observation.lastNotice),
       reports: observation.capabilities,
       unavailable: [
-        'contextUsed',
-        'model',
+        ...observation.reportedStatus.unavailable,
         ...events.filter((event) => !observation.capabilities.includes(event)),
         ...(observation.input?.prompt === null ? ['input.prompt'] : []),
         ...(observation.input?.tool === null ? ['input.tool'] : []),
