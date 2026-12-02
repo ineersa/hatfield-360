@@ -9,7 +9,7 @@ import { AgentStatusServer } from '../agent-status/status-server'
 import { MAIL_APP_SENDER, MAIL_UNREAD_TTL_MS } from './agent-mail-protocol'
 import { AgentMailServer } from './agent-mail-server'
 import type { SavedConversation, WorkerHost, WorkerLaunch, WorkerRecord } from './worker-host'
-import { COPY_NOTE } from './worker-notices'
+import { COPY_NOTE, resumedWorkerPrompt, workerJoinedNotice } from './worker-notices'
 
 type Line = Record<string, unknown>
 
@@ -291,6 +291,8 @@ async function report(credential: Credential, event: Record<string, unknown>): P
 
 const names = (answer: Line) =>
   Array.isArray(answer.agents) ? answer.agents.map((agent: { name: string }) => agent.name) : []
+/** The next message a client is pushed. */
+const mailFrom = async (client: Client) => (await client.next()).message
 const working = (id: string) => ({ turn: { id, status: 'working' } })
 
 /** A time of the saved conversations' last activity: 2026-12-01 12:mm UTC. */
@@ -516,6 +518,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     })
     expect(worker.request.prompt).toMatch(/^You are a worker/)
     expect(worker.request.prompt).toContain('"lead"')
+    expect(worker.request.prompt).toContain(`Your lead (${alpha.name} now;`)
     expect(worker.request.prompt).toMatch(/\nSummarise the docs folder\.$/)
 
     const start = { type: 'start', provider: 'claude', folder: 'docs', prompt: 'More.' }
@@ -718,7 +721,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       folder: { name: 'docs', path: '/work/docs' },
       resume: 'worker-session',
       // No model or reasoning: the conversation keeps its own, though its lead chose them at the start.
-      prompt: 'Go on.'
+      prompt: resumedWorkerPrompt('Go on.', again.name)
     })
     const back = await connect(relaunched.credential)
     expect(back).toMatchObject({ name: worker.name, worker: true })
@@ -762,7 +765,8 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     expect(await connect(reopen('/work/alpha'))).toMatchObject({ worker: false })
     const restored = reopen('/work/docs')
     // No status event yet: the role is known from the reopening alone.
-    expect(await connect(restored)).toMatchObject({ name: worker.name, worker: true })
+    const restoredClient = await connect(restored)
+    expect(restoredClient).toMatchObject({ name: worker.name, worker: true })
     expect(await ask(again, { type: 'agents', show: 'all' })).toMatchObject({
       agents: [
         { name: again.name },
@@ -780,6 +784,57 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       turn: { id: 't1', status: 'completed', response: 'Restored and done.' }
     })
     expect(JSON.stringify(await again.next())).toContain('Restored and done.')
+    // Reopened outside resume_worker, it never got a worker prompt: the lead's next message comes after a notice.
+    expect(await ask(again, { type: 'send', to: worker.name, text: 'Next.' })).toMatchObject({
+      ok: true
+    })
+    expect(await restoredClient.next()).toMatchObject({
+      message: { from: MAIL_APP_SENDER, text: workerJoinedNotice(again.name) }
+    })
+    expect(await restoredClient.next()).toMatchObject({ message: { text: 'Next.' } })
+  })
+
+  it("tells a worker's conversation that missed the worker prompt that it is a worker, once, before its lead's next message", async () => {
+    const { lead, startWorker, ask, snapshot, connect, launches } = await setup()
+    const alpha = await lead('alpha')
+    const send = async (from: Client, to: string, text: string) =>
+      expect(await ask(from, { type: 'send', to, text })).toMatchObject({ ok: true })
+
+    // Started with the worker prompt: the lead's messages come alone.
+    const fresh = await startWorker(alpha)
+    await snapshot(fresh.credential, 'fresh-session')
+    await send(alpha, fresh.name, 'Second task.')
+    expect(await mailFrom(fresh)).toMatchObject({ from: alpha.name, text: 'Second task.' })
+
+    // The user resumed another conversation into its pane: that one never saw the worker prompt.
+    await snapshot(fresh.credential, 'other-session', { sessionEpoch: 2 })
+    const sibling = await startWorker(alpha)
+    await send(sibling, fresh.name, 'From a sibling.')
+    expect(await mailFrom(fresh)).toMatchObject({ from: sibling.name, text: 'From a sibling.' })
+    expect(await mailFrom(alpha)).toMatchObject({ cc: alpha.name })
+    await send(alpha, fresh.name, 'Third task.')
+    expect(await mailFrom(fresh)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: workerJoinedNotice(alpha.name)
+    })
+    expect(await mailFrom(fresh)).toMatchObject({ from: alpha.name, text: 'Third task.' })
+    await send(alpha, fresh.name, 'Fourth task.')
+    expect(await mailFrom(fresh)).toMatchObject({ from: alpha.name, text: 'Fourth task.' })
+
+    // Resumed without a prompt: told before the lead's first message.
+    await snapshot(sibling.credential, 'sibling-session')
+    expect(await ask(alpha, { type: 'close', name: sibling.name })).toMatchObject({ ok: true })
+    expect(await ask(alpha, { type: 'resume', name: sibling.name })).toMatchObject({ ok: true })
+    const relaunched = launches.at(-1)
+    if (!relaunched) throw new Error('Expected a resume launch')
+    expect(relaunched.request).not.toHaveProperty('prompt')
+    const resumed = await connect(relaunched.credential)
+    await send(alpha, resumed.name, 'Pick it up again.')
+    expect(await mailFrom(resumed)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: workerJoinedNotice(alpha.name)
+    })
+    expect(await mailFrom(resumed)).toMatchObject({ text: 'Pick it up again.' })
   })
 
   it('gives each lead with open workers a colour that its workers share', async () => {
@@ -1055,8 +1110,8 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       model: 'haiku',
       reasoning: 'low'
     })
-    expect(opened.request.prompt).toMatch(/^You are a worker/)
-    expect(opened.request.prompt).toMatch(/\nAddress the review\.$/)
+    // The conversation never saw a worker's first prompt: its turn starts with the notice naming its lead.
+    expect(opened.request.prompt).toBe(resumedWorkerPrompt('Address the review.', alpha.name))
     const worker = await connect(opened.credential)
     expect(worker.worker).toBe(true)
     expect((await ask(alpha, { type: 'agents' })).agents).toContainEqual(
@@ -1081,16 +1136,41 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     expect(notice).toContain('Review addressed.')
     expect(notice).not.toContain('Old reply.')
 
+    // Told with its prompt: the lead's messages come alone.
+    const send = async (text: string) =>
+      expect(await ask(alpha, { type: 'send', to: worker.name, text })).toMatchObject({ ok: true })
+    await send('Next.')
+    expect(await mailFrom(worker)).toMatchObject({ from: alpha.name, text: 'Next.' })
+    // Another conversation takes its pane: that one never saw a worker prompt, so it is told before the lead's next message.
+    history.push({
+      provider: 'claude',
+      sessionId: 'switched',
+      folder: docs,
+      title: null,
+      lastModified: savedAt(40)
+    })
+    await snapshot(opened.credential, 'switched', { sessionEpoch: 2 })
+    await send('Carry on.')
+    expect(await mailFrom(worker)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: workerJoinedNotice(alpha.name)
+    })
+    expect(await mailFrom(worker)).toMatchObject({ from: alpha.name, text: 'Carry on.' })
+
     // It counts toward the cap like any worker.
     await ask(alpha, { type: 'start', provider: 'claude', folder: 'docs', prompt: 'More.' })
     await refusal(alpha, { provider: 'hatfield', session: '42' }, 'cap-reached')
 
+    // Closed on the conversation it last reported, which its record keeps.
     expect(await ask(alpha, { type: 'close', name: worker.name })).toMatchObject({ ok: true })
-    await refusal(alpha, {}, 'session-closed-worker')
-    await refusal(beta, {}, 'session-other-lead')
+    await refusal(alpha, { session: 'switched' }, 'session-closed-worker')
+    await refusal(beta, { session: 'switched' }, 'session-other-lead')
     expect(await ask(alpha, { type: 'resume', name: worker.name, prompt: 'Again.' })).toMatchObject(
       { ok: true, worker: worker.name }
     )
-    expect(launches.at(-1)?.request).toMatchObject({ resume: 'earlier-work', prompt: 'Again.' })
+    expect(launches.at(-1)?.request).toMatchObject({
+      resume: 'switched',
+      prompt: resumedWorkerPrompt('Again.', alpha.name)
+    })
   })
 })
