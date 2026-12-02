@@ -1,4 +1,4 @@
-import type { BoundedText, StatusEvent } from '../agent-status/status-protocol'
+import type { BoundedText, SessionContext, StatusEvent } from '../agent-status/status-protocol'
 import type { MailAgent } from './agent-mail-protocol'
 import { turnCompletedNotice } from './worker-notices'
 
@@ -30,6 +30,32 @@ function remember(set: Set<string>, id: string): void {
 /** Details complement snapshots; unavailable reports never become inferred facts. */
 export class WorkerObservation {
   capabilities: string[] = []
+  #context: SessionContext | null = null
+  #model: string | null = null
+  #session: string | null = null
+  #epoch: number | null = null
+  #contextNotified = false
+
+  get reportedStatus() {
+    const context = this.#context
+    return {
+      contextUsed:
+        context === null
+          ? null
+          : {
+              ...context,
+              percent:
+                context.windowTokens === null
+                  ? null
+                  : Math.min(100, Math.floor((context.usedTokens / context.windowTokens) * 100))
+            },
+      model: this.#model,
+      unavailable: [
+        ...(context === null ? ['contextUsed'] : []),
+        ...(this.#model === null ? ['model'] : [])
+      ]
+    }
+  }
   reply: BoundedText | null = null
   replyTurn: string | null = null
   replyReason: 'completed' | 'failed' | 'cancelled' | null = null
@@ -143,7 +169,21 @@ export class WorkerObservation {
     return `Worker ${name}'s turn failed.\n${reportedText(this.lastError)}`
   }
 
-  observe(event: StatusEvent, name: string, queued: boolean, legacy = false): string | undefined {
+  observe(
+    event: StatusEvent,
+    name: string,
+    queued: boolean,
+    legacy = false,
+    baseline = false
+  ): string | undefined {
+    if (this.#session !== event.sessionId || this.#epoch !== event.sessionEpoch) {
+      this.#context = null
+      this.#model = null
+      this.#contextNotified = false
+      this.#session = event.sessionId
+      this.#epoch = event.sessionEpoch
+    }
+    let contextNotice: string | undefined
     let notice: string | undefined
     switch (event.kind) {
       case 'worker.capabilities':
@@ -153,6 +193,16 @@ export class WorkerObservation {
         this.transcript = event.path
         break
       case 'session.snapshot': {
+        this.#context = event.context ?? null
+        this.#model = event.model ?? null
+        const context = this.reportedStatus.contextUsed
+        if (context?.percent !== null && context?.percent !== undefined) {
+          if (context.percent < 80) this.#contextNotified = false
+          else if (!this.#contextNotified) {
+            this.#contextNotified = true
+            contextNotice = `Worker ${name} has used ${context.percent}% of its context (${context.usedTokens} of ${context.windowTokens} tokens).`
+          }
+        }
         const turn = event.turn
         const positive =
           (event.activeSubagents ?? 0) > 0 ||
@@ -302,6 +352,8 @@ export class WorkerObservation {
         notice = `A prompt was submitted in worker ${name}'s pane (${event.origin === 'user' ? 'by the user' : 'origin unknown'}):\n${reportedText(event.text)}`
         break
     }
+    if (baseline) notice = undefined
+    if (contextNotice) notice = notice ? `${notice}\n${contextNotice}` : contextNotice
     if (notice) this.lastNotice = notice
     return notice
   }

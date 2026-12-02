@@ -18,10 +18,12 @@ export class StatusState {
   }
 
   accept(event: StatusEvent, digest: string): StatusReply {
+    const support =
+      event.kind === 'worker.capabilities' ? { capabilities: ['snapshot.context'] } : {}
     const previous = this.#recent.get(event.eventId)
     if (previous !== undefined)
       return previous === digest
-        ? { ok: true, status: 'duplicate' }
+        ? { ok: true, status: 'duplicate', ...support }
         : { ok: false, error: 'conflict' }
     if (event.sequence <= this.#sequence) return { ok: true, status: 'stale' }
     if (this.#session && event.sessionEpoch < this.#session.epoch)
@@ -36,7 +38,7 @@ export class StatusState {
         break
       }
     }
-    return { ok: true, status: 'accepted' }
+    return { ok: true, status: 'accepted', ...support }
   }
 
   #apply(event: StatusEvent): 'state' | 'conflict' | undefined {
@@ -57,7 +59,16 @@ export class StatusState {
         title: event.title ?? null,
         epoch: event.sessionEpoch,
         provider,
-        telemetry: { turn, attention, activeSubagents, backgroundScripts, tool, schedules }
+        telemetry: {
+          turn,
+          attention,
+          activeSubagents,
+          backgroundScripts,
+          tool,
+          schedules,
+          context: event.context ?? null,
+          model: event.model ?? null
+        }
       }
       return undefined
     }

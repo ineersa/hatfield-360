@@ -33,6 +33,148 @@ const idle: StatusEvent = {
 }
 
 describe('worker state-change notices', () => {
+  it('reports context and model independently without inferring an unknown window', () => {
+    const observation = new WorkerObservation()
+    expect(observation.reportedStatus).toEqual({
+      contextUsed: null,
+      model: null,
+      unavailable: ['contextUsed', 'model']
+    })
+    observation.observe(
+      { ...idle, context: { usedTokens: 1000, windowTokens: null } },
+      'otter',
+      false
+    )
+    expect(observation.reportedStatus).toEqual({
+      contextUsed: { usedTokens: 1000, windowTokens: null, percent: null },
+      model: null,
+      unavailable: ['model']
+    })
+    observation.observe({ ...idle, model: 'model-a' }, 'otter', false)
+    expect(observation.reportedStatus).toEqual({
+      contextUsed: null,
+      model: 'model-a',
+      unavailable: ['contextUsed']
+    })
+    observation.observe(
+      { ...idle, context: { usedTokens: 150, windowTokens: 100 }, model: 'model-b' },
+      'otter',
+      false
+    )
+    expect(observation.reportedStatus).toEqual({
+      contextUsed: { usedTokens: 150, windowTokens: 100, percent: 100 },
+      model: 'model-b',
+      unavailable: []
+    })
+    observation.observe({ ...idle, context: null, model: null }, 'otter', false)
+    expect(observation.reportedStatus).toEqual({
+      contextUsed: null,
+      model: null,
+      unavailable: ['contextUsed', 'model']
+    })
+  })
+
+  it('notifies once per fill, preserves the latch across unknown reports, and resets below 80%', () => {
+    const observation = new WorkerObservation()
+    expect(
+      observation.observe(
+        { ...idle, context: { usedTokens: 799, windowTokens: 1000 } },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+    expect(
+      observation.observe(
+        { ...idle, context: { usedTokens: 800, windowTokens: 1000 } },
+        'otter',
+        false
+      )
+    ).toBe('Worker otter has used 80% of its context (800 of 1000 tokens).')
+    expect(
+      observation.observe(
+        { ...idle, context: { usedTokens: 900, windowTokens: 1000 } },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+    expect(
+      observation.observe(
+        { ...idle, context: { usedTokens: 950, windowTokens: null } },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+    expect(observation.observe(idle, 'otter', false)).toBeUndefined()
+    expect(
+      observation.observe(
+        { ...idle, context: { usedTokens: 990, windowTokens: 1000 } },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+    expect(
+      observation.observe(
+        { ...idle, context: { usedTokens: 100, windowTokens: 1000 } },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+    expect(
+      observation.observe(
+        { ...idle, context: { usedTokens: 850, windowTokens: 1000 } },
+        'otter',
+        false
+      )
+    ).toBe('Worker otter has used 85% of its context (850 of 1000 tokens).')
+  })
+
+  it('notifies on a high resumed baseline and resets on a new session or epoch', () => {
+    const observation = new WorkerObservation()
+    const high = { ...idle, context: { usedTokens: 90, windowTokens: 100 }, model: 'model-a' }
+    expect(
+      observation.observe(
+        { ...idle, context: { usedTokens: 1, windowTokens: null } },
+        'otter',
+        false,
+        true,
+        true
+      )
+    ).toBeUndefined()
+    expect(observation.observe(high, 'otter', false, true, true)).toBe(
+      'Worker otter has used 90% of its context (90 of 100 tokens).'
+    )
+    expect(observation.observe(high, 'otter', false, true, true)).toBeUndefined()
+    expect(observation.observe({ ...high, sessionId: 'new' }, 'otter', false)).toBe(
+      'Worker otter has used 90% of its context (90 of 100 tokens).'
+    )
+    expect(
+      observation.observe({ ...high, sessionId: 'new', sessionEpoch: 2 }, 'otter', false)
+    ).toBe('Worker otter has used 90% of its context (90 of 100 tokens).')
+    observation.observe({ ...ended, sessionId: 'third', sessionEpoch: 3 }, 'otter', false)
+    expect(observation.reportedStatus).toEqual({
+      contextUsed: null,
+      model: null,
+      unavailable: ['contextUsed', 'model']
+    })
+    expect(observation.retained().reportedStatus).toEqual({
+      contextUsed: null,
+      model: null,
+      unavailable: ['contextUsed', 'model']
+    })
+  })
+
+  it('does not lose a context notice when a snapshot also settles a legacy turn', () => {
+    const observation = new WorkerObservation()
+    const notice = observation.observe(
+      { ...idle, context: { usedTokens: 80, windowTokens: 100 } },
+      'otter',
+      false,
+      true
+    )
+    expect(notice).toContain('Worker otter finished its turn and is idle.')
+    expect(notice).toContain('Worker otter has used 80% of its context (80 of 100 tokens).')
+  })
+
   it('keeps legacy text and defers its notice until background work is gone', () => {
     const observation = new WorkerObservation()
     const legacy: StatusEvent = {

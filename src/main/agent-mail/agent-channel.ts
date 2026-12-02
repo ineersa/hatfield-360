@@ -135,7 +135,7 @@ const LEAD_TOOLS = [
   {
     name: 'read_worker',
     description:
-      'Read your own worker’s status, reply or transcript. Pages are bounded; pass nextCursor to continue. Tool output is omitted by default.',
+      'Read your own worker’s status, reply or transcript. Status includes reported contextUsed (tokens and percent) and model; unavailable values are explicit. One notice arrives at 80% context per fill. Pages are bounded; pass nextCursor to continue. Tool output is omitted by default.',
     inputSchema: {
       type: 'object' as const,
       properties: {
