@@ -55,6 +55,14 @@ export type MailMessage = {
 
 type MailShow = 'open' | 'closed' | 'all' | 'recent'
 
+export type WorkerRead = {
+  view: 'status' | 'reply' | 'transcript'
+  content: string
+  nextCursor: string | null
+  totalLength: number | null
+  incomplete: boolean
+}
+
 export type MailRequest =
   /** `receive: false` connects only to list and send: the launch's receiver and queue stay as they are. */
   | { type: 'hello'; launchId: string; token: string; receive?: false }
@@ -81,6 +89,15 @@ export type MailRequest =
     }
   | { type: 'stop'; id: number; name: string }
   | { type: 'close'; id: number; name: string }
+  | {
+      type: 'read'
+      id: number
+      name: string
+      view?: WorkerRead['view']
+      cursor?: string
+      limit?: number
+      includeToolOutput?: boolean
+    }
 
 export type MailError =
   | 'invalid'
@@ -121,6 +138,7 @@ export type MailReply =
   | { type: 'result'; id: number; ok: true; messageId: string; delivered: boolean }
   /** Start, resume, stop and close answer with the worker's name. */
   | { type: 'result'; id: number; ok: true; worker: string }
+  | { type: 'result'; id: number; ok: true; worker: string; reading: WorkerRead }
   | { type: 'result'; id: number; ok: false; error: MailError }
   | { type: 'mail'; message: MailMessage }
 
@@ -193,6 +211,39 @@ export function parseMailRequest(input: unknown): MailRequest | null {
   if (typeof input.id !== 'number' || !Number.isSafeInteger(input.id)) return null
   const { id } = input
   switch (input.type) {
+    case 'read': {
+      if (
+        !hasOnly(input, ['type', 'id', 'name', 'view', 'cursor', 'limit', 'includeToolOutput']) ||
+        !isName(input.name) ||
+        !optional(
+          input,
+          'view',
+          (value) => value === 'status' || value === 'reply' || value === 'transcript'
+        ) ||
+        !optional(input, 'cursor', (value) => typeof value === 'string' && value.length <= 512) ||
+        !optional(
+          input,
+          'limit',
+          (value) =>
+            typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= 4000
+        ) ||
+        !optional(input, 'includeToolOutput', (value) => typeof value === 'boolean')
+      )
+        return null
+      return {
+        type: 'read',
+        id,
+        name: input.name,
+        ...(input.view === 'status' || input.view === 'reply' || input.view === 'transcript'
+          ? { view: input.view }
+          : {}),
+        ...(typeof input.cursor === 'string' ? { cursor: input.cursor } : {}),
+        ...(typeof input.limit === 'number' ? { limit: input.limit } : {}),
+        ...(typeof input.includeToolOutput === 'boolean'
+          ? { includeToolOutput: input.includeToolOutput }
+          : {})
+      }
+    }
     case 'agents': {
       const { show } = input
       if (show === undefined) return { type: 'agents', id }
@@ -351,6 +402,34 @@ export function parseMailReply(input: unknown): MailReply | null {
       ...(closed === undefined ? {} : { closed }),
       ...(folders === undefined ? {} : { folders }),
       ...(recent === undefined ? {} : { recent })
+    }
+  }
+  if (typeof input.worker === 'string' && input.reading !== undefined) {
+    const value = input.reading
+    if (
+      !isRecord(value) ||
+      (value.view !== 'status' && value.view !== 'reply' && value.view !== 'transcript') ||
+      typeof value.content !== 'string' ||
+      (value.nextCursor !== null && typeof value.nextCursor !== 'string') ||
+      (value.totalLength !== null &&
+        (typeof value.totalLength !== 'number' ||
+          !Number.isSafeInteger(value.totalLength) ||
+          value.totalLength < 0)) ||
+      typeof value.incomplete !== 'boolean'
+    )
+      return null
+    return {
+      type: 'result',
+      id,
+      ok: true,
+      worker: input.worker,
+      reading: {
+        view: value.view,
+        content: value.content,
+        nextCursor: value.nextCursor,
+        totalLength: value.totalLength,
+        incomplete: value.incomplete
+      }
     }
   }
   if (typeof input.worker === 'string')

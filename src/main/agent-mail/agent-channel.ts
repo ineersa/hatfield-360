@@ -133,6 +133,23 @@ const LEAD_TOOLS = [
     }
   },
   {
+    name: 'read_worker',
+    description:
+      'Read your own worker’s status, reply or transcript. Pages are bounded; pass nextCursor to continue. Tool output is omitted by default.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        ...nameParameter,
+        view: { type: 'string', enum: ['status', 'reply', 'transcript'] },
+        cursor: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 4000 },
+        include_tool_output: { type: 'boolean' }
+      },
+      required: ['name'],
+      additionalProperties: false
+    }
+  },
+  {
     name: 'close_worker',
     description:
       'Close one of your workers and its pane, which frees a slot. resume_worker can reopen it later.',
@@ -373,6 +390,23 @@ async function callTool(params: unknown) {
       ...optionalString(args, 'model'),
       ...optionalString(args, 'reasoning')
     })
+  }
+  if (name === 'read_worker') {
+    if (typeof args.name !== 'string') return text('read_worker needs "name".', true)
+    const result = await request({
+      type: 'read',
+      name: args.name,
+      ...(args.view === 'status' || args.view === 'reply' || args.view === 'transcript'
+        ? { view: args.view }
+        : {}),
+      ...optionalString(args, 'cursor'),
+      ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+      ...(typeof args.include_tool_output === 'boolean'
+        ? { includeToolOutput: args.include_tool_output }
+        : {})
+    })
+    if (!result) return UNAVAILABLE
+    return result.ok && 'reading' in result ? text(JSON.stringify(result.reading)) : refusal(result)
   }
   if (name === 'resume_worker' || name === 'stop_worker' || name === 'close_worker') {
     if (typeof args.name !== 'string') return text(`${name} needs "name".`, true)

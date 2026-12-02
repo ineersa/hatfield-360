@@ -1,6 +1,6 @@
 # Local agent status protocol v1
 
-The unfinished v1 protocol was simplified in place. Rebuild the app and adapters together. The old granular schema is not supported: removed event kinds are `invalid`, and unsupported versions return `version`. Capabilities and granular actor, turn, wait, and script events are not part of this contract.
+The original snapshot schema remains supported. Optional worker-observability events extend v1; older extensions need not send them. Unsupported event kinds are `invalid`, and unsupported versions return `version`.
 
 ## Launch ownership and transport
 
@@ -8,7 +8,7 @@ Electron main listens on Linux and macOS over an AF_UNIX stream. Windows has no 
 
 Explicit launches receive `H360_STATUS_ENDPOINT`, `H360_STATUS_LAUNCH_ID` and `H360_STATUS_TOKEN` from main. Manual Linux registration is described below. Credentials authorize reporting for one launch, not identity as an official adapter or access to other panes. Same-user processes and descendants that can read credentials may use them. Never include tokens in logs or renderer data. The app owns pane/placement and process lifetime; reporting cannot launch, navigate, or control a process.
 
-Send LF-terminated UTF-8 JSON objects. Read one JSON reply per frame in order; no half-close is required. EOF discards incomplete frames and does not end a session. Limits: 16 KiB per frame excluding LF, 64 concurrent connections, 32 frames per connection, a two-second total connection lifetime, 64 launch records, and 128 authenticated attempts per launch per monotonic second. Resource exhaustion or timeout may close the connection without a reply. Use bounded fail-open delivery (at most one second recommended).
+Send LF-terminated UTF-8 JSON objects. Read one JSON reply per frame in order; no half-close is required. EOF discards incomplete frames and does not end a session. Limits: 64 KiB per frame excluding LF, 64 concurrent connections, 32 frames per connection, a two-second total connection lifetime, 64 launch records, and 128 authenticated attempts per launch per monotonic second. Old senders bounded to 16 KiB remain compatible. Resource exhaustion or timeout may close the connection without a reply. Use bounded fail-open delivery (at most one second recommended).
 
 ## Telemetry schema
 
@@ -36,6 +36,26 @@ Every telemetry event needs `version: 1`, `kind`, `launchId`, `token`, `eventId`
 ```
 
 ## Ordering, retry and replies
+
+### Worker observability
+
+These events use the same envelope, ordering, authorization and replies, and require a live selected snapshot. Send `worker.capabilities` after the first snapshot, before terminal observations. Missing capabilities means the provider reports none of these events, not that the worker has no pending work or input.
+
+`B` below is `{text, totalLength, truncated}`. Text is the beginning of the value, at most 4000 Unicode scalar values. `totalLength` is its true scalar length (a nonnegative safe integer); `truncated` must equal `totalLength > length(text)`. Null means the provider cannot report a field. Keep both response and error within these bounds so the complete frame fits 64 KiB. Never silently drop a long report.
+
+| Kind                  | Fields                                                                                                                                                                     |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `worker.capabilities` | `events`: up to six names from this table, excluding `worker.capabilities`                                                                                                 |
+| `turn.ended`          | `turnId`, `reason`: `completed` / `failed` / `cancelled`, `pendingWork`: boolean or null, `response`: B, `cancelledBy`: `user` / `lead` / `app` / null, `error`: B or null |
+| `input.requested`     | `requestId`, `inputType`: `permission` / `question` / `external-input`, `tool`: name up to 128 scalar values or null, `prompt`: B or null                                  |
+| `input.resolved`      | `requestId`                                                                                                                                                                |
+| `prompt.submitted`    | `text`: B, `origin`: `user` / `unknown`                                                                                                                                    |
+| `session.ended`       | Optional `reason` (up to 128 scalar values or null), optional `error` (B or null); the old empty payload remains valid                                                     |
+| `session.transcript`  | `path`: absolute provider session-file path, up to 4096 scalar values                                                                                                      |
+
+`pendingWork` describes known background work only: true when present, false when an available snapshot shows none, null when unavailable. The app also suppresses completion while its own mailbox has undelivered messages. A suppressed completion settles on a later terminal event or an idle snapshot with zero background counts. Input IDs and turn IDs deduplicate notices. Prompt origins are never inferred: Claude may report unknown. Exact untruncated prompt text matching one of the last 100 app deliveries to that launch is not echoed to its lead.
+
+Worker notices use the first 500 reply characters and true total length. The app retains the bounded event payload, not a transcript copy. Process exits add the observed exit code/signal when available; missing errors remain explicitly unavailable. Detailed reads use the mail socket's `read` request (see agent messaging).
 
 Allocate the epoch from the launch-wide sequence when selecting a conversation. Assign sequence at the causal observation boundary, not delayed hook execution. Each new event gets a unique ID and a greater sequence than preceding events in the launch. Send in order when possible; timestamps never govern ordering.
 

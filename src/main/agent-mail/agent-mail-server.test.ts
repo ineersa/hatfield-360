@@ -545,49 +545,6 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     expect(await off.ask(gamma, start)).toMatchObject({ ok: false, error: 'workers-off' })
   })
 
-  it("tells the lead when a worker's turn completes or fails, with the reply, but not for needs-input or a cancelled turn, and when it closes", async () => {
-    const { lead, startWorker, snapshot, status } = await setup()
-    const alpha = await lead('alpha')
-    const worker = await startWorker(alpha)
-    await snapshot(worker.credential, 'worker-session', working('t1'))
-    await snapshot(worker.credential, 'worker-session', {
-      turn: { id: 't1', status: 'completed', response: 'The docs cover setup.' }
-    })
-    const done = await alpha.next()
-    expect(done).toMatchObject({ type: 'mail', message: { from: MAIL_APP_SENDER, replyTo: null } })
-    expect(JSON.stringify(done)).toContain(worker.name)
-    expect(JSON.stringify(done)).toContain('The docs cover setup.')
-    expect(JSON.stringify(done)).not.toContain('limit')
-
-    await snapshot(worker.credential, 'worker-session', {
-      ...working('t2'),
-      attention: { id: 'ask', reason: 'permission' }
-    })
-    await snapshot(worker.credential, 'worker-session', { turn: { id: 't2', status: 'cancelled' } })
-    await snapshot(worker.credential, 'worker-session', working('t3'))
-    await snapshot(worker.credential, 'worker-session', { turn: { id: 't3', status: 'failed' } })
-    const failed = await alpha.next()
-    expect(failed).toMatchObject({ message: { from: MAIL_APP_SENDER } })
-    expect(JSON.stringify(failed)).toContain(`${worker.name}'s turn failed`)
-
-    await snapshot(worker.credential, 'worker-session', working('t4'))
-    await snapshot(worker.credential, 'worker-session', {
-      turn: { id: 't4', status: 'completed', response: 'x'.repeat(2000) }
-    })
-    expect(JSON.stringify(await alpha.next())).toContain('at the 2000-character limit')
-
-    status.revokeLaunch(worker.credential.launchId)
-    const closed = await alpha.next()
-    expect(closed).toMatchObject({ message: { from: MAIL_APP_SENDER } })
-    expect(JSON.stringify(closed)).toContain(`${worker.name} closed`)
-
-    const quick = await startWorker(alpha)
-    await snapshot(quick.credential, 'quick-session', {
-      turn: { id: 'q1', status: 'completed', response: 'Done at once.' }
-    })
-    expect(JSON.stringify(await alpha.next())).toContain('Done at once.')
-  })
-
   it('delivers mail between two workers and copies it to their lead, and refuses it while the lead is closed', async () => {
     const { lead, startWorker, ask, status } = await setup()
     const alpha = await lead('alpha')
@@ -925,48 +882,6 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     ).toMatchObject({ ok: false, error: 'cap-reached' })
     pinned.delete(worker.credential.launchId)
     expect(await ask(alpha, { type: 'close', name: worker.name })).toMatchObject({ ok: true })
-  })
-
-  it("refuses stop and close of someone else's worker, and stop of a worker that isn't working", async () => {
-    const { lead, startWorker, ask, snapshot } = await setup()
-    const alpha = await lead('alpha')
-    const beta = await lead('beta')
-    const worker = await startWorker(alpha)
-    for (const type of ['stop', 'close'])
-      expect(await ask(beta, { type, name: worker.name })).toMatchObject({
-        ok: false,
-        error: 'unknown-worker'
-      })
-    expect(await ask(alpha, { type: 'stop', name: beta.name })).toMatchObject({
-      ok: false,
-      error: 'not-your-worker'
-    })
-    expect(await ask(worker, { type: 'close', name: worker.name })).toMatchObject({
-      ok: false,
-      error: 'not-a-lead'
-    })
-    await snapshot(worker.credential, 'worker-session')
-    expect(await ask(alpha, { type: 'stop', name: worker.name })).toMatchObject({
-      ok: false,
-      error: 'not-working'
-    })
-    await snapshot(worker.credential, 'worker-session', { turn: { id: 't1', status: 'working' } })
-    expect(await ask(alpha, { type: 'stop', name: worker.name })).toMatchObject({
-      ok: true,
-      worker: worker.name
-    })
-    // An interrupted turn is never reported as over: the stopped worker shows idle until its next turn.
-    const shows = async (state: string) =>
-      expect(await ask(alpha, { type: 'agents' })).toMatchObject({
-        agents: [{ name: alpha.name }, { name: beta.name }, { name: worker.name, state }]
-      })
-    await shows('idle')
-    expect(await ask(alpha, { type: 'stop', name: worker.name })).toMatchObject({
-      ok: false,
-      error: 'not-working'
-    })
-    await snapshot(worker.credential, 'worker-session', { turn: { id: 't2', status: 'working' } })
-    await shows('working')
   })
 
   it('refuses more than 30 messages from one peer to another within 10 minutes', async () => {

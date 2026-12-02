@@ -369,10 +369,10 @@ export function trackAgentSessions(
       launches.set(credential.launchId, tracked)
       registered?.(credential.launchId)
     }
-    const release = () => {
+    const release = (reason?: string, error?: string) => {
       if (!credential) return
       launches.delete(credential.launchId)
-      agentStatusServer.markExited(credential.launchId)
+      agentStatusServer.markExited(credential.launchId, reason, error)
       agentStatusServer.revokeLaunch(credential.launchId)
     }
     try {
@@ -394,8 +394,13 @@ export function trackAgentSessions(
           ...(mailEndpoint ? { H360_MAIL_ENDPOINT: mailEndpoint } : {})
         },
         onClosing: () => policy.beginClosing(),
-        onExit: () => {
-          release()
+        onExit: (exitCode, signal) => {
+          release(
+            signal === undefined
+              ? `exit code ${exitCode}`
+              : `signal ${signal} (exit code ${exitCode})`,
+            tracked.restoreError
+          )
           session.process = 'exited'
           if (records.delete(session.id)) changed(owner)
           return tracked.restoreError
@@ -407,7 +412,7 @@ export function trackAgentSessions(
       }
       return terminal
     } catch (error) {
-      release()
+      release('launch failed', error instanceof Error ? error.message : undefined)
       if (error instanceof UnsupportedAgentShell) throw error
       throw new Error('Could not start the agent. Check the agent executable in Settings.', {
         cause: error

@@ -1,7 +1,6 @@
 import { MAIL_LEAD_ADDRESS } from './agent-mail-protocol'
 
-/** The status events' reply limit, in characters. */
-const REPLY_LIMIT = 2000
+const REPLY_LIMIT = 500
 
 /** The line a copy of mail between two workers starts with. */
 export const COPY_NOTE =
@@ -21,7 +20,7 @@ export function workerPrompt(task: string, lead: string): string {
   return [
     'You are a worker: another assistant in Hatfield 360, your lead, started you for the task below.',
     ...leadAuthority(lead),
-    `When your turn ends, your lead is sent your final reply by itself, up to ${REPLY_LIMIT} characters: don't also message it the result. Put a longer result in a file and name it in that reply.`,
+    `When you finish and become idle, your lead receives the first ${REPLY_LIMIT} characters of your reply and can use read_worker for detail. Don't also message it the result.`,
     `Use message_peer, addressed to "${MAIL_LEAD_ADDRESS}", only for a question you need answered to go on. Messages you send to your lead's other workers are copied to it.`,
     '',
     'Task from your lead:',
@@ -43,13 +42,19 @@ export function resumedWorkerPrompt(task: string, lead: string): string {
   return [workerJoinedNotice(lead), '', 'Task from your lead:', task].join('\n')
 }
 
-export function turnCompletedNotice(worker: string, response: string | undefined): string {
-  if (response === undefined) return `Worker ${worker} finished its turn without a reply.`
-  const cut =
-    Array.from(response).length >= REPLY_LIMIT
-      ? `\n\n(The reply is at the ${REPLY_LIMIT}-character limit and may be cut. Ask ${worker} for the rest.)`
-      : ''
-  return `Worker ${worker} finished its turn. Its reply:\n\n${response}${cut}`
+export function turnCompletedNotice(
+  worker: string,
+  response: string | undefined,
+  totalLength?: number
+): string {
+  if (response === undefined)
+    return `Worker ${worker} finished its turn. The provider does not report its reply.`
+  const characters = Array.from(response)
+  const length = totalLength ?? characters.length
+  const shown = characters.slice(0, REPLY_LIMIT).join('')
+  if (totalLength === undefined)
+    return `Worker ${worker} finished its turn. Legacy reply preview (${characters.length} characters reported; full length unavailable):\n\n${shown}`
+  return `Worker ${worker} finished and is idle. Its reply (${length} characters total; ${Math.max(0, length - REPLY_LIMIT)} omitted; read_worker returns the rest):\n\n${shown}`
 }
 
 export function turnFailedNotice(worker: string): string {

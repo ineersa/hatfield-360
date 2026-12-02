@@ -102,7 +102,20 @@ describe.skipIf(process.platform === 'win32')('agent status socket', () => {
       { ok: false, error: 'unauthorized' },
       { ok: false, error: 'invalid' }
     ])
-    expect(await exchange(endpoint, ['x'.repeat(16_385)])).toEqual([{ ok: false, error: 'limit' }])
+    const bounded = { text: '\u0000'.repeat(4000), totalLength: 4000, truncated: false }
+    const terminal = JSON.stringify(
+      event(3, {
+        kind: 'turn.ended',
+        turnId: 'turn',
+        reason: 'failed',
+        pendingWork: false,
+        response: bounded,
+        cancelledBy: null,
+        error: bounded
+      })
+    )
+    expect(await exchange(endpoint, [terminal.padEnd(65_536, ' ') + '\n'])).toEqual([accepted])
+    expect(await exchange(endpoint, ['x'.repeat(65_537)])).toEqual([{ ok: false, error: 'limit' }])
   })
 
   it('validates exact snapshot shapes and bounds over the socket', async () => {
