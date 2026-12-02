@@ -352,7 +352,6 @@ export function trackAgentSessions(
       ? agentStatusServer.registerLaunch({
           terminalId,
           cwd: request.cwd,
-          ...(expectedSessionId === undefined ? {} : { resumedSessionId: expectedSessionId }),
           ...(provider === 'claude'
             ? {
                 claudeConfigDir: resolve(

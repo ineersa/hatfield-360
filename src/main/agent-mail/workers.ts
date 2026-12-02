@@ -167,9 +167,7 @@ export class Workers {
       .filter((launch) => !this.#open.has(launch.launchId))
       .map((launch) => ({
         launchId: launch.launchId,
-        conversation: conversationOf(launch),
-        resumed:
-          launch.resumedSessionId !== undefined && launch.resumedSessionId === launch.session?.id
+        conversation: conversationOf(launch)
       }))
   }
 
@@ -742,14 +740,9 @@ export class Workers {
     if (!host) return 'workers-off'
     const session = this.#conversationOf(caller, this.#mail.live())
     if (!session) return 'no-session'
-    const owner = this.leadLaunch(session, this.#mail.live())
-    if (owner && owner.launchId !== caller) return 'ownership-conflict'
-    const hasWorkers =
-      [...this.#open.values()].some((worker) => worker.lead === session) ||
-      (this.#closed?.of(session).length ?? 0) > 0
-    return this.#ownership.claim(session, caller, this.#leadLaunches(this.#mail.live()), hasWorkers)
+    return this.#ownership.claim(session, caller, this.#leadLaunches(this.#mail.live()))
       ? { host, session }
-      : 'not-a-lead'
+      : 'ownership-conflict'
   }
 
   #conversationOf(launchId: string, live: LaunchStatus[]): string | undefined {

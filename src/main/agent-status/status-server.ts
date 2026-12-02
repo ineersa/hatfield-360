@@ -25,7 +25,6 @@ const maxRequestsPerSecond = 128
 type Placement = {
   terminalId: string
   cwd: string
-  resumedSessionId?: string
   claudeConfigDir?: string
   /** Set for agents the app launched itself; other agents' messages show them by it. */
   agent?: { provider: Registration['provider']; project: string | null }

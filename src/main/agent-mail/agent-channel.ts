@@ -278,7 +278,7 @@ const ERRORS: Record<string, string> = {
     "Your lead's pane is closed, so the message can't be delivered or copied to it. It reaches the lead again once the user resumes the lead's conversation.",
   'not-a-lead': 'Workers cannot start, resume, stop or close workers.',
   'ownership-conflict':
-    "This conversation's workers belong to another live lead. Your existing worker group remains owned by this pane; resume its conversation to use those tools.",
+    'Another live lead owns this conversation, or multiple live panes claim it with no owner. Close duplicate panes or return to your original conversation. Your existing worker group remains owned by this pane.',
   'workers-off': 'Workers are turned off in Hatfield 360 Settings.',
   'cap-reached':
     'You have as many open workers as Settings allows. Close one with close_worker first.',
