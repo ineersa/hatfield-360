@@ -47,7 +47,6 @@ import type {
 import { memorySource, type MemorySource } from './memory-sources'
 
 const DAY = 24 * 60 * 60_000
-const DEBOUNCE_MS = 250
 
 const chipClass =
   'type-hint inline-flex items-center gap-1 rounded-component border border-separator px-1.5 py-0.5 hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
@@ -449,10 +448,14 @@ function MemorySearch({
     }
   }, [])
 
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(query.trim()), DEBOUNCE_MS)
-    return () => clearTimeout(timer)
-  }, [query])
+  // A search runs only when asked for: each one is a Librarian query, too heavy to run per keystroke.
+  const submit = (text: string): void => {
+    const next = text.trim()
+    if (!next) return
+    if (next === settled) setAttempt((count) => count + 1)
+    else setSettled(next)
+  }
+  const pending = query.trim() !== settled
 
   const wantedKey = JSON.stringify({ project, query: settled, range, attempt })
   useEffect(() => {
@@ -485,10 +488,12 @@ function MemorySearch({
 
   // Results stay on screen, dimmed, while a newer search for the same project runs.
   const shown = outcome?.search.project === project && settled ? outcome : null
-  const searching =
-    query.trim() !== settled || (!!settled && JSON.stringify(shown?.search) !== wantedKey)
+  const searching = !!settled && JSON.stringify(shown?.search) !== wantedKey
+  // The same search already running isn't sent again; Enter opens a hit only from results for the text shown.
+  const canSubmit = !!query.trim() && (pending || !searching)
   const result = shown?.result ?? null
   const hits = result?.status === 'ok' ? result.hits : []
+  const canOpen = !pending && !searching && hits.length > 0
   const terms = queryTerms(shown?.search.query ?? '')
   const sources = hits.map((hit) =>
     memorySource(
@@ -524,7 +529,8 @@ function MemorySearch({
           setSelected((index) => Math.min(Math.max(index + step, 0), hits.length - 1))
         } else if (event.key === 'Enter' && event.target === input.current) {
           event.preventDefault()
-          openSource(sources[selected])
+          if (canOpen) openSource(sources[selected])
+          else if (canSubmit) submit(query)
         }
       }}
     >
@@ -536,25 +542,46 @@ function MemorySearch({
             {projectName}
           </Dialog.Title>
         </div>
-        <div className="flex h-control items-center gap-2.5 rounded-button border border-input-border bg-input px-2.5 focus-within:border-ring">
-          {searching ? (
-            <LoaderCircle
-              className="size-4.5 shrink-0 text-muted-foreground motion-safe:animate-spin"
-              aria-label="Searching"
+        <div className="flex items-center gap-2">
+          <div className="flex h-control min-w-0 flex-1 items-center gap-2.5 rounded-button border border-input-border bg-input px-2.5 focus-within:border-ring">
+            {searching ? (
+              <LoaderCircle
+                className="size-4.5 shrink-0 text-muted-foreground motion-safe:animate-spin"
+                aria-label="Searching"
+              />
+            ) : (
+              <Search className="size-4.5 shrink-0 text-muted-foreground" aria-hidden />
+            )}
+            <input
+              ref={input}
+              type="text"
+              aria-label="Search memory"
+              placeholder="Ask about a decision, fix or finding…"
+              maxLength={2000}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                // An emptied field starts over rather than keeping results for text it no longer holds.
+                if (!event.target.value.trim()) setSettled('')
+              }}
+              className="type-body min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
             />
-          ) : (
-            <Search className="size-4.5 shrink-0 text-muted-foreground" aria-hidden />
-          )}
-          <input
-            ref={input}
-            type="text"
-            aria-label="Search memory"
-            placeholder="Ask about a decision, fix or finding…"
-            maxLength={2000}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="type-body min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
-          />
+          </div>
+          <button
+            type="button"
+            disabled={!canSubmit}
+            onClick={() => {
+              submit(query)
+              input.current?.focus()
+            }}
+            className={cn(
+              buttonClass,
+              primaryClass,
+              'disabled:pointer-events-none disabled:opacity-50'
+            )}
+          >
+            Search
+          </button>
         </div>
         <div className="flex items-center gap-1">
           <div role="group" aria-label="Memory date" className="flex items-center gap-1">
@@ -563,7 +590,11 @@ function MemorySearch({
                 key={id}
                 type="button"
                 aria-pressed={range === id}
-                onClick={() => setRange(id)}
+                onClick={() => {
+                  setRange(id)
+                  // The range applies to the text in the field, not to a search it has since left.
+                  if (pending) submit(query)
+                }}
                 className={cn(chipClass, range === id && 'border-ring bg-hover text-foreground')}
               >
                 {label}
@@ -630,6 +661,7 @@ function MemorySearch({
                   type="button"
                   onClick={() => {
                     setQuery(example)
+                    submit(example)
                     input.current?.focus()
                   }}
                   className={chipClass}
@@ -669,7 +701,9 @@ function MemorySearch({
       <div className="type-hint flex items-center gap-4 border-t border-separator px-4 py-2">
         <span className="truncate">Searches memories agents kept, not every transcript.</span>
         <span className="flex-1" />
-        <span className="whitespace-nowrap">↑↓ select · ↵ open session · Esc close</span>
+        <span className="whitespace-nowrap">
+          {canOpen ? '↑↓ select · ↵ open session · ' : canSubmit ? '↵ search · ' : ''}Esc close
+        </span>
       </div>
     </div>
   )
