@@ -378,6 +378,8 @@ export class AgentMailServer {
       replyTo: request.replyTo ?? null,
       sentAt: this.#now()
     }
+    const briefing = this.#workers.briefing(recipient.launchId, caller)
+    if (briefing) this.#deliver(recipient.launchId, this.#appMail(briefing, null), null)
     const delivered = this.#deliver(recipient.launchId, message, caller)
     // Only the lead's copy carries `to` and `cc`: they mark a message as not addressed to its reader.
     if (copyTo)

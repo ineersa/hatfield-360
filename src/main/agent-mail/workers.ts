@@ -16,7 +16,9 @@ import type { WorkerHost, WorkerLaunch } from './worker-host'
 import {
   turnCompletedNotice,
   turnFailedNotice,
+  resumedWorkerPrompt,
   workerClosedNotice,
+  workerJoinedNotice,
   workerPrompt
 } from './worker-notices'
 
@@ -41,6 +43,8 @@ type OpenWorker = {
   /** The turn its lead stopped: an interrupted turn isn't reported as over, so it would stay working. */
   stoppedTurn: string | undefined
   closedByLead: boolean
+  /** Whether its conversation has been told it is a worker: false for one resumed or reopened without the lead's prompt, or switched in its pane. */
+  briefed: boolean
 }
 
 type Mailroom = {
@@ -130,6 +134,15 @@ export class Workers {
     return this.#open.get(launchId)?.lead
   }
 
+  /** The notice a worker's conversation needs before its first message from its lead, when it never saw the worker prompt; given once. */
+  briefing(recipient: string, sender: string): string | undefined {
+    const worker = this.#open.get(recipient)
+    if (!worker || worker.briefed) return undefined
+    if (this.leadLaunch(worker.lead, this.#mail.live())?.launchId !== sender) return undefined
+    worker.briefed = true
+    return workerJoinedNotice(this.#mail.names.of(sender))
+  }
+
   /** The open launch of a lead's conversation, if any. */
   leadLaunch(lead: string, live: LaunchStatus[]): LaunchStatus | undefined {
     return live.find(
@@ -208,6 +221,8 @@ export class Workers {
     }
     if (worker.expects !== undefined && event.sessionId !== worker.expects) return
     worker.expects = undefined
+    if (worker.sessionId !== undefined && event.sessionId !== worker.sessionId)
+      worker.briefed = false
     worker.sessionId = event.sessionId
     if (event.kind === 'session.snapshot') this.#settle(launchId, worker, event.turn)
   }
@@ -242,7 +257,7 @@ export class Workers {
         lead: caller,
         provider,
         folder,
-        prompt: workerPrompt(request.prompt),
+        prompt: workerPrompt(request.prompt, this.#mail.names.of(caller)),
         ...options(request)
       })
     } finally {
@@ -273,7 +288,9 @@ export class Workers {
           provider: record.provider,
           folder,
           resume: record.sessionId,
-          ...(request.prompt === undefined ? {} : { prompt: request.prompt }),
+          ...(request.prompt === undefined
+            ? {}
+            : { prompt: resumedWorkerPrompt(request.prompt, this.#mail.names.of(caller)) }),
           // Without them the conversation keeps its own, which the user may have changed in its pane.
           ...options(request)
         },
@@ -346,7 +363,8 @@ export class Workers {
       seen: sessionId === undefined,
       settledTurn: undefined,
       stoppedTurn: undefined,
-      closedByLead: false
+      closedByLead: false,
+      briefed: sessionId === undefined || launch.prompt !== undefined
     }
     this.#open.set(launchId, worker)
     this.#mail.changed()
@@ -449,7 +467,8 @@ export class Workers {
       seen: false,
       settledTurn: undefined,
       stoppedTurn: undefined,
-      closedByLead: false
+      closedByLead: false,
+      briefed: false
     })
     this.#mail.changed()
   }
