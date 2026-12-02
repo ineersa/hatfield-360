@@ -85,6 +85,11 @@ test('Search Memory opens over a focused terminal, keeps its keys from the shell
         ).toBeVisible()
         await saveScreenshot(page, 'memory-search-unconfigured')
 
+        // Emptying the field starts over, and Enter offers nothing it can't do.
+        await input.fill('')
+        await expect(dialog(page)).toContainText(`What did your agents learn in ${PROJECT}?`)
+        await expect(dialog(page)).not.toContainText('↵ search')
+
         // Tab and Shift+Tab stay inside the popup.
         for (let step = 0; step < 8; step++) {
           await page.keyboard.press('Tab')

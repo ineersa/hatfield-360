@@ -559,7 +559,11 @@ function MemorySearch({
               placeholder="Ask about a decision, fix or finding…"
               maxLength={2000}
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                // An emptied field starts over rather than keeping results for text it no longer holds.
+                if (!event.target.value.trim()) setSettled('')
+              }}
               className="type-body min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
             />
           </div>
@@ -698,7 +702,7 @@ function MemorySearch({
         <span className="truncate">Searches memories agents kept, not every transcript.</span>
         <span className="flex-1" />
         <span className="whitespace-nowrap">
-          {canOpen ? '↑↓ select · ↵ open session' : '↵ search'} · Esc close
+          {canOpen ? '↑↓ select · ↵ open session · ' : canSubmit ? '↵ search · ' : ''}Esc close
         </span>
       </div>
     </div>
