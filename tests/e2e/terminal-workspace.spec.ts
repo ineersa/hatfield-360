@@ -148,6 +148,63 @@ test('restores a saved agent through its configured launch with fresh credential
   }
 })
 
+test('restored Hatfield sessions start one at a time, the active tab first', async () => {
+  const [project, cleanProject] = await makeTempDir('restore-order')
+  const folders = [{ path: project, kind: 'project' as const }]
+  const [userDataDir, cleanup] = await seedWorkspace(folders)
+  const tab = (number: number, session: string) => ({
+    id: id(number),
+    cwd: project,
+    label: `Agent ${session}`,
+    activePane: id(number + 1),
+    layout: {
+      kind: 'pane',
+      id: id(number + 1),
+      cwd: project,
+      agent: { provider: 'hatfield', providerSessionId: session, title: null, project }
+    }
+  })
+  try {
+    await writeFile(
+      join(userDataDir, 'settings.json'),
+      JSON.stringify({
+        // No gap, so nothing here waits on time: the queue alone decides the order.
+        'agents.hatfieldRestoreDelaySeconds': 0,
+        'agents.hatfield': {
+          executable: process.execPath,
+          args: [
+            resolve(__dirname, 'fixtures/agent-scenario.mjs'),
+            'hatfield',
+            '0',
+            'restore-order'
+          ]
+        }
+      })
+    )
+    await writeFile(
+      join(userDataDir, 'workspaces', 'default.hatfield-workspace'),
+      JSON.stringify({
+        version: 1,
+        folders,
+        terminals: { activeTabId: id(5), tabs: [tab(1, '11'), tab(3, '12'), tab(5, '13')] }
+      })
+    )
+    await withApp(
+      async (_app, page) => {
+        // The list shows sessions newest launch first: so the active tab's started first, then the others in order.
+        const rows = page
+          .getByRole('list', { name: `${basename(project)} sessions` })
+          .getByRole('button')
+        await expect(rows).toHaveText([/^#12/, /^#11/, /^#13/])
+      },
+      { userDataDir }
+    )
+  } finally {
+    await cleanup()
+    await cleanProject()
+  }
+})
+
 test('a saved agent without a conversation ID reports the failure without replacing its pane', async () => {
   const [project, cleanProject] = await makeTempDir('resume-missing-id')
   const folders = [{ path: project, kind: 'project' as const }]

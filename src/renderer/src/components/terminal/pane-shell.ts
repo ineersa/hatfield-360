@@ -4,6 +4,7 @@ import type { ManagedPane } from '@/lib/pane-manager/pane-manager-types'
 import { listenToSession } from '@/lib/terminal-output-router'
 import type { TerminalExit, TerminalSession } from '../../../../shared/terminal-api'
 import { mainErrorMessage } from '@/lib/main-error-message'
+import { hatfieldRestoreTurn } from './hatfield-restore-queue'
 
 /** A shell resizes once the size settles, not on every frame of a window or divider drag. */
 const RESIZE_SETTLE_MS = 60
@@ -149,7 +150,8 @@ export function startPaneProgram(pane: ManagedPane, program: PaneProgram): PaneS
 /**
  * Starts a shell, or an agent, for the pane. A shell that ends itself (`exit`, Ctrl+D) closes it,
  * whatever its exit code: bash exits with its last command's status. An agent that exits with a
- * nonzero code keeps its pane, with a badge, so its last output can be read.
+ * nonzero code keeps its pane, with a badge, so its last output can be read. A `queued` agent waits
+ * its turn among restored Hatfield sessions.
  */
 export function startPaneShell(
   pane: ManagedPane,
@@ -157,17 +159,37 @@ export function startPaneShell(
   onShellEnded: () => void,
   agent?: AgentLaunch,
   onStarted?: () => void,
-  restoring = false
+  restoring = false,
+  queued?: { first: boolean }
 ): PaneShell {
-  return startPaneProgram(pane, {
-    start: async (size) => ({
-      session: await (restoring && agent && !cwd
-        ? Promise.reject(new Error('The saved terminal folder is unavailable.'))
-        : agent
-          ? window.desktop.launchAgent({ ...agent, ...size })
-          : window.desktop.spawnTerminal({ ...(cwd ? { cwd } : {}), ...size })),
-      size
-    }),
+  const closed = new AbortController()
+  // Waits for a queued agent's turn; the returned `done` lets the next one go once this launch settles.
+  const turn = async (size: TerminalSize): Promise<{ size: TerminalSize; done: () => void }> => {
+    if (!queued) return { size, done: () => undefined }
+    let told = false
+    const done = await hatfieldRestoreTurn(queued.first, closed.signal, () => {
+      told = true
+      pane.terminal.write('\x1b[2mWaiting to restore Hatfield…\x1b[0m')
+    })
+    if (told) pane.terminal.write('\r\x1b[2K')
+    // The pane may have been resized while it waited.
+    return { size: { cols: pane.terminal.cols, rows: pane.terminal.rows }, done }
+  }
+  const shell = startPaneProgram(pane, {
+    start: async (first) => {
+      if (restoring && agent && !cwd) throw new Error('The saved terminal folder is unavailable.')
+      const { size, done } = await turn(first)
+      try {
+        return {
+          session: await (agent
+            ? window.desktop.launchAgent({ ...agent, ...size })
+            : window.desktop.spawnTerminal({ ...(cwd ? { cwd } : {}), ...size })),
+          size
+        }
+      } finally {
+        done()
+      }
+    },
     name: agent ? 'agent' : 'shell',
     endsOnAnyExitCode: !agent,
     onEnded: onShellEnded,
@@ -189,4 +211,10 @@ export function startPaneShell(
         })
     }
   })
+  return {
+    dispose: () => {
+      closed.abort()
+      shell.dispose()
+    }
+  }
 }

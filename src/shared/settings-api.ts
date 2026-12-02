@@ -11,6 +11,8 @@ export type Settings = {
   'agents.claude': AgentProfile
   /** How many open workers one assistant may have started; 0 turns workers off. */
   'agents.workersPerLead': number
+  /** Seconds between restored Hatfield sessions starting after a restart; 0 starts them back to back. */
+  'agents.hatfieldRestoreDelaySeconds': number
   /** The workspace chat's model for a new chat: the last one chosen in the panel. */
   'chat.model': string
   /** The workspace chat's reasoning effort for a new chat: the last one chosen in the panel. */
@@ -101,6 +103,8 @@ export const LINE_HEIGHT_RANGE: NumberRange = { min: 1, max: 2, step: 0.1 }
 
 export const WORKERS_PER_LEAD_RANGE: NumberRange = { min: 0, max: 8, step: 1 }
 
+export const RESTORE_DELAY_RANGE: NumberRange = { min: 0, max: 10, step: 0.5 }
+
 export const LIBRARIAN_TIMEOUT_RANGE: NumberRange = { min: 1, max: 300, step: 1 }
 
 // The app bundles JetBrains Mono Variable, so the default looks the same whatever fonts are installed.
@@ -111,6 +115,7 @@ export const DEFAULT_SETTINGS: Settings = {
   'agents.hatfield': { executable: 'hatfield', args: [], env: {} },
   'agents.claude': { executable: 'claude', args: [], env: {} },
   'agents.workersPerLead': 4,
+  'agents.hatfieldRestoreDelaySeconds': 1.5,
   'chat.model': 'haiku',
   'chat.effort': 'medium',
   'git.commitMessage.provider': 'claude',
