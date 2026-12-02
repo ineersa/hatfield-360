@@ -15,7 +15,7 @@ import {
 import { findOwner, observeProcess, pinProcess, type PinnedProcess } from './linux-process-identity'
 import { StatusState } from './status-state'
 
-const maxFrameBytes = 16 * 1024
+const maxFrameBytes = 64 * 1024
 const maxConnections = 64
 const maxFrames = 32
 const requestDeadlineMs = 2_000
@@ -25,6 +25,7 @@ const maxRequestsPerSecond = 128
 type Placement = {
   terminalId: string
   cwd: string
+  claudeConfigDir?: string
   /** Set for agents the app launched itself; other agents' messages show them by it. */
   agent?: { provider: Registration['provider']; project: string | null }
 }
@@ -53,7 +54,8 @@ type Bootstrap = {
 }
 type RegistrationReply = StatusReply | { ok: true; launchId: string; token: string }
 type Change =
-  | { launchId: string; kind: 'registered' | 'exited' | 'revoked' }
+  | { launchId: string; kind: 'registered' | 'revoked' }
+  | { launchId: string; kind: 'exited'; reason?: string; error?: string }
   | { launchId: string; kind: 'event'; event: StatusEvent }
   | {
       launchId: string
@@ -290,11 +292,16 @@ export class AgentStatusServer {
     if (this.#launches.delete(launchId)) this.#emit({ launchId, kind: 'revoked' })
   }
 
-  markExited(launchId: string): void {
+  markExited(launchId: string, reason?: string, error?: string): void {
     const launch = this.#launches.get(launchId)
     if (!launch?.token) return
     launch.token = undefined
-    this.#emit({ launchId, kind: 'exited' })
+    this.#emit({
+      launchId,
+      kind: 'exited',
+      ...(reason === undefined ? {} : { reason }),
+      ...(error === undefined ? {} : { error })
+    })
   }
 
   snapshot() {

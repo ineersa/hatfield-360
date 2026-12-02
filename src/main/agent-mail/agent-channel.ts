@@ -133,6 +133,23 @@ const LEAD_TOOLS = [
     }
   },
   {
+    name: 'read_worker',
+    description:
+      'Read your own worker’s status, reply or transcript. Pages are bounded; pass nextCursor to continue. Tool output is omitted by default.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        ...nameParameter,
+        view: { type: 'string', enum: ['status', 'reply', 'transcript'] },
+        cursor: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 4000 },
+        include_tool_output: { type: 'boolean' }
+      },
+      required: ['name'],
+      additionalProperties: false
+    }
+  },
+  {
     name: 'close_worker',
     description:
       'Close one of your workers and its pane, which frees a slot. resume_worker can reopen it later.',
@@ -260,6 +277,8 @@ const ERRORS: Record<string, string> = {
   'lead-closed':
     "Your lead's pane is closed, so the message can't be delivered or copied to it. It reaches the lead again once the user resumes the lead's conversation.",
   'not-a-lead': 'Workers cannot start, resume, stop or close workers.',
+  'ownership-conflict':
+    'Another live lead owns this conversation, or multiple live panes claim it with no owner. Close duplicate panes or return to your original conversation. Your existing worker group remains owned by this pane.',
   'workers-off': 'Workers are turned off in Hatfield 360 Settings.',
   'cap-reached':
     'You have as many open workers as Settings allows. Close one with close_worker first.',
@@ -373,6 +392,30 @@ async function callTool(params: unknown) {
       ...optionalString(args, 'model'),
       ...optionalString(args, 'reasoning')
     })
+  }
+  if (name === 'read_worker') {
+    if (typeof args.name !== 'string') return text('read_worker needs "name".', true)
+    const result = await request({
+      type: 'read',
+      name: args.name,
+      ...(args.view === 'status' || args.view === 'reply' || args.view === 'transcript'
+        ? { view: args.view }
+        : {}),
+      ...optionalString(args, 'cursor'),
+      ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+      ...(typeof args.include_tool_output === 'boolean'
+        ? { includeToolOutput: args.include_tool_output }
+        : {})
+    })
+    if (!result) return UNAVAILABLE
+    if (!result.ok && result.error === 'invalid')
+      return text(
+        'Invalid read request or stale cursor. Check the view and limit; restart from the first page without a cursor.',
+        true
+      )
+    if (!result.ok && result.error === 'rate-limited')
+      return text('Another worker read is in progress. Try again after it finishes.', true)
+    return result.ok && 'reading' in result ? text(JSON.stringify(result.reading)) : refusal(result)
   }
   if (name === 'resume_worker' || name === 'stop_worker' || name === 'close_worker') {
     if (typeof args.name !== 'string') return text(`${name} needs "name".`, true)

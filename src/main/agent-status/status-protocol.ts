@@ -73,9 +73,50 @@ const snapshotFields = {
   tool: nullable(text(128))
 }
 export type SessionTelemetry = Validated<typeof snapshotFields> & { schedules: Schedule[] | null }
+const boolean = (value: unknown): value is boolean => typeof value === 'boolean'
+const boundedShape = shape({ text: text(4000), totalLength: epochMs, truncated: boolean })
+const boundedText = (
+  value: unknown
+): value is Validated<{
+  text: ReturnType<typeof text>
+  totalLength: typeof epochMs
+  truncated: typeof boolean
+}> =>
+  boundedShape(value) &&
+  value.totalLength >= Array.from(value.text).length &&
+  value.truncated === value.totalLength > Array.from(value.text).length
+export type BoundedText = { text: string; totalLength: number; truncated: boolean }
+const reportedEvent = oneOf(
+  'turn.ended',
+  'input.requested',
+  'input.resolved',
+  'prompt.submitted',
+  'session.ended',
+  'session.transcript'
+)
+const capabilities = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length <= 6 && value.every(reportedEvent)
 const events = {
   'session.snapshot': snapshotFields,
   'session.ended': {},
+  'worker.capabilities': { events: capabilities },
+  'turn.ended': {
+    turnId: id,
+    reason: oneOf('completed', 'failed', 'cancelled'),
+    pendingWork: nullable(boolean),
+    response: nullable(boundedText),
+    cancelledBy: nullable(oneOf('user', 'lead', 'app')),
+    error: nullable(boundedText)
+  },
+  'input.requested': {
+    requestId: id,
+    inputType: oneOf('permission', 'question', 'external-input'),
+    tool: nullable(text(128)),
+    prompt: nullable(boundedText)
+  },
+  'input.resolved': { requestId: id },
+  'prompt.submitted': { text: boundedText, origin: oneOf('user', 'unknown') },
+  'session.transcript': { path: text(4096) },
   notification: { title: text(200), body: text(2000) }
 }
 const envelope = {
@@ -92,7 +133,9 @@ type Request = {
   [K in Kind]: Envelope & { kind: K } & Validated<(typeof events)[K]> &
     (K extends 'session.snapshot'
       ? { title?: string | null; schedules?: Schedule[] | null }
-      : unknown)
+      : K extends 'session.ended'
+        ? { reason?: string | null; error?: BoundedText | null }
+        : unknown)
 }[Kind]
 export type StatusEvent = { [K in Kind]: Omit<Extract<Request, { kind: K }>, 'token'> }[Kind]
 const bootstrapToken = (value: unknown): value is string =>
@@ -156,7 +199,9 @@ function validRequest(value: Record<string, unknown>): value is Request {
     at: text(64),
     ...(value.kind === 'session.snapshot'
       ? { title: nullable(text(1024)), schedules: nullable(schedules) }
-      : {})
+      : value.kind === 'session.ended'
+        ? { reason: nullable(text(128)), error: nullable(boundedText) }
+        : {})
   }
   if (
     !Object.entries(required).every(

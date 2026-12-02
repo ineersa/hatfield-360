@@ -111,7 +111,7 @@ class TerminalSessions {
       args: string[]
       env: Record<string, string>
       onClosing?: () => void
-      onExit?: () => string | undefined
+      onExit?: (exitCode: number, signal: number | undefined) => string | undefined
       /** A startup prompt option the app chose for this launch: answered with Enter once it is drawn. */
       confirm?: string
     }
@@ -191,7 +191,7 @@ class TerminalSessions {
       this.flushOutput(session)
       this.sessions.delete(id)
       closeBootstrap()
-      const error = command?.onExit?.()
+      const error = command?.onExit?.(exitCode, signal)
       const exit: TerminalExit = {
         id,
         exitCode,

@@ -24,6 +24,8 @@ import { PairRateLimit } from './pair-rate-limit'
 import type { WorkerHost } from './worker-host'
 import { COPY_NOTE } from './worker-notices'
 import { Workers, type LaunchStatus, type Result } from './workers'
+import { matchesDeliveredText } from './worker-observation'
+import { scalarLength, scalarSlice } from './worker-reading'
 
 const MAX_PENDING = 100
 const EXPIRY_SWEEP_MS = 60_000
@@ -49,6 +51,7 @@ export class AgentMailServer {
   /** Each launch's authenticated connections, receiving or send-only, closed together when it closes. */
   readonly #launchSockets = new Map<string, Set<Socket>>()
   readonly #pending = new Map<string, Pending[]>()
+  readonly #delivered = new Map<string, { text: string; totalLength: number }[]>()
   #unsubscribe: (() => void) | undefined
   #peersChanged: (() => void) | undefined
 
@@ -63,6 +66,8 @@ export class AgentMailServer {
       live: () => this.#live(),
       snapshot: () => this.#status.snapshot(),
       state: (launch) => this.#state(launch),
+      queued: (launchId) => (this.#pending.get(launchId)?.length ?? 0) > 0,
+      rememberDelivery: (launchId, text) => this.#rememberDelivery(launchId, text),
       tell: (launchId, text) => this.#deliver(launchId, this.#appMail(text, null), null),
       changed: () => this.#peersChanged?.()
     })
@@ -97,8 +102,22 @@ export class AgentMailServer {
     await chmod(path, 0o600)
     this.#server = server
     this.#unsubscribe = this.#status.subscribe((change) => {
-      if (change.kind === 'revoked' || change.kind === 'exited') this.#closed(change.launchId)
-      else if (change.kind === 'event') this.#workers.observe(change.launchId, change.event)
+      if (change.kind === 'exited') this.#closed(change.launchId, change.reason, change.error)
+      else if (change.kind === 'revoked') this.#closed(change.launchId)
+      else if (change.kind === 'event') {
+        if (
+          change.event.kind === 'prompt.submitted' &&
+          this.#delivered
+            .get(change.launchId)
+            ?.some(
+              (delivered) =>
+                change.event.kind === 'prompt.submitted' &&
+                matchesDeliveredText(change.event.text, delivered)
+            )
+        )
+          return
+        this.#workers.observe(change.launchId, change.event)
+      }
     })
     this.#sweep = setInterval(() => this.expire(this.#now()), EXPIRY_SWEEP_MS).unref()
     return path
@@ -167,12 +186,14 @@ export class AgentMailServer {
   }
 
   #state(launch: LaunchStatus): MailAgent['state'] {
+    const observed = this.#workers.observedState(launch.launchId)
+    if (observed) return observed
     const live = launch.session?.telemetry
     if (!live) return 'starting'
     if (live.attention) return 'needs-input'
     if (live.turn?.status === 'working')
       return this.#workers.stopped(launch.launchId, live.turn.id) ? 'idle' : 'working'
-    return (live.activeSubagents ?? 0) > 0 ? 'working' : 'idle'
+    return (live.activeSubagents ?? 0) > 0 || (live.backgroundScripts ?? 0) > 0 ? 'working' : 'idle'
   }
 
   #describe(launch: LaunchStatus, caller: string | undefined, live: LaunchStatus[]): MailAgent {
@@ -189,7 +210,8 @@ export class AgentMailServer {
     }
   }
 
-  #closed(launchId: string): void {
+  #closed(launchId: string, reason?: string, error?: string): void {
+    this.#delivered.delete(launchId)
     const name = this.#names.known(launchId)
     for (const socket of this.#launchSockets.get(launchId) ?? []) socket.destroy()
     this.#launchSockets.delete(launchId)
@@ -199,7 +221,7 @@ export class AgentMailServer {
     this.#names.release(launchId)
     for (const entry of queue)
       this.#notice(entry, `${name ?? 'the agent'} closed before reading it`)
-    this.#workers.closed(launchId, name)
+    this.#workers.closed(launchId, name, reason, error)
   }
 
   #appMail(text: string, replyTo: string | null): MailMessage {
@@ -213,9 +235,18 @@ export class AgentMailServer {
     this.#deliver(fromLaunch, this.#appMail(text, message.id), null)
   }
 
+  #rememberDelivery(launchId: string, text: string): void {
+    const delivered = {
+      text: scalarSlice(text, 0, 4000)?.text ?? '',
+      totalLength: scalarLength(text)
+    }
+    this.#delivered.set(launchId, [...(this.#delivered.get(launchId) ?? []), delivered].slice(-100))
+  }
+
   #deliver(launchId: string, message: MailMessage, fromLaunch: string | null): boolean {
     const receiver = this.#receivers.get(launchId)
     if (receiver && !receiver.destroyed) {
+      this.#rememberDelivery(launchId, message.text)
       receiver.write(`${JSON.stringify({ type: 'mail', message } satisfies MailReply)}\n`)
       return true
     }
@@ -242,6 +273,10 @@ export class AgentMailServer {
     socket.on('data', (chunk: Buffer) => {
       buffered = Buffer.concat([buffered, chunk])
       for (let newline = buffered.indexOf(10); newline !== -1; newline = buffered.indexOf(10)) {
+        if (newline > MAIL_MAX_FRAME_BYTES) {
+          socket.destroy()
+          return
+        }
         const frame = buffered.subarray(0, newline)
         buffered = buffered.subarray(newline + 1)
         launchId = this.#receive(frame, launchId, socket, reply)
@@ -290,7 +325,10 @@ export class AgentMailServer {
       this.#receivers.set(request.launchId, socket)
       const queue = this.#pending.get(request.launchId) ?? []
       this.#pending.delete(request.launchId)
-      for (const { message } of queue) reply({ type: 'mail', message })
+      for (const { message } of queue) {
+        this.#rememberDelivery(request.launchId, message.text)
+        reply({ type: 'mail', message })
+      }
       return request.launchId
     }
     if (!request || request.type === 'hello') {
@@ -321,6 +359,8 @@ export class AgentMailServer {
         return this.#workers.start(caller, request)
       case 'resume':
         return this.#workers.resume(caller, request)
+      case 'read':
+        return this.#workers.read(caller, request)
       default:
         return this.#workers.stopOrClose(caller, request)
     }
