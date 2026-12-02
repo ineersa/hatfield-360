@@ -1,21 +1,43 @@
-import { open, realpath } from 'node:fs/promises'
+import { open, realpath, type FileHandle } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { basename, dirname, isAbsolute } from 'node:path'
-import { setImmediate } from 'node:timers/promises'
-import type { MailProvider } from './agent-mail-protocol'
+import { basename, isAbsolute, join, relative } from 'node:path'
+import { createHash } from 'node:crypto'
+import { TextDecoder } from 'node:util'
+import type { MailProvider, WorkerRead } from './agent-mail-protocol'
 import { isPlainObject } from '../../shared/plain-object'
+import { scalarSlice } from './worker-reading'
 
 type Entry = { role: string; text: string; turn: string | null }
-const MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024
+type Source = { file: FileHandle; size: number; generation: string }
+const MAX_RECORD_BYTES = 1024 * 1024
 
-function messageText(content: unknown): string {
+function messageText(content: unknown, separator = ''): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
   return content
     .filter(isPlainObject)
     .filter((block) => block.type === 'text' && typeof block.text === 'string')
     .map((block) => block.text)
-    .join('\n')
+    .join(separator)
+}
+
+function assistantText(message: unknown): string {
+  if (!isPlainObject(message)) return ''
+  const content = message.content
+  if (!Array.isArray(content)) return messageText(content)
+  const native = content.some((part) => {
+    if (!isPlainObject(part) || typeof part.text_signature !== 'string') return false
+    try {
+      const signature: unknown = JSON.parse(part.text_signature)
+      return isPlainObject(signature) && signature.type === 'message'
+    } catch {
+      return false
+    }
+  })
+  return messageText(
+    content.filter((part) => !isPlainObject(part) || part.text !== ''),
+    native ? '\n\n' : ''
+  )
 }
 
 function entries(value: unknown, provider: MailProvider, session: string, tools: boolean): Entry[] {
@@ -24,89 +46,248 @@ function entries(value: unknown, provider: MailProvider, session: string, tools:
     if (value.sessionId !== session || !isPlainObject(value.message)) return []
     const message = value.message
     if (message.role !== 'user' && message.role !== 'assistant') return []
-    const text = messageText(message.content)
+    const text = messageText(message.content, '\n')
     const result: Entry[] = text ? [{ role: message.role, text, turn: null }] : []
-    if (tools && Array.isArray(message.content)) {
-      for (const block of message.content)
+    if (tools && Array.isArray(message.content))
+      for (const block of message.content) {
         if (isPlainObject(block) && (block.type === 'tool_result' || block.type === 'tool_use'))
           result.push({ role: 'tool', text: JSON.stringify(block), turn: null })
-    }
+      }
     return result
   }
   if (value.run_id !== session || !isPlainObject(value.payload)) return []
   const payload = value.payload
   const turn = typeof value.turn_no === 'number' ? String(value.turn_no) : null
-  if (value.type === 'llm_step_completed' && isPlainObject(payload.assistant_message)) {
-    const text =
-      messageText(payload.assistant_message.content) ||
-      (typeof payload.text === 'string' ? payload.text : '')
+  if (value.type === 'llm_step_completed') {
+    const text = assistantText(payload.assistant_message)
     return text ? [{ role: 'assistant', text, turn }] : []
   }
+  if (value.type === 'run_started') {
+    const inner = isPlainObject(payload.payload) ? payload.payload : payload
+    return Array.isArray(inner.messages)
+      ? inner.messages
+          .filter(isPlainObject)
+          .filter((message) => message.role === 'user')
+          .map((message) => ({ role: 'user', text: messageText(message.content), turn }))
+      : []
+  }
   if (
-    value.type === 'run_started' &&
-    isPlainObject(payload.payload) &&
-    Array.isArray(payload.payload.messages)
+    value.type === 'agent_command_applied' &&
+    (payload.kind === 'follow_up' || payload.kind === 'steer')
   ) {
-    return payload.payload.messages
-      .filter(isPlainObject)
-      .filter((message) => message.role === 'user')
-      .map((message) => ({ role: 'user', text: messageText(message.content), turn }))
+    const text =
+      typeof payload.text === 'string' && payload.text !== ''
+        ? payload.text
+        : isPlainObject(payload.message)
+          ? messageText(payload.message.content)
+          : ''
+    return text ? [{ role: 'user', text, turn }] : []
   }
   if (tools && typeof value.type === 'string' && value.type.startsWith('tool_'))
     return [{ role: 'tool', text: JSON.stringify(payload), turn }]
   return []
 }
 
-/** Opens only a regular session file for reading; never writes or copies provider history. */
+async function generation(file: FileHandle): Promise<{ size: number; generation: string }> {
+  const info = await file.stat()
+  if (!info.isFile()) throw new Error('Transcript is not a regular file.')
+  return {
+    size: info.size,
+    generation: createHash('sha256')
+      .update(`${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`)
+      .digest('hex')
+      .slice(0, 16)
+  }
+}
+
+async function source(
+  path: string,
+  provider: MailProvider,
+  session: string,
+  cwd: string
+): Promise<Source> {
+  if (!isAbsolute(path)) throw new Error('Transcript location is not absolute.')
+  const resolved = await realpath(path)
+  if (
+    provider === 'claude'
+      ? basename(resolved) !== `${session}.jsonl`
+      : relative(await realpath(cwd), resolved) !==
+        join('.hatfield', 'sessions', session, 'events.jsonl')
+  )
+    throw new Error('Transcript location does not match the worker session.')
+  const file = await open(
+    resolved,
+    constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW
+  )
+  try {
+    return { file, ...(await generation(file)) }
+  } catch (error) {
+    await file.close()
+    throw error
+  }
+}
+
+async function lineBefore(
+  file: FileHandle,
+  end: number
+): Promise<{ line: string; start: number; terminated: boolean }> {
+  let position = end
+  const chunks: Buffer[] = []
+  let length = 0
+  let terminated = false
+  while (position > 0) {
+    const start = Math.max(0, position - 64 * 1024)
+    const chunk = Buffer.alloc(position - start)
+    const { bytesRead } = await file.read(chunk, 0, chunk.length, start)
+    if (bytesRead !== chunk.length)
+      throw new Error('Transcript changed while reading; restart the page.')
+    let last = chunk.length
+    if (position === end && chunk[last - 1] === 10) {
+      last--
+      terminated = true
+    }
+    const newline = last === 0 ? -1 : chunk.lastIndexOf(10, last - 1)
+    const piece = chunk.subarray(newline < 0 ? 0 : newline + 1, last)
+    length += piece.length
+    if (length > MAX_RECORD_BYTES)
+      throw new Error('Transcript record exceeds the 1 MiB read bound.')
+    chunks.unshift(piece)
+    if (newline >= 0)
+      return {
+        line: new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)),
+        start: start + newline + 1,
+        terminated
+      }
+    position = start
+  }
+  return {
+    line: new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)),
+    start: 0,
+    terminated
+  }
+}
+
+function unavailable(view: WorkerRead['view'], error: unknown): WorkerRead {
+  return {
+    view,
+    content: error instanceof Error ? error.message : 'Transcript unavailable.',
+    nextCursor: null,
+    totalLength: null,
+    incomplete: true
+  }
+}
+
+/** Pages directly backwards through provider bytes; cursors bind file identity and tool-output options. */
 export async function readWorkerTranscript(
   path: string,
   provider: MailProvider,
   session: string,
-  tools: boolean
-): Promise<{ entries: Entry[]; unavailable: string | null }> {
+  cwd: string,
+  tools: boolean,
+  cursor?: string,
+  limit = 4000
+): Promise<WorkerRead | null> {
+  let opened: Source | undefined
   try {
-    if (!isAbsolute(path)) throw new Error('Transcript location is not absolute.')
-    const resolved = await realpath(path)
-    if (
-      provider === 'claude'
-        ? basename(resolved) !== `${session}.jsonl`
-        : basename(resolved) !== 'events.jsonl' || basename(dirname(resolved)) !== session
-    )
-      throw new Error('Transcript location does not match the worker session.')
-    const file = await open(
-      resolved,
-      constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW
-    )
-    try {
-      const info = await file.stat()
-      if (!info.isFile() || info.size > MAX_TRANSCRIPT_BYTES)
-        throw new Error('Transcript is not a regular file within the 32 MiB read bound.')
-      const buffer = Buffer.alloc(info.size)
-      let bytesRead = 0
-      while (bytesRead < buffer.length) {
-        const chunk = await file.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead)
-        if (chunk.bytesRead === 0) break
-        bytesRead += chunk.bytesRead
+    opened = await source(path, provider, session, cwd)
+    let position = opened.size
+    let offset = 0
+    if (cursor !== undefined) {
+      const match = /^t:([a-f0-9]{16}):([01]):(\d+):(\d+)$/.exec(cursor)
+      if (!match || match[1] !== opened.generation || match[2] !== (tools ? '1' : '0')) return null
+      position = Number(match[3])
+      offset = Number(match[4])
+      if (
+        !Number.isSafeInteger(position) ||
+        position > opened.size ||
+        !Number.isSafeInteger(offset)
+      )
+        return null
+    }
+    let content = ''
+    let remaining = limit
+    let scanned = 0
+    while (position > 0 && remaining > 0 && scanned < 4 * 1024 * 1024) {
+      const record = await lineBefore(opened.file, position)
+      scanned += position - record.start
+      let rendered = ''
+      if (record.terminated && record.line.trim())
+        rendered = entries(JSON.parse(record.line) as unknown, provider, session, tools)
+          .toReversed()
+          .map((entry) => JSON.stringify(entry) + '\n')
+          .join('')
+      if (!record.terminated && position !== opened.size)
+        throw new Error('Malformed transcript boundary.')
+      const page = scalarSlice(rendered, offset, remaining)
+      if (!page) return null
+      content += page.text
+      remaining -= page.count
+      if (page.end < rendered.length) {
+        offset = page.end
+        break
       }
-      const records: Entry[] = []
-      let lines = 0
-      for (const line of buffer.subarray(0, bytesRead).toString('utf8').split('\n')) {
-        if (++lines % 256 === 0) await setImmediate()
-        if (!line.trim()) continue
-        try {
-          records.push(...entries(JSON.parse(line) as unknown, provider, session, tools))
-        } catch {
-          /* An append may leave the last record incomplete. */
-        }
-      }
-      return { entries: records, unavailable: null }
-    } finally {
-      await file.close()
+      position = record.start
+      offset = 0
+    }
+    if ((await generation(opened.file)).generation !== opened.generation) return null
+    return {
+      view: 'transcript',
+      content,
+      totalLength: null,
+      incomplete: position > 0,
+      nextCursor:
+        position > 0 ? `t:${opened.generation}:${tools ? 1 : 0}:${position}:${offset}` : null
     }
   } catch (error) {
-    return {
-      entries: [],
-      unavailable: error instanceof Error ? error.message : 'Transcript unavailable.'
+    return unavailable('transcript', error)
+  } finally {
+    await opened?.file.close()
+  }
+}
+
+/** Hatfield's opening runtime sequence is the persisted turn_advanced sequence; never match a reply by text. */
+export async function readHatfieldReply(
+  path: string,
+  session: string,
+  cwd: string,
+  turnId: string
+): Promise<string | null> {
+  let opened: Source | undefined
+  try {
+    if (!/^[1-9]\d*$/.test(turnId)) return null
+    opened = await source(path, 'hatfield', session, cwd)
+    let position = opened.size
+    let terminal = false
+    let reply: string | null = null
+    while (position > 0 && opened.size - position < 32 * 1024 * 1024) {
+      const record = await lineBefore(opened.file, position)
+      position = record.start
+      if (!record.terminated || !record.line.trim()) continue
+      const value: unknown = JSON.parse(record.line)
+      if (
+        !isPlainObject(value) ||
+        value.run_id !== session ||
+        !isPlainObject(value.payload) ||
+        typeof value.seq !== 'number'
+      )
+        continue
+      if (String(value.seq) === turnId)
+        return value.type === 'turn_advanced' &&
+          terminal &&
+          (await generation(opened.file)).generation === opened.generation
+          ? reply
+          : null
+      if (value.seq < Number(turnId)) return null
+      if (value.type === 'agent_end') {
+        terminal = true
+        reply = null
+      } else if (terminal && reply === null && value.type === 'llm_step_completed')
+        reply = assistantText(value.payload.assistant_message)
     }
+    return null
+  } catch {
+    return null
+  } finally {
+    await opened?.file.close()
   }
 }

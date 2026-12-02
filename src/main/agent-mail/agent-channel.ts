@@ -406,6 +406,11 @@ async function callTool(params: unknown) {
         : {})
     })
     if (!result) return UNAVAILABLE
+    if (!result.ok && result.error === 'invalid')
+      return text(
+        'Invalid read request or stale cursor. Check the view and limit; restart from the first page without a cursor.',
+        true
+      )
     return result.ok && 'reading' in result ? text(JSON.stringify(result.reading)) : refusal(result)
   }
   if (name === 'resume_worker' || name === 'stop_worker' || name === 'close_worker') {

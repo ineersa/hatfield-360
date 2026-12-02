@@ -396,9 +396,7 @@ export function trackAgentSessions(
         onClosing: () => policy.beginClosing(),
         onExit: (exitCode, signal) => {
           release(
-            signal === undefined
-              ? `exit code ${exitCode}`
-              : `signal ${signal} (exit code ${exitCode})`,
+            signal !== undefined && signal > 0 ? `signal ${signal}` : `exit code ${exitCode}`,
             tracked.restoreError
           )
           session.process = 'exited'

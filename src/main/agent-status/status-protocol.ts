@@ -104,7 +104,7 @@ const events = {
     turnId: id,
     reason: oneOf('completed', 'failed', 'cancelled'),
     pendingWork: nullable(boolean),
-    response: boundedText,
+    response: nullable(boundedText),
     cancelledBy: nullable(oneOf('user', 'lead', 'app')),
     error: nullable(boundedText)
   },

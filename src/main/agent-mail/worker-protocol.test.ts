@@ -24,6 +24,18 @@ describe('worker observability protocol', () => {
     }
     expect(parseStatusRequest(input)).toEqual(input)
     expect(
+      parseStatusRequest({
+        ...envelope,
+        kind: 'turn.ended',
+        turnId: 'turn',
+        reason: 'completed',
+        pendingWork: null,
+        response: null,
+        cancelledBy: null,
+        error: null
+      })
+    ).toMatchObject({ kind: 'turn.ended', response: null })
+    expect(
       parseStatusRequest({ ...input, prompt: { text: 'allow', totalLength: 3, truncated: false } })
     ).toBe('invalid')
     expect(

@@ -7,19 +7,18 @@ import type {
   MailProvider,
   MailRecentSession,
   MailReply,
-  MailRequest
+  MailRequest,
+  WorkerRead
 } from './agent-mail-protocol'
 import { PEER_GROUP_COUNT } from '../../shared/agent-api'
 import { conversationKey } from '../../shared/recent-conversation'
 import { ClosedWorkers } from './closed-workers'
 import { WorkerObservation } from './worker-observation'
-import { readPage } from './worker-reading'
-import { readWorkerTranscript } from './worker-transcript'
+import { readPage, scalarLength, scalarSlice } from './worker-reading'
+import { readHatfieldReply, readWorkerTranscript } from './worker-transcript'
 import type { MailNames } from './mail-names'
 import type { WorkerHost, WorkerLaunch } from './worker-host'
 import {
-  turnCompletedNotice,
-  turnFailedNotice,
   resumedWorkerPrompt,
   workerClosedNotice,
   workerJoinedNotice,
@@ -28,7 +27,6 @@ import {
 
 export type LaunchStatus = ReturnType<AgentStatusServer['snapshot']>[number]
 export type Result = Extract<MailReply, { type: 'result' }>
-type Turn = Extract<StatusEvent, { kind: 'session.snapshot' }>['turn']
 type Request<T extends MailRequest['type']> = Extract<MailRequest, { type: T }>
 
 type OpenWorker = {
@@ -42,8 +40,6 @@ type OpenWorker = {
   expects: string | undefined
   /** False until the first status event of a resumed or reopened worker, whose last turn is old news. */
   seen: boolean
-  /** The last turn whose end the lead was told about. */
-  settledTurn: string | undefined
   /** The turn its lead stopped: an interrupted turn isn't reported as over, so it would stay working. */
   stoppedTurn: string | undefined
   closedByLead: boolean
@@ -60,6 +56,7 @@ type Mailroom = {
   snapshot: () => LaunchStatus[]
   state: (launch: LaunchStatus) => MailAgent['state']
   queued: (launchId: string) => boolean
+  rememberDelivery: (launchId: string, text: string) => void
   /** Queues an app notice for a launch. */
   tell: (launchId: string, text: string) => void
   /** Who leads whom changed outside a status event the app's own views already follow. */
@@ -93,6 +90,7 @@ export class Workers {
   readonly #closing = new Map<string, Promise<boolean>>()
   readonly #open = new Map<string, OpenWorker>()
   readonly #retired = new Map<string, { worker: OpenWorker; launch: LaunchStatus }>()
+  #reading = false
   /** Starts and resumes in flight per lead session, so they count toward the cap before they open. */
   readonly #starting = new Map<string, number>()
   /** Notices for a lead whose pane is closed, by lead session, until its conversation is open again. */
@@ -265,21 +263,22 @@ export class Workers {
     if (current) worker.lastLaunch = current
     worker.sessionId = event.sessionId
     const observation = (worker.observation ??= new WorkerObservation())
+    const baseline = event.kind === 'session.snapshot' && !worker.seen
+    const previousNotice = observation.lastNotice
     const notice = observation.observe(
       event,
       this.#mail.names.of(launchId),
-      this.#mail.queued(launchId)
+      this.#mail.queued(launchId),
+      !observation.capabilities.includes('turn.ended')
     )
-    if (notice) this.#tellLead(worker.lead, notice)
-    if (event.kind === 'session.snapshot' && !observation.capabilities.includes('turn.ended'))
-      this.#settle(launchId, worker, event.turn)
+    if (event.kind === 'session.snapshot') worker.seen = true
+    if (baseline) observation.lastNotice = previousNotice
+    if (notice && !baseline && !worker.closedByLead) this.#tellLead(worker.lead, notice)
   }
 
   observedState(launchId: string): MailAgent['state'] | undefined {
     const observation = this.#open.get(launchId)?.observation
-    if (observation?.input) return 'needs-input'
-    if (observation?.pendingWork) return 'working'
-    return undefined
+    return observation?.state
   }
 
   /** Keeps a closed worker resumable and tells its lead, unless the lead closed it. */
@@ -299,9 +298,10 @@ export class Workers {
       if (!kept.has(retired)) this.#retired.delete(retired)
     this.#exits.get(launchId)?.()
     this.#mail.changed()
-    if (!worker.closedByLead && !worker.observation?.ended) {
-      const notice = `${workerClosedNotice(name, sessionId !== undefined)} Exit: ${reason ?? 'not reported'}. Last error: ${error ?? 'not reported'}.`
-      const observation = (worker.observation ??= new WorkerObservation())
+    const observation = (worker.observation ??= new WorkerObservation())
+    observation.closed(reason, error)
+    if (!worker.closedByLead && !observation.endNotified) {
+      const notice = `${workerClosedNotice(name, sessionId !== undefined)} Exit: ${observation.exitReason ?? 'not reported'}. Last error: ${observation.lastError?.text ?? 'not reported'}.`
       observation.lastNotice = notice
       this.#tellLead(lead, notice)
     }
@@ -400,82 +400,123 @@ export class Workers {
     if (!target) return refused(request.id, 'unknown-worker')
     const worker = this.#open.get(target.launchId) ?? this.#retired.get(name)?.worker
     if (!worker || worker.lead !== lead.session) return refused(request.id, 'not-your-worker')
+    if (this.#reading) return refused(request.id, 'rate-limited')
+    this.#reading = true
+    try {
+      return await this.#readView(name, worker, target, request)
+    } finally {
+      this.#reading = false
+    }
+  }
+
+  async #readView(
+    name: string,
+    worker: OpenWorker,
+    target: LaunchStatus,
+    request: Request<'read'>
+  ): Promise<Result> {
     const observation = (worker.observation ??= new WorkerObservation())
+    const { reply: stored, replyTurn, replyReason, replyLengthKnown, transcript } = observation
+    const session = worker.sessionId
     const view = request.view ?? 'status'
     const telemetry = target.session?.telemetry
-    let reply = observation.reply?.text
-    let transcript = 'Provider does not report a transcript location.'
-    let unavailable = false
-    if (view === 'transcript' || (view === 'reply' && observation.reply?.truncated)) {
-      if (observation.transcript && worker.sessionId) {
-        const history = await readWorkerTranscript(
-          observation.transcript,
-          worker.provider,
-          worker.sessionId,
-          request.includeToolOutput ?? false
+    const result = (reading: WorkerRead | null): Result =>
+      reading
+        ? { type: 'result', id: request.id, ok: true, worker: name, reading }
+        : refused(request.id, 'invalid')
+    if (view === 'transcript') {
+      if (transcript && session)
+        return result(
+          await readWorkerTranscript(
+            transcript,
+            worker.provider,
+            session,
+            target.cwd,
+            request.includeToolOutput ?? false,
+            request.cursor,
+            request.limit ?? 4000
+          )
         )
-        unavailable = history.unavailable !== null
-        transcript =
-          history.unavailable ??
-          history.entries
-            .toReversed()
-            .map((entry) => JSON.stringify(entry))
-            .join('\n')
-        if (view === 'reply' && observation.reply) {
-          const stored = observation.reply
-          reply =
-            history.entries.findLast(
-              (entry) =>
-                entry.role === 'assistant' &&
-                entry.text.startsWith(stored.text) &&
-                Array.from(entry.text).length === stored.totalLength
-            )?.text ?? reply
-        }
-      } else unavailable = true
+      return result({
+        view,
+        content: 'Provider does not report a transcript location.',
+        nextCursor: null,
+        totalLength: null,
+        incomplete: true
+      })
     }
-    const content =
-      view === 'reply'
-        ? (reply ?? 'Provider does not report a reply.')
-        : view === 'transcript'
-          ? transcript
-          : JSON.stringify({
-              state: target.process === 'exited' ? 'closed' : this.#mail.state(target),
-              running: telemetry?.tool ?? null,
-              turnElapsedMs:
-                observation.turnStartedAt === null ? null : Date.now() - observation.turnStartedAt,
-              contextUsed: null,
-              model: null,
-              cwd: target.cwd,
-              lastNotice:
-                observation.lastNotice === null
-                  ? null
-                  : Array.from(observation.lastNotice).slice(0, 500).join(''),
-              reports: observation.capabilities,
-              unavailable: [
-                'contextUsed',
-                'model',
-                ...(observation.capabilities.length
-                  ? []
-                  : ['provider does not report observability events'])
-              ],
-              pendingWork: observation.pendingWork,
-              input: observation.input && {
-                tool: observation.input.tool,
-                requestId: observation.input.requestId
-              }
-            })
-    const reading = readPage(
-      view,
-      content,
-      request.cursor,
-      view === 'status' ? Array.from(content).length : (request.limit ?? 4000),
-      view === 'reply' ? observation.reply?.totalLength : undefined
-    )
-    if (reading && (unavailable || (view === 'reply' && !observation.reply)))
-      reading.incomplete = true
-    return reading
-      ? { type: 'result', id: request.id, ok: true, worker: name, reading }
-      : refused(request.id, 'invalid')
+    if (view === 'reply') {
+      let reply = stored?.text ?? null
+      let total = replyLengthKnown ? (stored?.totalLength ?? null) : null
+      if (
+        (!stored || stored.truncated) &&
+        transcript &&
+        session &&
+        replyTurn &&
+        replyReason === 'completed' &&
+        worker.provider === 'hatfield'
+      ) {
+        const recovered = await readHatfieldReply(transcript, session, target.cwd, replyTurn)
+        if (recovered !== null) {
+          reply = recovered
+          total = scalarLength(recovered)
+        }
+      }
+      return result(
+        readPage(
+          view,
+          reply ?? 'Provider does not report a reply; no turn-bound transcript reply is available.',
+          request.cursor,
+          request.limit ?? 4000,
+          total,
+          `${session ?? ''}:${replyTurn ?? ''}`
+        )
+      )
+    }
+    const state = target.process === 'exited' ? 'closed' : this.#mail.state(target)
+    const events = [
+      'turn.ended',
+      'input.requested',
+      'input.resolved',
+      'prompt.submitted',
+      'session.ended',
+      'session.transcript'
+    ]
+    const content = JSON.stringify({
+      state,
+      running: state === 'working' || state === 'needs-input' ? (telemetry?.tool ?? null) : null,
+      turnElapsedMs:
+        observation.turnStartedAt === null ? null : Date.now() - observation.turnStartedAt,
+      contextUsed: null,
+      model: null,
+      cwd: target.cwd,
+      lastNotice:
+        observation.lastNotice === null ? null : scalarSlice(observation.lastNotice, 0, 500)?.text,
+      lastNoticeLength:
+        observation.lastNotice === null ? null : scalarLength(observation.lastNotice),
+      reports: observation.capabilities,
+      unavailable: [
+        'contextUsed',
+        'model',
+        ...events.filter((event) => !observation.capabilities.includes(event)),
+        ...(observation.input?.prompt === null ? ['input.prompt'] : []),
+        ...(observation.input?.tool === null ? ['input.tool'] : []),
+        ...(observation.lastError === null ? ['lastError'] : []),
+        ...(stored === null ? ['reply'] : [])
+      ],
+      pendingWork: observation.pendingWork,
+      exitReason: observation.exitReason,
+      lastError:
+        observation.lastError === null
+          ? null
+          : scalarSlice(observation.lastError.text, 0, 500)?.text,
+      input: observation.input && {
+        tool: observation.input.tool,
+        requestId: observation.input.requestId,
+        promptAvailable: observation.input.prompt !== null
+      }
+    })
+    return result(readPage(view, content, request.cursor, scalarLength(content)))
   }
 
   async stopOrClose(caller: string, request: Request<'stop' | 'close'>): Promise<Result> {
@@ -490,7 +531,8 @@ export class Workers {
       return refused(request.id, 'unknown-worker')
     if (!worker) return refused(request.id, 'not-your-worker')
     if (request.type === 'stop') {
-      if (this.#mail.state(target) !== 'working') return refused(request.id, 'not-working')
+      if (this.#mail.state(target) !== 'working' || worker.observation?.turnStartedAt === null)
+        return refused(request.id, 'not-working')
       const turn = target.session?.telemetry?.turn
       try {
         await lead.host.stopTurn(target.launchId)
@@ -578,6 +620,7 @@ export class Workers {
       return refused(id, 'launch-failed')
     }
     this.#mail.names.assign(launchId, name)
+    if (launch.prompt !== undefined) this.#mail.rememberDelivery(launchId, launch.prompt)
     const worker: OpenWorker = {
       lead: lead.session,
       provider: launch.provider,
@@ -586,17 +629,18 @@ export class Workers {
       sessionId,
       expects: sessionId,
       seen: sessionId === undefined,
-      settledTurn: undefined,
       stoppedTurn: undefined,
       closedByLead: false,
-      briefed: sessionId === undefined || launch.prompt !== undefined
+      briefed: sessionId === undefined || launch.prompt !== undefined,
+      observation:
+        this.#retired.get(name)?.worker.observation?.retained() ?? new WorkerObservation()
     }
     this.#open.set(launchId, worker)
     this.#mail.changed()
     const status = this.#mail.snapshot().find((entry) => entry.launchId === launchId)
     if (status?.session) {
       worker.sessionId = status.session.id
-      this.#settle(launchId, worker, status.session.telemetry?.turn ?? null)
+      this.#settle(launchId, status)
     }
     // A pane that closed before the launch was handed back is closed now.
     if (status?.process !== 'active') {
@@ -606,20 +650,20 @@ export class Workers {
     return { type: 'result', id, ok: true, worker: name }
   }
 
-  #settle(launchId: string, worker: OpenWorker, turn: Turn): void {
-    const first = !worker.seen
-    worker.seen = true
-    if (!turn || (turn.status !== 'completed' && turn.status !== 'failed')) return
-    if (turn.id === worker.settledTurn) return
-    worker.settledTurn = turn.id
-    if (first) return
-    const name = this.#mail.names.of(launchId)
-    this.#tellLead(
-      worker.lead,
-      turn.status === 'completed'
-        ? turnCompletedNotice(name, turn.response)
-        : turnFailedNotice(name)
-    )
+  #settle(launchId: string, status: LaunchStatus): void {
+    const session = status.session
+    if (!session?.telemetry) return
+    this.observe(launchId, {
+      version: 1,
+      kind: 'session.snapshot',
+      launchId,
+      eventId: 'snapshot',
+      sequence: session.epoch,
+      sessionEpoch: session.epoch,
+      sessionId: session.id,
+      provider: session.provider,
+      ...session.telemetry
+    })
   }
 
   #tellLead(session: string, text: string): void {
@@ -691,10 +735,11 @@ export class Workers {
       expects: sessionId,
       // It reopens on its last turn, which its lead already heard about.
       seen: false,
-      settledTurn: undefined,
       stoppedTurn: undefined,
       closedByLead: false,
-      briefed: false
+      briefed: false,
+      observation:
+        this.#retired.get(record.name)?.worker.observation?.retained() ?? new WorkerObservation()
     })
     this.#mail.changed()
   }

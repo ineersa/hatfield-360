@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { chmod, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
@@ -24,6 +24,8 @@ import { PairRateLimit } from './pair-rate-limit'
 import type { WorkerHost } from './worker-host'
 import { COPY_NOTE } from './worker-notices'
 import { Workers, type LaunchStatus, type Result } from './workers'
+import { matchesDeliveredText } from './worker-observation'
+import { scalarLength, scalarSlice } from './worker-reading'
 
 const MAX_PENDING = 100
 const EXPIRY_SWEEP_MS = 60_000
@@ -49,7 +51,7 @@ export class AgentMailServer {
   /** Each launch's authenticated connections, receiving or send-only, closed together when it closes. */
   readonly #launchSockets = new Map<string, Set<Socket>>()
   readonly #pending = new Map<string, Pending[]>()
-  readonly #delivered = new Map<string, string[]>()
+  readonly #delivered = new Map<string, { text: string; totalLength: number }[]>()
   #unsubscribe: (() => void) | undefined
   #peersChanged: (() => void) | undefined
 
@@ -65,6 +67,7 @@ export class AgentMailServer {
       snapshot: () => this.#status.snapshot(),
       state: (launch) => this.#state(launch),
       queued: (launchId) => (this.#pending.get(launchId)?.length ?? 0) > 0,
+      rememberDelivery: (launchId, text) => this.#rememberDelivery(launchId, text),
       tell: (launchId, text) => this.#deliver(launchId, this.#appMail(text, null), null),
       changed: () => this.#peersChanged?.()
     })
@@ -104,10 +107,13 @@ export class AgentMailServer {
       else if (change.kind === 'event') {
         if (
           change.event.kind === 'prompt.submitted' &&
-          !change.event.text.truncated &&
           this.#delivered
             .get(change.launchId)
-            ?.includes(createHash('sha256').update(change.event.text.text).digest('hex'))
+            ?.some(
+              (delivered) =>
+                change.event.kind === 'prompt.submitted' &&
+                matchesDeliveredText(change.event.text, delivered)
+            )
         )
           return
         this.#workers.observe(change.launchId, change.event)
@@ -230,8 +236,11 @@ export class AgentMailServer {
   }
 
   #rememberDelivery(launchId: string, text: string): void {
-    const digest = createHash('sha256').update(text).digest('hex')
-    this.#delivered.set(launchId, [...(this.#delivered.get(launchId) ?? []), digest].slice(-100))
+    const delivered = {
+      text: scalarSlice(text, 0, 4000)?.text ?? '',
+      totalLength: scalarLength(text)
+    }
+    this.#delivered.set(launchId, [...(this.#delivered.get(launchId) ?? []), delivered].slice(-100))
   }
 
   #deliver(launchId: string, message: MailMessage, fromLaunch: string | null): boolean {
@@ -264,6 +273,10 @@ export class AgentMailServer {
     socket.on('data', (chunk: Buffer) => {
       buffered = Buffer.concat([buffered, chunk])
       for (let newline = buffered.indexOf(10); newline !== -1; newline = buffered.indexOf(10)) {
+        if (newline > MAIL_MAX_FRAME_BYTES) {
+          socket.destroy()
+          return
+        }
         const frame = buffered.subarray(0, newline)
         buffered = buffered.subarray(newline + 1)
         launchId = this.#receive(frame, launchId, socket, reply)

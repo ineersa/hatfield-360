@@ -90,6 +90,15 @@ describe.skipIf(process.platform === 'win32')('agent mail socket', () => {
     expect(await exited.next()).toEqual({ type: 'hello', ok: false, error: 'unauthorized' })
   })
 
+  it('routes read requests through worker authorization and rejects oversized complete mail frames', async () => {
+    const { launch, agent } = await setup()
+    const client = await agent(launch('reader'))
+    client.send({ type: 'read', id: 1, name: 'other', view: 'reply' })
+    expect(await client.next()).toEqual({ type: 'result', id: 1, ok: false, error: 'workers-off' })
+    client.socket.write(JSON.stringify({ type: 'agents', id: 2 }).padEnd(65_537, ' ') + '\n')
+    await expect(client.next()).rejects.toThrow('Mail connection closed')
+  })
+
   it('lists the open agents and delivers a message to a connected one by name', async () => {
     const { launch, agent } = await setup()
     const alpha = await agent(launch('alpha'))

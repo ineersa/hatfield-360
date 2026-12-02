@@ -53,12 +53,8 @@ export function turnCompletedNotice(
   const length = totalLength ?? characters.length
   const shown = characters.slice(0, REPLY_LIMIT).join('')
   if (totalLength === undefined)
-    return `Worker ${worker} finished its turn. Legacy reply preview (${characters.length} characters reported; full length unavailable):\n\n${shown}`
-  return `Worker ${worker} finished and is idle. Its reply (${length} characters total; ${Math.max(0, length - REPLY_LIMIT)} omitted; read_worker returns the rest):\n\n${shown}`
-}
-
-export function turnFailedNotice(worker: string): string {
-  return `Worker ${worker}'s turn failed. Message it to find out why, or close it with close_worker.`
+    return `Worker ${worker} finished its turn. Legacy preview (${characters.length} characters reported; full length unavailable). Its reply:\n\n${shown}`
+  return `Worker ${worker} finished its turn and is idle (${length} characters total; ${Math.max(0, length - Array.from(shown).length)} omitted; read_worker returns the rest). Its reply:\n\n${shown}`
 }
 
 export function workerClosedNotice(worker: string, resumable: boolean): string {
