@@ -15,6 +15,7 @@ import {
   type MailAgent,
   type MailError,
   type MailMessage,
+  type MailRecentSession,
   type MailReply,
   type MailRequest
 } from './agent-mail-protocol'
@@ -326,9 +327,24 @@ export class AgentMailServer {
   }
 
   #agents(caller: string, { id, show = 'open' }: Request<'agents'>): Result | Promise<Result> {
+    if (show === 'recent') return this.#recent(caller, id)
     const agents = show === 'closed' ? [] : this.roster(caller)
     const closed = show === 'open' ? {} : { closed: this.#workers.closedOf(caller) }
     const answer = { type: 'result' as const, id, ok: true as const, agents, ...closed }
+    return this.#withFolders(caller, answer)
+  }
+
+  async #recent(caller: string, id: number): Promise<Result> {
+    let recent: MailRecentSession[] = []
+    try {
+      recent = await this.#workers.recentFor(caller)
+    } catch (error) {
+      console.error('Listing recent sessions failed:', error)
+    }
+    return this.#withFolders(caller, { type: 'result', id, ok: true, agents: [], recent })
+  }
+
+  #withFolders<T extends Result & { ok: true }>(caller: string, answer: T): T | Promise<T> {
     const folders = this.#workers.foldersFor(caller)
     if (!folders) return answer
     return folders.then(

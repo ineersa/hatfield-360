@@ -5,6 +5,7 @@ import type {
   MailClosedWorker,
   MailError,
   MailProvider,
+  MailRecentSession,
   MailReply,
   MailRequest
 } from './agent-mail-protocol'
@@ -55,6 +56,7 @@ type Mailroom = {
 }
 
 const KEPT_NOTICES_PER_LEAD = 20
+const RECENT_SESSIONS_LISTED = 20
 
 /** A launch's conversation: its provider and session ID, and for Hatfield, whose IDs repeat across projects, its folder. */
 function conversationOf(launch: LaunchStatus): string | undefined {
@@ -87,6 +89,8 @@ export class Workers {
   readonly #conversations = new Map<string, string>()
   /** The colour each lead with open workers shares with them. */
   readonly #groups = new Map<string, number>()
+  /** Saved conversations being opened as workers, so two starts can't open one twice. */
+  readonly #opening = new Set<string>()
 
   constructor(mail: Mailroom) {
     this.#mail = mail
@@ -199,6 +203,27 @@ export class Workers {
     return host.folders().then((folders) => folders.map((folder) => folder.name))
   }
 
+  /** Saved conversations a lead can open with start_worker: in its folders, not open, nobody's worker. */
+  async recentFor(caller: string): Promise<MailRecentSession[]> {
+    const host = this.#host
+    if (!host || host.cap() <= 0 || this.#open.has(caller)) return []
+    const live = this.#mail.live()
+    const recent: MailRecentSession[] = []
+    for (const saved of await host.recent()) {
+      const { folder, provider, sessionId } = saved
+      if (!folder || this.#claimed(provider, sessionId, folder.path, live) !== undefined) continue
+      recent.push({
+        session: sessionId,
+        provider,
+        folder: folder.name,
+        title: saved.title,
+        lastActivity: new Date(saved.lastModified).toISOString()
+      })
+      if (recent.length === RECENT_SESSIONS_LISTED) break
+    }
+    return recent
+  }
+
   observe(launchId: string, event: StatusEvent): void {
     const worker = this.#open.get(launchId)
     if (!worker) {
@@ -235,17 +260,36 @@ export class Workers {
     if (!isProvider(provider)) return refused(request.id, 'unknown-provider')
     const folder = (await lead.host.folders()).find((entry) => entry.name === request.folder)
     if (!folder) return refused(request.id, 'unknown-folder')
+    let session: string | undefined
+    if (request.session !== undefined) {
+      const saved = await this.#saved(lead, provider, folder.path, request.session)
+      if (saved.error) return refused(request.id, saved.error)
+      session = saved.sessionId
+    }
+    const opening =
+      session === undefined
+        ? undefined
+        : conversationKey({ provider, providerSessionId: session, cwd: folder.path })
     if (!this.#reserve(lead.session, lead.host.cap())) return refused(request.id, 'cap-reached')
+    if (opening) this.#opening.add(opening)
     const name = this.#mail.names.issue()
     try {
-      return await this.#launch(request.id, lead, name, {
-        lead: caller,
-        provider,
-        folder,
-        prompt: workerPrompt(request.prompt),
-        ...options(request)
-      })
+      return await this.#launch(
+        request.id,
+        lead,
+        name,
+        {
+          lead: caller,
+          provider,
+          folder,
+          ...(session === undefined ? {} : { resume: session }),
+          prompt: workerPrompt(request.prompt),
+          ...options(request)
+        },
+        session
+      )
     } finally {
+      if (opening) this.#opening.delete(opening)
       this.#release(lead.session)
     }
   }
@@ -319,6 +363,54 @@ export class Workers {
       if (!closed) return refused(request.id, 'pinned')
     }
     return { type: 'result', id: request.id, ok: true, worker: name }
+  }
+
+  /** The saved conversation a start opens, or why it can't: it must be the lead's to take, in the folder and provider asked for. */
+  async #saved(
+    lead: { host: WorkerHost; session: string },
+    provider: MailProvider,
+    path: string,
+    requested: string
+  ): Promise<{ error: MailError; sessionId?: never } | { error?: never; sessionId: string }> {
+    let saved: Awaited<ReturnType<WorkerHost['recent']>>
+    try {
+      saved = await lead.host.recent(requested)
+    } catch (error) {
+      console.error('Reading Recent history failed:', error)
+      return { error: 'unknown-session' }
+    }
+    if (saved.length === 0) return { error: 'unknown-session' }
+    const match = saved.find((entry) => entry.provider === provider && entry.folder?.path === path)
+    if (!match) return { error: 'session-elsewhere' }
+    const claim = this.#claimed(provider, match.sessionId, path, this.#mail.live())
+    if (!claim) return { sessionId: match.sessionId }
+    if (claim.lead !== undefined && claim.lead !== lead.session)
+      return { error: 'session-other-lead' }
+    return { error: claim.open ? 'session-open' : 'session-closed-worker' }
+  }
+
+  /** Whether a conversation is open in a pane or opening, and the lead whose open or closed worker it is. */
+  #claimed(
+    provider: MailProvider,
+    sessionId: string,
+    path: string,
+    live: LaunchStatus[]
+  ): { open: boolean; lead?: string } | undefined {
+    const worker = [...this.#open.values()].find(
+      (entry) =>
+        entry.provider === provider &&
+        entry.path === path &&
+        (entry.sessionId === sessionId || entry.expects === sessionId)
+    )
+    if (worker) return { open: true, lead: worker.lead }
+    const key = conversationKey({ provider, providerSessionId: sessionId, cwd: path })
+    if (
+      key !== null &&
+      (this.#opening.has(key) || live.some((launch) => conversationOf(launch) === key))
+    )
+      return { open: true }
+    const record = this.#closed?.ofConversation(provider, sessionId, path)
+    return record && { open: false, lead: record.lead }
   }
 
   async #launch(

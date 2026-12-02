@@ -22,7 +22,7 @@ Contributor and agent rules live in [AGENTS.md](AGENTS.md). Agent skills are in 
 Assistants launched from the app (Claude Code, Hatfield) run in terminal panes and report their state to the app, which shows them in the Agents list. They can also work together without the user relaying anything:
 
 - **Mailbox.** Assistants in panes are each other's peers: they list one another and exchange messages (`list_peers`, `message_peer`), delivered into the recipient's conversation.
-- **Workers.** An assistant can start other assistants in the workspace's folders, choose their model and reasoning level, and is told when each finishes a turn (`start_worker`, `resume_worker`, `stop_worker`, `close_worker`). Every worker is an ordinary visible pane; workers can't start workers, and each lead has a capped number of them (Settings).
+- **Workers.** An assistant can start other assistants in the workspace's folders, choose their model and reasoning level, open a saved conversation of a folder as a worker, and is told when each finishes a turn (`start_worker`, `resume_worker`, `stop_worker`, `close_worker`). Every worker is an ordinary visible pane; workers can't start workers, and each lead has a capped number of them (Settings).
 - Every assistant is started with the launch command from Settings, never a built-in one.
 
 How it works: [agent messaging and workers](docs/agents/agent-messaging.md), [launches](docs/agents/agent-launches.md), [status protocol](docs/agents/agent-status-protocol.md).

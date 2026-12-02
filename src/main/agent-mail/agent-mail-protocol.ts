@@ -32,6 +32,16 @@ export type MailAgent = {
 /** A closed worker its lead can resume. */
 export type MailClosedWorker = { name: string; provider: MailProvider; folder: string }
 
+/** A saved conversation in a folder start_worker accepts, which it can open as a worker. */
+export type MailRecentSession = {
+  session: string
+  provider: MailProvider
+  folder: string
+  title: string | null
+  /** ISO 8601. */
+  lastActivity: string
+}
+
 export type MailMessage = {
   id: string
   from: string
@@ -43,7 +53,7 @@ export type MailMessage = {
   cc?: string
 }
 
-type MailShow = 'open' | 'closed' | 'all'
+type MailShow = 'open' | 'closed' | 'all' | 'recent'
 
 export type MailRequest =
   /** `receive: false` connects only to list and send: the launch's receiver and queue stay as they are. */
@@ -56,6 +66,8 @@ export type MailRequest =
       provider: string
       folder: string
       prompt: string
+      /** The provider session ID of a saved conversation to open as the worker. */
+      session?: string
       model?: string
       reasoning?: string
     }
@@ -88,6 +100,11 @@ export type MailError =
   | 'not-working'
   | 'pinned'
   | 'launch-failed'
+  | 'unknown-session'
+  | 'session-elsewhere'
+  | 'session-open'
+  | 'session-closed-worker'
+  | 'session-other-lead'
 
 export type MailReply =
   | { type: 'hello'; ok: true; name: string; worker: boolean }
@@ -99,6 +116,7 @@ export type MailReply =
       agents: MailAgent[]
       closed?: MailClosedWorker[]
       folders?: string[]
+      recent?: MailRecentSession[]
     }
   | { type: 'result'; id: number; ok: true; messageId: string; delivered: boolean }
   /** Start, resume, stop and close answer with the worker's name. */
@@ -123,7 +141,12 @@ const MAIL_ERRORS: readonly unknown[] = [
   'not-your-worker',
   'not-working',
   'pinned',
-  'launch-failed'
+  'launch-failed',
+  'unknown-session',
+  'session-elsewhere',
+  'session-open',
+  'session-closed-worker',
+  'session-other-lead'
 ] satisfies MailError[]
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -173,7 +196,7 @@ export function parseMailRequest(input: unknown): MailRequest | null {
     case 'agents': {
       const { show } = input
       if (show === undefined) return { type: 'agents', id }
-      return show === 'open' || show === 'closed' || show === 'all'
+      return show === 'open' || show === 'closed' || show === 'all' || show === 'recent'
         ? { type: 'agents', id, show }
         : null
     }
@@ -193,10 +216,20 @@ export function parseMailRequest(input: unknown): MailRequest | null {
       }
     case 'start':
       if (
-        !hasOnly(input, ['type', 'id', 'provider', 'folder', 'prompt', 'model', 'reasoning']) ||
+        !hasOnly(input, [
+          'type',
+          'id',
+          'provider',
+          'folder',
+          'prompt',
+          'session',
+          'model',
+          'reasoning'
+        ]) ||
         !isName(input.provider) ||
         !isName(input.folder) ||
         !isPrompt(input.prompt) ||
+        !optional(input, 'session', isName) ||
         !optional(input, 'model', isOption) ||
         !optional(input, 'reasoning', isOption)
       )
@@ -207,6 +240,7 @@ export function parseMailRequest(input: unknown): MailRequest | null {
         provider: input.provider,
         folder: input.folder,
         prompt: input.prompt,
+        ...(isName(input.session) ? { session: input.session.trim() } : {}),
         ...launchOptions(input)
       }
     case 'resume':
@@ -269,6 +303,14 @@ const isClosedWorker = (value: unknown): value is MailClosedWorker =>
   isProvider(value.provider) &&
   typeof value.folder === 'string'
 
+const isRecentSession = (value: unknown): value is MailRecentSession =>
+  isRecord(value) &&
+  typeof value.session === 'string' &&
+  isProvider(value.provider) &&
+  typeof value.folder === 'string' &&
+  (value.title === null || typeof value.title === 'string') &&
+  typeof value.lastActivity === 'string'
+
 const isError = (value: unknown): value is MailError => MAIL_ERRORS.includes(value)
 
 const isListOf = <T>(value: unknown, valid: (entry: unknown) => entry is T): value is T[] =>
@@ -291,13 +333,14 @@ export function parseMailReply(input: unknown): MailReply | null {
   if (input.ok === false)
     return isError(input.error) ? { type: 'result', id, ok: false, error: input.error } : null
   if (input.ok !== true) return null
-  const { agents, closed, folders } = input
+  const { agents, closed, folders, recent } = input
   if (agents !== undefined) {
     if (
       !isListOf(agents, isAgent) ||
       (closed !== undefined && !isListOf(closed, isClosedWorker)) ||
       (folders !== undefined &&
-        !isListOf(folders, (folder): folder is string => typeof folder === 'string'))
+        !isListOf(folders, (folder): folder is string => typeof folder === 'string')) ||
+      (recent !== undefined && !isListOf(recent, isRecentSession))
     )
       return null
     return {
@@ -306,7 +349,8 @@ export function parseMailReply(input: unknown): MailReply | null {
       ok: true,
       agents,
       ...(closed === undefined ? {} : { closed }),
-      ...(folders === undefined ? {} : { folders })
+      ...(folders === undefined ? {} : { folders }),
+      ...(recent === undefined ? {} : { recent })
     }
   }
   if (typeof input.worker === 'string')
