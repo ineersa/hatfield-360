@@ -75,14 +75,18 @@ if (options.length === 2 && options[1] === WORKER_SESSION) {
   const resumed = options[0] === '--resume'
   const expected = resumed
     ? // A resume without a model or reasoning adds neither: the conversation keeps its own.
-      ['--resume', WORKER_SESSION, 'Go on.']
+      ['--resume', WORKER_SESSION]
     : ['--model', 'haiku', '--effort', 'low']
-  const prompt = resumed ? undefined : options[4]
+  const prompt = options[expected.length]
+  // A resumed conversation may never have seen the first prompt, so its new turn says again that it is a worker.
+  const [opening, task] = resumed
+    ? ['This conversation is now a worker', 'Go on.']
+    : ['You are a worker', TASK]
   if (
     expected.some((value, index) => options[index] !== value) ||
-    options.length !== (resumed ? 3 : 5) ||
+    options.length !== expected.length + 1 ||
     last.length !== 2 ||
-    (!resumed && !(prompt?.startsWith('You are a worker') && prompt.endsWith(`\n${TASK}`)))
+    !(prompt?.startsWith(opening) && prompt.endsWith(`\n${task}`))
   )
     throw new Error(`Unexpected worker options: ${JSON.stringify(options)}`)
   print(resumed ? 'Worker resumed its conversation' : 'Worker started with its options')
