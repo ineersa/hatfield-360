@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { AgentStatusServer } from '../agent-status/status-server'
 import { MAIL_APP_SENDER, MAIL_UNREAD_TTL_MS } from './agent-mail-protocol'
 import { AgentMailServer } from './agent-mail-server'
-import type { WorkerHost, WorkerLaunch, WorkerRecord } from './worker-host'
+import type { SavedConversation, WorkerHost, WorkerLaunch, WorkerRecord } from './worker-host'
 import { COPY_NOTE, resumedWorkerPrompt, workerJoinedNotice } from './worker-notices'
 
 type Line = Record<string, unknown>
@@ -295,6 +295,9 @@ const names = (answer: Line) =>
 const mailFrom = async (client: Client) => (await client.next()).message
 const working = (id: string) => ({ turn: { id, status: 'working' } })
 
+/** A time of the saved conversations' last activity: 2026-12-01 12:mm UTC. */
+const savedAt = (minutes: number) => Date.UTC(2026, 11, 1, 12, minutes)
+
 const FOLDERS = [
   { name: 'alpha', path: '/work/alpha' },
   { name: 'docs', path: '/work/docs' }
@@ -310,6 +313,8 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     let now = 1_000_000_000
     let records: WorkerRecord[] = []
     const folders = FOLDERS.map((folder) => ({ ...folder }))
+    /** Recent history, newest first. */
+    const history: SavedConversation[] = []
     /** Launches whose panes the user pinned. */
     const pinned = new Set<string>()
     const reopening: { listener?: Parameters<WorkerHost['onReopened']>[0] } = {}
@@ -336,6 +341,8 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
         reopening.listener = listener
       },
       folders: async () => folders,
+      recent: async (sessionId) =>
+        history.filter((entry) => sessionId === undefined || entry.sessionId === sessionId),
       cap: () => options.cap ?? 4,
       loadRecords: async () => records,
       saveRecords: async (saved) => {
@@ -445,6 +452,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       restartMail,
       peer: (launchId: string) => mail.peer(launchId),
       folders,
+      history,
       pinned,
       reopened: (...conversation: Parameters<Parameters<WorkerHost['onReopened']>[0]>) =>
         reopening.listener?.(...conversation),
@@ -1015,5 +1023,154 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     const workerView = await ask(kept, { type: 'agents', show: 'all' })
     expect(workerView).toMatchObject({ closed: [] })
     expect(workerView).not.toHaveProperty('folders')
+  })
+
+  it('opens a saved conversation of the folder as a worker of the lead, listed by show "recent", and refuses one that is open, unknown, elsewhere or a worker', async () => {
+    const { lead, ask, snapshot, connect, launches, history } = await setup({ cap: 2 })
+    const alpha = await lead('alpha')
+    const beta = await lead('beta')
+    const docs = { name: 'docs', path: '/work/docs' }
+    history.push(
+      {
+        provider: 'claude',
+        sessionId: 'earlier-work',
+        folder: docs,
+        title: 'Implement #144',
+        lastModified: savedAt(30)
+      },
+      // Open in alpha's own pane, and outside every folder start_worker accepts.
+      {
+        provider: 'claude',
+        sessionId: 'alpha-session',
+        folder: { name: 'alpha', path: '/work/alpha' },
+        title: null,
+        lastModified: savedAt(20)
+      },
+      {
+        provider: 'claude',
+        sessionId: 'outside',
+        folder: undefined,
+        title: null,
+        lastModified: savedAt(15)
+      },
+      {
+        provider: 'hatfield',
+        sessionId: '42',
+        folder: docs,
+        title: null,
+        lastModified: savedAt(10)
+      }
+    )
+    const listed = {
+      session: 'earlier-work',
+      provider: 'claude',
+      folder: 'docs',
+      title: 'Implement #144',
+      lastActivity: '2026-12-01T12:30:00.000Z'
+    }
+    const hatfield42 = { session: '42', provider: 'hatfield', folder: 'docs' }
+    expect({ ...(await ask(alpha, { type: 'agents', show: 'recent' })), id: 0 }).toEqual({
+      type: 'result',
+      id: 0,
+      ok: true,
+      agents: [],
+      recent: [listed, { ...hatfield42, title: null, lastActivity: '2026-12-01T12:10:00.000Z' }],
+      folders: ['alpha', 'docs']
+    })
+
+    const start = {
+      type: 'start',
+      provider: 'claude',
+      folder: 'docs',
+      prompt: 'Address the review.',
+      session: 'earlier-work'
+    }
+    const refusal = async (client: Client, fields: Record<string, unknown>, error: string) => {
+      const before = launches.length
+      expect(await ask(client, { ...start, ...fields })).toMatchObject({ ok: false, error })
+      expect(launches).toHaveLength(before)
+    }
+    await refusal(alpha, { session: 'never-saved' }, 'unknown-session')
+    await refusal(alpha, { session: '' }, 'invalid')
+    await refusal(alpha, { provider: 'hatfield' }, 'session-elsewhere')
+    await refusal(alpha, { folder: 'alpha' }, 'session-elsewhere')
+    await refusal(alpha, { session: 'outside' }, 'session-elsewhere')
+    await refusal(alpha, { folder: 'alpha', session: 'alpha-session' }, 'session-open')
+
+    expect(await ask(alpha, { ...start, model: 'haiku', reasoning: 'low' })).toMatchObject({
+      ok: true
+    })
+    const opened = launches.at(-1)
+    if (!opened) throw new Error('Expected a worker launch')
+    expect(opened.request).toMatchObject({
+      lead: alpha.credential.launchId,
+      provider: 'claude',
+      folder: docs,
+      resume: 'earlier-work',
+      model: 'haiku',
+      reasoning: 'low'
+    })
+    // The conversation never saw a worker's first prompt: its turn starts with the notice naming its lead.
+    expect(opened.request.prompt).toBe(resumedWorkerPrompt('Address the review.', alpha.name))
+    const worker = await connect(opened.credential)
+    expect(worker.worker).toBe(true)
+    expect((await ask(alpha, { type: 'agents' })).agents).toContainEqual(
+      expect.objectContaining({ name: worker.name, worker: true, lead: alpha.name, yours: true })
+    )
+    // Open now: neither listed nor opened again, by its lead or another.
+    expect(await ask(alpha, { type: 'agents', show: 'recent' })).toMatchObject({
+      recent: [hatfield42]
+    })
+    await refusal(alpha, {}, 'session-open')
+    await refusal(beta, {}, 'session-other-lead')
+
+    // The conversation first reports its last turn, from before it was a worker.
+    await snapshot(opened.credential, 'earlier-work', {
+      turn: { id: 'old', status: 'completed', response: 'Old reply.' }
+    })
+    await snapshot(opened.credential, 'earlier-work', working('new'))
+    await snapshot(opened.credential, 'earlier-work', {
+      turn: { id: 'new', status: 'completed', response: 'Review addressed.' }
+    })
+    const notice = JSON.stringify(await alpha.next())
+    expect(notice).toContain('Review addressed.')
+    expect(notice).not.toContain('Old reply.')
+
+    // Told with its prompt: the lead's messages come alone.
+    const send = async (text: string) =>
+      expect(await ask(alpha, { type: 'send', to: worker.name, text })).toMatchObject({ ok: true })
+    await send('Next.')
+    expect(await mailFrom(worker)).toMatchObject({ from: alpha.name, text: 'Next.' })
+    // Another conversation takes its pane: that one never saw a worker prompt, so it is told before the lead's next message.
+    history.push({
+      provider: 'claude',
+      sessionId: 'switched',
+      folder: docs,
+      title: null,
+      lastModified: savedAt(40)
+    })
+    await snapshot(opened.credential, 'switched', { sessionEpoch: 2 })
+    await send('Carry on.')
+    expect(await mailFrom(worker)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: workerJoinedNotice(alpha.name)
+    })
+    expect(await mailFrom(worker)).toMatchObject({ from: alpha.name, text: 'Carry on.' })
+
+    // It counts toward the cap like any worker.
+    await ask(alpha, { type: 'start', provider: 'claude', folder: 'docs', prompt: 'More.' })
+    await refusal(alpha, { provider: 'hatfield', session: '42' }, 'cap-reached')
+
+    // Closed on the conversation it last reported, which its record keeps.
+    expect(await ask(alpha, { type: 'close', name: worker.name })).toMatchObject({ ok: true })
+    await refusal(alpha, { session: 'switched' }, 'session-closed-worker')
+    await refusal(beta, { session: 'switched' }, 'session-other-lead')
+    expect(await ask(alpha, { type: 'resume', name: worker.name, prompt: 'Again.' })).toMatchObject(
+      { ok: true, worker: worker.name }
+    )
+    expect(launches.at(-1)?.request).toMatchObject({
+      resume: 'switched',
+      prompt: resumedWorkerPrompt('Again.', alpha.name)
+    })
   })
 })

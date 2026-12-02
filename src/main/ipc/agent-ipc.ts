@@ -1,6 +1,5 @@
 import { conversationKey, type RecentCatalog } from '../../shared/recent-conversation'
-import { listClaudeCatalog } from '../workspace/claude-catalog'
-import { listHatfieldCatalog } from '../workspace/hatfield-catalog'
+import { listRecentCatalog } from '../workspace/recent-catalog'
 import { basename } from 'node:path'
 import { BrowserWindow } from 'electron'
 import {
@@ -33,39 +32,10 @@ async function recentCatalog(
 ): Promise<RecentCatalog> {
   const workspace = await workspaceStore.view()
   if (generation !== workspace.terminalGeneration) throw new Error('The workspace has changed.')
-  const projects = worktreeStore.view()
-  const now = Date.now()
-  const [claude, hatfield] = await Promise.all([
-    provider === 'hatfield'
-      ? Promise.resolve({ sessions: [], errors: [] })
-      : listClaudeCatalog(workspace.folders, projects, now, sessionId).then(
-          (sessions) => ({ sessions, errors: [] }),
-          () => ({
-            sessions: [],
-            errors: ['Claude: could not read the session catalog.']
-          })
-        ),
-    provider === 'claude'
-      ? Promise.resolve({ sessions: [], errors: [], scopeAliases: new Map<string, string>() })
-      : settingsStore.agentProfile('hatfield').then(
-          (profile) => listHatfieldCatalog(workspace.folders, projects, profile, now),
-          // The catalog runs the profile's program: with no usable profile nothing is run.
-          (error: unknown) => ({
-            sessions: [],
-            errors: [error instanceof Error ? error.message : String(error)],
-            scopeAliases: new Map<string, string>()
-          })
-        )
-  ])
+  const catalog = await listRecentCatalog(workspace.folders, provider, sessionId)
   if (generation !== (await workspaceStore.view()).terminalGeneration)
     throw new Error('The workspace has changed.')
-  return {
-    sessions: [...claude.sessions, ...hatfield.sessions].toSorted(
-      (a, b) => b.lastModified - a.lastModified
-    ),
-    errors: [...claude.errors, ...hatfield.errors],
-    scopeAliases: hatfield.scopeAliases
-  }
+  return catalog
 }
 
 const isConversationId = (provider: AgentProvider, id: string): boolean =>

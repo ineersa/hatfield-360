@@ -35,14 +35,15 @@ const PEER_TOOLS = [
   {
     name: 'list_peers',
     description:
-      'List your peers: the other assistants open in Hatfield 360 panes that you can message, with name, provider, project, conversation title and state (working, idle, needs-input, starting). The entry with "you": true is you; workers show their lead, and your own workers are marked "yours". show "closed" or "all" also lists your closed workers that resume_worker can reopen, and a lead also gets the folders start_worker accepts.',
+      'List your peers: the other assistants open in Hatfield 360 panes that you can message, with name, provider, project, conversation title and state (working, idle, needs-input, starting). The entry with "you": true is you; workers show their lead, and your own workers are marked "yours". show "closed" or "all" also lists your closed workers that resume_worker can reopen, and a lead also gets the folders start_worker accepts. show "recent" lists instead the saved conversations of the last 14 days in those folders that start_worker can open by session: session ID, provider, folder, title and last activity.',
     inputSchema: {
       type: 'object' as const,
       properties: {
         show: {
           type: 'string',
-          enum: ['open', 'closed', 'all'],
-          description: 'Which peers to list: open (default), closed workers, or all.'
+          enum: ['open', 'closed', 'all', 'recent'],
+          description:
+            'Which peers to list: open (default), closed workers, all, or recent saved conversations start_worker can open.'
         }
       },
       additionalProperties: false
@@ -71,7 +72,7 @@ const LEAD_TOOLS = [
   {
     name: 'start_worker',
     description:
-      'Start a worker: a new assistant in its own Hatfield 360 pane, in a project folder of the open workspace, with your prompt as its first turn. Returns its name. You are told when its turn finishes, with its reply.',
+      'Start a worker: a new assistant in its own Hatfield 360 pane, in a project folder of the open workspace, with your prompt as its first turn. With session, the worker opens that saved conversation instead, with its history, and your prompt is its next turn. Returns its name. You are told when its turn finishes, with its reply.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -89,6 +90,11 @@ const LEAD_TOOLS = [
           maxLength: MAIL_MAX_TEXT_LENGTH,
           description:
             'The task: everything the worker needs, since it starts without your context.'
+        },
+        session: {
+          type: 'string',
+          description:
+            'A saved conversation to open as the worker, by its provider session ID, as list_peers with show "recent" lists it. It must be of this provider and folder, not open in a pane, and nobody\'s worker.'
         },
         ...launchParameters
       },
@@ -267,7 +273,16 @@ const ERRORS: Record<string, string> = {
   'not-your-worker': 'That peer is not one of your workers.',
   'not-working': 'That worker is not working, so there is no turn to stop.',
   pinned: 'The user pinned that worker, so it stays open.',
-  'launch-failed': 'Hatfield 360 could not open the worker pane.'
+  'launch-failed': 'Hatfield 360 could not open the worker pane.',
+  'unknown-session':
+    'No saved conversation from the last 14 days has that session ID. Run list_peers with show "recent" to see the ones you can open.',
+  'session-elsewhere':
+    'That conversation was saved with another provider or in another folder. Pass the provider and folder list_peers with show "recent" shows for it.',
+  'session-open':
+    "That conversation is open in a pane now, so it can't be opened as a worker. Message that peer instead, or ask the user to close its pane.",
+  'session-closed-worker':
+    'That conversation is one of your closed workers. Reopen it with resume_worker; list_peers with show "closed" shows its name.',
+  'session-other-lead': "That conversation is another lead's worker, so you can't open it."
 }
 
 const refusal = (result: Result) =>
@@ -289,7 +304,7 @@ async function workerTool(body: Body) {
   switch (body.type) {
     case 'start':
       return text(
-        `Started worker ${result.worker}. You get a notice when its turn finishes; message it by that name.`
+        `${body.session === undefined ? 'Started worker' : 'Opened the conversation as worker'} ${result.worker}. You get a notice when its turn finishes; message it by that name.`
       )
     case 'resume':
       return text(`Resumed worker ${result.worker}.`)
@@ -307,7 +322,9 @@ async function callTool(params: unknown) {
     const { show } = args
     const result = await request({
       type: 'agents',
-      ...(show === 'open' || show === 'closed' || show === 'all' ? { show } : {})
+      ...(show === 'open' || show === 'closed' || show === 'all' || show === 'recent'
+        ? { show }
+        : {})
     })
     if (!result) return UNAVAILABLE
     if (!result.ok || !('agents' in result)) return text('Could not list the peers.', true)
@@ -318,7 +335,8 @@ async function callTool(params: unknown) {
           ...(result.closed
             ? { closed: result.closed.map((worker) => ({ ...worker, closed: true })) }
             : {}),
-          ...(result.folders ? { folders: result.folders } : {})
+          ...(result.folders ? { folders: result.folders } : {}),
+          ...(result.recent ? { recent: result.recent } : {})
         },
         null,
         2
@@ -351,6 +369,7 @@ async function callTool(params: unknown) {
       provider,
       folder,
       prompt,
+      ...optionalString(args, 'session'),
       ...optionalString(args, 'model'),
       ...optionalString(args, 'reasoning')
     })

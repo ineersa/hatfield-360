@@ -27,6 +27,16 @@ export type WorkerRecord = {
   path: string
 }
 
+/** A conversation of Recent history, which start_worker can open as a worker. */
+export type SavedConversation = {
+  provider: MailProvider
+  sessionId: string
+  /** The project folder it resumes in; undefined when that is no folder start_worker accepts. */
+  folder: WorkspaceFolder | undefined
+  title: string | null
+  lastModified: number
+}
+
 /** What the mail server needs from the rest of the app to run workers. */
 export type WorkerHost = {
   /** Opens an agent pane and resolves with its launch ID once the launch is registered. */
@@ -43,6 +53,8 @@ export type WorkerHost = {
     ) => void
   ) => void
   folders: () => Promise<WorkspaceFolder[]>
+  /** Recent history, newest first, as the sidebar lists it; with a session ID, only that ID's conversations. */
+  recent: (sessionId?: string) => Promise<SavedConversation[]>
   /** Open workers allowed per lead; 0 turns workers off. */
   cap: () => number
   loadRecords: () => Promise<WorkerRecord[]>
