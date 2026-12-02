@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, parse } from 'node:path'
 import { promisify } from 'node:util'
-import { realRoots } from '../files/path-containment'
+import { expectedRealPath, realRoots } from '../files/path-containment'
 import { gitIgnoreRules } from '../git/ignore-rules'
 import { intelephenseExclude } from './intelephense-exclude'
 import { indexNeedsClearing } from './intelephense-index'
@@ -450,20 +450,54 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
 
 const sources = new WeakMap<LanguageServerDefinition, Promise<string[]>>()
 
-/** The server's library folders that exist, as real paths, none home or above it; asked once per run. */
-export function libraryRoots(definition: LanguageServerDefinition): Promise<string[]> {
+/** The folders a server names for its library sources, existing or not; asked once per run. */
+function librarySources(definition: LanguageServerDefinition): Promise<string[]> {
   let found = sources.get(definition)
   if (!found) {
-    found = (definition.librarySources?.() ?? Promise.resolve([])).then(
-      async (folders) => {
-        const [home = homedir()] = await realRoots([homedir()])
-        return libraryFoldersBesideHome(await realRoots(folders), home)
-      },
-      () => []
-    )
+    found = (definition.librarySources?.() ?? Promise.resolve([])).catch(() => [])
     sources.set(definition, found)
   }
   return found
+}
+
+let realHomeFound: Promise<string> | undefined
+const realHome = (): Promise<string> => {
+  realHomeFound ??= realRoots([homedir()]).then(([home = homedir()]) => home)
+  return realHomeFound
+}
+
+const foundFolders = new Map<string, string>()
+
+/**
+ * Where a library folder really is, kept once it exists. One missing at first is looked for again
+ * each time: a server or Cargo makes some only once a project needs them (`rust-src`, git crates).
+ */
+async function realFolder(folder: string): Promise<string | null> {
+  const known = foundFolders.get(folder)
+  if (known !== undefined) return known
+  const [real] = await realRoots([folder])
+  if (real !== undefined) foundFolders.set(folder, real)
+  return real ?? null
+}
+
+/** The server's library folders that exist, as real paths, none home or above it. */
+export async function libraryRoots(definition: LanguageServerDefinition): Promise<string[]> {
+  const folders = await Promise.all((await librarySources(definition)).map(realFolder))
+  return libraryFoldersBesideHome(
+    folders.filter((folder) => folder !== null),
+    await realHome()
+  )
+}
+
+/**
+ * The server's library folders as they will be once made: the ones missing now named through
+ * their real parent. Only to match a client's documents; every read checks `libraryRoots`.
+ */
+export async function expectedLibraryRoots(
+  definition: LanguageServerDefinition
+): Promise<string[]> {
+  const folders = await Promise.all((await librarySources(definition)).map(expectedRealPath))
+  return libraryFoldersBesideHome(folders, await realHome())
 }
 
 /** Every server's library folders: the places outside the workspace the editor may read. */

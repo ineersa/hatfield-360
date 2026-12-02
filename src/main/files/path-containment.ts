@@ -27,6 +27,14 @@ export function isPathInside(
 
 const realpathOrNull = (path: string): Promise<string | null> => realpath(path).catch(() => null)
 
+/** Where `path` really is, or for a path not made yet, where it will be: its nearest existing parent's. */
+export async function expectedRealPath(path: string): Promise<string> {
+  const real = await realpathOrNull(path)
+  if (real !== null) return real
+  const parent = dirname(path)
+  return parent === path ? path : join(await expectedRealPath(parent), basename(path))
+}
+
 /** Where each of `roots` really is, leaving out those that no longer exist. */
 export async function realRoots(roots: string[]): Promise<string[]> {
   const real = await Promise.all(roots.map(realpathOrNull))
