@@ -261,6 +261,58 @@ async function goSources(): Promise<string[]> {
   }
 }
 
+const RUST_ANALYZER_INSTALL = 'Install it with `rustup component add rust-analyzer`.'
+
+const rustAnalyzerOnPath = onPath('rust-analyzer', [], RUST_ANALYZER_INSTALL)
+
+/**
+ * rust-analyzer on PATH that runs: rustup puts a proxy there whether or not its component is
+ * installed, and that proxy only fails once started.
+ */
+async function rustAnalyzerCommand(): Promise<ServerCommand | { missing: string }> {
+  const command = await rustAnalyzerOnPath()
+  if ('missing' in command) return command
+  try {
+    await runTool(command.file, ['--version'])
+    return command
+  } catch {
+    return { missing: `rust-analyzer isn't installed. ${RUST_ANALYZER_INSTALL}` }
+  }
+}
+
+/** Off: each runs the project's own code (build scripts, proc macros, and `cargo check` runs both). */
+const RUST_ANALYZER_SETTINGS = {
+  cargo: { buildScripts: { enable: false } },
+  procMacro: { enable: false },
+  checkOnSave: false,
+  // Without expansion every derive would be flagged.
+  diagnostics: { disabled: ['unresolved-proc-macro'] }
+}
+
+const rustConfiguration: ServerConfiguration = {
+  initializationOptions: RUST_ANALYZER_SETTINGS,
+  settings: { 'rust-analyzer': RUST_ANALYZER_SETTINGS }
+}
+
+/**
+ * The default toolchain's standard library sources (`rust-src`) and the crates Cargo downloaded;
+ * none without Rust.
+ */
+async function rustSources(): Promise<string[]> {
+  const cargoHome = process.env['CARGO_HOME']
+  const cargo =
+    cargoHome !== undefined && isAbsolute(cargoHome) ? cargoHome : join(homedir(), '.cargo')
+  const crates = [join(cargo, 'registry', 'src'), join(cargo, 'git', 'checkouts')]
+  try {
+    const { stdout } = await runTool('rustc', ['--print', 'sysroot'])
+    const sysroot = stdout.trim()
+    if (!isAbsolute(sysroot)) return crates
+    return [join(sysroot, 'lib', 'rustlib', 'src', 'rust', 'library'), ...crates]
+  } catch {
+    return crates
+  }
+}
+
 const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
   {
     name: 'TypeScript',
@@ -336,6 +388,13 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
       'Install it with `go install golang.org/x/tools/gopls@latest`.'
     ),
     librarySources: goSources
+  },
+  {
+    name: 'Rust',
+    languages: ['rust'],
+    command: rustAnalyzerCommand,
+    librarySources: rustSources,
+    configure: fixed(rustConfiguration)
   }
 ]
 

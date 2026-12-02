@@ -141,6 +141,76 @@ test('a server that asks for progress as soon as it starts keeps running and sho
   }
 })
 
+/** A Cargo project with one file, as the only workspace folder. */
+async function rustProject(dir: string): Promise<string> {
+  const project = join(await realpath(dir), 'project')
+  await mkdir(join(project, 'src'), { recursive: true })
+  await writeFile(join(project, 'Cargo.toml'), '[package]\nname = "project"\nversion = "0.1.0"\n')
+  await writeFile(join(project, 'src', 'main.rs'), 'fn main() {}\n')
+  return project
+}
+
+test("rustup's rust-analyzer proxy without its component counts as not installed", async () => {
+  const [dir, cleanDir] = await makeTempDir('rust-analyzer-proxy')
+  const project = await rustProject(dir)
+  const [userData, cleanUserData] = await seedWorkspace([{ path: project, kind: 'folder' }])
+  const [bin, cleanBin] = await makeTempDir('fake-rustup-proxy')
+  // What rustup's proxy does for every argument when the component isn't installed.
+  const proxy = `process.stderr.write("error: Unknown binary 'rust-analyzer' in official toolchain 'stable'.\\n"); process.exit(1)`
+  await writeFile(join(bin, 'rust-analyzer'), `#!${process.execPath}\n${proxy}\n`, { mode: 0o755 })
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showView(page, 'Files')
+        await openFile(page, 'project', 'src', 'main.rs')
+        await expect(editor(page)).toContainText('fn main() {}')
+        const bell = page.getByRole('navigation', { name: 'Tool windows' })
+        await bell.getByRole('button', { name: 'Notifications (1)' }).click()
+        const panel = page.getByRole('complementary', { name: 'Notifications panel' })
+        await expect(panel).toContainText('No Rust language server')
+        await expect(panel).toContainText(
+          "rust-analyzer isn't installed. Install it with `rustup component add rust-analyzer`."
+        )
+      },
+      { userDataDir: userData, env: { PATH: bin } }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanDir()
+    await cleanBin()
+  }
+})
+
+test('a Rust file starts rust-analyzer from PATH for its folder', async () => {
+  const [dir, cleanDir] = await makeTempDir('rust-analyzer')
+  const project = await rustProject(dir)
+  const [userData, cleanUserData] = await seedWorkspace([{ path: project, kind: 'folder' }])
+  const [bin, cleanBin] = await makeTempDir('fake-rust-analyzer')
+  const version = `if (process.argv.includes('--version')) { console.log('rust-analyzer 1.0.0'); process.exit(0) }`
+  await writeFile(
+    join(bin, 'rust-analyzer'),
+    `#!${process.execPath}\n${version}\n${PROGRESS_SERVER}`,
+    {
+      mode: 0o755
+    }
+  )
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showView(page, 'Files')
+        await openFile(page, 'project', 'src', 'main.rs')
+        const status = page.getByRole('status').filter({ hasText: 'Rust language server' })
+        await expect(status).toHaveText('Rust language server: Indexing 3/6 files 50%')
+      },
+      { userDataDir: userData, env: { PATH: bin } }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanDir()
+    await cleanBin()
+  }
+})
+
 /**
  * A `gopls` that offers a command, as Intelephense and gopls do, and answers a hover with its own
  * folder's name.

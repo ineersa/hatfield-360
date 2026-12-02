@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { pythonConfiguration } from './language-server-registry'
+import { pythonConfiguration, serverForLanguage } from './language-server-registry'
 
 describe('pythonConfiguration', () => {
   let root: string
@@ -32,5 +32,19 @@ describe('pythonConfiguration', () => {
     await makeVenv('venv')
     await makeVenv('.venv')
     expect(await pythonConfiguration(root)).toEqual(inherited)
+  })
+})
+
+describe('Rust', () => {
+  it("never runs the project's code: build scripts, proc macros and check on save are off", async () => {
+    const configuration = await serverForLanguage('rust')?.configure?.('/project', '/storage', [])
+    const off = {
+      cargo: { buildScripts: { enable: false } },
+      procMacro: { enable: false },
+      checkOnSave: false
+    }
+    // rust-analyzer reads both: its initialization options, then `workspace/configuration`.
+    expect(configuration?.initializationOptions).toMatchObject(off)
+    expect(configuration?.settings).toMatchObject({ 'rust-analyzer': off })
   })
 })
