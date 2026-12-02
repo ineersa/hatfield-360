@@ -141,6 +141,122 @@ test('a server that asks for progress as soon as it starts keeps running and sho
   }
 })
 
+/** A Cargo project with one file, as the only workspace folder. */
+async function rustProject(dir: string): Promise<string> {
+  const project = join(await realpath(dir), 'project')
+  await mkdir(join(project, 'src'), { recursive: true })
+  await writeFile(join(project, 'Cargo.toml'), '[package]\nname = "project"\nversion = "0.1.0"\n')
+  await writeFile(join(project, 'src', 'main.rs'), 'fn main() {}\n')
+  return project
+}
+
+/** What rustup's rust-analyzer proxy does for every argument when its component isn't installed. */
+const RUSTUP_PROXY = `process.stderr.write("error: Unknown binary 'rust-analyzer' in official toolchain 'stable'.\\n"); process.exit(1)`
+
+/**
+ * A `rustup` whose default toolchain is `stable-fake`; `which rust-analyzer` names `server` when
+ * asked for that toolchain, and fails as rustup does without the component when `server` is null.
+ */
+const fakeRustup = (server: string | null) => `
+const args = process.argv.slice(2).join(' ')
+if (args === 'show active-toolchain') console.log('stable-fake (default)')
+else if (args === 'which rust-analyzer' && process.env.RUSTUP_TOOLCHAIN === 'stable-fake' && ${JSON.stringify(server)}) console.log(${JSON.stringify(server)})
+else { process.stderr.write("error: not a file\\n"); process.exit(1) }
+`
+
+const executable = (file: string, script: string) =>
+  writeFile(file, `#!${process.execPath}\n${script}\n`, { mode: 0o755 })
+
+/** Answers `--version`, then serves as PROGRESS_SERVER does, only held to `toolchain` if one is given. */
+const fakeRustAnalyzer = (toolchain?: string) => `
+if (${JSON.stringify(toolchain ?? null)} && (process.env.RUSTUP_TOOLCHAIN !== ${JSON.stringify(toolchain ?? null)} || process.env.RUSTUP_AUTO_INSTALL !== '0')) process.exit(1)
+if (process.argv.includes('--version')) { console.log('rust-analyzer 1.0.0'); process.exit(0) }
+${PROGRESS_SERVER}`
+
+async function expectRustAnalyzerMissing(page: Page): Promise<void> {
+  await showView(page, 'Files')
+  await openFile(page, 'project', 'src', 'main.rs')
+  await expect(editor(page)).toContainText('fn main() {}')
+  const bell = page.getByRole('navigation', { name: 'Tool windows' })
+  await bell.getByRole('button', { name: 'Notifications (1)' }).click()
+  const panel = page.getByRole('complementary', { name: 'Notifications panel' })
+  await expect(panel).toContainText('No Rust language server')
+  await expect(panel).toContainText(
+    "rust-analyzer isn't installed. Install it with `rustup component add rust-analyzer`."
+  )
+}
+
+async function expectRustAnalyzerStarted(page: Page): Promise<void> {
+  await showView(page, 'Files')
+  await openFile(page, 'project', 'src', 'main.rs')
+  const status = page.getByRole('status').filter({ hasText: 'Rust language server' })
+  await expect(status).toHaveText('Rust language server: Indexing 3/6 files 50%')
+}
+
+test('rustup without the rust-analyzer component counts as not installed, though its proxy is on PATH', async () => {
+  const [dir, cleanDir] = await makeTempDir('rust-analyzer-proxy')
+  const project = await rustProject(dir)
+  const [userData, cleanUserData] = await seedWorkspace([{ path: project, kind: 'folder' }])
+  const [bin, cleanBin] = await makeTempDir('fake-rustup')
+  await executable(join(bin, 'rustup'), fakeRustup(null))
+  await executable(join(bin, 'rust-analyzer'), RUSTUP_PROXY)
+  try {
+    await withApp((_app, page) => expectRustAnalyzerMissing(page), {
+      userDataDir: userData,
+      env: { PATH: bin }
+    })
+  } finally {
+    await cleanUserData()
+    await cleanDir()
+    await cleanBin()
+  }
+})
+
+test("a Rust file starts the default toolchain's rust-analyzer, not the proxy a project's rust-toolchain.toml steers", async () => {
+  const [dir, cleanDir] = await makeTempDir('rust-analyzer-toolchain')
+  const project = await rustProject(dir)
+  // The proxy would run this repository's own binary; the app never starts the proxy.
+  await mkdir(join(project, 'tc', 'bin'), { recursive: true })
+  await writeFile(join(project, 'rust-toolchain.toml'), '[toolchain]\npath = "./tc"\n')
+  await executable(join(project, 'tc', 'bin', 'rust-analyzer'), 'process.exit(1)')
+  const [userData, cleanUserData] = await seedWorkspace([{ path: project, kind: 'folder' }])
+  const [bin, cleanBin] = await makeTempDir('fake-rustup')
+  const [toolchain, cleanToolchain] = await makeTempDir('fake-toolchain')
+  const server = join(toolchain, 'rust-analyzer')
+  await executable(server, fakeRustAnalyzer('stable-fake'))
+  await executable(join(bin, 'rustup'), fakeRustup(server))
+  await executable(join(bin, 'rust-analyzer'), RUSTUP_PROXY)
+  try {
+    await withApp((_app, page) => expectRustAnalyzerStarted(page), {
+      userDataDir: userData,
+      env: { PATH: bin }
+    })
+  } finally {
+    await cleanUserData()
+    await cleanDir()
+    await cleanBin()
+    await cleanToolchain()
+  }
+})
+
+test('without rustup, a Rust file starts rust-analyzer from PATH', async () => {
+  const [dir, cleanDir] = await makeTempDir('rust-analyzer')
+  const project = await rustProject(dir)
+  const [userData, cleanUserData] = await seedWorkspace([{ path: project, kind: 'folder' }])
+  const [bin, cleanBin] = await makeTempDir('fake-rust-analyzer')
+  await executable(join(bin, 'rust-analyzer'), fakeRustAnalyzer())
+  try {
+    await withApp((_app, page) => expectRustAnalyzerStarted(page), {
+      userDataDir: userData,
+      env: { PATH: bin }
+    })
+  } finally {
+    await cleanUserData()
+    await cleanDir()
+    await cleanBin()
+  }
+})
+
 /**
  * A `gopls` that offers a command, as Intelephense and gopls do, and answers a hover with its own
  * folder's name.

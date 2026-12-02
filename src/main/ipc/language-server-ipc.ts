@@ -9,6 +9,7 @@ import { realpath } from 'node:fs/promises'
 import { isPathInside, resolveInsideRoots } from '../files/path-containment'
 import {
   allLibraryRoots,
+  expectedLibraryRoots,
   libraryRoots,
   serverForLanguage
 } from '../language-servers/language-server-registry'
@@ -109,7 +110,7 @@ export function registerLanguageServerIpc(): void {
           folder,
           configuration,
           // A library folder overlapping a workspace folder would hand its projects to every client.
-          (await libraryRoots(definition)).filter(
+          (await expectedLibraryRoots(definition)).filter(
             (library) =>
               !realFolder.some(
                 (each) => isPathInside(each.real, library) || isPathInside(library, each.real)

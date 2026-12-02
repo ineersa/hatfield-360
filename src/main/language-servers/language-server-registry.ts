@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, parse } from 'node:path'
 import { promisify } from 'node:util'
-import { realRoots } from '../files/path-containment'
+import { expectedRealPath, realRoots } from '../files/path-containment'
 import { gitIgnoreRules } from '../git/ignore-rules'
 import { intelephenseExclude } from './intelephense-exclude'
 import { indexNeedsClearing } from './intelephense-index'
@@ -261,6 +261,108 @@ async function goSources(): Promise<string[]> {
   }
 }
 
+const RUST_ANALYZER_INSTALL = 'Install it with `rustup component add rust-analyzer`.'
+
+let defaultToolchainFound: Promise<string | null> | undefined
+
+/**
+ * rustup's default toolchain, asked from the file-system root so no project's `rust-toolchain.toml`
+ * answers; null without rustup. Asked once per run.
+ */
+function defaultToolchain(): Promise<string | null> {
+  defaultToolchainFound ??= runTool('rustup', ['show', 'active-toolchain'], {
+    ...process.env,
+    RUSTUP_AUTO_INSTALL: '0'
+  }).then(
+    ({ stdout }) => /^\S+/.exec(stdout.trim())?.[0] ?? null,
+    () => null
+  )
+  return defaultToolchainFound
+}
+
+/**
+ * Every rustup proxy (rust-analyzer, cargo, rustc) held to the default toolchain: a project's
+ * `rust-toolchain.toml` may name a toolchain inside the repository, whose binaries would then run.
+ */
+async function rustupEnvironment(): Promise<Record<string, string>> {
+  const toolchain = await defaultToolchain()
+  return toolchain === null ? {} : { RUSTUP_TOOLCHAIN: toolchain, RUSTUP_AUTO_INSTALL: '0' }
+}
+
+const rustAnalyzerOnPath = onPath('rust-analyzer', [], RUST_ANALYZER_INSTALL)
+
+/**
+ * The default toolchain's own rust-analyzer, never rustup's proxy, which would pick a toolchain by
+ * the project folder it starts in; without rustup, one on PATH. Either must run: the proxy is on
+ * PATH whether or not its component is installed.
+ */
+async function rustAnalyzerCommand(): Promise<ServerCommand | { missing: string }> {
+  const missing = { missing: `rust-analyzer isn't installed. ${RUST_ANALYZER_INSTALL}` }
+  const env = { ...process.env, ...(await rustupEnvironment()) }
+  let command: ServerCommand
+  if ((await defaultToolchain()) !== null) {
+    try {
+      const { stdout } = await runTool('rustup', ['which', 'rust-analyzer'], env)
+      const file = stdout.trim()
+      if (!isAbsolute(file)) return missing
+      command = { file, args: [], node: false }
+    } catch {
+      return missing
+    }
+  } else {
+    const found = await rustAnalyzerOnPath()
+    if ('missing' in found) return found
+    command = found
+  }
+  try {
+    await runTool(command.file, ['--version'], env)
+    return command
+  } catch {
+    return missing
+  }
+}
+
+/**
+ * Off: each runs the project's own code (build scripts, proc macros, and `cargo check` runs both).
+ * Without them, every derive and `env!("OUT_DIR")` would be flagged.
+ */
+const RUST_ANALYZER_SETTINGS = {
+  cargo: { buildScripts: { enable: false } },
+  procMacro: { enable: false },
+  checkOnSave: false,
+  diagnostics: { disabled: ['unresolved-proc-macro', 'unresolved-env-var'] }
+}
+
+async function rustConfiguration(): Promise<ServerConfiguration> {
+  return {
+    initializationOptions: RUST_ANALYZER_SETTINGS,
+    settings: { 'rust-analyzer': RUST_ANALYZER_SETTINGS },
+    environment: await rustupEnvironment()
+  }
+}
+
+/**
+ * The default toolchain's standard library sources (`rust-src`), the one the server analyses with,
+ * and the crates Cargo downloaded; none without Rust.
+ */
+async function rustSources(): Promise<string[]> {
+  const cargoHome = process.env['CARGO_HOME']
+  const cargo =
+    cargoHome !== undefined && isAbsolute(cargoHome) ? cargoHome : join(homedir(), '.cargo')
+  const crates = [join(cargo, 'registry', 'src'), join(cargo, 'git', 'checkouts')]
+  try {
+    const { stdout } = await runTool('rustc', ['--print', 'sysroot'], {
+      ...process.env,
+      ...(await rustupEnvironment())
+    })
+    const sysroot = stdout.trim()
+    if (!isAbsolute(sysroot)) return crates
+    return [join(sysroot, 'lib', 'rustlib', 'src', 'rust', 'library'), ...crates]
+  } catch {
+    return crates
+  }
+}
+
 const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
   {
     name: 'TypeScript',
@@ -336,25 +438,66 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
       'Install it with `go install golang.org/x/tools/gopls@latest`.'
     ),
     librarySources: goSources
+  },
+  {
+    name: 'Rust',
+    languages: ['rust'],
+    command: rustAnalyzerCommand,
+    librarySources: rustSources,
+    configure: rustConfiguration
   }
 ]
 
 const sources = new WeakMap<LanguageServerDefinition, Promise<string[]>>()
 
-/** The server's library folders that exist, as real paths, none home or above it; asked once per run. */
-export function libraryRoots(definition: LanguageServerDefinition): Promise<string[]> {
+/** The folders a server names for its library sources, existing or not; asked once per run. */
+function librarySources(definition: LanguageServerDefinition): Promise<string[]> {
   let found = sources.get(definition)
   if (!found) {
-    found = (definition.librarySources?.() ?? Promise.resolve([])).then(
-      async (folders) => {
-        const [home = homedir()] = await realRoots([homedir()])
-        return libraryFoldersBesideHome(await realRoots(folders), home)
-      },
-      () => []
-    )
+    found = (definition.librarySources?.() ?? Promise.resolve([])).catch(() => [])
     sources.set(definition, found)
   }
   return found
+}
+
+let realHomeFound: Promise<string> | undefined
+const realHome = (): Promise<string> => {
+  realHomeFound ??= realRoots([homedir()]).then(([home = homedir()]) => home)
+  return realHomeFound
+}
+
+const foundFolders = new Map<string, string>()
+
+/**
+ * Where a library folder really is, kept once it exists. One missing at first is looked for again
+ * each time: a server or Cargo makes some only once a project needs them (`rust-src`, git crates).
+ */
+async function realFolder(folder: string): Promise<string | null> {
+  const known = foundFolders.get(folder)
+  if (known !== undefined) return known
+  const [real] = await realRoots([folder])
+  if (real !== undefined) foundFolders.set(folder, real)
+  return real ?? null
+}
+
+/** The server's library folders that exist, as real paths, none home or above it. */
+export async function libraryRoots(definition: LanguageServerDefinition): Promise<string[]> {
+  const folders = await Promise.all((await librarySources(definition)).map(realFolder))
+  return libraryFoldersBesideHome(
+    folders.filter((folder) => folder !== null),
+    await realHome()
+  )
+}
+
+/**
+ * The server's library folders as they will be once made: the ones missing now named through
+ * their real parent. Only to match a client's documents; every read checks `libraryRoots`.
+ */
+export async function expectedLibraryRoots(
+  definition: LanguageServerDefinition
+): Promise<string[]> {
+  const folders = await Promise.all((await librarySources(definition)).map(expectedRealPath))
+  return libraryFoldersBesideHome(folders, await realHome())
 }
 
 /** Every server's library folders: the places outside the workspace the editor may read. */
