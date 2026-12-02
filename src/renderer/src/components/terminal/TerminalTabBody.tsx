@@ -34,6 +34,8 @@ export function TerminalTabBody({
 }): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null)
   const isShown = useRef(shown)
+  // Chosen when the tab mounted: its restored Hatfield sessions start ahead of other tabs'.
+  const mountedActive = useRef(active)
   const manager = useRef<PaneManager | null>(null)
 
   useEffect(() => {
@@ -100,7 +102,8 @@ export function TerminalTabBody({
           () => panes.closePane(pane.id),
           agent,
           publishActivePane,
-          Boolean(saved) || Boolean(agent && 'recent' in agent.target)
+          Boolean(saved) || Boolean(agent && 'recent' in agent.target),
+          saved?.agent?.provider === 'hatfield' ? { first: mountedActive.current } : undefined
         )
       )
       checkpoint()

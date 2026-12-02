@@ -3,7 +3,7 @@ import { AGENT_PROVIDERS, type AgentProvider } from '../../../../shared/agent-ap
 import { checkAgentProfile } from '../../../../shared/agent-profile'
 import { isPlainObject } from '../../../../shared/plain-object'
 import { useSettingsStore } from '@/state/settings-store'
-import { WORKERS_PER_LEAD_RANGE } from '../../../../shared/settings-api'
+import { RESTORE_DELAY_RANGE, WORKERS_PER_LEAD_RANGE } from '../../../../shared/settings-api'
 import { NumberStepper } from './NumberStepper'
 import { ResetButton } from './ResetButton'
 
@@ -113,6 +113,9 @@ function ProfileFields({ provider }: { provider: AgentProvider }): React.JSX.Ele
 
 export function AgentLaunchSettings(): React.JSX.Element {
   const workers = useSettingsStore((state) => state.values['agents.workersPerLead'])
+  const restoreDelay = useSettingsStore(
+    (state) => state.values['agents.hatfieldRestoreDelaySeconds']
+  )
   const editable = useSettingsStore((state) => state.editable)
   const update = useSettingsStore((state) => state.update)
   return (
@@ -149,6 +152,25 @@ export function AgentLaunchSettings(): React.JSX.Element {
         An agent you started can start other agents (workers) in this workspace&apos;s folders, with
         these profiles, and gets their results. This is how many it may have open at once; 0 turns
         workers off.
+      </p>
+      <div className="flex items-center gap-2 pt-3">
+        <span className="type-description">Hatfield restore delay (seconds)</span>
+        <NumberStepper
+          label="Hatfield restore delay (seconds)"
+          value={restoreDelay}
+          range={RESTORE_DELAY_RANGE}
+          disabled={!editable}
+          onChange={(next) => void update('agents.hatfieldRestoreDelaySeconds', next)}
+        />
+        <ResetButton
+          settingKey="agents.hatfieldRestoreDelaySeconds"
+          label="Hatfield restore delay"
+        />
+      </div>
+      <p className="type-hint">
+        After a restart, restored Hatfield sessions start one at a time, this far apart, so they
+        don&apos;t all load the machine at once. The active tab&apos;s start first; 0 starts them
+        back to back.
       </p>
     </section>
   )

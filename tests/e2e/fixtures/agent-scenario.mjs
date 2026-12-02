@@ -114,6 +114,11 @@ if (marker === 'resume-proof') {
   snapshot.attention = { id: 'resume-input', reason: 'external-input' }
   await report()
 }
+// Restored sessions report under the conversation each resumes.
+if (marker === 'restore-order') {
+  sessionId = process.argv[5]?.replace(/^--resume=/, '') ?? sessionId
+  await report()
+}
 if (marker === 'catalog-resume') {
   const [flag, requested, ...extra] = process.argv.slice(5)
   if (flag !== '--resume' || !/^[a-f0-9-]{36}$/.test(requested ?? ''))
