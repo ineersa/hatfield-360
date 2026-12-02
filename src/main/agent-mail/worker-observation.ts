@@ -47,7 +47,10 @@ export class WorkerObservation {
               percent:
                 context.windowTokens === null
                   ? null
-                  : Math.min(100, Math.floor((context.usedTokens / context.windowTokens) * 100))
+                  : Math.min(
+                      100,
+                      Number((BigInt(context.usedTokens) * 100n) / BigInt(context.windowTokens))
+                    )
             },
       model: this.#model,
       unavailable: [
@@ -97,6 +100,9 @@ export class WorkerObservation {
   }
 
   closed(reason?: string, error?: string): void {
+    this.#context = null
+    this.#model = null
+    this.#contextNotified = false
     this.ended = true
     this.state = 'idle'
     this.turnStartedAt = null
@@ -174,7 +180,7 @@ export class WorkerObservation {
     name: string,
     queued: boolean,
     legacy = false,
-    baseline = false
+    suppressOtherNotices = false
   ): string | undefined {
     if (this.#session !== event.sessionId || this.#epoch !== event.sessionEpoch) {
       this.#context = null
@@ -352,8 +358,8 @@ export class WorkerObservation {
         notice = `A prompt was submitted in worker ${name}'s pane (${event.origin === 'user' ? 'by the user' : 'origin unknown'}):\n${reportedText(event.text)}`
         break
     }
-    if (baseline) notice = undefined
-    if (contextNotice) notice = notice ? `${notice}\n${contextNotice}` : contextNotice
+    if (suppressOtherNotices) notice = undefined
+    if (contextNotice) notice = notice ? `${contextNotice}\n${notice}` : contextNotice
     if (notice) this.lastNotice = notice
     return notice
   }

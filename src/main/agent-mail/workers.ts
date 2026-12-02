@@ -285,10 +285,10 @@ export class Workers {
       this.#mail.names.of(launchId),
       this.#mail.queued(launchId),
       !observation.capabilities.includes('turn.ended'),
-      baseline
+      baseline || worker.closedByLead
     )
     if (event.kind === 'session.snapshot') worker.seen = true
-    if (notice && !worker.closedByLead) this.#tellLead(worker.lead, notice)
+    if (notice) this.#tellLead(worker.lead, notice)
   }
 
   observedState(launchId: string): MailAgent['state'] | undefined {

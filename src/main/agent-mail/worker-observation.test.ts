@@ -33,6 +33,44 @@ const idle: StatusEvent = {
 }
 
 describe('worker state-change notices', () => {
+  it('uses exact integer percentages for ordinary counts and safe-integer boundary reports', () => {
+    const observation = new WorkerObservation()
+    observation.observe(
+      { ...idle, context: { usedTokens: 58000, windowTokens: 100000 } },
+      'otter',
+      false
+    )
+    expect(observation.reportedStatus.contextUsed?.percent).toBe(58)
+    expect(
+      observation.observe(
+        { ...idle, context: { usedTokens: 7205759403792791, windowTokens: 9007199254740989 } },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+    expect(observation.reportedStatus.contextUsed?.percent).toBe(79)
+  })
+
+  it('clears current context and model on session end and process close', () => {
+    const observation = new WorkerObservation()
+    const high = { ...idle, context: { usedTokens: 90, windowTokens: 100 }, model: 'model-a' }
+    observation.observe(high, 'otter', false)
+    expect(observation.reportedStatus.model).toBe('model-a')
+    observation.observe({ ...envelope, kind: 'session.ended' }, 'otter', false)
+    expect(observation.reportedStatus).toEqual({
+      contextUsed: null,
+      model: null,
+      unavailable: ['contextUsed', 'model']
+    })
+    observation.observe({ ...high, sessionEpoch: 2 }, 'otter', false)
+    observation.closed()
+    expect(observation.reportedStatus).toEqual({
+      contextUsed: null,
+      model: null,
+      unavailable: ['contextUsed', 'model']
+    })
+  })
+
   it('reports context and model independently without inferring an unknown window', () => {
     const observation = new WorkerObservation()
     expect(observation.reportedStatus).toEqual({
@@ -166,13 +204,21 @@ describe('worker state-change notices', () => {
   it('does not lose a context notice when a snapshot also settles a legacy turn', () => {
     const observation = new WorkerObservation()
     const notice = observation.observe(
-      { ...idle, context: { usedTokens: 80, windowTokens: 100 } },
+      {
+        ...idle,
+        turn: { id: 'turn', status: 'completed', response: 'Done' },
+        context: { usedTokens: 80, windowTokens: 100 }
+      },
       'otter',
       false,
       true
     )
-    expect(notice).toContain('Worker otter finished its turn and is idle.')
-    expect(notice).toContain('Worker otter has used 80% of its context (80 of 100 tokens).')
+    expect(
+      notice?.startsWith(
+        'Worker otter has used 80% of its context (80 of 100 tokens).\nWorker otter finished its turn and is idle.'
+      )
+    ).toBe(true)
+    expect(notice?.split('Its reply:\n\n')[1]).toBe('Done')
   })
 
   it('keeps legacy text and defers its notice until background work is gone', () => {

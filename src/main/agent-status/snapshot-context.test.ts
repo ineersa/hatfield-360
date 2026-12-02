@@ -33,6 +33,13 @@ describe('snapshot context and model protocol', () => {
   })
 
   it('rejects malformed context objects, unsafe counts and invalid model text', () => {
+    expect(
+      parseStatusRequest({
+        ...request,
+        context: { usedTokens: 1, windowTokens: 100 },
+        model: 'model-a'
+      })
+    ).toMatchObject({ kind: 'session.snapshot' })
     for (const context of [
       {},
       { usedTokens: 0 },
@@ -53,12 +60,18 @@ describe('snapshot context and model protocol', () => {
   it('advertises support only on accepted or duplicate existing capability probes', () => {
     const state = new StatusState()
     const probe: StatusEvent = {
-      ...snapshot,
+      version: 1,
+      launchId: 'launch',
+      sessionId: 'session',
+      sessionEpoch: 1,
       kind: 'worker.capabilities',
       eventId: 'probe',
       sequence: 2,
       events: []
     }
+    expect(parseStatusRequest({ ...probe, token: 'token' })).toMatchObject({
+      kind: 'worker.capabilities'
+    })
     expect(state.accept(probe, 'probe')).toEqual({ ok: false, error: 'state' })
     expect(state.accept(snapshot, 'first')).toEqual({ ok: true, status: 'accepted' })
     expect(state.accept(probe, 'probe')).toEqual({
