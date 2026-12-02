@@ -263,40 +263,87 @@ async function goSources(): Promise<string[]> {
 
 const RUST_ANALYZER_INSTALL = 'Install it with `rustup component add rust-analyzer`.'
 
+let defaultToolchainFound: Promise<string | null> | undefined
+
+/**
+ * rustup's default toolchain, asked from the file-system root so no project's `rust-toolchain.toml`
+ * answers; null without rustup. Asked once per run.
+ */
+function defaultToolchain(): Promise<string | null> {
+  defaultToolchainFound ??= runTool('rustup', ['show', 'active-toolchain'], {
+    ...process.env,
+    RUSTUP_AUTO_INSTALL: '0'
+  }).then(
+    ({ stdout }) => /^\S+/.exec(stdout.trim())?.[0] ?? null,
+    () => null
+  )
+  return defaultToolchainFound
+}
+
+/**
+ * Every rustup proxy (rust-analyzer, cargo, rustc) held to the default toolchain: a project's
+ * `rust-toolchain.toml` may name a toolchain inside the repository, whose binaries would then run.
+ */
+async function rustupEnvironment(): Promise<Record<string, string>> {
+  const toolchain = await defaultToolchain()
+  return toolchain === null ? {} : { RUSTUP_TOOLCHAIN: toolchain, RUSTUP_AUTO_INSTALL: '0' }
+}
+
 const rustAnalyzerOnPath = onPath('rust-analyzer', [], RUST_ANALYZER_INSTALL)
 
 /**
- * rust-analyzer on PATH that runs: rustup puts a proxy there whether or not its component is
- * installed, and that proxy only fails once started.
+ * The default toolchain's own rust-analyzer, never rustup's proxy, which would pick a toolchain by
+ * the project folder it starts in; without rustup, one on PATH. Either must run: the proxy is on
+ * PATH whether or not its component is installed.
  */
 async function rustAnalyzerCommand(): Promise<ServerCommand | { missing: string }> {
-  const command = await rustAnalyzerOnPath()
-  if ('missing' in command) return command
+  const missing = { missing: `rust-analyzer isn't installed. ${RUST_ANALYZER_INSTALL}` }
+  const env = { ...process.env, ...(await rustupEnvironment()) }
+  let command: ServerCommand
+  if ((await defaultToolchain()) !== null) {
+    try {
+      const { stdout } = await runTool('rustup', ['which', 'rust-analyzer'], env)
+      const file = stdout.trim()
+      if (!isAbsolute(file)) return missing
+      command = { file, args: [], node: false }
+    } catch {
+      return missing
+    }
+  } else {
+    const found = await rustAnalyzerOnPath()
+    if ('missing' in found) return found
+    command = found
+  }
   try {
-    await runTool(command.file, ['--version'])
+    await runTool(command.file, ['--version'], env)
     return command
   } catch {
-    return { missing: `rust-analyzer isn't installed. ${RUST_ANALYZER_INSTALL}` }
+    return missing
   }
 }
 
-/** Off: each runs the project's own code (build scripts, proc macros, and `cargo check` runs both). */
+/**
+ * Off: each runs the project's own code (build scripts, proc macros, and `cargo check` runs both).
+ * Without them, every derive and `env!("OUT_DIR")` would be flagged.
+ */
 const RUST_ANALYZER_SETTINGS = {
   cargo: { buildScripts: { enable: false } },
   procMacro: { enable: false },
   checkOnSave: false,
-  // Without expansion every derive would be flagged.
-  diagnostics: { disabled: ['unresolved-proc-macro'] }
+  diagnostics: { disabled: ['unresolved-proc-macro', 'unresolved-env-var'] }
 }
 
-const rustConfiguration: ServerConfiguration = {
-  initializationOptions: RUST_ANALYZER_SETTINGS,
-  settings: { 'rust-analyzer': RUST_ANALYZER_SETTINGS }
+async function rustConfiguration(): Promise<ServerConfiguration> {
+  return {
+    initializationOptions: RUST_ANALYZER_SETTINGS,
+    settings: { 'rust-analyzer': RUST_ANALYZER_SETTINGS },
+    environment: await rustupEnvironment()
+  }
 }
 
 /**
- * The default toolchain's standard library sources (`rust-src`) and the crates Cargo downloaded;
- * none without Rust.
+ * The default toolchain's standard library sources (`rust-src`), the one the server analyses with,
+ * and the crates Cargo downloaded; none without Rust.
  */
 async function rustSources(): Promise<string[]> {
   const cargoHome = process.env['CARGO_HOME']
@@ -304,7 +351,10 @@ async function rustSources(): Promise<string[]> {
     cargoHome !== undefined && isAbsolute(cargoHome) ? cargoHome : join(homedir(), '.cargo')
   const crates = [join(cargo, 'registry', 'src'), join(cargo, 'git', 'checkouts')]
   try {
-    const { stdout } = await runTool('rustc', ['--print', 'sysroot'])
+    const { stdout } = await runTool('rustc', ['--print', 'sysroot'], {
+      ...process.env,
+      ...(await rustupEnvironment())
+    })
     const sysroot = stdout.trim()
     if (!isAbsolute(sysroot)) return crates
     return [join(sysroot, 'lib', 'rustlib', 'src', 'rust', 'library'), ...crates]
@@ -394,7 +444,7 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
     languages: ['rust'],
     command: rustAnalyzerCommand,
     librarySources: rustSources,
-    configure: fixed(rustConfiguration)
+    configure: rustConfiguration
   }
 ]
 
