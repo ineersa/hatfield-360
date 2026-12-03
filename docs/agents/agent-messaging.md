@@ -11,9 +11,9 @@ A peer that sends more than 30 messages to the same peer within 10 minutes is re
 
 ## Workers
 
-A worker's status includes `contextUsed: {usedTokens, windowTokens, percent} | null` and `model: string | null`. Percent is floored and capped at 100, or null when the window is unknown. Absent/null reports are listed in `unavailable`, never inferred from launch options. Each snapshot replaces these values; another session or epoch never inherits them. The lead receives `Worker <name> has used <percent>% of its context (<used> of <window> tokens).` once when usage reaches 80% of a known window, including a resumed baseline already at the limit. A reported drop below 80%, or a new session/epoch, resets the notice; an unknown window does not notify or reset it. There are no per-turn usage notices or context-control tools. Providers negotiate these optional fields through the existing status capability probe; see [the status protocol](agent-status-protocol.md#worker-observability).
+A worker's status includes `contextUsed: {usedTokens, windowTokens, percent} | null` and `model: string | null`. Percent is floored and capped at 100, or null when the window is unknown. Absent/null reports are listed in `unavailable`, never inferred from launch options. Each snapshot replaces these values; another session or epoch never inherits them. There are no context-usage notices or context-control tools. Providers negotiate these optional fields through the existing status capability probe; see [the status protocol](agent-status-protocol.md#worker-observability).
 
-Session end or process close clears current context and model. Context warnings remain deliverable during a requested close, because a pinned pane or a failed close may leave the worker running.
+Session end or process close clears current context and model.
 
 A peer the user started (a **lead**) can start other peers (**workers**) in folders of the open workspace and is told when they finish. Leads get five more tools, which workers don't see in `tools/list` and the server refuses from a worker's credentials:
 
