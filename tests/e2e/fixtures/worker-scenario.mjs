@@ -142,6 +142,8 @@ if (options.length === 2 && options[1] === WORKER_SESSION) {
     hidden: () => ({ type: 'start', provider: 'claude', folder: 'hidden-folder', prompt: TASK }),
     close: () => ({ type: 'close', name: worker }),
     resume: () => ({ type: 'resume', name: worker, prompt: 'Go on.' }),
+    // The worker's stand-in never connects its channel, so this stays queued.
+    mail: () => ({ type: 'send', to: worker, text: 'Status of worker-folder?' }),
     closed: () => ({ type: 'agents', show: 'closed' }),
     workers: () => ({ type: 'agents' })
   }

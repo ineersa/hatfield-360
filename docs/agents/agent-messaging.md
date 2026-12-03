@@ -55,6 +55,15 @@ The app's host is `workerPanes()` (`src/main/agent-mail/worker-panes.ts`):
 
 The Agents list shows the relation: each stays under its own project; a worker's row has a third line, "heron-482 · lead otter-217" (or "heron-482 · lead closed"), and a lead with open workers has "otter-217 · 2 workers". Every row's tooltip gives the assistant's peer name. A lead with open workers and those workers share one of ten colours on that line (`peer.group`, assigned by the mail server; the theme roles `--peer-group-1` to `-10`). Main adds this to each agent session as `peer` (`AgentPeer` in `src/shared/agent-api.ts`).
 
+## Mailbox history
+
+The user can read an agent's mail: **Mailbox** in its row's menu in the Agents list, or in its tab's menu (the active pane's agent), opens a dialog for any agent with a peer name.
+
+- Main keeps a log per peer name (`mailbox-history.ts`), written by the mail server as it delivers. It holds mail the agent sent, mail it received, the copies of its workers' mail it got as a lead, and the app's notices to it. Each entry has the message ID, its `reply_to`, and how it ended up: delivered, queued (the recipient isn't receiving yet) or returned with the reason.
+- The log lasts for the app's run and keeps the latest 500 messages per agent (`MAILBOX_LIMIT`). A closed agent's log stays readable under its name, which is never given to another agent.
+- The renderer reads a log with `readMailbox(name)` and reads it again when `subscribeMailboxChanges` names that peer, so an open dialog updates.
+- The dialog lists correspondents (All mail, each peer, App notices) beside the conversation: sent mail on the right, received on the left, a copy with a dashed outline, notices centered. A reply quotes the message it answers; selecting the quote goes to it.
+
 ## How it works
 
 Claude agents are started with the configured profile's executable and arguments, then `--mcp-config` (one `h360` server) and `--dangerously-load-development-channels server:h360`. Claude then shows its development-channel warning once. The terminal watches the startup output for the option **I am using this for local development**, which is already selected, and presses Enter once. Projects' own MCP settings are unaffected, and no project MCP approval is asked for.

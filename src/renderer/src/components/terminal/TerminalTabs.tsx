@@ -1,4 +1,4 @@
-import { Columns2, Pin, PinOff, Plus, Rows2, SquareTerminal } from 'lucide-react'
+import { Columns2, Mail, Pin, PinOff, Plus, Rows2, SquareTerminal } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { ScrollingTabList } from '@/components/shell/ScrollingTabList'
 import {
@@ -17,6 +17,7 @@ import { terminalShortcutLabel } from '@/lib/keymap-match'
 import { useKeymapStore } from '@/state/keymap-store'
 import { useTerminalStore } from '@/state/terminal-store'
 import { useAgentSessionStore } from '@/state/agent-session-store'
+import { useMailboxStore } from '@/state/mailbox-store'
 import { closeUnlessPinned } from '@/state/pinned-close'
 import { isPinned, pinnedIn, pinnedTabIds, stripOrder } from '@/state/pinned-sessions'
 import { ContextMenuItem } from '@/components/ui/context-menu'
@@ -116,6 +117,16 @@ function menuSession(
   )
 }
 
+/** The peer name whose mailbox the tab's menu opens: the active pane's agent, else the tab's first with one. */
+function mailboxPeer(
+  terminals: readonly string[],
+  active: string | null,
+  sessions: readonly AgentSession[]
+): string | undefined {
+  const peers = sessions.filter((session) => session.peer && terminals.includes(session.terminalId))
+  return (peers.find((session) => session.terminalId === active) ?? peers[0])?.peer?.name
+}
+
 /** Terminal tabs in the Agents view: a tab strip over each tab's split panes. */
 export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element {
   const tabs = useTerminalStore((state) => state.tabs)
@@ -160,6 +171,7 @@ export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element
             const target = menuSession(terminals, paneByTab[tab.id] ?? null, sessions, pinned)
             const targetKey = target ? pinKey(target) : null
             const targetPinned = target !== undefined && isPinned(target, pinned)
+            const mailPeer = mailboxPeer(terminals, paneByTab[tab.id] ?? null, sessions)
             return (
               <StripTab
                 key={tab.id}
@@ -169,17 +181,29 @@ export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element
                   keep: pinnedTabs,
                   close,
                   renderItems: (choose) => (
-                    <ContextMenuItem
-                      disabled={targetKey === null}
-                      onSelect={() =>
-                        choose(() => {
-                          if (targetKey) setPinned(targetKey, !targetPinned)
-                        })
-                      }
-                    >
-                      {targetPinned ? <PinOff aria-hidden /> : <Pin aria-hidden />}
-                      {targetPinned ? 'Unpin Session' : 'Pin Session'}
-                    </ContextMenuItem>
+                    <>
+                      <ContextMenuItem
+                        disabled={targetKey === null}
+                        onSelect={() =>
+                          choose(() => {
+                            if (targetKey) setPinned(targetKey, !targetPinned)
+                          })
+                        }
+                      >
+                        {targetPinned ? <PinOff aria-hidden /> : <Pin aria-hidden />}
+                        {targetPinned ? 'Unpin Session' : 'Pin Session'}
+                      </ContextMenuItem>
+                      {mailPeer ? (
+                        <ContextMenuItem
+                          onSelect={() =>
+                            choose(() => useMailboxStore.getState().openFromMenu(mailPeer))
+                          }
+                        >
+                          <Mail aria-hidden />
+                          Mailbox
+                        </ContextMenuItem>
+                      ) : null}
+                    </>
                   )
                 }}
                 title={lead ? `${tab.title} · pinned` : tab.title}

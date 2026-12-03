@@ -18,6 +18,7 @@ import {
   Copy,
   MessageCircle,
   Folder,
+  Mail,
   GitBranch,
   Network,
   Pin,
@@ -30,6 +31,7 @@ import {
 import { useRef } from 'react'
 import { AGENT_PROVIDERS, type AgentSession } from '../../../../shared/agent-api'
 import { useAgentSessionStore } from '@/state/agent-session-store'
+import { useMailboxStore } from '@/state/mailbox-store'
 import { isPinned } from '@/state/pinned-sessions'
 import { pinKey } from '../../../../shared/pinned-session'
 import { closeTerminal, selectTerminal } from '@/components/terminal/terminal-tab-controllers'
@@ -147,7 +149,7 @@ const PEER_GROUP_COLORS = [
 ] as const
 
 /** The colour a lead shares with its workers. */
-function peerGroupColor(session: AgentSession): string {
+export function peerGroupColor(session: AgentSession): string {
   const group = session.peer?.group
   return (
     (group === null || group === undefined ? undefined : PEER_GROUP_COLORS[group]) ??
@@ -402,6 +404,19 @@ export function AgentSessionRows({
                   {sessionMuted ? <Bell aria-hidden /> : <BellOff aria-hidden />}
                   {sessionMuted ? 'Unmute' : 'Mute'}
                 </ContextMenuItem>
+                {session.peer ? (
+                  <ContextMenuItem
+                    onSelect={() => {
+                      const name = session.peer?.name
+                      afterMenu.current = () => {
+                        if (name) useMailboxStore.getState().openFromMenu(name)
+                      }
+                    }}
+                  >
+                    <Mail aria-hidden />
+                    Mailbox
+                  </ContextMenuItem>
+                ) : null}
                 {id ? (
                   <ContextMenuItem
                     onSelect={() =>

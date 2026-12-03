@@ -5,6 +5,7 @@ import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { TextDecoder } from 'node:util'
 import type { AgentPeer } from '../../shared/agent-api'
+import type { MailboxDelivery, MailboxEntry } from '../../shared/mailbox-api'
 import { agentStatusServer, type AgentStatusServer } from '../agent-status/status-server'
 import {
   MAIL_APP_SENDER,
@@ -19,6 +20,7 @@ import {
   type MailReply,
   type MailRequest
 } from './agent-mail-protocol'
+import { MailboxHistory } from './mailbox-history'
 import { MailNames } from './mail-names'
 import { PairRateLimit } from './pair-rate-limit'
 import type { WorkerHost } from './worker-host'
@@ -30,7 +32,13 @@ import { scalarLength, scalarSlice } from './worker-reading'
 const MAX_PENDING = 100
 const EXPIRY_SWEEP_MS = 60_000
 
-type Pending = { message: MailMessage; fromLaunch: string | null; toName: string }
+type Pending = {
+  message: MailMessage
+  fromLaunch: string | null
+  /** The sender's name, whose mailbox shows how its message ended up. */
+  fromName: string | null
+  toName: string
+}
 type Request<T extends MailRequest['type']> = Extract<MailRequest, { type: T }>
 
 /** Holds each agent's mailbox and delivers to its channel process, which connects with launch credentials. */
@@ -52,6 +60,7 @@ export class AgentMailServer {
   readonly #launchSockets = new Map<string, Set<Socket>>()
   readonly #pending = new Map<string, Pending[]>()
   readonly #delivered = new Map<string, { text: string; totalLength: number }[]>()
+  readonly #history = new MailboxHistory()
   #unsubscribe: (() => void) | undefined
   #peersChanged: (() => void) | undefined
 
@@ -147,7 +156,7 @@ export class AgentMailServer {
         queue.filter((entry) => !expired.includes(entry))
       )
       for (const entry of expired)
-        this.#notice(entry, `${entry.toName} did not read it within an hour`)
+        this.#return(entry, `${entry.toName} did not read it within an hour`)
     }
   }
 
@@ -169,6 +178,16 @@ export class AgentMailServer {
   /** Called when who leads whom, or a stopped worker's state, changes without a status event. */
   onPeersChanged(listener: () => void): void {
     this.#peersChanged = listener
+  }
+
+  /** A peer's mail since the app started, oldest first. */
+  mailbox(name: string): MailboxEntry[] {
+    return this.#history.of(name)
+  }
+
+  /** Told the name of each peer whose mailbox changed. */
+  onMailboxChanged(listener: (name: string) => void): () => void {
+    return this.#history.subscribe(listener)
   }
 
   /** The open peers, as the caller sees them when one is given. */
@@ -220,12 +239,24 @@ export class AgentMailServer {
     this.#pending.delete(launchId)
     this.#names.release(launchId)
     for (const entry of queue)
-      this.#notice(entry, `${name ?? 'the agent'} closed before reading it`)
+      this.#return(entry, `${name ?? 'the agent'} closed before reading it`)
     this.#workers.closed(launchId, name, reason, error)
   }
 
   #appMail(text: string, replyTo: string | null): MailMessage {
     return { id: randomUUID(), from: MAIL_APP_SENDER, text, replyTo, sentAt: this.#now() }
+  }
+
+  /** Records how a queued message ended up, in its recipient's and its sender's mailboxes. */
+  #settle({ message, fromName, toName }: Pending, delivery: MailboxDelivery): void {
+    this.#history.settle(toName, message.id, delivery)
+    if (fromName) this.#history.settle(fromName, message.id, delivery)
+  }
+
+  /** Gives a queued message nobody read back to its sender. */
+  #return(entry: Pending, reason: string): void {
+    this.#settle(entry, { state: 'returned', reason })
+    this.#notice(entry, reason)
   }
 
   /** Tells a sender its message went undelivered; notices about notices are dropped. */
@@ -245,13 +276,32 @@ export class AgentMailServer {
 
   #deliver(launchId: string, message: MailMessage, fromLaunch: string | null): boolean {
     const receiver = this.#receivers.get(launchId)
-    if (receiver && !receiver.destroyed) {
+    const toName = this.#names.of(launchId)
+    const delivered = receiver !== undefined && !receiver.destroyed
+    this.#history.add(toName, {
+      id: message.id,
+      direction:
+        message.from === MAIL_APP_SENDER
+          ? 'notice'
+          : message.cc === undefined
+            ? 'received'
+            : 'copy',
+      peer: message.from,
+      to: message.to ?? null,
+      // A lead's copy is shown as the message it copies.
+      text: message.cc === undefined ? message.text : message.text.replace(`${COPY_NOTE}\n\n`, ''),
+      replyTo: message.replyTo,
+      sentAt: message.sentAt,
+      delivery: { state: delivered ? 'delivered' : 'queued' }
+    })
+    if (delivered) {
       this.#rememberDelivery(launchId, message.text)
       receiver.write(`${JSON.stringify({ type: 'mail', message } satisfies MailReply)}\n`)
       return true
     }
+    const fromName = fromLaunch === null ? null : (this.#names.known(fromLaunch) ?? null)
     const queue = this.#pending.get(launchId) ?? []
-    queue.push({ message, fromLaunch, toName: this.#names.of(launchId) })
+    queue.push({ message, fromLaunch, fromName, toName })
     this.#pending.set(launchId, queue)
     return false
   }
@@ -325,9 +375,10 @@ export class AgentMailServer {
       this.#receivers.set(request.launchId, socket)
       const queue = this.#pending.get(request.launchId) ?? []
       this.#pending.delete(request.launchId)
-      for (const { message } of queue) {
-        this.#rememberDelivery(request.launchId, message.text)
-        reply({ type: 'mail', message })
+      for (const entry of queue) {
+        this.#rememberDelivery(request.launchId, entry.message.text)
+        reply({ type: 'mail', message: entry.message })
+        this.#settle(entry, { state: 'delivered' })
       }
       return request.launchId
     }
@@ -437,6 +488,16 @@ export class AgentMailServer {
     const briefing = this.#workers.briefing(recipient.launchId, caller)
     if (briefing) this.#deliver(recipient.launchId, this.#appMail(briefing, null), null)
     const delivered = this.#deliver(recipient.launchId, message, caller)
+    this.#history.add(from, {
+      id: message.id,
+      direction: 'sent',
+      peer: toName,
+      to: null,
+      text: message.text,
+      replyTo: message.replyTo,
+      sentAt: message.sentAt,
+      delivery: { state: delivered ? 'delivered' : 'queued' }
+    })
     // Only the lead's copy carries `to` and `cc`: they mark a message as not addressed to its reader.
     if (copyTo)
       this.#deliver(

@@ -19,6 +19,7 @@ import { registerFilesSessionIpc } from './ipc/files-session-ipc'
 import { registerFileTreeIpc } from './ipc/file-tree-ipc'
 import { registerKeybindingsIpc } from './ipc/keybindings-ipc'
 import { registerMemorySearchIpc } from './ipc/memory-search-ipc'
+import { registerMailboxIpc } from './ipc/mailbox-ipc'
 import { registerSearchIpc } from './ipc/search-ipc'
 import { registerSearchEverywhereIpc } from './ipc/search-everywhere-ipc'
 import { registerSettingsIpc } from './ipc/settings-ipc'
@@ -65,6 +66,7 @@ void app.whenReady().then(async () => {
   registerWebLinkIpc()
   registerAgentIpc()
   registerMemorySearchIpc()
+  registerMailboxIpc()
   registerChatAgentIpc()
   registerLanguageServerIpc()
   installAppMenu()
