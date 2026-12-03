@@ -45,7 +45,7 @@ These events use the same envelope, ordering, authorization and replies, and req
 
 For version skew, the first snapshot omits both `context` and `model`. The existing `worker.capabilities` request is unchanged: its `events` contains only existing event names, not feature flags. This app adds `capabilities: ["snapshot.context"]` to its accepted and duplicate probe replies. Only an `ok: true` reply with status `accepted` or `duplicate` and that capability enables both fields on subsequent snapshots. A missing capability, rejected probe, stale reply or older app means omit both fields entirely (even null would be rejected by an older app). Cache negotiation only for the current app endpoint and launch credentials, not across app restarts or launches; ordinary short-lived socket reconnects for the same launch do not require a new probe. No new frame kind is used.
 
-Worker leads get one notice when a known context window reaches 80%, including a high resumed baseline. A reported drop below 80% or a new session/epoch resets it; absent reports and unknown windows neither notify nor reset. Percent is floored and capped at 100. This is a handoff warning, not context control or per-turn usage reporting.
+Context usage is available in worker status without push notices. Percent is floored and capped at 100.
 
 `B` below is `{text, totalLength, truncated}`. Text is the beginning of the value, at most 4000 Unicode scalar values. `totalLength` is its true scalar length (a nonnegative safe integer); `truncated` must equal `totalLength > length(text)`. Null means the provider cannot report a field. Keep both response and error within these bounds so the complete frame fits 64 KiB. Never silently drop a long report.
 

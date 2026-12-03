@@ -34,7 +34,6 @@ export class WorkerObservation {
   #model: string | null = null
   #session: string | null = null
   #epoch: number | null = null
-  #contextNotified = false
 
   get reportedStatus() {
     const context = this.#context
@@ -102,7 +101,6 @@ export class WorkerObservation {
   closed(reason?: string, error?: string): void {
     this.#context = null
     this.#model = null
-    this.#contextNotified = false
     this.ended = true
     this.state = 'idle'
     this.turnStartedAt = null
@@ -186,11 +184,9 @@ export class WorkerObservation {
     if (this.#session !== event.sessionId || this.#epoch !== event.sessionEpoch) {
       this.#context = null
       this.#model = null
-      this.#contextNotified = false
       this.#session = event.sessionId
       this.#epoch = event.sessionEpoch
     }
-    let contextNotice: string | undefined
     let notice: string | undefined
     switch (event.kind) {
       case 'worker.capabilities':
@@ -202,14 +198,6 @@ export class WorkerObservation {
       case 'session.snapshot': {
         this.#context = event.context ?? null
         this.#model = event.model ?? null
-        const context = this.reportedStatus.contextUsed
-        if (context?.percent !== null && context?.percent !== undefined) {
-          if (context.percent < 80) this.#contextNotified = false
-          else if (!this.#contextNotified) {
-            this.#contextNotified = true
-            contextNotice = `Worker ${name} has used ${context.percent}% of its context (${context.usedTokens} of ${context.windowTokens} tokens).`
-          }
-        }
         const turn = event.turn
         const positive =
           (event.activeSubagents ?? 0) > 0 ||
@@ -360,8 +348,7 @@ export class WorkerObservation {
         break
     }
     if (baseline) notice = undefined
-    if (contextNotice) notice = notice ? `${contextNotice}\n${notice}` : contextNotice
     if (notice) this.lastNotice = notice
-    return closing ? contextNotice : notice
+    return closing ? undefined : notice
   }
 }
