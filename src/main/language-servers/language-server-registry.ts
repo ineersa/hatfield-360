@@ -11,6 +11,9 @@ import { gitIgnoreRules } from '../git/ignore-rules'
 import { intelephenseExclude } from './intelephense-exclude'
 import { indexNeedsClearing } from './intelephense-index'
 import { isPythonLibraryFolder, libraryFoldersBesideHome } from './library-folders'
+import type { IntelephenseLicence } from '../../shared/language-server-settings-api'
+import { isPlainObject } from '../../shared/plain-object'
+import type { OptionPaths } from './language-server-options'
 
 type JsonObject = Record<string, unknown>
 
@@ -47,6 +50,14 @@ export type LanguageServerDefinition = {
    * which Go to Definition may open read-only.
    */
   librarySources?: () => Promise<string[]>
+  /** Shipped with the app, so never missing. */
+  bundled?: true
+  /** Options main sets that no options file may change. */
+  owned?: OptionPaths
+  /** Options a workspace file may not set, on top of those named as programs, paths or environment. */
+  workspaceRefused?: OptionPaths
+  /** The configuration once the user's options are merged in, for what main sets in answer to them. */
+  adjust?: (configuration: ServerConfiguration) => ServerConfiguration
 }
 
 const fixed = (configuration: ServerConfiguration) => (): Promise<ServerConfiguration> =>
@@ -105,6 +116,14 @@ async function findUserPython(): Promise<UserPython | null> {
   return null
 }
 
+/** The licence key files main looks for, in order, and the first that exists. */
+export async function intelephenseLicence(): Promise<Omit<IntelephenseLicence, 'fromSettings'>> {
+  const folder = join(homedir(), 'intelephense')
+  const searched = ['licence.txt', 'license.txt'].map((name) => join(folder, name))
+  for (const file of searched) if (await exists(file)) return { searched, found: file }
+  return { searched, found: null }
+}
+
 /**
  * Intelephense finds a key in its global storage folder; a key in `~/intelephense` (`licence.txt` or
  * `license.txt`) is passed as a path, which it reads itself. Its index is the app's own: the default
@@ -116,14 +135,7 @@ async function intelephenseConfiguration(
   storage: string,
   excluded: readonly string[]
 ): Promise<ServerConfiguration> {
-  const folder = join(homedir(), 'intelephense')
-  let licenceKey: string | undefined
-  for (const name of ['licence.txt', 'license.txt']) {
-    if (await exists(join(folder, name))) {
-      licenceKey = join(folder, name)
-      break
-    }
-  }
+  const licenceKey = (await intelephenseLicence()).found ?? undefined
   const storagePath = join(storage, 'intelephense')
   const exclude = intelephenseExclude(root, await gitIgnoreRules(root), excluded)
   const clearCache = await indexNeedsClearing(storagePath, root, exclude)
@@ -247,6 +259,26 @@ export async function pythonConfiguration(root: string): Promise<ServerConfigura
   }
 }
 
+/**
+ * ty's options that choose an environment (`configuration.environment.python`) or a config file
+ * that may: either is the user's choice, so the `venv` hint is dropped.
+ */
+export function adjustPython(configuration: ServerConfiguration): ServerConfiguration {
+  const chooses = [configuration.settings?.['ty'], configuration.initializationOptions].some(
+    (options) => {
+      if (!isPlainObject(options)) return false
+      const inline = options['configuration']
+      const environment = isPlainObject(inline) ? inline['environment'] : undefined
+      return (
+        options['configurationFile'] !== undefined ||
+        (isPlainObject(environment) && environment['python'] !== undefined)
+      )
+    }
+  )
+  if (!chooses) return configuration
+  return { ...configuration, environment: { ...configuration.environment, VIRTUAL_ENV: null } }
+}
+
 /** Go's standard library and module cache, as the user's `go` reports them; none without Go. */
 async function goSources(): Promise<string[]> {
   try {
@@ -333,6 +365,31 @@ const RUST_ANALYZER_SETTINGS = {
   diagnostics: { disabled: ['unresolved-proc-macro', 'unresolved-env-var'] }
 }
 
+/**
+ * The options that make rust-analyzer run the project's code or read projects elsewhere, from either
+ * block, with the old names it still turns into them (its `patch_old_style.rs`).
+ */
+const RUST_RUNS_CODE = [
+  ['cargo', 'buildScripts'],
+  ['cargo', 'runBuildScripts'],
+  ['cargo', 'loadOutDirsFromCheck'],
+  ['cargo', 'useRustcWrapperForBuildScripts'],
+  ['procMacro'],
+  ['experimental', 'procAttrMacros'],
+  ['checkOnSave'],
+  ['check'],
+  ['runnables'],
+  // Cargo manifests or project files anywhere on disk, each with its own sysroot and build.
+  ['linkedProjects'],
+  ['workspace', 'discoverConfig'],
+  ['rustc'],
+  ['rustcSource'],
+  ['vfs', 'extraIncludes']
+]
+
+/** The options that let ty run uv, which installs (and so may build) what a script or project declares. */
+const TY_RUNS_UV = [['experimental'], ['untrustedWorkspace'], ['configuration', 'project-manager']]
+
 async function rustConfiguration(): Promise<ServerConfiguration> {
   return {
     initializationOptions: RUST_ANALYZER_SETTINGS,
@@ -368,7 +425,8 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
     name: 'TypeScript',
     languages: ['typescript', 'typescriptreact', 'javascript', 'javascriptreact'],
     command: typescriptCommand,
-    librarySources: async () => [typescriptLib()]
+    librarySources: async () => [typescriptLib()],
+    bundled: true
   },
   {
     name: 'JSON',
@@ -378,7 +436,9 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
         require.resolve('vscode-langservers-extracted/lib/json-language-server/node/jsonServerMain.js'),
       '--stdio'
     ),
+    bundled: true,
     // Schemas on other protocols are asked of main, which never downloads them.
+    owned: { initializationOptions: [['handledSchemaProtocols']] },
     configure: fixed({
       initializationOptions: { provideFormatter: true, handledSchemaProtocols: ['file'] },
       settings: { json: { validate: { enable: true }, format: { enable: true } } }
@@ -392,6 +452,7 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
         require.resolve('vscode-langservers-extracted/lib/css-language-server/node/cssServerMain.js'),
       '--stdio'
     ),
+    bundled: true,
     configure: fixed({
       settings: { css: { validate: true }, scss: { validate: true }, less: { validate: true } }
     })
@@ -404,6 +465,7 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
         require.resolve('vscode-langservers-extracted/lib/html-language-server/node/htmlServerMain.js'),
       '--stdio'
     ),
+    bundled: true,
     configure: fixed({
       initializationOptions: {
         provideFormatter: true,
@@ -417,7 +479,12 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
     // ty finds the project's virtualenv and the interpreter on PATH by their files, never running one.
     command: tyCommand,
     librarySources: async () => [...(await tyTypeshed()), ...(await pythonSources())],
-    configure: (root) => pythonConfiguration(root)
+    configure: (root) => pythonConfiguration(root),
+    adjust: adjustPython,
+    workspaceRefused: {
+      initializationOptions: TY_RUNS_UV,
+      settings: TY_RUNS_UV.map((path) => ['ty', ...path])
+    }
   },
   {
     name: 'PHP',
@@ -427,6 +494,16 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
       () => require.resolve('intelephense/lib/intelephense.js'),
       'stub'
     ),
+    bundled: true,
+    // The index is the app's own, and cleared only when main finds it out of date against these
+    // exclusions (gitignore and the user's excluded folders); telemetry stays off.
+    owned: {
+      initializationOptions: [['storagePath'], ['clearCache']],
+      settings: [
+        ['intelephense', 'files', 'exclude'],
+        ['intelephense', 'telemetry']
+      ]
+    },
     configure: intelephenseConfiguration
   },
   {
@@ -444,6 +521,10 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
     languages: ['rust'],
     command: rustAnalyzerCommand,
     librarySources: rustSources,
+    workspaceRefused: {
+      initializationOptions: RUST_RUNS_CODE,
+      settings: RUST_RUNS_CODE.map((path) => ['rust-analyzer', ...path])
+    },
     configure: rustConfiguration
   }
 ]
@@ -503,6 +584,8 @@ export async function expectedLibraryRoots(
 /** Every server's library folders: the places outside the workspace the editor may read. */
 export const allLibraryRoots = async (): Promise<string[]> =>
   (await Promise.all(LANGUAGE_SERVERS.map(libraryRoots))).flat()
+
+export const languageServers = (): readonly LanguageServerDefinition[] => LANGUAGE_SERVERS
 
 export const serverForLanguage = (languageId: string): LanguageServerDefinition | undefined =>
   LANGUAGE_SERVERS.find((server) => server.languages.includes(languageId))

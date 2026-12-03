@@ -49,6 +49,8 @@ export type WorkspaceContents = {
   terminals?: TerminalLayout
   /** The workspace map file the user chose; absent means the default beside the workspace file. */
   instructions?: string
+  /** The workspace's language server options, unchecked. */
+  languageServers?: Record<string, unknown>
 }
 
 export type ReadWorkspaceFile =
@@ -95,19 +97,41 @@ export async function readWorkspaceFile(file: string): Promise<ReadWorkspaceFile
     status: 'ok',
     ...(parsed.document.terminals ? { terminals: parsed.document.terminals } : {}),
     folders: [...folders.values()],
-    ...(instructions === null ? {} : { instructions })
+    ...(instructions === null ? {} : { instructions }),
+    ...(parsed.document.languageServers === undefined
+      ? {}
+      : { languageServers: parsed.document.languageServers })
   }
+}
+
+/**
+ * Writes `contents` with the `languageServers` block the file has now, which the user edits by hand
+ * while the workspace is open; returns that block. Without a readable file, `contents`' own is kept.
+ */
+export async function writeWorkspaceFileKeepingOptions(
+  file: string,
+  contents: WorkspaceContents
+): Promise<Record<string, unknown> | undefined> {
+  const read = await readWorkspaceFile(file).catch(() => null)
+  const { languageServers: held, ...rest } = contents
+  const languageServers = read?.status === 'ok' ? read.languageServers : held
+  await writeWorkspaceFile(file, {
+    ...rest,
+    ...(languageServers === undefined ? {} : { languageServers })
+  })
+  return languageServers
 }
 
 export function writeWorkspaceFile(
   file: string,
-  { folders, terminals, instructions }: WorkspaceContents
+  { folders, terminals, instructions, languageServers }: WorkspaceContents
 ): Promise<void> {
   const document = {
     ...EMPTY_WORKSPACE_DOCUMENT,
     ...(terminals?.tabs.length ? { terminals } : {}),
     folders: folders.map((folder) => ({ ...folder, path: toStoredFolderPath(folder.path, file) })),
-    ...(instructions === undefined ? {} : { instructions: toStoredFolderPath(instructions, file) })
+    ...(instructions === undefined ? {} : { instructions: toStoredFolderPath(instructions, file) }),
+    ...(languageServers === undefined ? {} : { languageServers })
   }
   return writeFileAtomic(file, serializeWorkspaceDocument(document))
 }

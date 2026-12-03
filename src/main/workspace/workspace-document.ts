@@ -24,6 +24,8 @@ export type WorkspaceDocument = {
   folders: WorkspaceDocumentFolder[]
   /** The chat's workspace map file, relative to the workspace file or absolute; a default when absent. */
   instructions?: string
+  /** Language server options for this workspace, as in language-servers.json; read when servers start. */
+  languageServers?: Record<string, unknown>
 }
 
 export type ParsedWorkspaceDocument =
@@ -76,13 +78,16 @@ export function parseWorkspaceDocument(text: string): ParsedWorkspaceDocument {
     typeof data.instructions === 'string' && data.instructions.trim() !== ''
       ? data.instructions
       : undefined
+  // Kept as written, so the app's own saves never drop it; servers check it as they read it.
+  const languageServers = isPlainObject(data.languageServers) ? data.languageServers : undefined
   return {
     status: 'ok',
     document: {
       version: WORKSPACE_DOCUMENT_VERSION,
       ...(terminals ? { terminals } : {}),
       folders: [...read.values()],
-      ...(instructions === undefined ? {} : { instructions })
+      ...(instructions === undefined ? {} : { instructions }),
+      ...(languageServers === undefined ? {} : { languageServers })
     }
   }
 }

@@ -27,6 +27,7 @@ import type {
   ServerConfiguration
 } from './language-server-registry'
 import { nodeServerArgs } from './node-server-bootstrap'
+import { sameOptions } from './language-server-options'
 
 /** A server gets this long to answer `shutdown`, and again to exit after `exit`, before it is killed. */
 const STOP_STEP_MS = 2000
@@ -38,6 +39,9 @@ const MAIN_REQUEST_ID = 'hatfield-main-shutdown'
 type Session = {
   connection: LanguageServerConnection
   definition: LanguageServerDefinition
+  /** Main's own configuration, before the options files: merged again when they change. */
+  base: ServerConfiguration
+  /** What it runs with: main's configuration with the options files merged in. */
   configuration: ServerConfiguration
   owner: WebContents
   child: ChildProcess
@@ -127,7 +131,7 @@ class LanguageServerSessions {
     command: ServerCommand,
     root: string,
     folder: string,
-    configuration: ServerConfiguration,
+    { base, configuration }: { base: ServerConfiguration; configuration: ServerConfiguration },
     libraries: string[],
     excluded: readonly string[]
   ): LanguageServerConnection {
@@ -160,6 +164,7 @@ class LanguageServerSessions {
     const session: Session = {
       connection,
       definition,
+      base,
       configuration,
       owner,
       child,
@@ -278,6 +283,42 @@ class LanguageServerSessions {
       sessions
         .filter((session, index) => exclusionKey(current[index] ?? []) !== session.excluded)
         .map((session) => this.stop(session))
+    )
+  }
+
+  /**
+   * Gives each running server its configuration merged again from `configure`: changed settings are
+   * pushed to it; changed initialization options or environment, which it reads only as it starts,
+   * stop it, and the page starts it again.
+   */
+  async reconfigure(
+    configure: (
+      definition: LanguageServerDefinition,
+      base: ServerConfiguration
+    ) => Promise<ServerConfiguration>
+  ): Promise<void> {
+    const sessions = [...this.sessions.values()].filter((session) => !session.stopping)
+    await Promise.all(
+      sessions.map(async (session) => {
+        const next = await configure(session.definition, session.base)
+        if (session.stopping) return
+        const current = session.configuration
+        if (
+          !sameOptions(next.initializationOptions, current.initializationOptions) ||
+          !sameOptions(next.environment, current.environment)
+        ) {
+          await this.stop(session)
+          return
+        }
+        if (sameOptions(next.settings, current.settings)) return
+        session.configuration = next
+        // Before `initialized` the server hears its settings once it is, from `forward`.
+        if (!session.initialized) return
+        await write(session.writer, {
+          method: 'workspace/didChangeConfiguration',
+          params: { settings: next.settings ?? {} }
+        }).catch(() => undefined)
+      })
     )
   }
 

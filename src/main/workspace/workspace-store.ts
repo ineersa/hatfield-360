@@ -23,10 +23,12 @@ import {
 } from './app-state'
 import {
   readWorkspaceFile,
+  type WorkspaceContents,
   type WorkspaceEntry,
   WORKSPACE_FILE_EXTENSION,
   withWorkspaceExtension,
   writeWorkspaceFile,
+  writeWorkspaceFileKeepingOptions,
   copyInstructionsFile,
   defaultInstructionsFile
 } from './workspace-file'
@@ -41,6 +43,7 @@ type OpenWorkspace = {
   problem: string | null
   terminals?: TerminalLayout
   instructions?: string
+  languageServers?: Record<string, unknown>
 }
 
 type Session = { workspace: OpenWorkspace; state: AppState }
@@ -80,7 +83,8 @@ async function loadDefaultWorkspace(file: string): Promise<OpenWorkspace> {
       ...workspace,
       folders: read.folders,
       ...(read.terminals ? { terminals: read.terminals } : {}),
-      ...(read.instructions === undefined ? {} : { instructions: read.instructions })
+      ...(read.instructions === undefined ? {} : { instructions: read.instructions }),
+      ...(read.languageServers === undefined ? {} : { languageServers: read.languageServers })
     }
   if (read.status === 'newer') {
     // Leave the file untouched so the newer app version can still read it.
@@ -107,6 +111,7 @@ async function loadWorkspaceFile(file: string): Promise<OpenWorkspace> {
       folders: read.folders,
       ...(read.terminals ? { terminals: read.terminals } : {}),
       ...(read.instructions === undefined ? {} : { instructions: read.instructions }),
+      ...(read.languageServers === undefined ? {} : { languageServers: read.languageServers }),
       problem: null
     }
   }
@@ -212,7 +217,7 @@ class WorkspaceStore {
       if (workspace.problem) throw new Error(workspace.problem)
       const folders = workspace.folders.filter((folder) => folder.path !== path)
       if (folders.length === workspace.folders.length) return false
-      await writeWorkspaceFile(workspace.file, { ...workspace, folders })
+      await this.saveOpen(workspace, { ...workspace, folders })
       workspace.folders = folders
       return true
     })
@@ -230,7 +235,7 @@ class WorkspaceStore {
         const { multiRepo: _dropped, ...rest } = folder
         return { ...rest, kind }
       })
-      await writeWorkspaceFile(workspace.file, { ...workspace, folders })
+      await this.saveOpen(workspace, { ...workspace, folders })
       workspace.folders = folders
       return true
     })
@@ -247,7 +252,7 @@ class WorkspaceStore {
         const { multiRepo: _dropped, ...rest } = folder
         return rest
       })
-      await writeWorkspaceFile(workspace.file, { ...workspace, folders })
+      await this.saveOpen(workspace, { ...workspace, folders })
       workspace.folders = folders
       return true
     })
@@ -286,7 +291,7 @@ class WorkspaceStore {
         const { excluded: _old, ...rest } = folder
         return next.length > 0 ? { ...rest, excluded: next } : rest
       })
-      await writeWorkspaceFile(workspace.file, { ...workspace, folders })
+      await this.saveOpen(workspace, { ...workspace, folders })
       workspace.folders = folders
       return true
     })
@@ -311,6 +316,7 @@ class WorkspaceStore {
         workspace.instructions ?? defaultInstructionsFile(workspace.file),
         defaultInstructionsFile(target)
       )
+      await this.readLanguageServers(workspace)
       const { instructions: _source, ...copy } = workspace
       await writeWorkspaceFile(target, copy)
       await this.switchTo(
@@ -386,6 +392,35 @@ class WorkspaceStore {
   async instructionsFile(): Promise<string> {
     const { workspace } = await this.ready()
     return workspace.instructions ?? defaultInstructionsFile(workspace.file)
+  }
+
+  /**
+   * The open workspace's `languageServers` block as its file has it now, unchecked; undefined
+   * without one. Read from disk, as the user edits it by hand while the workspace is open.
+   */
+  async languageServerOptions(): Promise<Record<string, unknown> | undefined> {
+    const { workspace } = await this.ready()
+    await this.readLanguageServers(workspace)
+    return workspace.languageServers
+  }
+
+  /** Takes the `languageServers` block the file has now; while it can't be read, the last one stays. */
+  private async readLanguageServers(workspace: OpenWorkspace): Promise<void> {
+    const read = await readWorkspaceFile(workspace.file).catch(() => null)
+    if (read?.status === 'ok') keepLanguageServers(workspace, read.languageServers)
+  }
+
+  /** The open workspace's file. */
+  async currentFile(): Promise<string> {
+    return (await this.ready()).workspace.file
+  }
+
+  /**
+   * Writes the open workspace with the `languageServers` block its file has now, so a save of the
+   * app's own (folders, terminals) never puts back a block the user has since edited.
+   */
+  private async saveOpen(workspace: OpenWorkspace, contents: WorkspaceContents): Promise<void> {
+    keepLanguageServers(workspace, await writeWorkspaceFileKeepingOptions(workspace.file, contents))
   }
 
   /** Hatfield's own workspaces folder: the default workspace and where Save As suggests saving. */
@@ -472,7 +507,7 @@ class WorkspaceStore {
           ...workspace.folders,
           { path: folder, kind: (await isRepositoryRoot(folder)) ? 'project' : 'folder' } as const
         ]
-    await writeWorkspaceFile(workspace.file, { ...workspace, folders })
+    await this.saveOpen(workspace, { ...workspace, folders })
     workspace.folders = folders
     return true
   }
@@ -568,7 +603,7 @@ class WorkspaceStore {
       }
       const kept = [...pinned, ...muted]
       if (JSON.stringify(workspace.terminals) === JSON.stringify(layout)) return kept
-      await writeWorkspaceFile(workspace.file, { ...workspace, terminals: layout })
+      await this.saveOpen(workspace, { ...workspace, terminals: layout })
       workspace.terminals = layout
       return kept
     })
@@ -596,6 +631,14 @@ class WorkspaceStore {
     this.queue = run.catch(() => undefined)
     return run
   }
+}
+
+function keepLanguageServers(
+  workspace: OpenWorkspace,
+  languageServers: Record<string, unknown> | undefined
+): void {
+  if (languageServers === undefined) delete workspace.languageServers
+  else workspace.languageServers = languageServers
 }
 
 /** App state with the workspace file open and most recent. */

@@ -491,7 +491,7 @@ export function MailboxDialog(): React.JSX.Element {
               event.preventDefault()
               useMailboxStore.getState().returnFocus?.focus()
             }}
-            className="fixed top-[8vh] left-1/2 z-50 flex max-h-[84vh] w-[min(60rem,calc(100vw-4rem))] -translate-x-1/2 flex-col overflow-hidden rounded-popup border border-dialog-border bg-dialog shadow-lg outline-none"
+            className="fixed top-[4vh] left-1/2 z-50 flex max-h-[92vh] w-[min(100rem,calc(100vw-4rem))] -translate-x-1/2 flex-col overflow-hidden rounded-popup border border-dialog-border bg-dialog shadow-lg outline-none"
           >
             {name === null ? null : <Mailbox key={name} name={name} />}
           </Dialog.Content>
