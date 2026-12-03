@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -30,14 +30,21 @@ describe('workerRecordsFile', () => {
     expect(await workerRecordsFile(() => path).load()).toEqual([otter])
   })
 
-  it('holds nothing when the file is missing or is not JSON', async () => {
+  it('holds nothing when the file is missing', async () => {
     const path = await file()
-    expect(await workerRecordsFile(() => path).load()).toEqual([])
-    await writeFile(path, '{ not json')
     expect(await workerRecordsFile(() => path).load()).toEqual([])
   })
 
-  it('drops entries that are not complete records', async () => {
+  it('preserves unreadable state rather than replacing it with new relations', async () => {
+    const path = await file()
+    await writeFile(path, '{ not json')
+    const records = workerRecordsFile(() => path)
+    await expect(records.load()).rejects.toThrow(SyntaxError)
+    await expect(records.save([otter])).rejects.toThrow('refusing to overwrite')
+    expect(await readFile(path, 'utf8')).toBe('{ not json')
+  })
+
+  it('refuses partial restoration from an invalid records file', async () => {
     const path = await file()
     await writeFile(
       path,
@@ -49,6 +56,8 @@ describe('workerRecordsFile', () => {
         'text'
       ])
     )
-    expect(await workerRecordsFile(() => path).load()).toEqual([otter])
+    const records = workerRecordsFile(() => path)
+    await expect(records.load()).rejects.toThrow('Invalid worker record')
+    await expect(records.save([])).rejects.toThrow('refusing to overwrite')
   })
 })

@@ -40,6 +40,8 @@ export type AgentPeer = {
 export type AgentSession = {
   id: string
   terminalId: string
+  /** A lead-started pane's one-time default, applied when its first conversation is published. */
+  initiallyMuted?: boolean
   provider: AgentProvider
   providerSessionId: string | null
   title: string | null

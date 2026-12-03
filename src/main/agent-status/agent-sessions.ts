@@ -284,6 +284,11 @@ export function trackAgentSessions(
         delete launch.expectedSessionId
       }
       if (trusted && !owner.isDestroyed()) {
+        if (session.initiallyMuted && session.providerSessionId === null) {
+          session.providerSessionId = trusted.id
+          recordSession(owner, session)
+          changed(owner)
+        }
         const messages = policy.accept(change.event, trusted)
         const baseline = launch.resumeBaseline
         if (change.event.kind === 'session.snapshot') launch.resumeBaseline = false
@@ -345,7 +350,8 @@ export function trackAgentSessions(
     /** Called with the launch ID as soon as the launch is registered, before its program starts. */
     registered?: (launchId: string) => void,
     /** Arguments that must end the command, after the channel's. */
-    last: readonly string[] = []
+    last: readonly string[] = [],
+    initiallyMuted = false
   ) => {
     if (process.platform === 'win32' && /\.(cmd|bat|ps1)[. ]*$/i.test(profile.executable)) {
       throw new Error(
@@ -375,6 +381,7 @@ export function trackAgentSessions(
     const mailEndpoint = credential ? await agentMailServer.start() : undefined
     const channel = mailEndpoint !== undefined && provider === 'claude'
     const session = newSession(terminalId, provider, request.cwd, project)
+    if (initiallyMuted) session.initiallyMuted = true
     const policy = new AgentNotificationPolicy()
     const tracked: TrackedLaunch = {
       owner,

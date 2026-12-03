@@ -561,9 +561,33 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       const client = await connect(launched.credential)
       return { ...client, credential: launched.credential, request: launched.request }
     }
-    const restartMail = async () => {
+    const restartMail = async (abrupt = false) => {
+      const beforeShutdown = structuredClone(records)
       await mail.stop()
+      if (abrupt) {
+        records = beforeShutdown
+        for (const launch of status.snapshot()) status.revokeLaunch(launch.launchId)
+      }
       ;({ mail, path } = await startMail())
+    }
+    const restore = async (
+      project: string,
+      sessionId: string,
+      ambiguous: string[] = [],
+      provider: 'claude' | 'hatfield' = 'claude'
+    ) => {
+      const credential = status.registerLaunch({
+        terminalId: `restored-${project}`,
+        cwd: `/work/${project}`,
+        agent: { provider, project }
+      })
+      reopening.listener?.(
+        credential.launchId,
+        { provider, sessionId, cwd: `/work/${project}` },
+        ambiguous
+      )
+      await snapshot(credential, sessionId, { provider })
+      return { ...(await connect(credential)), credential }
     }
     return {
       status,
@@ -574,6 +598,8 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       ask,
       startWorker,
       restartMail,
+      restore,
+      records: () => structuredClone(records),
       peer: (launchId: string) => mail.peer(launchId),
       folders,
       history,
@@ -587,6 +613,157 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       roster: () => mail.roster()
     }
   }
+
+  it('persists open workers before shutdown and restores their lead authority after abrupt restart', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    expect(context.records()).toEqual([
+      {
+        lead: '["claude","alpha-session",null]',
+        name: worker.name,
+        provider: 'claude',
+        sessionId: 'worker-session',
+        folder: 'docs',
+        path: '/work/docs'
+      }
+    ])
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'alpha-session')
+    const restoredWorker = await context.restore('docs', 'worker-session')
+    expect(restoredWorker.worker).toBe(true)
+    expect(restoredWorker.name).toBe(worker.name)
+    expect(await context.ask(restoredLead, { type: 'read', name: worker.name })).toMatchObject({
+      ok: true,
+      worker: worker.name
+    })
+    expect((await context.ask(restoredLead, { type: 'agents' })).agents).toContainEqual(
+      expect.objectContaining({
+        name: worker.name,
+        worker: true,
+        lead: restoredLead.name,
+        yours: true
+      })
+    )
+    await mailFrom(restoredWorker)
+    expect(
+      await context.ask(restoredWorker, { type: 'send', to: 'lead', text: 'Restored address' })
+    ).toMatchObject({ ok: true })
+    expect(await mailFrom(restoredLead)).toMatchObject({ text: 'Restored address' })
+    await context.snapshot(restoredWorker.credential, 'worker-session', working('after-restart'))
+    await context.snapshot(restoredWorker.credential, 'worker-session', {
+      turn: { id: 'after-restart', status: 'completed', response: 'Restored reply' }
+    })
+    expect(await mailFrom(restoredLead)).toHaveProperty(
+      'text',
+      expect.stringContaining('Restored reply')
+    )
+  })
+
+  it('keeps a worker ordinary until its absent lead is uniquely reopened', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const restoredWorker = await context.restore('docs', 'worker-session')
+    expect(restoredWorker.worker).toBe(false)
+    expect(await mailFrom(restoredWorker)).toHaveProperty(
+      'text',
+      expect.stringContaining('ordinary peer')
+    )
+    const restoredLead = await context.restore('alpha', 'alpha-session')
+    expect(context.peer(restoredWorker.credential.launchId)).toMatchObject({
+      worker: true,
+      lead: restoredLead.name
+    })
+    expect(await context.ask(restoredLead, { type: 'read', name: worker.name })).toMatchObject({
+      ok: true
+    })
+  })
+
+  it('does not grant ownership to the first of duplicate saved lead panes', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'alpha-session', [
+      '["claude","alpha-session",null]'
+    ])
+    expect(await mailFrom(restoredLead)).toHaveProperty(
+      'text',
+      expect.stringContaining('more than one pane')
+    )
+    expect(await context.ask(restoredLead, { type: 'read', name: worker.name })).toMatchObject({
+      ok: false,
+      error: 'ownership-conflict'
+    })
+    const restoredWorker = await context.restore('docs', 'worker-session')
+    expect(restoredWorker.worker).toBe(false)
+    expect(context.peer(restoredWorker.credential.launchId)).toMatchObject({
+      worker: false,
+      lead: null
+    })
+  })
+
+  it('offers a worker absent after restart as closed and resumes it under its original lead', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'alpha-session')
+    expect(await context.ask(restoredLead, { type: 'agents', show: 'closed' })).toMatchObject({
+      closed: [{ name: worker.name, provider: 'claude', folder: 'docs' }]
+    })
+    expect(await context.ask(restoredLead, { type: 'resume', name: worker.name })).toMatchObject({
+      ok: true,
+      worker: worker.name
+    })
+  })
+
+  it('does not attach either duplicate worker pane or allow a third resume', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'alpha-session')
+    const first = await context.restore('docs', 'worker-session', [
+      '["claude","worker-session",null]'
+    ])
+    const second = await context.restore('docs', 'worker-session')
+    expect([first.worker, second.worker]).toEqual([false, false])
+    await mailFrom(restoredLead)
+    expect(await context.ask(restoredLead, { type: 'resume', name: worker.name })).toMatchObject({
+      ok: false,
+      error: 'session-open'
+    })
+  })
+
+  it('restores Hatfield lead identity only in its recorded folder', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha', '1', 'hatfield')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const restoredWorker = await context.restore('docs', 'worker-session')
+    await context.restore('beta', '1', [], 'hatfield')
+    expect(context.peer(restoredWorker.credential.launchId)).toMatchObject({
+      worker: false,
+      lead: null
+    })
+    const restoredLead = await context.restore('alpha', '1', [], 'hatfield')
+    expect(context.peer(restoredWorker.credential.launchId)).toMatchObject({
+      worker: true,
+      lead: restoredLead.name
+    })
+    expect(await context.ask(restoredLead, { type: 'read', name: worker.name })).toMatchObject({
+      ok: true
+    })
+  })
 
   it('shows user-started assistants each other and their own workers, and a worker only its lead and siblings', async () => {
     const { lead, startWorker, ask } = await setup()

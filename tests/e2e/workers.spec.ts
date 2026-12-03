@@ -49,6 +49,15 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
         await expect(lead).toContainText('start: ok')
         // The worker's finished turn reaches the lead with its reply.
         await expect(lead).toContainText('Reply: Counted in worker-folder')
+        const workerRow = page.getByRole('button', { name: /· [a-z]+-\d+ · lead [a-z]+-\d+$/ })
+        await expect(workerRow.getByRole('img', { name: 'Muted' })).toBeVisible()
+        await page.getByRole('button', { name: /^Notifications(?: \(\d+\))?$/ }).click()
+        await expect(
+          page
+            .getByRole('complementary', { name: 'Notifications panel' })
+            .getByRole('listitem', { name: 'Agent turn completed' })
+        ).toHaveCount(0)
+        await page.getByRole('button', { name: /^Notifications(?: \(\d+\))?$/ }).click()
         // It opened in a tab of its own, behind the lead's.
         await expect(tabs).toHaveCount(2)
         await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
@@ -90,6 +99,10 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
         await expect(tabs).toHaveCount(2)
         await tabs.nth(1).click()
         await expect(shown).toContainText('Worker resumed its conversation')
+        await expect(workerRow.getByRole('img', { name: 'Muted' })).toBeVisible()
+        await workerRow.click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Unmute', exact: true }).click()
+        await expect(workerRow.getByRole('img', { name: 'Muted' })).toHaveCount(0)
       },
       { userDataDir }
     )
@@ -106,6 +119,11 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
         await expect(shown).toContainText('Lead ready')
         await tell(page, 'workers')
         await expect(shown).toContainText('Open workers: 1')
+        await expect(
+          page
+            .getByRole('button', { name: /· [a-z]+-\d+ · lead [a-z]+-\d+$/ })
+            .getByRole('img', { name: 'Muted' })
+        ).toHaveCount(0)
         await tell(page, 'close')
         await expect(shown).toContainText('close: ok')
         await expect(tabs).toHaveCount(1)
