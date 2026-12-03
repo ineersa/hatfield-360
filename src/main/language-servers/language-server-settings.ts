@@ -80,8 +80,25 @@ async function workspaceOptions() {
   )
 }
 
-/** Main's configuration for a server with the user's and the workspace's options merged in. */
+/** Counts option changes, so a merge that one overtakes is made again. */
+let optionsGeneration = 0
+
+/**
+ * Main's configuration for a server with the user's and the workspace's options merged in. Options
+ * changed while they were read are read again, so a slow read never ends in older ones.
+ */
 async function withOptions(
+  definition: LanguageServerDefinition,
+  base: ServerConfiguration
+): Promise<ServerConfiguration> {
+  for (;;) {
+    const seen = optionsGeneration
+    const configuration = await mergedOnce(definition, base)
+    if (seen === optionsGeneration) return configuration
+  }
+}
+
+async function mergedOnce(
   definition: LanguageServerDefinition,
   base: ServerConfiguration
 ): Promise<ServerConfiguration> {
@@ -104,12 +121,7 @@ export async function serverConfiguration(
   excluded: readonly string[]
 ): Promise<{ base: ServerConfiguration; configuration: ServerConfiguration }> {
   const base = (await definition.configure?.(root, storage, excluded)) ?? {}
-  for (;;) {
-    // Options changed while they were read reach only servers already running: read them again.
-    const seen = optionsGeneration
-    const configuration = await withOptions(definition, base)
-    if (seen === optionsGeneration) return { base, configuration }
-  }
+  return { base, configuration: await withOptions(definition, base) }
 }
 
 const blocksOf = (options: ServerOptions | undefined): LanguageServerOptionBlock[] =>
@@ -154,9 +166,6 @@ export async function languageServerOverview(): Promise<LanguageServersOverview>
   )
   return { servers, workspaceProblems: workspace.problems }
 }
-
-/** Counts option changes, so a server reading them as one lands reads them again. */
-let optionsGeneration = 0
 
 function applyOptions(): void {
   optionsGeneration += 1

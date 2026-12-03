@@ -145,6 +145,61 @@ describe('parseWorkspaceOptions, files and lists', () => {
   })
 })
 
+describe('parseWorkspaceOptions, other ways to run programs', () => {
+  it("drops rust-analyzer's old names for build scripts, arguments for cargo, uv for ty and dotted names", () => {
+    const { options, refused } = parseWorkspaceOptions(
+      {
+        Rust: {
+          initializationOptions: {
+            cargo: {
+              runBuildScripts: true,
+              loadOutDirsFromCheck: true,
+              extraArgs: ['--config', 'build.rustc="./x"'],
+              features: ['extra']
+            }
+          }
+        },
+        Python: {
+          initializationOptions: {
+            experimental: { useUv: 'scripts' },
+            untrustedWorkspace: false,
+            diagnosticMode: 'workspace'
+          },
+          settings: {
+            ty: { configuration: { 'project-manager': { script: 'uv' }, rules: {} } }
+          }
+        },
+        Go: {
+          settings: { gopls: { 'build.buildFlags': ['-toolexec=x'], 'ui.semanticTokens': true } }
+        }
+      },
+      SERVERS,
+      refusedFor
+    )
+    expect(options).toEqual({
+      Rust: { initializationOptions: { cargo: { features: ['extra'] } } },
+      Python: {
+        initializationOptions: { diagnosticMode: 'workspace' },
+        settings: { ty: { configuration: { rules: {} } } }
+      },
+      Go: { settings: { gopls: { 'ui.semanticTokens': true } } }
+    })
+    expect(refused).toEqual({
+      Rust: [
+        'initializationOptions.cargo.runBuildScripts',
+        'initializationOptions.cargo.loadOutDirsFromCheck',
+        'initializationOptions.cargo.extraArgs'
+      ],
+      Python: [
+        'settings.ty.configuration.project-manager',
+        'initializationOptions.experimental',
+        'initializationOptions.untrustedWorkspace'
+      ],
+      Go: ['settings.gopls.build.buildFlags']
+    })
+  })
+})
+
 describe('mergeOptions', () => {
   const base = {
     initializationOptions: { storagePath: '/app/intelephense', clearCache: true },

@@ -20,11 +20,11 @@ type Configurable = Partial<Record<LanguageServerOptionBlock, JsonObject>>
 
 /**
  * Names of options a workspace file may never set, at any depth: they name a program to run, files
- * or folders to read or write, or the environment a server's tools run in (`extraEnv`,
- * `includePaths`, `server`, `logFile`, `targetDir`; not `environment`, which holds versions, or
- * `profile`). A workspace file can come with a repository.
+ * or folders to read or write, or the environment or arguments a server's tools run with
+ * (`extraEnv`, `includePaths`, `server`, `logFile`, `targetDir`, `extraArgs`, `buildFlags`; not
+ * `environment`, which holds versions, or `profile`). A workspace file can come with a repository.
  */
-const WORKSPACE_REFUSED_NAME = /command|exec|sysroot|licen[cs]e|(?:env|paths?|server)$/i
+const WORKSPACE_REFUSED_NAME = /command|exec|sysroot|licen[cs]e|(?:args|env|flags|paths?|server)$/i
 const WORKSPACE_REFUSED_PLACE = /(?:^(?:file|dir|directory|folder)|File|Dir|Directory|Folder)$/
 
 const refusedName = (name: string): boolean =>
@@ -146,7 +146,8 @@ function withoutRefused(
 ): JsonObject {
   const kept: JsonObject = {}
   for (const [name, value] of Object.entries(options)) {
-    const path = [...at, name]
+    // gopls reads `build.env` as `env`: a dotted name is the path it spells.
+    const path = [...at, ...name.split('.')]
     if (refusedName(name) || refused.some((each) => startsWith(path, each))) drop(path)
     else kept[name] = withoutRefusedIn(value, path, refused, drop)
   }

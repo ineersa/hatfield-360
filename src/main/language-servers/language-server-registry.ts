@@ -365,16 +365,30 @@ const RUST_ANALYZER_SETTINGS = {
   diagnostics: { disabled: ['unresolved-proc-macro', 'unresolved-env-var'] }
 }
 
-/** The options that make rust-analyzer run the project's code or read projects elsewhere, from either block. */
+/**
+ * The options that make rust-analyzer run the project's code or read projects elsewhere, from either
+ * block, with the old names it still turns into them (its `patch_old_style.rs`).
+ */
 const RUST_RUNS_CODE = [
   ['cargo', 'buildScripts'],
+  ['cargo', 'runBuildScripts'],
+  ['cargo', 'loadOutDirsFromCheck'],
+  ['cargo', 'useRustcWrapperForBuildScripts'],
   ['procMacro'],
+  ['experimental', 'procAttrMacros'],
   ['checkOnSave'],
   ['check'],
   ['runnables'],
   // Cargo manifests or project files anywhere on disk, each with its own sysroot and build.
-  ['linkedProjects']
+  ['linkedProjects'],
+  ['workspace', 'discoverConfig'],
+  ['rustc'],
+  ['rustcSource'],
+  ['vfs', 'extraIncludes']
 ]
+
+/** The options that let ty run uv, which installs (and so may build) what a script or project declares. */
+const TY_RUNS_UV = [['experimental'], ['untrustedWorkspace'], ['configuration', 'project-manager']]
 
 async function rustConfiguration(): Promise<ServerConfiguration> {
   return {
@@ -466,7 +480,11 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
     command: tyCommand,
     librarySources: async () => [...(await tyTypeshed()), ...(await pythonSources())],
     configure: (root) => pythonConfiguration(root),
-    adjust: adjustPython
+    adjust: adjustPython,
+    workspaceRefused: {
+      initializationOptions: TY_RUNS_UV,
+      settings: TY_RUNS_UV.map((path) => ['ty', ...path])
+    }
   },
   {
     name: 'PHP',
@@ -496,12 +514,7 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
       ['serve'],
       'Install it with `go install golang.org/x/tools/gopls@latest`.'
     ),
-    librarySources: goSources,
-    // Build flags reach every `go` command gopls runs, so they could run programs (`-toolexec`).
-    workspaceRefused: {
-      initializationOptions: [['buildFlags']],
-      settings: [['gopls', 'buildFlags']]
-    }
+    librarySources: goSources
   },
   {
     name: 'Rust',

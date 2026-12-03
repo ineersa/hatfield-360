@@ -139,6 +139,16 @@ test('language-servers.json and the workspace reach the servers, live for settin
           'pulled {"from":"saved","staticcheck":true,"edited":"by hand"}'
         )
 
+        // Broken by hand, it keeps the block last read, not the one the workspace was opened with.
+        await writeFile(workspaceFile, '{ "version": 1,')
+        await writeFile(
+          file,
+          userFile({ from: 'later', staticcheck: false }, { buildFlags: ['-tags=again'] })
+        )
+        await expect(options(page)).toContainText(
+          'pulled {"from":"later","staticcheck":true,"edited":"by hand"}'
+        )
+
         await clickMenuItem(app, 'open-settings')
         const section = page.getByRole('region', { name: 'Language servers' })
         const go = section.getByRole('listitem', { name: 'Go language server' })

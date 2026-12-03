@@ -316,6 +316,7 @@ class WorkspaceStore {
         workspace.instructions ?? defaultInstructionsFile(workspace.file),
         defaultInstructionsFile(target)
       )
+      await this.readLanguageServers(workspace)
       const { instructions: _source, ...copy } = workspace
       await writeWorkspaceFile(target, copy)
       await this.switchTo(
@@ -399,8 +400,14 @@ class WorkspaceStore {
    */
   async languageServerOptions(): Promise<Record<string, unknown> | undefined> {
     const { workspace } = await this.ready()
+    await this.readLanguageServers(workspace)
+    return workspace.languageServers
+  }
+
+  /** Takes the `languageServers` block the file has now; while it can't be read, the last one stays. */
+  private async readLanguageServers(workspace: OpenWorkspace): Promise<void> {
     const read = await readWorkspaceFile(workspace.file).catch(() => null)
-    return read?.status === 'ok' ? read.languageServers : workspace.languageServers
+    if (read?.status === 'ok') keepLanguageServers(workspace, read.languageServers)
   }
 
   /** The open workspace's file. */
@@ -413,9 +420,7 @@ class WorkspaceStore {
    * app's own (folders, terminals) never puts back a block the user has since edited.
    */
   private async saveOpen(workspace: OpenWorkspace, contents: WorkspaceContents): Promise<void> {
-    const languageServers = await writeWorkspaceFileKeepingOptions(workspace.file, contents)
-    if (languageServers === undefined) delete workspace.languageServers
-    else workspace.languageServers = languageServers
+    keepLanguageServers(workspace, await writeWorkspaceFileKeepingOptions(workspace.file, contents))
   }
 
   /** Hatfield's own workspaces folder: the default workspace and where Save As suggests saving. */
@@ -626,6 +631,14 @@ class WorkspaceStore {
     this.queue = run.catch(() => undefined)
     return run
   }
+}
+
+function keepLanguageServers(
+  workspace: OpenWorkspace,
+  languageServers: Record<string, unknown> | undefined
+): void {
+  if (languageServers === undefined) delete workspace.languageServers
+  else workspace.languageServers = languageServers
 }
 
 /** App state with the workspace file open and most recent. */
