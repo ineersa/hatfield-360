@@ -3,6 +3,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  adjustPython,
   expectedLibraryRoots,
   type LanguageServerDefinition,
   libraryRoots,
@@ -38,6 +39,26 @@ describe('pythonConfiguration', () => {
     await makeVenv('venv')
     await makeVenv('.venv')
     expect(await pythonConfiguration(root)).toEqual(inherited)
+  })
+})
+
+describe('adjustPython', () => {
+  const hinted = { environment: { VIRTUAL_ENV: '/project/venv', CONDA_PREFIX: null } }
+
+  it("keeps the project's venv hint until the user's ty options choose an environment or a config file", () => {
+    expect(
+      adjustPython({ ...hinted, settings: { ty: { configuration: { rules: { x: 'warn' } } } } })
+    ).toMatchObject(hinted)
+    const dropped = { environment: { VIRTUAL_ENV: null, CONDA_PREFIX: null } }
+    expect(
+      adjustPython({
+        ...hinted,
+        settings: { ty: { configuration: { environment: { python: '/elsewhere' } } } }
+      })
+    ).toMatchObject(dropped)
+    expect(
+      adjustPython({ ...hinted, initializationOptions: { configurationFile: 'ty.ci.toml' } })
+    ).toMatchObject(dropped)
   })
 })
 

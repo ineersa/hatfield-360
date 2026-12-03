@@ -18,6 +18,7 @@ import { locateEditorFile, writeFileInRoots, writeFileReadAs } from '../files/gu
 import { OpenFileWatchers } from '../files/open-file-watchers'
 import { resolveInsideRoots, resolveOutsideHome } from '../files/path-containment'
 import { keybindingsStore } from '../keybindings/keybindings-store'
+import { languageServersFile } from '../language-servers/language-server-settings'
 import { allLibraryRoots } from '../language-servers/language-server-registry'
 import { workspaceStore } from '../workspace/workspace-store'
 import { answerClose, setUnsaved } from '../window/unsaved-changes-guard'
@@ -97,9 +98,16 @@ async function readOutside(path: string, refused: unknown): Promise<EditorFile> 
   return file.kind === 'text' || file.kind === 'large' ? { ...file, outside: true } : file
 }
 
-/** Files outside the workspace the app's editor saves: keybindings.json and the workspace's chat map. */
+/**
+ * Files outside the workspace the app's editor saves: keybindings.json, language-servers.json and
+ * the workspace's chat map.
+ */
 async function isAppFile(path: string): Promise<boolean> {
-  return path === keybindingsStore.file() || path === (await workspaceStore.instructionsFile())
+  return (
+    path === keybindingsStore.file() ||
+    path === languageServersFile.file() ||
+    path === (await workspaceStore.instructionsFile())
+  )
 }
 
 /** An app file is opened only as itself, never through a link to some other file. */

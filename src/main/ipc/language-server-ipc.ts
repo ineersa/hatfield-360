@@ -15,6 +15,7 @@ import {
 } from '../language-servers/language-server-registry'
 import { multiRepoServerRoot } from '../language-servers/language-server-root'
 import { languageServerSessions } from '../language-servers/language-server-sessions'
+import { serverConfiguration } from '../language-servers/language-server-settings'
 import { worktreeStore } from '../git/worktree-store'
 import { handleTrusted } from './trusted-ipc'
 
@@ -94,12 +95,12 @@ export function registerLanguageServerIpc(): void {
       if ('missing' in command)
         return { kind: 'missing', server: definition.name, message: command.missing }
       const excluded = await fileRoots.excludedIn(root)
-      const configuration =
-        (await definition.configure?.(
-          root,
-          join(app.getPath('userData'), 'language-servers'),
-          excluded
-        )) ?? {}
+      const configuration = await serverConfiguration(
+        definition,
+        root,
+        join(app.getPath('userData'), 'language-servers'),
+        excluded
+      )
       return {
         kind: 'connected',
         connection: languageServerSessions.connect(

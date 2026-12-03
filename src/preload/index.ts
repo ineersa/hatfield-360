@@ -11,6 +11,10 @@ import { EDITOR_CHANNELS } from '../shared/editor-api'
 import { FILES_SESSION_CHANNELS } from '../shared/files-session-api'
 import { FILE_TREE_CHANNELS } from '../shared/file-tree-api'
 import { KEYBINDINGS_CHANNELS, type KeybindingsView } from '../shared/keybindings-api'
+import {
+  LANGUAGE_SERVER_SETTINGS_CHANNELS,
+  type LanguageServerSettingsView
+} from '../shared/language-server-settings-api'
 import { SEARCH_CHANNELS, type SearchEvent } from '../shared/search-api'
 import { SEARCH_EVERYWHERE_CHANNELS } from '../shared/search-everywhere-api'
 import { SETTINGS_CHANNELS, type SettingsView } from '../shared/settings-api'
@@ -224,6 +228,19 @@ const desktopApi: DesktopApi = {
     const listener = (_event: unknown, path: string): void => callback(path)
     ipcRenderer.on(KEYBINDINGS_CHANNELS.showFile, listener)
     return () => ipcRenderer.removeListener(KEYBINDINGS_CHANNELS.showFile, listener)
+  },
+  getLanguageServerSettings: () => ipcRenderer.invoke(LANGUAGE_SERVER_SETTINGS_CHANNELS.get),
+  getLanguageServerOverview: () => ipcRenderer.invoke(LANGUAGE_SERVER_SETTINGS_CHANNELS.overview),
+  openLanguageServersFile: () => ipcRenderer.invoke(LANGUAGE_SERVER_SETTINGS_CHANNELS.openFile),
+  subscribeLanguageServerSettings: (callback) => {
+    const listener = (_event: unknown, view: LanguageServerSettingsView): void => callback(view)
+    ipcRenderer.on(LANGUAGE_SERVER_SETTINGS_CHANNELS.changed, listener)
+    return () => ipcRenderer.removeListener(LANGUAGE_SERVER_SETTINGS_CHANNELS.changed, listener)
+  },
+  subscribeShowLanguageServersFile: (callback) => {
+    const listener = (_event: unknown, path: string): void => callback(path)
+    ipcRenderer.on(LANGUAGE_SERVER_SETTINGS_CHANNELS.showFile, listener)
+    return () => ipcRenderer.removeListener(LANGUAGE_SERVER_SETTINGS_CHANNELS.showFile, listener)
   },
   getShellLayout: () => ipcRenderer.invoke(SHELL_LAYOUT_CHANNELS.get),
   saveShellLayout: (layout) => ipcRenderer.invoke(SHELL_LAYOUT_CHANNELS.save, layout),

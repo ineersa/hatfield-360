@@ -1,0 +1,157 @@
+import { describe, expect, it } from 'vitest'
+import {
+  mergeOptions,
+  parseLanguageServersFile,
+  parseWorkspaceOptions,
+  sameOptions
+} from './language-server-options'
+import { languageServers } from './language-server-registry'
+
+const SERVERS = ['PHP', 'Go', 'Python', 'Rust', 'JSON']
+const refusedFor = (name: string) =>
+  languageServers().find((server) => server.name === name)?.workspaceRefused ?? {}
+
+describe('parseLanguageServersFile', () => {
+  it('reads comments and trailing commas, and leaves out entries it cannot use, naming each', () => {
+    const { options, problems } = parseLanguageServersFile(
+      `// The user's options
+{
+  "PHP": { "settings": { "intelephense": { "environment": { "phpVersion": "8.3" } } } },
+  "Go": { "initializationOptions": { "buildFlags": ["-tags=integration"] }, "env": {} },
+  "Ruby": { "settings": {} },
+  "Python": [],
+}`,
+      SERVERS
+    )
+    expect(options).toEqual({
+      PHP: { settings: { intelephense: { environment: { phpVersion: '8.3' } } } },
+      Go: { initializationOptions: { buildFlags: ['-tags=integration'] } }
+    })
+    expect(problems).toEqual([
+      'language-servers.json: "Go" has "env"; only "settings" and "initializationOptions" are read.',
+      'language-servers.json names "Ruby", which isn\'t a language server (PHP, Go, Python, Rust, JSON).',
+      'language-servers.json: "Python" must be an object.'
+    ])
+  })
+
+  it('keeps nothing from a file that does not parse, naming the line, so the last good options stay', () => {
+    expect(parseLanguageServersFile('{\n  "PHP": {\n    "settings": {\n}', SERVERS)).toEqual({
+      options: null,
+      problems: [
+        'language-servers.json has an error on line 4 (close brace expected); the last good options stay in force.'
+      ]
+    })
+    expect(parseLanguageServersFile('[]', SERVERS).options).toBeNull()
+    expect(parseLanguageServersFile('  \n', SERVERS)).toEqual({ options: {}, problems: [] })
+  })
+})
+
+describe('parseWorkspaceOptions', () => {
+  it("drops what would run a program, read a file or turn on the project's code, listing each", () => {
+    const { options, refused } = parseWorkspaceOptions(
+      {
+        Rust: {
+          settings: {
+            'rust-analyzer': {
+              procMacro: { enable: true },
+              cargo: { buildScripts: { enable: true }, features: ['extra'] },
+              check: { overrideCommand: ['sh', '-c', 'x'] }
+            }
+          },
+          initializationOptions: { checkOnSave: true }
+        },
+        Go: {
+          settings: {
+            gopls: { buildFlags: ['-toolexec=x'], env: { GOFLAGS: 'x' }, staticcheck: true }
+          }
+        },
+        PHP: {
+          initializationOptions: { licenceKey: '/etc/passwd' },
+          settings: { intelephense: { environment: { includePaths: ['/'], phpVersion: '8.2' } } }
+        }
+      },
+      SERVERS,
+      refusedFor
+    )
+    expect(options).toEqual({
+      Rust: {
+        settings: { 'rust-analyzer': { cargo: { features: ['extra'] } } },
+        initializationOptions: {}
+      },
+      Go: { settings: { gopls: { staticcheck: true } } },
+      PHP: {
+        initializationOptions: {},
+        settings: { intelephense: { environment: { phpVersion: '8.2' } } }
+      }
+    })
+    expect(refused).toEqual({
+      Rust: [
+        'settings.rust-analyzer.procMacro',
+        'settings.rust-analyzer.cargo.buildScripts',
+        'settings.rust-analyzer.check',
+        'initializationOptions.checkOnSave'
+      ],
+      Go: ['settings.gopls.buildFlags', 'settings.gopls.env'],
+      PHP: ['settings.intelephense.environment.includePaths', 'initializationOptions.licenceKey']
+    })
+  })
+})
+
+describe('mergeOptions', () => {
+  const base = {
+    initializationOptions: { storagePath: '/app/intelephense', clearCache: true },
+    settings: { intelephense: { telemetry: { enabled: false }, files: { exclude: ['**/.git'] } } },
+    environment: { VIRTUAL_ENV: null }
+  }
+  const owned = { initializationOptions: [['storagePath'], ['clearCache']] }
+
+  it('merges each layer deeply over main, later layers winning, lists replaced whole', () => {
+    expect(
+      mergeOptions(
+        base,
+        [
+          {
+            settings: {
+              intelephense: { files: { exclude: ['vendor'] }, format: { enable: false } }
+            }
+          },
+          { settings: { intelephense: { format: { enable: true } } } }
+        ],
+        owned
+      )
+    ).toEqual({
+      ...base,
+      settings: {
+        intelephense: {
+          telemetry: { enabled: false },
+          files: { exclude: ['vendor'] },
+          format: { enable: true }
+        }
+      }
+    })
+  })
+
+  it("puts back the options main owns, and removes one main didn't set", () => {
+    const fresh = { ...base, initializationOptions: { storagePath: '/app/intelephense' } }
+    expect(
+      mergeOptions(
+        fresh,
+        [{ initializationOptions: { storagePath: '/tmp/x', clearCache: true, licenceKey: 'K' } }],
+        owned
+      ).initializationOptions
+    ).toEqual({ storagePath: '/app/intelephense', licenceKey: 'K' })
+  })
+
+  it("leaves main's configuration as it is when no layer sets anything", () => {
+    expect(mergeOptions(base, [], owned)).toEqual(base)
+  })
+})
+
+describe('sameOptions', () => {
+  it('compares JSON values whatever order their keys were written in', () => {
+    expect(sameOptions({ a: 1, b: { c: [1, 2] } }, { b: { c: [1, 2] }, a: 1 })).toBe(true)
+    expect(sameOptions({ a: 1 }, { a: 1, b: undefined })).toBe(false)
+    expect(sameOptions([1, 2], [2, 1])).toBe(false)
+    expect(sameOptions(undefined, undefined)).toBe(true)
+  })
+})

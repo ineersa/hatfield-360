@@ -1,5 +1,6 @@
 import { workspaceStore } from './workspace/workspace-store'
 import { registerLanguageServerIpc } from './ipc/language-server-ipc'
+import { registerLanguageServerSettingsIpc } from './ipc/language-server-settings-ipc'
 import { languageServerSessions } from './language-servers/language-server-sessions'
 import { registerAgentIpc } from './ipc/agent-ipc'
 import { registerChatAgentIpc } from './ipc/chat-agent-ipc'
@@ -69,6 +70,7 @@ void app.whenReady().then(async () => {
   registerMailboxIpc()
   registerChatAgentIpc()
   registerLanguageServerIpc()
+  registerLanguageServerSettingsIpc()
   installAppMenu()
   followAppTheme()
   // The window opens where it was left and in the chosen theme, so both are read first.

@@ -18,6 +18,8 @@ import {
 } from '../workspace/workspace-dialogs'
 import { sendSaveCommand } from '../ipc/editor-ipc'
 import { showKeybindingsFile } from '../ipc/keybindings-ipc'
+import { showLanguageServersFile } from '../ipc/language-server-settings-ipc'
+import { languageServersFile } from '../language-servers/language-server-settings'
 import { showSettingsPage } from '../ipc/settings-ipc'
 import { keybindingsStore } from '../keybindings/keybindings-store'
 import { sendTerminalCommand } from '../ipc/terminal-ipc'
@@ -159,6 +161,11 @@ function buildAppMenu(view: WorkspaceView | null, keymap: ShellKeymap): void {
             id: 'open-keybindings-json',
             label: 'Open Keybindings (JSON)',
             click: fromMenu(showKeybindingsFile, (error) => keybindingsStore.report(error))
+          },
+          {
+            id: 'open-language-servers-json',
+            label: 'Open Language Servers (JSON)',
+            click: fromMenu(showLanguageServersFile, (error) => languageServersFile.report(error))
           }
         ]
       },

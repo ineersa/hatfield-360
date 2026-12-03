@@ -17,6 +17,7 @@ import {
 import { ColorThemeSettings } from './ColorThemeSettings'
 import { CommitMessageSettings } from './CommitMessageSettings'
 import { MemorySearchSettings } from './MemorySearchSettings'
+import { LanguageServerSettings } from './LanguageServerSettings'
 import { FONT_PICKER_ATTRIBUTE, FontPicker } from './FontPicker'
 import { NumberStepper } from './NumberStepper'
 import { ResetButton } from './ResetButton'
@@ -367,6 +368,7 @@ export function SettingsPage(): React.JSX.Element {
             <AgentLaunchSettings />
             <CommitMessageSettings />
             <MemorySearchSettings />
+            <LanguageServerSettings />
           </div>
         </div>
       </div>

@@ -41,6 +41,7 @@ type OpenWorkspace = {
   problem: string | null
   terminals?: TerminalLayout
   instructions?: string
+  languageServers?: Record<string, unknown>
 }
 
 type Session = { workspace: OpenWorkspace; state: AppState }
@@ -80,7 +81,8 @@ async function loadDefaultWorkspace(file: string): Promise<OpenWorkspace> {
       ...workspace,
       folders: read.folders,
       ...(read.terminals ? { terminals: read.terminals } : {}),
-      ...(read.instructions === undefined ? {} : { instructions: read.instructions })
+      ...(read.instructions === undefined ? {} : { instructions: read.instructions }),
+      ...(read.languageServers === undefined ? {} : { languageServers: read.languageServers })
     }
   if (read.status === 'newer') {
     // Leave the file untouched so the newer app version can still read it.
@@ -107,6 +109,7 @@ async function loadWorkspaceFile(file: string): Promise<OpenWorkspace> {
       folders: read.folders,
       ...(read.terminals ? { terminals: read.terminals } : {}),
       ...(read.instructions === undefined ? {} : { instructions: read.instructions }),
+      ...(read.languageServers === undefined ? {} : { languageServers: read.languageServers }),
       problem: null
     }
   }
@@ -386,6 +389,12 @@ class WorkspaceStore {
   async instructionsFile(): Promise<string> {
     const { workspace } = await this.ready()
     return workspace.instructions ?? defaultInstructionsFile(workspace.file)
+  }
+
+  /** The open workspace's `languageServers` block as its file has it, unchecked; undefined without one. */
+  async languageServerOptions(): Promise<Record<string, unknown> | undefined> {
+    const { workspace } = await this.ready()
+    return workspace.languageServers
   }
 
   /** Hatfield's own workspaces folder: the default workspace and where Save As suggests saving. */
