@@ -195,9 +195,12 @@ export function registerAgentIpc(): void {
         { ...size, cwd: directory },
         id,
         (launchId) =>
-          workerConversationReopened(launchId, { provider, sessionId: id, cwd: directory }, [
-            ...ambiguous
-          ])
+          workerConversationReopened(
+            launchId,
+            { provider, sessionId: id, cwd: directory },
+            [...ambiguous],
+            [...identities]
+          )
       )
     }
     if (isTerminalId(target.sourceTerminalId)) {

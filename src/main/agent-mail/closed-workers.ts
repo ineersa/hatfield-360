@@ -27,13 +27,14 @@ export class ClosedWorkers {
 
   attached(name: string, active: boolean): void {
     if (active) this.#active.add(name)
-    else this.#active.delete(name)
+    else if (this.#active.delete(name)) {
+      const record = this.#records.find((entry) => entry.name === name)
+      if (record) this.add(record, true)
+    }
   }
 
   of(lead: string): WorkerRecord[] {
-    return this.#records.filter(
-      (record) => record.lead === lead && !record.unavailable && !this.#active.has(record.name)
-    )
+    return this.#records.filter((record) => record.lead === lead && !this.#active.has(record.name))
   }
 
   find(lead: string, name: string): WorkerRecord | undefined {
@@ -57,13 +58,13 @@ export class ClosedWorkers {
     this.#persist()
   }
 
-  add(record: WorkerRecord): void {
+  add(record: WorkerRecord, closed = false): void {
     const previous = this.#records.find((entry) => entry.name === record.name)
-    if (previous && JSON.stringify(previous) === JSON.stringify(record)) return
+    if (!closed && previous && JSON.stringify(previous) === JSON.stringify(record)) return
     const others = this.#records.filter((entry) => entry.name !== record.name)
     const kept = others
       .filter((entry) => entry.lead === record.lead && !this.#active.has(entry.name))
-      .slice(0, KEPT_PER_LEAD - 1)
+      .slice(0, KEPT_PER_LEAD - (this.#active.has(record.name) ? 0 : 1))
     this.#records = [
       record,
       ...others.filter(
@@ -71,11 +72,6 @@ export class ClosedWorkers {
           entry.lead !== record.lead || this.#active.has(entry.name) || kept.includes(entry)
       )
     ]
-    this.#persist()
-  }
-
-  remove(record: WorkerRecord): void {
-    this.#records = this.#records.filter((entry) => entry !== record)
     this.#persist()
   }
 

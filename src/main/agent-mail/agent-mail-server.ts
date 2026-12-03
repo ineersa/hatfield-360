@@ -423,10 +423,10 @@ export class AgentMailServer {
     }
   }
 
-  #agents(caller: string, { id, show = 'open' }: Request<'agents'>): Result | Promise<Result> {
+  async #agents(caller: string, { id, show = 'open' }: Request<'agents'>): Promise<Result> {
     if (show === 'recent') return this.#recent(caller, id)
     const agents = show === 'closed' ? [] : this.roster(caller)
-    const closed = show === 'open' ? {} : { closed: this.#workers.closedOf(caller) }
+    const closed = show === 'open' ? {} : { closed: await this.#workers.closedOf(caller) }
     const answer = { type: 'result' as const, id, ok: true as const, agents, ...closed }
     return this.#withFolders(caller, answer)
   }

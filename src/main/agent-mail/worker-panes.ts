@@ -9,7 +9,7 @@ import { settingsStore } from '../settings/settings-store'
 import { terminalSessions } from '../terminal/terminal-sessions'
 import { listRecentCatalog } from '../workspace/recent-catalog'
 import { workspaceStore } from '../workspace/workspace-store'
-import type { SavedConversation, WorkerHost, WorkerLaunch, WorkerRecord } from './worker-host'
+import type { SavedConversation, WorkerHost, WorkerLaunch } from './worker-host'
 import { workerRecordsFile } from './worker-records-file'
 
 /** How long the window has to open or close a worker's pane before its lead is told it failed. */
@@ -52,8 +52,8 @@ type Reopened = Parameters<WorkerHost['onReopened']>[0]
 let reopened: Reopened | undefined
 
 /** The app is reopening a conversation in a pane: a closed worker's is that worker again. */
-export const workerConversationReopened: Reopened = (launchId, conversation, ambiguous) =>
-  reopened?.(launchId, conversation, ambiguous)
+export const workerConversationReopened: Reopened = (launchId, conversation, ambiguous, saved) =>
+  reopened?.(launchId, conversation, ambiguous, saved)
 
 // Only folders shown in Projects: the Agents list groups by them, so a worker is listed under its own.
 function projectFolders(folders: WorkspaceView['folders']) {
@@ -75,7 +75,6 @@ export function workerPanes(): WorkerHost {
   settingsStore.onChange(applyCap)
   void settingsStore.view().then(applyCap, () => undefined)
   const records = workerRecordsFile(() => join(app.getPath('userData'), 'closed-workers.json'))
-  let readable = true
   return {
     launch: (request) => {
       const owner = launchPane(request.lead)?.owner
@@ -153,34 +152,7 @@ export function workerPanes(): WorkerHost {
       })
     },
     cap: () => cap,
-    loadRecords: async () => {
-      try {
-        const saved = await records.load()
-        const { folders } = await workspaceStore.view()
-        const valid: WorkerRecord[] = []
-        for (const record of saved) {
-          const catalog = await listRecentCatalog(folders, record.provider, record.sessionId)
-          if (catalog.errors.length) throw new Error(catalog.errors.join(' '))
-          if (
-            catalog.sessions.some(
-              (entry) =>
-                entry.provider === record.provider &&
-                entry.providerSessionId === record.sessionId &&
-                (entry.resumeCwd ?? entry.cwd) === record.path
-            )
-          )
-            valid.push(record)
-          else valid.push({ ...record, unavailable: true })
-        }
-        return valid
-      } catch (error) {
-        readable = false
-        throw error
-      }
-    },
-    saveRecords: (saved) =>
-      readable
-        ? records.save(saved)
-        : Promise.reject(new Error('Worker history is unavailable; saved relations are preserved.'))
+    loadRecords: records.load,
+    saveRecords: records.save
   }
 }

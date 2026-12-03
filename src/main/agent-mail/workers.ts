@@ -18,7 +18,7 @@ import { LeadOwnership } from './lead-ownership'
 import { readPage, scalarLength, scalarSlice } from './worker-reading'
 import { readHatfieldReply, readWorkerTranscript } from './worker-transcript'
 import type { MailNames } from './mail-names'
-import type { WorkerHost, WorkerLaunch, WorkerRecord } from './worker-host'
+import type { SavedConversation, WorkerHost, WorkerLaunch, WorkerRecord } from './worker-host'
 import {
   resumedWorkerPrompt,
   workerClosedNotice,
@@ -108,6 +108,7 @@ export class Workers {
   readonly #trustedReopens = new Map<string, string>()
   readonly #restoring = new Map<string, WorkerRecord>()
   readonly #ambiguous = new Set<string>()
+  readonly #savedIdentities = new Set<string>()
   readonly #restoreNotices = new Map<string, string>()
   #loadError: string | undefined
 
@@ -117,8 +118,8 @@ export class Workers {
 
   use(host: WorkerHost): void {
     this.#host = host
-    host.onReopened((launchId, conversation, ambiguous) =>
-      this.#reopened(launchId, conversation, ambiguous)
+    host.onReopened((launchId, conversation, ambiguous, saved) =>
+      this.#reopened(launchId, conversation, ambiguous, saved)
     )
     this.#closed = new ClosedWorkers((records) => host.saveRecords(records))
   }
@@ -133,6 +134,7 @@ export class Workers {
       console.error('Loading closed workers failed:', error)
       this.#loadError =
         'Worker relations could not be read. Nothing was restored; the saved file is preserved.'
+      this.#closed = undefined
     }
     for (const record of closed.entries()) this.#restoredLeads.add(record.lead)
     for (const launch of this.#mail.live()) {
@@ -244,20 +246,36 @@ export class Workers {
     return group
   }
 
-  closedOf(caller: string): MailClosedWorker[] {
+  async closedOf(caller: string): Promise<MailClosedWorker[]> {
     const session = this.#open.has(caller)
       ? undefined
       : this.#conversationOf(caller, this.#mail.live())
     if (
       !session ||
       !this.#closed ||
+      !this.#host ||
       this.leadLaunch(session, this.#mail.live())?.launchId !== caller
     )
       return []
+    const records = this.#closed.of(session)
+    if (!records.length) return []
+    let saved: SavedConversation[]
+    try {
+      saved = await this.#host.recent()
+    } catch (error) {
+      console.error('Reading closed worker conversations failed:', error)
+      this.#restoreNotice(
+        caller,
+        'Saved worker conversations are unavailable; their relations are preserved.'
+      )
+      return []
+    }
+    if (this.leadLaunch(session, this.#mail.live())?.launchId !== caller) return []
     return this.#closed
       .of(session)
       .filter(
         (record) =>
+          hasConversation(record, saved) &&
           !this.#claimed(record.provider, record.sessionId, record.path, this.#mail.live())?.open
       )
       .map(({ name, provider, folder }) => ({ name, provider, folder }))
@@ -293,10 +311,10 @@ export class Workers {
 
   observe(launchId: string, event: StatusEvent): void {
     if (this.#loadError) this.#restoreNotice(launchId, this.#loadError)
+    if (!this.#open.has(launchId)) this.#followed(launchId)
     this.#reconcile()
     const worker = this.#open.get(launchId)
     if (!worker) {
-      this.#followed(launchId)
       this.#returned(launchId)
       return
     }
@@ -334,9 +352,19 @@ export class Workers {
 
   /** Keeps a closed worker resumable and tells its lead, unless the lead closed it. */
   closed(launchId: string, name: string | undefined, reason?: string, error?: string): void {
+    this.#exits.get(launchId)?.()
+    const identity =
+      this.#trustedReopens.get(launchId) ?? this.#conversationOf(launchId, this.#mail.snapshot())
+    if (identity) this.#savedIdentities.delete(identity)
+    const restoring = this.#restoring.get(launchId)
     this.#conversations.delete(launchId)
     this.#trustedReopens.delete(launchId)
     this.#restoring.delete(launchId)
+    if (
+      restoring &&
+      ![...this.#restoring.values()].some((record) => record.name === restoring.name)
+    )
+      this.#closed?.attached(restoring.name, false)
     const worker = this.#open.get(launchId)
     if (!worker || !name) {
       this.#reconcile()
@@ -353,7 +381,6 @@ export class Workers {
     const kept = new Set(this.#closed?.names() ?? [])
     for (const retired of this.#retired.keys())
       if (!kept.has(retired) && !this.#resuming.has(retired)) this.#retired.delete(retired)
-    this.#exits.get(launchId)?.()
     this.#mail.changed()
     const observation = (worker.observation ??= new WorkerObservation())
     observation.closed(reason, error)
@@ -421,6 +448,20 @@ export class Workers {
     // The same folder, not one of the same name: a conversation ID means another conversation elsewhere.
     const folder = folders.find((entry) => entry.path === record.path)
     if (!folder) return refused(request.id, 'unknown-folder')
+    try {
+      if (!hasConversation(record, await lead.host.recent(record.sessionId)))
+        return refused(request.id, 'unknown-session')
+    } catch (error) {
+      console.error('Reading the worker conversation failed:', error)
+      return refused(request.id, 'unknown-session')
+    }
+    if (this.leadLaunch(lead.session, this.#mail.live())?.launchId !== caller)
+      return refused(request.id, 'ownership-conflict')
+    if (
+      this.#closed?.find(lead.session, record.name) !== record ||
+      this.#claimed(record.provider, record.sessionId, record.path, this.#mail.live())?.open
+    )
+      return refused(request.id, 'session-open')
     if (!this.#reserve(lead.session, lead.host.cap())) return refused(request.id, 'cap-reached')
     // Taken out while it opens, so a second resume of the same worker can't start it twice.
     this.#resuming.add(record.name)
@@ -667,7 +708,12 @@ export class Workers {
     )
     if (worker) return { open: true, lead: worker.lead }
     const key = conversationKey({ provider, providerSessionId: sessionId, cwd: path })
-    if (key !== null && (this.#opening.has(key) || this.#candidates(key, live).length > 0))
+    if (
+      key !== null &&
+      (this.#opening.has(key) ||
+        this.#savedIdentities.has(key) ||
+        this.#candidates(key, live).length > 0)
+    )
       return { open: true }
     const record = this.#closed?.ofConversation(provider, sessionId, path)
     return record && { open: false, lead: record.lead }
@@ -800,12 +846,16 @@ export class Workers {
   #reopened(
     launchId: string,
     { provider, sessionId, cwd }: { provider: MailProvider; sessionId: string; cwd: string },
-    ambiguous: string[] = []
+    ambiguous: string[] = [],
+    saved: string[] = []
   ): void {
     const key = conversationKey({ provider, providerSessionId: sessionId, cwd })
     if (!key) return
     this.#trustedReopens.set(launchId, key)
+    this.#ambiguous.clear()
     for (const identity of ambiguous) this.#ambiguous.add(identity)
+    this.#savedIdentities.clear()
+    for (const identity of saved) this.#savedIdentities.add(identity)
     if (this.#loadError) this.#restoreNotice(launchId, this.#loadError)
     else if (this.#ambiguous.has(key))
       this.#restoreNotice(
@@ -820,7 +870,25 @@ export class Workers {
           'Worker ownership was not restored because a conversation is open in more than one pane.'
         )
     const record = this.#closed?.ofConversation(provider, sessionId, cwd)
-    if (record && !this.#open.has(launchId)) this.#restoring.set(launchId, record)
+    if (record && !this.#open.has(launchId)) {
+      this.#restoring.set(launchId, record)
+      this.#closed?.attached(record.name, true)
+    }
+    this.leadLaunch(key, this.#mail.live())
+    if (
+      this.#closed?.of(key).some((entry) => {
+        const workerKey = conversationKey({
+          provider: entry.provider,
+          providerSessionId: entry.sessionId,
+          cwd: entry.path
+        })
+        return workerKey !== null && this.#savedIdentities.has(workerKey)
+      })
+    )
+      this.#restoreNotice(
+        launchId,
+        'Saved worker panes are pending restoration. They are not offered for another resume until their identity is settled.'
+      )
     this.#reconcile()
   }
 
@@ -849,7 +917,6 @@ export class Workers {
       if (!workerUnique || !lead || lead.launchId === launchId) {
         if (attached) {
           this.#open.delete(launchId)
-          this.#closed?.attached(record.name, false)
           changed = true
         }
         this.#restoreNotice(
@@ -869,6 +936,21 @@ export class Workers {
         continue
       }
       if (attached) continue
+      const leadsWorkers =
+        (this.#starting.get(key) ?? 0) > 0 ||
+        [...this.#open.values()].some((worker) => worker.lead === key) ||
+        this.#closed?.entries().some((worker) => worker.lead === key)
+      if (leadsWorkers) {
+        this.#restoreNotice(
+          launchId,
+          'Your worker relation is not restored because you now lead workers. You remain an ordinary peer so you can manage them.'
+        )
+        this.#restoreNotice(
+          lead.launchId,
+          'A saved worker now leads its own workers; its former worker relation was not restored.'
+        )
+        continue
+      }
       this.#mail.names.assign(launchId, record.name)
       this.#closed?.attached(record.name, true)
       this.#open.set(launchId, {
@@ -882,7 +964,8 @@ export class Workers {
         stoppedTurn: undefined,
         closedByLead: false,
         briefed: true,
-        observation: new WorkerObservation()
+        observation:
+          this.#retired.get(record.name)?.worker.observation?.retained() ?? new WorkerObservation()
       })
       this.#restoreNotice(launchId, workerJoinedNotice(this.#mail.names.of(lead.launchId)))
       const status = live.find((launch) => launch.launchId === launchId)
@@ -952,6 +1035,23 @@ export class Workers {
 function gone(id: number, error: unknown): Result {
   console.error('Reaching a worker pane failed:', error)
   return refused(id, 'unknown-worker')
+}
+
+function hasConversation(record: WorkerRecord, saved: SavedConversation[]): boolean {
+  const key = conversationKey({
+    provider: record.provider,
+    providerSessionId: record.sessionId,
+    cwd: record.path
+  })
+  return saved.some(
+    (entry) =>
+      entry.folder?.path === record.path &&
+      conversationKey({
+        provider: entry.provider,
+        providerSessionId: entry.sessionId,
+        cwd: entry.folder.path
+      }) === key
+  )
 }
 
 function options(request: { model?: string; reasoning?: string }) {

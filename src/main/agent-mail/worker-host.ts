@@ -16,10 +16,8 @@ export type WorkerLaunch = {
   resume?: string
 }
 
-/** A closed worker its lead can resume, kept under the lead's conversation. */
+/** A durable lead-worker relation, whether its worker is open or closed. */
 export type WorkerRecord = {
-  /** Runtime catalog result only; absence is not proof that the durable relation can be deleted. */
-  unavailable?: true
   lead: string
   name: string
   provider: MailProvider
@@ -52,7 +50,8 @@ export type WorkerHost = {
     listener: (
       launchId: string,
       conversation: { provider: MailProvider; sessionId: string; cwd: string },
-      ambiguous?: string[]
+      ambiguous?: string[],
+      saved?: string[]
     ) => void
   ) => void
   folders: () => Promise<WorkspaceFolder[]>

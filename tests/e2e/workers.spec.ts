@@ -19,6 +19,8 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
   const project = join(dir, 'lead-project')
   const folder = join(dir, 'worker-folder')
   const hidden = join(dir, 'hidden-folder')
+  const catalog = join(dir, 'claude')
+  const env = { CLAUDE_CONFIG_DIR: catalog, H360_WORKER_TEST_CATALOG: catalog }
   await Promise.all([mkdir(project), mkdir(folder), mkdir(hidden)])
   const [userDataDir, cleanUserData] = await seedWorkspace([
     { path: project, kind: 'project' },
@@ -104,17 +106,17 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
         await page.getByRole('menuitem', { name: 'Unmute', exact: true }).click()
         await expect(workerRow.getByRole('img', { name: 'Muted' })).toHaveCount(0)
       },
-      { userDataDir }
+      { userDataDir, env }
     )
     // After a restart the lead's restored conversation has its workers back, open and closed.
     await withApp(
       async (_app, page) => {
         const tabs = page.getByRole('tab')
         const shown = page.getByRole('tabpanel').getByTestId('terminal-pane').locator('.xterm-rows')
-        // The worker left open is restored as that worker, known before its first status event.
+        // Both panes are ready before querying the final relation, independent of registration order.
         await expect(tabs).toHaveCount(2)
         await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
-        await expect(shown).toContainText('Restored worker: true')
+        await expect(shown).toContainText('Restored worker:')
         await tabs.first().click()
         await expect(shown).toContainText('Lead ready')
         await tell(page, 'workers')
@@ -134,7 +136,7 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
         await expect(shown).toContainText('Reply: Went on')
         await expect(tabs).toHaveCount(2)
       },
-      { userDataDir }
+      { userDataDir, env }
     )
   } finally {
     await cleanUserData()

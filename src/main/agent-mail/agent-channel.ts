@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline'
 import { Server } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import {
+  MAIL_APP_SENDER,
   MAIL_LEAD_ADDRESS,
   MAIL_MAX_TEXT_LENGTH,
   type MailAgent,
@@ -175,6 +176,8 @@ let nextId = 1
 const waiting = new Map<number, (result: Result | null) => void>()
 
 function pushEvent(message: MailMessage): void {
+  if (message.from === MAIL_APP_SENDER)
+    void server.notification({ method: 'notifications/tools/list_changed' }).catch(() => undefined)
   void server
     .notification({
       method: 'notifications/claude/channel',
@@ -249,11 +252,12 @@ async function request(body: Body) {
   })
 }
 
-/** Lead tools only for an assistant the user started, which the app says when it connects. */
+/** A restored pane can change roles after connecting; the current roster is authoritative. */
 async function listTools() {
-  ready ??= connectMail()
-  const hello = await ready
-  return { tools: hello && !hello.worker ? [...PEER_TOOLS, ...LEAD_TOOLS] : PEER_TOOLS }
+  const result = await request({ type: 'agents' })
+  const self =
+    result?.ok && 'agents' in result ? result.agents.find((agent) => agent.you) : undefined
+  return { tools: self && !self.worker ? [...PEER_TOOLS, ...LEAD_TOOLS] : PEER_TOOLS }
 }
 
 const text = (value: string, isError = false) => ({
@@ -450,7 +454,7 @@ function compactAgent(agent: MailAgent) {
 const server = new Server(
   { name: 'h360', version: '1.0.0' },
   {
-    capabilities: { experimental: { 'claude/channel': {} }, tools: {} },
+    capabilities: { experimental: { 'claude/channel': {} }, tools: { listChanged: true } },
     instructions: CHANNEL_INSTRUCTIONS,
     supportedProtocolVersions: CHANNEL_PROTOCOL_VERSIONS
   }

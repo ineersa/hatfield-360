@@ -1,6 +1,7 @@
 // A stand-in for an agent CLI that leads workers: launched plainly it is a lead, which asks the app's
 // mail socket to start, close and resume a worker; launched with worker options it checks them.
-import { basename } from 'node:path'
+import { basename, join } from 'node:path'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { createConnection } from 'node:net'
 import { createInterface } from 'node:readline'
 
@@ -61,8 +62,29 @@ const report = (sessionId, turn) =>
 
 // The app restores the lead's pane after a restart by resuming its conversation.
 const lead = !options.length || (options.length === 2 && options[1] === LEAD_SESSION)
+if (process.env.H360_WORKER_TEST_CATALOG) {
+  const sessionId = lead ? LEAD_SESSION : WORKER_SESSION
+  const directory = join(
+    process.env.H360_WORKER_TEST_CATALOG,
+    'projects',
+    process.cwd().replace(/[^a-zA-Z0-9]/g, '-')
+  )
+  await mkdir(directory, { recursive: true })
+  await writeFile(
+    join(directory, `${sessionId}.jsonl`),
+    `${JSON.stringify({
+      type: 'user',
+      isSidechain: false,
+      sessionId,
+      cwd: process.cwd(),
+      timestamp: new Date().toISOString(),
+      uuid: sessionId,
+      message: { role: 'user', content: TASK }
+    })}\n`
+  )
+}
 if (options.length === 2 && options[1] === WORKER_SESSION) {
-  // The app restored the worker's pane: its first hello, before any status event, already says worker.
+  // The first hello may precede the lead's restore; the roster later reports the settled relation.
   const mail = createConnection({ path: mailPath }, () =>
     mail.write(`${JSON.stringify({ type: 'hello', launchId, token })}\n`)
   )
@@ -91,10 +113,7 @@ if (options.length === 2 && options[1] === WORKER_SESSION) {
     throw new Error(`Unexpected worker options: ${JSON.stringify(options)}`)
   print(resumed ? 'Worker resumed its conversation' : 'Worker started with its options')
   print(`Folder: ${basename(process.cwd())}`)
-  await report(WORKER_SESSION, {
-    id: resumed ? 'turn-2' : 'turn-1',
-    status: 'working'
-  })
+  if (resumed) await report(WORKER_SESSION, { id: 'turn-2', status: 'working' })
   await report(WORKER_SESSION, {
     id: resumed ? 'turn-2' : 'turn-1',
     status: 'completed',
