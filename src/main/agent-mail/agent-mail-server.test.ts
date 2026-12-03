@@ -230,6 +230,116 @@ describe.skipIf(process.platform === 'win32')('agent mail socket', () => {
       error: 'unknown-recipient'
     })
   })
+  it("keeps each peer's mail in its mailbox, and how each message ended up: delivered, queued until read, or returned", async () => {
+    const { launch, agent, mail, status } = await setup()
+    const alpha = await agent(launch('alpha'))
+    const nameOf = (project: string) =>
+      mail.roster().find((entry) => entry.project === project)?.name ?? ''
+    const betaLaunch = launch('beta')
+    const beta = nameOf('beta')
+    alpha.send({ type: 'send', id: 1, to: beta, text: 'held' })
+    const held = await alpha.next()
+    const states = (name: string) =>
+      mail.mailbox(name).map(({ direction, peer, delivery }) => ({ direction, peer, delivery }))
+    expect(states(alpha.name)).toEqual([
+      { direction: 'sent', peer: beta, delivery: { state: 'queued' } }
+    ])
+    expect(mail.mailbox(beta)).toMatchObject([
+      {
+        id: held.messageId,
+        direction: 'received',
+        peer: alpha.name,
+        to: null,
+        text: 'held',
+        replyTo: null,
+        delivery: { state: 'queued' }
+      }
+    ])
+    const betaClient = await agent(betaLaunch)
+    await betaClient.next()
+    expect(states(alpha.name)).toEqual([
+      { direction: 'sent', peer: beta, delivery: { state: 'delivered' } }
+    ])
+    expect(states(beta)).toEqual([
+      { direction: 'received', peer: alpha.name, delivery: { state: 'delivered' } }
+    ])
+    betaClient.send({
+      type: 'send',
+      id: 2,
+      to: alpha.name,
+      text: 'got it',
+      replyTo: held.messageId
+    })
+    await betaClient.next()
+    await alpha.next()
+    expect(mail.mailbox(alpha.name).at(-1)).toMatchObject({
+      direction: 'received',
+      peer: beta,
+      replyTo: held.messageId,
+      delivery: { state: 'delivered' }
+    })
+
+    launch('gamma')
+    const gamma = nameOf('gamma')
+    alpha.send({ type: 'send', id: 3, to: gamma, text: 'never read' })
+    const unread = await alpha.next()
+    mail.expire(Date.now() + MAIL_UNREAD_TTL_MS)
+    await alpha.next()
+    const deltaLaunch = launch('delta')
+    const delta = nameOf('delta')
+    alpha.send({ type: 'send', id: 4, to: delta, text: 'closing soon' })
+    await alpha.next()
+    status.revokeLaunch(deltaLaunch.launchId)
+    await alpha.next()
+    const returned = { state: 'returned', reason: `${gamma} did not read it within an hour` }
+    expect(states(alpha.name).slice(2)).toEqual([
+      { direction: 'sent', peer: gamma, delivery: returned },
+      // The notice that told the sender answers the message it returns.
+      { direction: 'notice', peer: MAIL_APP_SENDER, delivery: { state: 'delivered' } },
+      {
+        direction: 'sent',
+        peer: delta,
+        delivery: { state: 'returned', reason: `${delta} closed before reading it` }
+      },
+      { direction: 'notice', peer: MAIL_APP_SENDER, delivery: { state: 'delivered' } }
+    ])
+    expect(mail.mailbox(alpha.name)[3]?.replyTo).toBe(unread.messageId)
+    expect(states(gamma)).toEqual([{ direction: 'received', peer: alpha.name, delivery: returned }])
+    // A closed agent's mail stays readable under its name.
+    expect(states(delta)).toEqual([
+      {
+        direction: 'received',
+        peer: alpha.name,
+        delivery: { state: 'returned', reason: `${delta} closed before reading it` }
+      }
+    ])
+  })
+
+  it('files no notice for a sender that closed before its message came back, under any name', async () => {
+    const { launch, agent, mail, status } = await setup()
+    const alphaLaunch = launch('alpha')
+    const alpha = await agent(alphaLaunch)
+    launch('gamma')
+    const gamma = mail.roster().find((entry) => entry.project === 'gamma')?.name ?? ''
+    alpha.send({ type: 'send', id: 1, to: gamma, text: 'never read' })
+    await alpha.next()
+    const told: string[] = []
+    mail.onMailboxChanged((name) => told.push(name))
+    status.revokeLaunch(alphaLaunch.launchId)
+    mail.expire(Date.now() + MAIL_UNREAD_TTL_MS)
+    // Changes are told once the current task is done.
+    await Promise.resolve()
+    expect(new Set(told)).toEqual(new Set([alpha.name, gamma]))
+    expect(
+      mail.mailbox(alpha.name).map(({ direction, delivery }) => ({ direction, delivery }))
+    ).toEqual([
+      {
+        direction: 'sent',
+        delivery: { state: 'returned', reason: `${gamma} did not read it within an hour` }
+      }
+    ])
+  })
+
   it("lets a send-only connection list and send without taking its launch's mail", async () => {
     const { launch, agent, path } = await setup()
     const alphaLaunch = launch('alpha')
@@ -470,6 +580,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       pinned,
       reopened: (...conversation: Parameters<Parameters<WorkerHost['onReopened']>[0]>) =>
         reopening.listener?.(...conversation),
+      mailbox: (name: string) => mail.mailbox(name),
       advance: (ms: number) => {
         now += ms
       },
@@ -599,6 +710,27 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       ok: false,
       error: 'lead-closed'
     })
+  })
+
+  it("keeps a lead's copy of its workers' mail in its mailbox as the message it copies", async () => {
+    const { lead, startWorker, ask, mailbox } = await setup()
+    const alpha = await lead('alpha')
+    const one = await startWorker(alpha)
+    const two = await startWorker(alpha)
+    const sent = await ask(one, { type: 'send', to: two.name, text: 'Which file is yours?' })
+    await two.next()
+    await alpha.next()
+    expect(mailbox(alpha.name).at(-1)).toMatchObject({
+      id: sent.messageId,
+      direction: 'copy',
+      peer: one.name,
+      to: two.name,
+      text: 'Which file is yours?',
+      replyTo: null,
+      delivery: { state: 'delivered' }
+    })
+    expect(mailbox(one.name).at(-1)).toMatchObject({ direction: 'sent', peer: two.name })
+    expect(mailbox(two.name).at(-1)).toMatchObject({ direction: 'received', peer: one.name })
   })
 
   it("tells a worker's conversation that missed the worker prompt that it is a worker, once, before its lead's next message", async () => {

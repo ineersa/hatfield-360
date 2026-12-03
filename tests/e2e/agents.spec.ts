@@ -718,7 +718,9 @@ test('agent launch settings are validated and a missing executable keeps diagnos
 function expectPublicSnapshot(snapshot: AgentSnapshot): void {
   // An exact allowlist catches extra private fields even when nested on a session.
   expect(Object.keys(snapshot).toSorted()).toEqual(['revision', 'sessions'])
-  for (const session of snapshot.sessions) {
+  for (const { mailbox, ...session } of snapshot.sessions) {
+    // A session's mailbox name is the peer name it had, kept once it stops.
+    if (session.peer) expect(mailbox).toBe(session.peer.name)
     expect(Object.keys(session).toSorted()).toEqual([
       'activity',
       'cwd',

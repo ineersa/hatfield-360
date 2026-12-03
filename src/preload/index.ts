@@ -22,6 +22,7 @@ import { COMMIT_MESSAGE_CHANNELS } from '../shared/commit-message-api'
 import { DIAGNOSTICS_CHANNELS } from '../shared/diagnostics-api'
 import { SOURCE_CONTROL_CHANNELS, type HunkOpenTarget } from '../shared/source-control-api'
 import { MEMORY_SEARCH_CHANNELS } from '../shared/memory-search-api'
+import { MAILBOX_CHANNELS } from '../shared/mailbox-api'
 import { LANGUAGE_SERVER_CHANNELS, type LanguageServerStatus } from '../shared/language-server-api'
 import { TERMINAL_CHANNELS, type TerminalCommand, type TerminalExit } from '../shared/terminal-api'
 import { type WorkspaceView, WORKSPACE_CHANNELS } from '../shared/workspace-api'
@@ -52,6 +53,12 @@ const desktopApi: DesktopApi = {
   getAgentSessions: () => ipcRenderer.invoke(AGENT_CHANNELS.get),
   searchMemory: (request) => ipcRenderer.invoke(MEMORY_SEARCH_CHANNELS.search, request),
   recallMemory: (project, id) => ipcRenderer.invoke(MEMORY_SEARCH_CHANNELS.recall, project, id),
+  readMailbox: (name) => ipcRenderer.invoke(MAILBOX_CHANNELS.read, name),
+  subscribeMailboxChanges: (callback) => {
+    const listener = (_event: unknown, name: string): void => callback(name)
+    ipcRenderer.on(MAILBOX_CHANNELS.changed, listener)
+    return () => ipcRenderer.removeListener(MAILBOX_CHANNELS.changed, listener)
+  },
   subscribeAgentNotifications: (callback) => {
     const listener = (_event: unknown, notice: AgentNotification): void => callback(notice)
     ipcRenderer.on(AGENT_CHANNELS.notification, listener)
