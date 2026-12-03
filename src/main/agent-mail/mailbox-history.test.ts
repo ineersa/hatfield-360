@@ -27,4 +27,15 @@ describe('MailboxHistory', () => {
     history.settle('otter-217', 'message-0', { state: 'returned', reason: 'gone' })
     expect(history.of('otter-217').every((each) => each.delivery.state === 'delivered')).toBe(true)
   })
+  it('tells each changed mailbox once for a burst of changes, such as a queue handed over', async () => {
+    const history = new MailboxHistory()
+    const told: string[] = []
+    history.subscribe((name) => told.push(name))
+    for (let index = 0; index < 3; index++) history.add('otter-217', entry(index))
+    history.add('heron-042', entry(0))
+    history.settle('otter-217', 'message-1', { state: 'returned', reason: 'closed' })
+    expect(told).toEqual([])
+    await Promise.resolve()
+    expect(told).toEqual(['otter-217', 'heron-042'])
+  })
 })

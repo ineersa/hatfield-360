@@ -59,6 +59,8 @@ export type AgentSession = {
   trigger: 'user' | 'schedule' | null
   /** Null for a session the app didn't launch, and once its process has exited. */
   peer: AgentPeer | null
+  /** The peer name its mail is kept under, also once it has closed; absent for one that never had one. */
+  mailbox?: string
   updatedAt: number
 }
 export type AgentSnapshot = {

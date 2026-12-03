@@ -261,7 +261,8 @@ export class AgentMailServer {
 
   /** Tells a sender its message went undelivered; notices about notices are dropped. */
   #notice({ message, fromLaunch, toName }: Pending, reason: string): void {
-    if (!fromLaunch) return
+    // A sender that has closed hears nothing; its mailbox already shows the message returned.
+    if (!fromLaunch || this.#names.known(fromLaunch) === undefined) return
     const text = `Your message ${message.id} to ${toName} was not delivered: ${reason}.`
     this.#deliver(fromLaunch, this.#appMail(text, message.id), null)
   }
@@ -274,7 +275,13 @@ export class AgentMailServer {
     this.#delivered.set(launchId, [...(this.#delivered.get(launchId) ?? []), delivered].slice(-100))
   }
 
-  #deliver(launchId: string, message: MailMessage, fromLaunch: string | null): boolean {
+  /** `shown` is the text its mailbox keeps, when the agent is given more than the message (a lead's copy). */
+  #deliver(
+    launchId: string,
+    message: MailMessage,
+    fromLaunch: string | null,
+    shown = message.text
+  ): boolean {
     const receiver = this.#receivers.get(launchId)
     const toName = this.#names.of(launchId)
     const delivered = receiver !== undefined && !receiver.destroyed
@@ -288,8 +295,7 @@ export class AgentMailServer {
             : 'copy',
       peer: message.from,
       to: message.to ?? null,
-      // A lead's copy is shown as the message it copies.
-      text: message.cc === undefined ? message.text : message.text.replace(`${COPY_NOTE}\n\n`, ''),
+      text: shown,
       replyTo: message.replyTo,
       sentAt: message.sentAt,
       delivery: { state: delivered ? 'delivered' : 'queued' }
@@ -508,7 +514,8 @@ export class AgentMailServer {
           to: toName,
           cc: this.#names.of(copyTo.launchId)
         },
-        null
+        null,
+        message.text
       )
     return { type: 'result', id: request.id, ok: true, messageId: message.id, delivered }
   }

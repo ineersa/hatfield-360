@@ -404,10 +404,10 @@ export function AgentSessionRows({
                   {sessionMuted ? <Bell aria-hidden /> : <BellOff aria-hidden />}
                   {sessionMuted ? 'Unmute' : 'Mute'}
                 </ContextMenuItem>
-                {session.peer ? (
+                {session.mailbox ? (
                   <ContextMenuItem
                     onSelect={() => {
-                      const name = session.peer?.name
+                      const name = session.mailbox
                       afterMenu.current = () => {
                         if (name) useMailboxStore.getState().openFromMenu(name)
                       }

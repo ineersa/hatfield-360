@@ -17,10 +17,11 @@ let menuOrigin: HTMLElement | null = null
 document.addEventListener(
   'contextmenu',
   (event) => {
+    const focused = document.activeElement
     menuOrigin =
-      event.target instanceof Element
+      (event.target instanceof Element
         ? event.target.closest<HTMLElement>('button, [tabindex]')
-        : null
+        : null) ?? (focused instanceof HTMLElement && focused !== document.body ? focused : null)
   },
   true
 )
@@ -29,7 +30,8 @@ export const useMailboxStore = create<MailboxState>((set, get) => ({
   name: null,
   returnFocus: null,
   open: (name, returnFocus) => {
-    const focused = returnFocus ?? document.activeElement
+    // An explicit null means nowhere to go back to: the menu's own item will have gone.
+    const focused = returnFocus === undefined ? document.activeElement : returnFocus
     set({ name, returnFocus: focused instanceof HTMLElement ? focused : null })
   },
   openFromMenu: (name) => get().open(name, menuOrigin),

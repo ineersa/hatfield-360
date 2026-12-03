@@ -38,6 +38,8 @@ type TrackedLaunch = {
 }
 const launches = new Map<string, TrackedLaunch>()
 let revision = 0
+/** Each session's latest peer name, so its mailbox stays reachable after it closes. */
+const mailboxNames = new Map<string, string>()
 
 export function agentSnapshot(owner: WebContents): AgentSnapshot {
   const launchOf = new Map([...launches].map(([launchId, { session }]) => [session.id, launchId]))
@@ -47,12 +49,16 @@ export function agentSnapshot(owner: WebContents): AgentSnapshot {
       .filter((record) => record.owner === owner)
       .map(({ session }) => {
         const launchId = session.process === 'running' ? launchOf.get(session.id) : undefined
+        const peer = launchId ? agentMailServer.peer(launchId) : null
+        if (peer) mailboxNames.set(session.id, peer.name)
+        const mailbox = mailboxNames.get(session.id)
         return {
           ...session,
           ...(launchId && agentMailServer.stopped(launchId)
             ? { activity: 'idle' as const, tool: null }
             : {}),
-          peer: launchId ? agentMailServer.peer(launchId) : null
+          peer,
+          ...(mailbox === undefined ? {} : { mailbox })
         }
       })
   }

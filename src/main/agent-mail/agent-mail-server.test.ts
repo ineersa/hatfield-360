@@ -315,6 +315,31 @@ describe.skipIf(process.platform === 'win32')('agent mail socket', () => {
     ])
   })
 
+  it('files no notice for a sender that closed before its message came back, under any name', async () => {
+    const { launch, agent, mail, status } = await setup()
+    const alphaLaunch = launch('alpha')
+    const alpha = await agent(alphaLaunch)
+    launch('gamma')
+    const gamma = mail.roster().find((entry) => entry.project === 'gamma')?.name ?? ''
+    alpha.send({ type: 'send', id: 1, to: gamma, text: 'never read' })
+    await alpha.next()
+    const told: string[] = []
+    mail.onMailboxChanged((name) => told.push(name))
+    status.revokeLaunch(alphaLaunch.launchId)
+    mail.expire(Date.now() + MAIL_UNREAD_TTL_MS)
+    // Changes are told once the current task is done.
+    await Promise.resolve()
+    expect(new Set(told)).toEqual(new Set([alpha.name, gamma]))
+    expect(
+      mail.mailbox(alpha.name).map(({ direction, delivery }) => ({ direction, delivery }))
+    ).toEqual([
+      {
+        direction: 'sent',
+        delivery: { state: 'returned', reason: `${gamma} did not read it within an hour` }
+      }
+    ])
+  })
+
   it("lets a send-only connection list and send without taking its launch's mail", async () => {
     const { launch, agent, path } = await setup()
     const alphaLaunch = launch('alpha')

@@ -4,6 +4,8 @@ import { MAILBOX_LIMIT, type MailboxDelivery, type MailboxEntry } from '../../sh
 export class MailboxHistory {
   readonly #logs = new Map<string, MailboxEntry[]>()
   readonly #listeners = new Set<(name: string) => void>()
+  /** Mailboxes changed since listeners were last told: a burst (a queue handed over) is told once. */
+  readonly #changedNames = new Set<string>()
 
   add(owner: string, entry: MailboxEntry): void {
     const log = this.#logs.get(owner) ?? []
@@ -31,6 +33,12 @@ export class MailboxHistory {
   }
 
   #changed(owner: string): void {
-    for (const listener of this.#listeners) listener(owner)
+    if (this.#changedNames.size === 0)
+      queueMicrotask(() => {
+        const names = [...this.#changedNames]
+        this.#changedNames.clear()
+        for (const name of names) for (const listener of this.#listeners) listener(name)
+      })
+    this.#changedNames.add(owner)
   }
 }

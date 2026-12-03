@@ -123,8 +123,10 @@ function mailboxPeer(
   active: string | null,
   sessions: readonly AgentSession[]
 ): string | undefined {
-  const peers = sessions.filter((session) => session.peer && terminals.includes(session.terminalId))
-  return (peers.find((session) => session.terminalId === active) ?? peers[0])?.peer?.name
+  const peers = sessions.filter(
+    (session) => session.mailbox && terminals.includes(session.terminalId)
+  )
+  return (peers.find((session) => session.terminalId === active) ?? peers[0])?.mailbox
 }
 
 /** Terminal tabs in the Agents view: a tab strip over each tab's split panes. */

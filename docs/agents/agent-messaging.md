@@ -60,7 +60,9 @@ The Agents list shows the relation: each stays under its own project; a worker's
 The user can read an agent's mail: **Mailbox** in its row's menu in the Agents list, or in its tab's menu (the active pane's agent), opens a dialog for any agent with a peer name.
 
 - Main keeps a log per peer name (`mailbox-history.ts`), written by the mail server as it delivers. It holds mail the agent sent, mail it received, the copies of its workers' mail it got as a lead, and the app's notices to it. Each entry has the message ID, its `reply_to`, and how it ended up: delivered, queued (the recipient isn't receiving yet) or returned with the reason.
-- The log lasts for the app's run and keeps the latest 500 messages per agent (`MAILBOX_LIMIT`). A closed agent's log stays readable under its name, which is never given to another agent.
+- The log lasts for the app's run and keeps the latest 500 messages per agent (`MAILBOX_LIMIT`). An agent's log is kept under its name after it closes; names are never given to another agent. Each agent session carries the name as `mailbox`, also once its process has stopped, so a stopped row still listed keeps its Mailbox item. A closed worker leaves the Agents list; its mail with its lead stays in the lead's mailbox.
+- Changes are told once per mailbox per burst (a queue handed over at once is one change).
+- A notice that a message came back goes only to a sender still open: a closed sender's mailbox already shows the message as returned.
 - The renderer reads a log with `readMailbox(name)` and reads it again when `subscribeMailboxChanges` names that peer, so an open dialog updates.
 - The dialog lists correspondents (All mail, each peer, App notices) beside the conversation: sent mail on the right, received on the left, a copy with a dashed outline, notices centered. A reply quotes the message it answers; selecting the quote goes to it.
 

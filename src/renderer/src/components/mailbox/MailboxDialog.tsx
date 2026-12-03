@@ -215,8 +215,11 @@ function Message({
 function Mailbox({ name }: { name: string }): React.JSX.Element {
   const { entries, error } = useMailbox(name)
   const all = useAgentSessionStore((state) => state.sessions)
+  // A closed agent keeps its mailbox name; an open one with the same name wins.
   const sessions = new Map(
-    all.flatMap((session) => (session.peer ? [[session.peer.name, session] as const] : []))
+    all
+      .toSorted((a, b) => Number(a.peer !== null) - Number(b.peer !== null))
+      .flatMap((session) => (session.mailbox ? [[session.mailbox, session] as const] : []))
   )
   const owner = sessions.get(name)
   const relation = owner ? peerRelation(owner, all)?.split(' · ').slice(1).join(' · ') : null
@@ -282,6 +285,13 @@ function Mailbox({ name }: { name: string }): React.JSX.Element {
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={(event) => {
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+        // Elsewhere (a reply quote, the conversation) the arrows scroll as usual.
+        const target = event.target
+        if (
+          target !== input.current &&
+          !(target instanceof Element && target.closest('[aria-label="Correspondents"]'))
+        )
+          return
         event.preventDefault()
         step(event.key === 'ArrowDown' ? 1 : -1)
       }}
