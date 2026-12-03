@@ -67,3 +67,17 @@ describe('copyInstructionsFile', () => {
     await expect(readFile(join(folder, 'copy.workspace.md'))).rejects.toThrow('ENOENT')
   })
 })
+
+describe('language server options', () => {
+  it("keep the block as the user wrote it through the app's own saves, and drop one that isn't an object", async () => {
+    const languageServers = { Go: { settings: { gopls: { staticcheck: true } } } }
+    await writeFile(file, JSON.stringify({ version: 1, folders: [], languageServers }))
+    const read = await readWorkspaceFile(file)
+    if (read.status !== 'ok') throw new Error('Expected the workspace to read')
+    await writeWorkspaceFile(file, { ...read, folders: [{ path: folder, kind: 'folder' }] })
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ languageServers })
+
+    await writeFile(file, JSON.stringify({ version: 1, folders: [], languageServers: ['Go'] }))
+    expect(await readWorkspaceFile(file)).toEqual({ status: 'ok', folders: [] })
+  })
+})
