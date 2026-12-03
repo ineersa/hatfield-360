@@ -436,6 +436,8 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
   async function setup(options: { cap?: number } = {}) {
     let now = 1_000_000_000
     let records: WorkerRecord[] = []
+    let recordsReadable = true
+    let beforeClose: (() => Promise<void>) | undefined
     const folders = FOLDERS.map((folder) => ({ ...folder }))
     /** Recent history, newest first. */
     const history: SavedConversation[] = []
@@ -458,6 +460,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       stopTurn: async () => undefined,
       closePane: async (launchId) => {
         if (pinned.has(launchId)) return false
+        await beforeClose?.()
         status.revokeLaunch(launchId)
         return true
       },
@@ -466,9 +469,17 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       },
       folders: async () => folders,
       recent: async (sessionId) =>
-        history.filter((entry) => sessionId === undefined || entry.sessionId === sessionId),
+        history
+          .filter((entry) => sessionId === undefined || entry.sessionId === sessionId)
+          .map((entry) => ({
+            ...entry,
+            folder: folders.find((folder) => folder.path === entry.folder?.path)
+          })),
       cap: () => options.cap ?? 4,
-      loadRecords: async () => records,
+      loadRecords: async () => {
+        if (!recordsReadable) throw new Error('Cannot read worker records')
+        return records
+      },
       saveRecords: async (saved) => {
         records = saved
       }
@@ -514,6 +525,23 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
         ...fields
       })
       expect(answer).toEqual({ ok: true, status: 'accepted' })
+      const launched = launches.find((entry) => entry.credential.launchId === credential.launchId)
+      if (
+        launched &&
+        !history.some(
+          (entry) =>
+            entry.provider === launched.request.provider &&
+            entry.sessionId === sessionId &&
+            entry.folder?.path === launched.request.folder.path
+        )
+      )
+        history.push({
+          provider: launched.request.provider,
+          sessionId,
+          folder: launched.request.folder,
+          title: null,
+          lastModified: savedAt(1)
+        })
     }
     const connect = async (credential: Credential): Promise<Client> => {
       const client = await connectClient(path)
@@ -561,9 +589,35 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       const client = await connect(launched.credential)
       return { ...client, credential: launched.credential, request: launched.request }
     }
-    const restartMail = async () => {
+    const restartMail = async (abrupt = false) => {
+      const beforeShutdown = structuredClone(records)
       await mail.stop()
+      if (abrupt) {
+        records = beforeShutdown
+        for (const launch of status.snapshot()) status.revokeLaunch(launch.launchId)
+      }
       ;({ mail, path } = await startMail())
+    }
+    const restore = async (
+      project: string,
+      sessionId: string,
+      ambiguous: string[] = [],
+      provider: 'claude' | 'hatfield' = 'claude',
+      saved: string[] = []
+    ) => {
+      const credential = status.registerLaunch({
+        terminalId: `restored-${project}`,
+        cwd: `/work/${project}`,
+        agent: { provider, project }
+      })
+      reopening.listener?.(
+        credential.launchId,
+        { provider, sessionId, cwd: `/work/${project}` },
+        ambiguous,
+        saved
+      )
+      await snapshot(credential, sessionId, { provider })
+      return { ...(await connect(credential)), credential }
     }
     return {
       status,
@@ -574,6 +628,14 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       ask,
       startWorker,
       restartMail,
+      restore,
+      failRecordReads: () => {
+        recordsReadable = false
+      },
+      beforeClose: (action: () => Promise<void>) => {
+        beforeClose = action
+      },
+      records: () => structuredClone(records),
       peer: (launchId: string) => mail.peer(launchId),
       folders,
       history,
@@ -587,6 +649,335 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       roster: () => mail.roster()
     }
   }
+
+  it('persists open workers before shutdown and restores their lead authority after abrupt restart', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    expect(context.records()).toEqual([
+      {
+        lead: '["claude","alpha-session",null]',
+        name: worker.name,
+        provider: 'claude',
+        sessionId: 'worker-session',
+        folder: 'docs',
+        path: '/work/docs'
+      }
+    ])
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'alpha-session')
+    const restoredWorker = await context.restore('docs', 'worker-session')
+    expect(restoredWorker.worker).toBe(true)
+    expect(restoredWorker.name).toBe(worker.name)
+    expect(await context.ask(restoredLead, { type: 'read', name: worker.name })).toMatchObject({
+      ok: true,
+      worker: worker.name
+    })
+    expect((await context.ask(restoredLead, { type: 'agents' })).agents).toContainEqual(
+      expect.objectContaining({
+        name: worker.name,
+        worker: true,
+        lead: restoredLead.name,
+        yours: true
+      })
+    )
+    await mailFrom(restoredWorker)
+    expect(
+      await context.ask(restoredWorker, { type: 'send', to: 'lead', text: 'Restored address' })
+    ).toMatchObject({ ok: true })
+    expect(await mailFrom(restoredLead)).toMatchObject({ text: 'Restored address' })
+    await context.snapshot(restoredWorker.credential, 'worker-session', working('after-restart'))
+    await context.snapshot(restoredWorker.credential, 'worker-session', {
+      turn: { id: 'after-restart', status: 'completed', response: 'Restored reply' }
+    })
+    expect(await mailFrom(restoredLead)).toHaveProperty(
+      'text',
+      expect.stringContaining('Restored reply')
+    )
+  })
+
+  it('keeps a worker ordinary until its absent lead is uniquely reopened', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const restoredWorker = await context.restore('docs', 'worker-session')
+    expect(restoredWorker.worker).toBe(false)
+    expect(await mailFrom(restoredWorker)).toHaveProperty(
+      'text',
+      expect.stringContaining('ordinary peer')
+    )
+    const restoredLead = await context.restore('alpha', 'alpha-session')
+    expect(context.peer(restoredWorker.credential.launchId)).toMatchObject({
+      worker: true,
+      lead: restoredLead.name
+    })
+    expect(await context.ask(restoredLead, { type: 'read', name: worker.name })).toMatchObject({
+      ok: true
+    })
+  })
+
+  it('does not grant ownership to the first of duplicate saved lead panes', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'alpha-session', [
+      '["claude","alpha-session",null]'
+    ])
+    expect(await mailFrom(restoredLead)).toHaveProperty(
+      'text',
+      expect.stringContaining('more than one pane')
+    )
+    expect(await context.ask(restoredLead, { type: 'read', name: worker.name })).toMatchObject({
+      ok: false,
+      error: 'ownership-conflict'
+    })
+    const restoredWorker = await context.restore('docs', 'worker-session', [
+      '["claude","alpha-session",null]'
+    ])
+    expect(restoredWorker.worker).toBe(false)
+    expect(context.peer(restoredWorker.credential.launchId)).toMatchObject({
+      worker: false,
+      lead: null
+    })
+  })
+
+  it('offers a worker absent after restart as closed and resumes it under its original lead', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'alpha-session')
+    expect(await context.ask(restoredLead, { type: 'agents', show: 'closed' })).toMatchObject({
+      closed: [{ name: worker.name, provider: 'claude', folder: 'docs' }]
+    })
+    expect(await context.ask(restoredLead, { type: 'resume', name: worker.name })).toMatchObject({
+      ok: true,
+      worker: worker.name
+    })
+  })
+
+  it('does not attach either duplicate worker pane or allow a third resume', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'alpha-session')
+    const first = await context.restore('docs', 'worker-session', [
+      '["claude","worker-session",null]'
+    ])
+    const second = await context.restore('docs', 'worker-session')
+    expect([first.worker, second.worker]).toEqual([false, false])
+    await mailFrom(restoredLead)
+    expect(await context.ask(restoredLead, { type: 'resume', name: worker.name })).toMatchObject({
+      ok: false,
+      error: 'unknown-worker'
+    })
+  })
+
+  it('restores Hatfield lead identity only in its recorded folder', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha', '1', 'hatfield')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const restoredWorker = await context.restore('docs', 'worker-session')
+    await context.restore('beta', '1', [], 'hatfield')
+    expect(context.peer(restoredWorker.credential.launchId)).toMatchObject({
+      worker: false,
+      lead: null
+    })
+    const restoredLead = await context.restore('alpha', '1', [], 'hatfield')
+    expect(context.peer(restoredWorker.credential.launchId)).toMatchObject({
+      worker: true,
+      lead: restoredLead.name
+    })
+    expect(await context.ask(restoredLead, { type: 'read', name: worker.name })).toMatchObject({
+      ok: true
+    })
+  })
+
+  it('keeps an attached restored worker when its lead changes conversation', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'alpha-session')
+    const restoredWorker = await context.restore('docs', 'worker-session')
+    await context.snapshot(restoredLead.credential, 'new-lead-session', { sessionEpoch: 2 })
+    expect(context.peer(restoredWorker.credential.launchId)).toMatchObject({
+      worker: true,
+      lead: restoredLead.name
+    })
+    expect(context.records()[0]?.lead).toBe('["claude","new-lead-session",null]')
+    expect(await context.ask(restoredLead, { type: 'read', name: worker.name })).toMatchObject({
+      ok: true
+    })
+  })
+
+  it('reattaches after duplicate saved leads are closed and one unique lead reopens', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const ambiguity = ['["claude","alpha-session",null]']
+    const first = await context.restore('alpha', 'alpha-session', ambiguity)
+    const second = await context.restore('alpha', 'alpha-session', ambiguity)
+    const restoredWorker = await context.restore('docs', 'worker-session', ambiguity)
+    expect(restoredWorker.worker).toBe(false)
+    context.status.revokeLaunch(first.credential.launchId)
+    context.status.revokeLaunch(second.credential.launchId)
+    const unique = await context.restore('alpha', 'alpha-session', [])
+    expect(context.peer(restoredWorker.credential.launchId)).toMatchObject({
+      worker: true,
+      lead: unique.name
+    })
+  })
+
+  it('keeps a temporarily ordinary worker in charge of children it started', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const ordinary = await context.restore('docs', 'worker-session')
+    await mailFrom(ordinary)
+    const child = await context.startWorker(ordinary)
+    await context.snapshot(child.credential, 'child-session')
+    await context.restore('alpha', 'alpha-session')
+    expect(await mailFrom(ordinary)).toHaveProperty(
+      'text',
+      expect.stringContaining('now lead workers')
+    )
+    expect(context.peer(ordinary.credential.launchId)).toMatchObject({ worker: false, lead: null })
+    expect(await context.ask(ordinary, { type: 'read', name: child.name })).toMatchObject({
+      ok: true
+    })
+  })
+
+  it('settles close_worker even if the worker becomes ambiguous before its exit', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'alpha-session')
+    await context.restore('docs', 'worker-session')
+    context.beforeClose(async () => {
+      await context.restore('docs', 'worker-session', ['["claude","worker-session",null]'])
+    })
+    restoredLead.send({ type: 'close', id: 990, name: worker.name })
+    expect(await mailFrom(restoredLead)).toHaveProperty(
+      'text',
+      expect.stringContaining('more than one pane')
+    )
+    expect(await restoredLead.next()).toMatchObject({ type: 'result', id: 990, ok: true })
+  })
+
+  it('preserves unavailable workers and refreshes availability on each closed listing and resume', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.ask(lead, { type: 'close', name: worker.name })
+    const saved = context.history.splice(0)
+    expect(await context.ask(lead, { type: 'agents', show: 'closed' })).toMatchObject({
+      closed: []
+    })
+    expect(await context.ask(lead, { type: 'resume', name: worker.name })).toMatchObject({
+      ok: false,
+      error: 'unknown-session'
+    })
+    const another = await context.startWorker(lead)
+    await context.snapshot(another.credential, 'another-session')
+    expect(context.records().map((entry) => entry.sessionId)).toEqual([
+      'another-session',
+      'worker-session'
+    ])
+    context.history.push(...saved)
+    expect(await context.ask(lead, { type: 'agents', show: 'closed' })).toMatchObject({
+      closed: [{ name: worker.name, provider: 'claude', folder: 'docs' }]
+    })
+    expect(await context.ask(lead, { type: 'resume', name: worker.name })).toMatchObject({
+      ok: true
+    })
+  })
+
+  it('preserves unreadable records and reports that no relation was restored', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    context.failRecordReads()
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'alpha-session')
+    expect(await mailFrom(restoredLead)).toHaveProperty(
+      'text',
+      expect.stringContaining('saved file is preserved')
+    )
+    const restoredWorker = await context.restore('docs', 'worker-session')
+    expect(restoredWorker.worker).toBe(false)
+    expect(await context.ask(restoredLead, { type: 'agents', show: 'closed' })).toMatchObject({
+      closed: []
+    })
+    expect(await context.ask(restoredLead, { type: 'resume', name: worker.name })).toMatchObject({
+      ok: false,
+      error: 'unknown-worker'
+    })
+    const fresh = await context.startWorker(restoredLead)
+    await context.snapshot(fresh.credential, 'new-session')
+    expect(context.records().map((entry) => entry.sessionId)).toEqual(['worker-session'])
+  })
+
+  it('does not resume a worker whose saved pane has not registered yet', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.restartMail(true)
+    const saved = ['["claude","alpha-session",null]', '["claude","worker-session",null]']
+    const restoredLead = await context.restore('alpha', 'alpha-session', [], 'claude', saved)
+    expect(await mailFrom(restoredLead)).toHaveProperty(
+      'text',
+      expect.stringContaining('pending restoration')
+    )
+    expect(await context.ask(restoredLead, { type: 'agents', show: 'closed' })).toMatchObject({
+      closed: []
+    })
+    expect(await context.ask(restoredLead, { type: 'resume', name: worker.name })).toMatchObject({
+      ok: false,
+      error: 'session-open'
+    })
+    const restoredWorker = await context.restore('docs', 'worker-session', [], 'claude', saved)
+    expect(restoredWorker.worker).toBe(true)
+    expect(await context.ask(restoredLead, { type: 'read', name: worker.name })).toMatchObject({
+      ok: true
+    })
+  })
+
+  it('retains a closed worker reply when its conversation is reopened in the same run', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session', {
+      turn: { id: 'reply-turn', status: 'completed', response: 'Retained reply' },
+      activeSubagents: 0
+    })
+    await mailFrom(lead)
+    await context.ask(lead, { type: 'close', name: worker.name })
+    await context.restore('docs', 'worker-session')
+    expect(
+      await context.ask(lead, { type: 'read', name: worker.name, view: 'reply' })
+    ).toMatchObject({ ok: true, reading: { content: 'Retained reply' } })
+  })
 
   it('shows user-started assistants each other and their own workers, and a worker only its lead and siblings', async () => {
     const { lead, startWorker, ask } = await setup()

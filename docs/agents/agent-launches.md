@@ -48,7 +48,7 @@ pnpm build
 E2E_AGENT_DEMO=1 pnpm exec playwright test --config config/playwright.config.mts agents.spec.ts --workers=1
 ```
 
-On Linux without a display, insert `xvfb-run -a` before `pnpm exec`. Recording is opt-in; Playwright's FFmpeg support must be installed (`pnpm exec playwright install ffmpeg`). The test saves the working, needs-input and outcome screenshots, `trace.zip`, and `agent-sessions.webm` under `test-results/agents-demo/`. Open the trace with `pnpm exec playwright show-trace test-results/agents-demo/trace.zip`. Screenshots and recording are evidence, not baselines. These scenarios prove app integration, not real provider hook behavior.
+On Linux without a display or outside the Hatfield sandbox, insert `xvfb-run -a` before `pnpm exec`. Xvfb has crashed at startup inside the Hatfield sandbox; sandboxed agents use the existing display with `APP_BACKGROUND_LAUNCH=1` hidden launches, so the suite's clipboard specs use the real clipboard. Recording is opt-in; Playwright's FFmpeg support must be installed (`pnpm exec playwright install ffmpeg`). The test saves the working, needs-input and outcome screenshots, `trace.zip`, and `agent-sessions.webm` under `test-results/agents-demo/`. Open the trace with `pnpm exec playwright show-trace test-results/agents-demo/trace.zip`. Screenshots and recording are evidence, not baselines. These scenarios prove app integration, not real provider hook behavior.
 
 The Working filter includes sessions whose main turn is working or which report active subagents; a session may need input while work continues. Scripts have an independent icon/count even in Idle. Missing background telemetry is never represented as a reported zero.
 

@@ -52,8 +52,8 @@ type Reopened = Parameters<WorkerHost['onReopened']>[0]
 let reopened: Reopened | undefined
 
 /** The app is reopening a conversation in a pane: a closed worker's is that worker again. */
-export const workerConversationReopened: Reopened = (launchId, conversation) =>
-  reopened?.(launchId, conversation)
+export const workerConversationReopened: Reopened = (launchId, conversation, ambiguous, saved) =>
+  reopened?.(launchId, conversation, ambiguous, saved)
 
 // Only folders shown in Projects: the Agents list groups by them, so a worker is listed under its own.
 function projectFolders(folders: WorkspaceView['folders']) {

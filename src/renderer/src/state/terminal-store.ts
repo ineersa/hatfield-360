@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { useShellLayoutStore } from './shell-layout-store'
 import { useAgentSessionStore } from './agent-session-store'
 import { pinnedTabIds, stripOrder } from './pinned-sessions'
+import { pinKey } from '../../../shared/pinned-session'
 
 export type TerminalTab = {
   id: string
@@ -114,3 +115,13 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     if (next) set({ activeTabId: next.id })
   }
 }))
+
+useAgentSessionStore.subscribe((next, previous) => {
+  for (const session of next.sessions) {
+    if (!session.initiallyMuted || !session.providerSessionId) continue
+    if (previous.sessions.some((entry) => entry.id === session.id && entry.providerSessionId))
+      continue
+    const key = pinKey(session)
+    if (key) useTerminalStore.getState().setMuted(key, true)
+  }
+})

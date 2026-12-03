@@ -16,7 +16,7 @@ export type WorkerLaunch = {
   resume?: string
 }
 
-/** A closed worker its lead can resume, kept under the lead's conversation. */
+/** A durable lead-worker relation, whether its worker is open or closed. */
 export type WorkerRecord = {
   lead: string
   name: string
@@ -49,7 +49,9 @@ export type WorkerHost = {
   onReopened: (
     listener: (
       launchId: string,
-      conversation: { provider: MailProvider; sessionId: string; cwd: string }
+      conversation: { provider: MailProvider; sessionId: string; cwd: string },
+      ambiguous?: string[],
+      saved?: string[]
     ) => void
   ) => void
   folders: () => Promise<WorkspaceFolder[]>

@@ -1,8 +1,9 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { workerRecordsFile } from './worker-records-file'
+import { ClosedWorkers } from './closed-workers'
 
 describe('workerRecordsFile', () => {
   const folders: string[] = []
@@ -30,14 +31,75 @@ describe('workerRecordsFile', () => {
     expect(await workerRecordsFile(() => path).load()).toEqual([otter])
   })
 
-  it('holds nothing when the file is missing or is not JSON', async () => {
+  it('holds nothing when the file is missing', async () => {
     const path = await file()
-    expect(await workerRecordsFile(() => path).load()).toEqual([])
-    await writeFile(path, '{ not json')
     expect(await workerRecordsFile(() => path).load()).toEqual([])
   })
 
-  it('drops entries that are not complete records', async () => {
+  it('preserves unreadable state rather than replacing it with new relations', async () => {
+    const path = await file()
+    await writeFile(path, '{ not json')
+    const records = workerRecordsFile(() => path)
+    await expect(records.load()).rejects.toThrow(SyntaxError)
+    await expect(records.save([otter])).rejects.toThrow('refusing to overwrite')
+    expect(await readFile(path, 'utf8')).toBe('{ not json')
+  })
+
+  it('preserves a non-array records file', async () => {
+    const path = await file()
+    await writeFile(path, '{}')
+    const records = workerRecordsFile(() => path)
+    await expect(records.load()).rejects.toThrow('Invalid worker records file')
+    await expect(records.save([])).rejects.toThrow('refusing to overwrite')
+    expect(await readFile(path, 'utf8')).toBe('{}')
+  })
+
+  it('refuses competing names for the same conversation without overwriting the evidence', async () => {
+    const path = await file()
+    const contents = JSON.stringify([otter, { ...otter, name: 'lynx-333', lead: 'other-lead' }])
+    await writeFile(path, contents)
+    const records = workerRecordsFile(() => path)
+    await expect(records.load()).rejects.toThrow('Ambiguous worker records')
+    await expect(records.save([])).rejects.toThrow('refusing to overwrite')
+    expect(await readFile(path, 'utf8')).toBe(contents)
+  })
+
+  it('refuses the same worker name assigned to two conversations', async () => {
+    const path = await file()
+    await writeFile(path, JSON.stringify([otter, { ...otter, sessionId: 'different-session' }]))
+    const records = workerRecordsFile(() => path)
+    await expect(records.load()).rejects.toThrow('Ambiguous worker records')
+    await expect(records.save([])).rejects.toThrow('refusing to overwrite')
+  })
+
+  it('keeps the most recently closed twenty without discarding active workers', async () => {
+    const path = await file()
+    const fileStore = workerRecordsFile(() => path)
+    const records = new ClosedWorkers(fileStore.save)
+    for (let index = 0; index < 19; index++)
+      records.add({ ...otter, name: `old-${index}`, sessionId: `old-${index}` })
+    for (let index = 0; index < 4; index++) {
+      records.attached(`active-${index}`, true)
+      records.add({ ...otter, name: `active-${index}`, sessionId: `active-${index}` })
+    }
+    expect(records.entries()).toHaveLength(23)
+    records.attached('active-2', false)
+    records.attached('active-0', false)
+    records.attached('active-3', false)
+    records.attached('active-1', false)
+    await records.saved()
+    const saved = await fileStore.load()
+    expect(saved).toHaveLength(20)
+    expect(saved.slice(0, 4).map((entry) => entry.name)).toEqual([
+      'active-1',
+      'active-3',
+      'active-0',
+      'active-2'
+    ])
+    expect(saved.at(-1)?.name).toBe('old-3')
+  })
+
+  it('refuses partial restoration from an invalid records file', async () => {
     const path = await file()
     await writeFile(
       path,
@@ -49,6 +111,8 @@ describe('workerRecordsFile', () => {
         'text'
       ])
     )
-    expect(await workerRecordsFile(() => path).load()).toEqual([otter])
+    const records = workerRecordsFile(() => path)
+    await expect(records.load()).rejects.toThrow('Invalid worker record')
+    await expect(records.save([])).rejects.toThrow('refusing to overwrite')
   })
 })

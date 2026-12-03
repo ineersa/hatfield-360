@@ -2,9 +2,10 @@ import type { WorkerRecord } from './worker-host'
 
 const KEPT_PER_LEAD = 20
 
-/** Closed workers by lead session, most recent first, saved whenever they change. */
+/** Durable worker relations; only unattached records are offered as closed workers. */
 export class ClosedWorkers {
   #records: WorkerRecord[] = []
+  #active = new Set<string>()
   #saving: Promise<void> = Promise.resolve()
   readonly #save: (records: WorkerRecord[]) => Promise<void>
 
@@ -20,12 +21,24 @@ export class ClosedWorkers {
     return this.#records.map((record) => record.name)
   }
 
+  entries(): WorkerRecord[] {
+    return [...this.#records]
+  }
+
+  attached(name: string, active: boolean): void {
+    if (active) this.#active.add(name)
+    else if (this.#active.delete(name)) {
+      const record = this.#records.find((entry) => entry.name === name)
+      if (record) this.add(record, true)
+    }
+  }
+
   of(lead: string): WorkerRecord[] {
-    return this.#records.filter((record) => record.lead === lead)
+    return this.#records.filter((record) => record.lead === lead && !this.#active.has(record.name))
   }
 
   find(lead: string, name: string): WorkerRecord | undefined {
-    return this.#records.find((record) => record.lead === lead && record.name === name)
+    return this.of(lead).find((record) => record.name === name)
   }
 
   /** The closed worker whose conversation this is; a provider's session IDs can repeat across folders. */
@@ -45,18 +58,20 @@ export class ClosedWorkers {
     this.#persist()
   }
 
-  add(record: WorkerRecord): void {
+  add(record: WorkerRecord, closed = false): void {
+    const previous = this.#records.find((entry) => entry.name === record.name)
+    if (!closed && previous && JSON.stringify(previous) === JSON.stringify(record)) return
     const others = this.#records.filter((entry) => entry.name !== record.name)
-    const kept = others.filter((entry) => entry.lead === record.lead).slice(0, KEPT_PER_LEAD - 1)
+    const kept = others
+      .filter((entry) => entry.lead === record.lead && !this.#active.has(entry.name))
+      .slice(0, KEPT_PER_LEAD - (this.#active.has(record.name) ? 0 : 1))
     this.#records = [
       record,
-      ...others.filter((entry) => entry.lead !== record.lead || kept.includes(entry))
+      ...others.filter(
+        (entry) =>
+          entry.lead !== record.lead || this.#active.has(entry.name) || kept.includes(entry)
+      )
     ]
-    this.#persist()
-  }
-
-  remove(record: WorkerRecord): void {
-    this.#records = this.#records.filter((entry) => entry !== record)
     this.#persist()
   }
 

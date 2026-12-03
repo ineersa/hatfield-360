@@ -15,6 +15,7 @@ import {
   workerConversationReopened
 } from '../agent-mail/worker-panes'
 import { isPlainObject } from '../../shared/plain-object'
+import type { PaneLayout } from '../../shared/terminal-workspace-api'
 import { agentSnapshot, trackAgentSessions } from '../agent-status/agent-sessions'
 import { worktreeStore } from '../git/worktree-store'
 import { linkedWorktrees } from '../../shared/project-repositories'
@@ -110,7 +111,8 @@ export function registerAgentIpc(): void {
           { ...size, cwd: await existingDirectory(request.folder.path) },
           request.resume,
           (launchId) => settle({ launchId }),
-          added.last
+          added.last,
+          true
         )
         settle({
           error: new Error("Agent status isn't available, so the worker can't be reached.")
@@ -165,6 +167,20 @@ export function registerAgentIpc(): void {
         target.recent.generation !== (await workspaceStore.view()).terminalGeneration
       )
         throw new Error('The workspace has changed.')
+      const identities = new Set<string>()
+      const ambiguous = new Set<string>()
+      const collect = (pane: PaneLayout): void => {
+        if (pane.kind === 'split') {
+          collect(pane.first)
+          collect(pane.second)
+        } else if (pane.agent) {
+          const key = conversationKey({ ...pane.agent, cwd: pane.cwd })
+          if (!key) return
+          if (identities.has(key)) ambiguous.add(key)
+          identities.add(key)
+        }
+      }
+      for (const tab of (await workspaceStore.view()).terminals?.tabs ?? []) collect(tab.layout)
       return launch(
         event.sender,
         provider,
@@ -179,7 +195,12 @@ export function registerAgentIpc(): void {
         { ...size, cwd: directory },
         id,
         (launchId) =>
-          workerConversationReopened(launchId, { provider, sessionId: id, cwd: directory })
+          workerConversationReopened(
+            launchId,
+            { provider, sessionId: id, cwd: directory },
+            [...ambiguous],
+            [...identities]
+          )
       )
     }
     if (isTerminalId(target.sourceTerminalId)) {

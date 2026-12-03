@@ -11,10 +11,12 @@ Electron desktop app: React renderer, Node main process, sandboxed preload bridg
 | Complete gate             | `pnpm verify` = `pnpm check` + `pnpm test:e2e` (what the task hooks run)        |
 | Fast gate                 | `pnpm check` (format, lint incl. type-aware rules, typecheck, knip, unit tests) |
 | Unit tests                | `pnpm test [path]`                                                              |
-| E2E (builds first)        | `pnpm test:e2e` (Linux: `xvfb-run -a pnpm test:e2e`, own display and clipboard) |
+| E2E (builds first)        | `pnpm test:e2e` (Linux: see the display guidance below)                         |
 | Package installers        | `pnpm package` (current OS only, into `release/`)                               |
 | Format fix                | `pnpm format`                                                                   |
 | Single tools              | `pnpm lint`, `pnpm typecheck`, `pnpm knip`                                      |
+
+On Linux without a display or outside the Hatfield sandbox, use `xvfb-run -a pnpm test:e2e` for an isolated display and clipboard. Inside the Hatfield sandbox, Xvfb has crashed at startup; sandboxed agents use the existing display with `APP_BACKGROUND_LAUNCH=1` hidden launches. The suite's clipboard specs then use the real clipboard.
 
 > [!IMPORTANT]
 > Run `pnpm verify` after your last edit and before every push (`pnpm check` alone while iterating). Never `--no-verify`, and never silence a lint rule with a disable comment.
