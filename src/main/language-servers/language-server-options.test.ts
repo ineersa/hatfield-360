@@ -212,14 +212,14 @@ describe('mergeOptions', () => {
     expect(
       mergeOptions(
         base,
-        [
-          {
+        {
+          user: {
             settings: {
               intelephense: { files: { exclude: ['vendor'] }, format: { enable: false } }
             }
           },
-          { settings: { intelephense: { format: { enable: true } } } }
-        ],
+          workspace: { settings: { intelephense: { format: { enable: true } } } }
+        },
         owned
       )
     ).toEqual({
@@ -239,14 +239,34 @@ describe('mergeOptions', () => {
     expect(
       mergeOptions(
         fresh,
-        [{ initializationOptions: { storagePath: '/tmp/x', clearCache: true, licenceKey: 'K' } }],
+        {
+          user: {
+            initializationOptions: { storagePath: '/tmp/x', clearCache: true, licenceKey: 'K' }
+          }
+        },
         owned
       ).initializationOptions
     ).toEqual({ storagePath: '/app/intelephense', licenceKey: 'K' })
   })
 
+  it('lets the user replace an object of options, but not the workspace', () => {
+    const rust = {
+      initializationOptions: { cargo: { buildScripts: { enable: false } } },
+      settings: { 'rust-analyzer': { cargo: { buildScripts: { enable: false } } } }
+    }
+    const replaced = {
+      initializationOptions: { cargo: null },
+      settings: { 'rust-analyzer': { cargo: [] } }
+    }
+    expect(mergeOptions(rust, { workspace: replaced }, {})).toEqual(rust)
+    expect(mergeOptions(rust, { workspace: { settings: { 'rust-analyzer': null } } }, {})).toEqual(
+      rust
+    )
+    expect(mergeOptions(rust, { user: replaced }, {})).toEqual(replaced)
+  })
+
   it("leaves main's configuration as it is when no layer sets anything", () => {
-    expect(mergeOptions(base, [], owned)).toEqual(base)
+    expect(mergeOptions(base, {}, owned)).toEqual(base)
   })
 })
 

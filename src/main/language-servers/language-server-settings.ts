@@ -102,11 +102,9 @@ async function mergedOnce(
   definition: LanguageServerDefinition,
   base: ServerConfiguration
 ): Promise<ServerConfiguration> {
-  const layers = [
-    (await languageServersFile.options())[definition.name],
-    (await workspaceOptions()).options[definition.name]
-  ].filter((layer): layer is ServerOptions => layer !== undefined)
-  const merged = mergeOptions(base, layers, definition.owned ?? {})
+  const user = (await languageServersFile.options())[definition.name]
+  const workspace = (await workspaceOptions()).options[definition.name]
+  const merged = mergeOptions(base, { user, workspace }, definition.owned ?? {})
   return definition.adjust?.(merged) ?? merged
 }
 

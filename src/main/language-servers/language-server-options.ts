@@ -169,12 +169,17 @@ function withoutRefusedIn(
   return value
 }
 
-/** `over` merged into `base`: objects key by key, anything else (lists included) replaced. */
-function deepMerge(base: JsonObject, over: JsonObject): JsonObject {
+/**
+ * `over` merged into `base`: objects key by key, anything else (lists included) replaced. With
+ * `keepObjects`, an object is only ever merged into, never replaced by another kind of value.
+ */
+function deepMerge(base: JsonObject, over: JsonObject, keepObjects: boolean): JsonObject {
   const merged: JsonObject = { ...base }
   for (const [name, value] of Object.entries(over)) {
     const under = merged[name]
-    merged[name] = isPlainObject(under) && isPlainObject(value) ? deepMerge(under, value) : value
+    if (!isPlainObject(under)) merged[name] = value
+    else if (isPlainObject(value)) merged[name] = deepMerge(under, value, keepObjects)
+    else if (!keepObjects) merged[name] = value
   }
   return merged
 }
@@ -206,19 +211,21 @@ function withValueAt(options: JsonObject, path: readonly string[], value: unknow
 }
 
 /**
- * Main's configuration with each layer merged over it in turn (language-servers.json, then the
- * workspace's), and the options main owns put back as main set them.
+ * Main's configuration with the user's options merged over it, then the workspace's, and the options
+ * main owns put back as main set them. The workspace can't replace an object: `"cargo": null` would
+ * take out the options inside it that a workspace may not set.
  */
 export function mergeOptions<Configuration extends Configurable>(
   base: Configuration,
-  layers: readonly ServerOptions[],
+  { user, workspace }: { user?: ServerOptions | undefined; workspace?: ServerOptions | undefined },
   owned: OptionPaths
 ): Configuration {
   const merged: Configuration = { ...base }
   for (const block of LANGUAGE_SERVER_OPTION_BLOCKS) {
-    const set = layers.flatMap((layer) => (layer[block] ? [layer[block]] : []))
-    if (set.length === 0) continue
-    let options = set.reduce(deepMerge, base[block] ?? {})
+    const [users, workspaces] = [user?.[block], workspace?.[block]]
+    if (!users && !workspaces) continue
+    let options = deepMerge(base[block] ?? {}, users ?? {}, false)
+    options = deepMerge(options, workspaces ?? {}, true)
     for (const path of owned[block] ?? []) {
       options = withValueAt(options, path, valueAt(base[block], path))
     }
