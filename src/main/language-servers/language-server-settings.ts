@@ -1,10 +1,13 @@
 import { app, BrowserWindow } from 'electron'
+import { type FSWatcher, watch } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import {
   LANGUAGE_SERVER_OPTION_BLOCKS,
   LANGUAGE_SERVER_SETTINGS_CHANNELS,
   type LanguageServerOptionBlock,
   type LanguageServerOverview,
-  type LanguageServerSettingsView
+  type LanguageServerSettingsView,
+  type LanguageServersOverview
 } from '../../shared/language-server-settings-api'
 import { UserConfigFile } from '../settings/user-config-file'
 import { workspaceStore } from '../workspace/workspace-store'
@@ -101,16 +104,21 @@ export async function serverConfiguration(
   excluded: readonly string[]
 ): Promise<{ base: ServerConfiguration; configuration: ServerConfiguration }> {
   const base = (await definition.configure?.(root, storage, excluded)) ?? {}
-  return { base, configuration: await withOptions(definition, base) }
+  for (;;) {
+    // Options changed while they were read reach only servers already running: read them again.
+    const seen = optionsGeneration
+    const configuration = await withOptions(definition, base)
+    if (seen === optionsGeneration) return { base, configuration }
+  }
 }
 
 const blocksOf = (options: ServerOptions | undefined): LanguageServerOptionBlock[] =>
   LANGUAGE_SERVER_OPTION_BLOCKS.filter((block) => options?.[block] !== undefined)
 
 /** Every server, whether it can run, and what the user and the workspace set for it. */
-export async function languageServerOverview(): Promise<LanguageServerOverview[]> {
+export async function languageServerOverview(): Promise<LanguageServersOverview> {
   const [user, workspace] = await Promise.all([languageServersFile.options(), workspaceOptions()])
-  return Promise.all(
+  const servers = await Promise.all(
     languageServers().map(async (definition): Promise<LanguageServerOverview> => {
       const { name, languages } = definition
       const command = definition.bundled
@@ -144,9 +152,14 @@ export async function languageServerOverview(): Promise<LanguageServerOverview[]
       }
     })
   )
+  return { servers, workspaceProblems: workspace.problems }
 }
 
+/** Counts option changes, so a server reading them as one lands reads them again. */
+let optionsGeneration = 0
+
 function applyOptions(): void {
+  optionsGeneration += 1
   void languageServerSessions
     .reconfigure(withOptions)
     .catch((error: unknown) => console.error('Applying language server options failed:', error))
@@ -158,23 +171,58 @@ function tellWindows(view: LanguageServerSettingsView): void {
   }
 }
 
+const report = (error: unknown): void =>
+  console.error("Reading the workspace's language server options failed:", error)
+
+/** Editors save in bursts (write temp, rename); look once they are done. */
+const WORKSPACE_RELOAD_DELAY_MS = 75
+
 /** Keeps running servers in step with language-servers.json and the workspace's options. */
 export function followLanguageServerSettings(): void {
   // Running servers already have the options of the workspace open when they started.
   let workspaceKey: string | null = null
+  const workspaceChanged = async (): Promise<void> => {
+    const key = JSON.stringify((await workspaceStore.languageServerOptions()) ?? null)
+    if (key === workspaceKey) return
+    workspaceKey = key
+    applyOptions()
+    tellWindows(await languageServersFile.view())
+  }
+
+  // The workspace file's folder is watched, since editors often save by replacing the file.
+  let watched: { file: string; watcher: FSWatcher } | null = null
+  let timer: NodeJS.Timeout | null = null
+  const watchFile = (file: string): void => {
+    if (watched?.file === file) return
+    watched?.watcher.close()
+    watched = null
+    try {
+      const watcher = watch(dirname(file), (_event, name) => {
+        if (name !== null && name !== basename(file)) return
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(() => {
+          timer = null
+          workspaceChanged().catch(report)
+        }, WORKSPACE_RELOAD_DELAY_MS)
+      })
+      watcher.on('error', (error) => console.error('Watching the workspace file failed:', error))
+      watched = { file, watcher }
+    } catch (error) {
+      console.error('Watching the workspace file failed:', error)
+    }
+  }
+
   languageServersFile.onChange((view) => {
     applyOptions()
     tellWindows(view)
   })
-  workspaceStore.onChange(() => {
-    void workspaceStore.languageServerOptions().then(async (options) => {
-      const key = JSON.stringify(options ?? null)
-      if (key === workspaceKey) return
-      workspaceKey = key
-      applyOptions()
-      tellWindows(await languageServersFile.view())
-    })
-  })
+  const followWorkspace = (): void => {
+    workspaceStore.currentFile().then(watchFile, report)
+    workspaceChanged().catch(report)
+  }
+  // The workspace open at launch, then each one opened after it.
+  followWorkspace()
+  workspaceStore.onChange(followWorkspace)
   languageServersFile
     .watch()
     .catch((error: unknown) => console.error('Watching language-servers.json failed:', error))

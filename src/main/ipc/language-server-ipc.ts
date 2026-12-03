@@ -95,6 +95,15 @@ export function registerLanguageServerIpc(): void {
       if ('missing' in command)
         return { kind: 'missing', server: definition.name, message: command.missing }
       const excluded = await fileRoots.excludedIn(root)
+      // A library folder overlapping a workspace folder would hand its projects to every client.
+      const libraries = (await expectedLibraryRoots(definition)).filter(
+        (library) =>
+          !realFolder.some(
+            (each) => isPathInside(each.real, library) || isPathInside(library, each.real)
+          )
+      )
+      // Last before connecting, with nothing awaited between: options changing after this reach
+      // the server as one already running.
       const configuration = await serverConfiguration(
         definition,
         root,
@@ -110,13 +119,7 @@ export function registerLanguageServerIpc(): void {
           root,
           folder,
           configuration,
-          // A library folder overlapping a workspace folder would hand its projects to every client.
-          (await expectedLibraryRoots(definition)).filter(
-            (library) =>
-              !realFolder.some(
-                (each) => isPathInside(each.real, library) || isPathInside(library, each.real)
-              )
-          ),
+          libraries,
           excluded
         )
       }

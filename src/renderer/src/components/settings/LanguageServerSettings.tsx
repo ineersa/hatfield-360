@@ -15,6 +15,16 @@ const BLOCK_LABELS: Record<LanguageServerOptionBlock, string> = {
 const blockList = (blocks: LanguageServerOptionBlock[]): string =>
   blocks.map((block) => BLOCK_LABELS[block]).join(' and ')
 
+/** Where a server's options come from, in one sentence. */
+function optionsSource({ user, workspace }: LanguageServerOverview): string {
+  if (user.length === 0 && workspace.length === 0) return "The app's own options."
+  const yours = `Your ${blockList(user)} from language-servers.json`
+  if (workspace.length === 0) return `${yours}.`
+  const theirs = `this workspace's ${blockList(workspace)}`
+  if (user.length === 0) return `The app's own options, with ${theirs} over them.`
+  return `${yours}, with ${theirs} over them.`
+}
+
 function Command({ command }: Pick<LanguageServerOverview, 'command'>): React.JSX.Element {
   if (command.kind === 'bundled')
     return (
@@ -84,20 +94,7 @@ function Server({ server }: { server: LanguageServerOverview }): React.JSX.Eleme
         <span className="type-hint truncate">{server.languages.join(', ')}</span>
       </div>
       <Command command={server.command} />
-      {server.user.length > 0 || server.workspace.length > 0 ? (
-        <p className="type-hint">
-          {[
-            server.user.length > 0 && `Your ${blockList(server.user)} from language-servers.json`,
-            server.workspace.length > 0 &&
-              `this workspace's ${blockList(server.workspace)} over them`
-          ]
-            .filter(Boolean)
-            .join('; ')}
-          .
-        </p>
-      ) : (
-        <p className="type-hint">The app&apos;s own options.</p>
-      )}
+      <p className="type-hint">{optionsSource(server)}</p>
       {server.refused.length > 0 ? (
         <p role="alert" className="type-hint flex items-start gap-1.5 text-warning">
           <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -116,6 +113,7 @@ function Server({ server }: { server: LanguageServerOverview }): React.JSX.Eleme
 export function LanguageServerSettings(): React.JSX.Element {
   const servers = useLanguageServerSettingsStore((state) => state.servers)
   const error = useLanguageServerSettingsStore((state) => state.error)
+  const workspaceProblems = useLanguageServerSettingsStore((state) => state.workspaceProblems)
   const load = useLanguageServerSettingsStore((state) => state.load)
   const openFile = useLanguageServerSettingsStore((state) => state.openFile)
   useEffect(() => void load(), [load])
@@ -140,6 +138,19 @@ export function LanguageServerSettings(): React.JSX.Element {
           Open language-servers.json
         </button>
       </div>
+      {workspaceProblems.length > 0 ? (
+        <div
+          role="alert"
+          aria-label="Workspace language server problems"
+          className="type-hint flex items-start gap-1.5 text-warning"
+        >
+          <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <span>
+            The workspace file&apos;s &quot;languageServers&quot; has entries the app can&apos;t
+            use, which are ignored. {workspaceProblems.join(' ')}
+          </span>
+        </div>
+      ) : null}
       {error ? (
         <p role="alert" className="type-hint text-error">
           {error}

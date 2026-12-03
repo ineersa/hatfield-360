@@ -11,6 +11,8 @@ import type {
 type LanguageServerSettingsState = {
   /** Every language server as Settings shows it; null until first asked. */
   servers: LanguageServerOverview[] | null
+  /** What is wrong with the workspace file's `languageServers` block, one line each. */
+  workspaceProblems: string[]
   error: string | null
   /** Follows language-servers.json and its problems; returns the unsubscribe. */
   connect: () => () => void
@@ -46,6 +48,7 @@ export const useLanguageServerSettingsStore = create<LanguageServerSettingsState
   let asked = 0
   return {
     servers: null,
+    workspaceProblems: [],
     error: null,
     connect: () => {
       const unsubscribe = window.desktop.subscribeLanguageServerSettings(apply)
@@ -59,8 +62,8 @@ export const useLanguageServerSettingsStore = create<LanguageServerSettingsState
     load: async () => {
       const ask = ++asked
       try {
-        const servers = await window.desktop.getLanguageServerOverview()
-        if (ask === asked) set({ servers, error: null })
+        const { servers, workspaceProblems } = await window.desktop.getLanguageServerOverview()
+        if (ask === asked) set({ servers, workspaceProblems, error: null })
       } catch (error) {
         if (ask === asked) set({ error: mainErrorMessage(error) })
       }

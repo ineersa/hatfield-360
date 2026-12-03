@@ -97,6 +97,54 @@ describe('parseWorkspaceOptions', () => {
   })
 })
 
+describe('parseWorkspaceOptions, files and lists', () => {
+  it('drops options naming a file or folder, and refused options inside lists, by their index', () => {
+    const { options, refused } = parseWorkspaceOptions(
+      {
+        Python: {
+          initializationOptions: { logFile: '/home/u/.bashrc', logLevel: 'info' },
+          settings: {
+            ty: { configurationFile: '/elsewhere/ty.toml', configuration: { rules: {} } }
+          }
+        },
+        Rust: {
+          settings: {
+            'rust-analyzer': {
+              cargo: { targetDir: '/tmp/out', profile: 'dev' },
+              linkedProjects: [{ sysroot: './fake', crates: [] }],
+              files: { watcherExclude: [{ path: '/', note: 'ok' }] }
+            }
+          }
+        }
+      },
+      SERVERS,
+      refusedFor
+    )
+    expect(options).toEqual({
+      Python: {
+        initializationOptions: { logLevel: 'info' },
+        settings: { ty: { configuration: { rules: {} } } }
+      },
+      Rust: {
+        settings: {
+          'rust-analyzer': {
+            cargo: { profile: 'dev' },
+            files: { watcherExclude: [{ note: 'ok' }] }
+          }
+        }
+      }
+    })
+    expect(refused).toEqual({
+      Python: ['settings.ty.configurationFile', 'initializationOptions.logFile'],
+      Rust: [
+        'settings.rust-analyzer.cargo.targetDir',
+        'settings.rust-analyzer.linkedProjects',
+        'settings.rust-analyzer.files.watcherExclude.0.path'
+      ]
+    })
+  })
+})
+
 describe('mergeOptions', () => {
   const base = {
     initializationOptions: { storagePath: '/app/intelephense', clearCache: true },

@@ -365,13 +365,15 @@ const RUST_ANALYZER_SETTINGS = {
   diagnostics: { disabled: ['unresolved-proc-macro', 'unresolved-env-var'] }
 }
 
-/** The options that make rust-analyzer run the project's code, from either block. */
+/** The options that make rust-analyzer run the project's code or read projects elsewhere, from either block. */
 const RUST_RUNS_CODE = [
   ['cargo', 'buildScripts'],
   ['procMacro'],
   ['checkOnSave'],
   ['check'],
-  ['runnables']
+  ['runnables'],
+  // Cargo manifests or project files anywhere on disk, each with its own sysroot and build.
+  ['linkedProjects']
 ]
 
 async function rustConfiguration(): Promise<ServerConfiguration> {
@@ -475,8 +477,15 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
       'stub'
     ),
     bundled: true,
-    // The index is the app's own, and cleared only when main finds it out of date.
-    owned: { initializationOptions: [['storagePath'], ['clearCache']] },
+    // The index is the app's own, and cleared only when main finds it out of date against these
+    // exclusions (gitignore and the user's excluded folders); telemetry stays off.
+    owned: {
+      initializationOptions: [['storagePath'], ['clearCache']],
+      settings: [
+        ['intelephense', 'files', 'exclude'],
+        ['intelephense', 'telemetry']
+      ]
+    },
     configure: intelephenseConfiguration
   },
   {

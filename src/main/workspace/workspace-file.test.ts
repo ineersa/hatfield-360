@@ -6,7 +6,8 @@ import {
   copyInstructionsFile,
   defaultInstructionsFile,
   readWorkspaceFile,
-  writeWorkspaceFile
+  writeWorkspaceFile,
+  writeWorkspaceFileKeepingOptions
 } from './workspace-file'
 
 let folder: string
@@ -79,5 +80,27 @@ describe('language server options', () => {
 
     await writeFile(file, JSON.stringify({ version: 1, folders: [], languageServers: ['Go'] }))
     expect(await readWorkspaceFile(file)).toEqual({ status: 'ok', folders: [] })
+  })
+  it("keeps the block the file has now through the app's next save, over the one read at open", async () => {
+    const opened = { Go: { settings: { gopls: { staticcheck: true } } } }
+    await writeFile(file, JSON.stringify({ version: 1, folders: [], languageServers: opened }))
+    const read = await readWorkspaceFile(file)
+    if (read.status !== 'ok') throw new Error('Expected the workspace to read')
+    // The user edits the block by hand while the workspace is open.
+    const edited = { Go: { settings: { gopls: { staticcheck: false } } } }
+    await writeFile(file, JSON.stringify({ version: 1, folders: [], languageServers: edited }))
+    const kept = await writeWorkspaceFileKeepingOptions(file, {
+      ...read,
+      folders: [{ path: folder, kind: 'folder' }]
+    })
+    expect(kept).toEqual(edited)
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+      folders: [{ path: '.', kind: 'folder' }],
+      languageServers: edited
+    })
+    // Removed by hand, it stays removed.
+    await writeFile(file, JSON.stringify({ version: 1, folders: [] }))
+    expect(await writeWorkspaceFileKeepingOptions(file, read)).toBeUndefined()
+    expect(JSON.parse(await readFile(file, 'utf8'))).not.toHaveProperty('languageServers')
   })
 })

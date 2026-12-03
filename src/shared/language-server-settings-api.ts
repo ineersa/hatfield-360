@@ -39,6 +39,13 @@ export type LanguageServerOverview = {
   licence?: IntelephenseLicence
 }
 
+/** Every language server, and what is wrong with the workspace file's `languageServers` block. */
+export type LanguageServersOverview = {
+  servers: LanguageServerOverview[]
+  /** Entries in the workspace's block it can't use (an unknown server, a stray block), one line each. */
+  workspaceProblems: string[]
+}
+
 export const LANGUAGE_SERVER_SETTINGS_CHANNELS = {
   get: 'language-server-settings:get',
   overview: 'language-server-settings:overview',
@@ -50,7 +57,7 @@ export const LANGUAGE_SERVER_SETTINGS_CHANNELS = {
 export type LanguageServerSettingsApi = {
   getLanguageServerSettings: () => Promise<LanguageServerSettingsView>
   /** Every language server, with what is set for it; asks each one's command, so it can take a while. */
-  getLanguageServerOverview: () => Promise<LanguageServerOverview[]>
+  getLanguageServerOverview: () => Promise<LanguageServersOverview>
   /** language-servers.json or the workspace's options changed. */
   subscribeLanguageServerSettings: (
     callback: (view: LanguageServerSettingsView) => void

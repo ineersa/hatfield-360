@@ -104,6 +104,24 @@ export async function readWorkspaceFile(file: string): Promise<ReadWorkspaceFile
   }
 }
 
+/**
+ * Writes `contents` with the `languageServers` block the file has now, which the user edits by hand
+ * while the workspace is open; returns that block. Without a readable file, `contents`' own is kept.
+ */
+export async function writeWorkspaceFileKeepingOptions(
+  file: string,
+  contents: WorkspaceContents
+): Promise<Record<string, unknown> | undefined> {
+  const read = await readWorkspaceFile(file).catch(() => null)
+  const { languageServers: held, ...rest } = contents
+  const languageServers = read?.status === 'ok' ? read.languageServers : held
+  await writeWorkspaceFile(file, {
+    ...rest,
+    ...(languageServers === undefined ? {} : { languageServers })
+  })
+  return languageServers
+}
+
 export function writeWorkspaceFile(
   file: string,
   { folders, terminals, instructions, languageServers }: WorkspaceContents

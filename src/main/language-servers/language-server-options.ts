@@ -20,10 +20,15 @@ type Configurable = Partial<Record<LanguageServerOptionBlock, JsonObject>>
 
 /**
  * Names of options a workspace file may never set, at any depth: they name a program to run, files
- * to read or the environment a server's tools run in (`extraEnv`, `includePaths`, `server`; not
- * `environment`, which holds versions). A workspace file can come with a repository.
+ * or folders to read or write, or the environment a server's tools run in (`extraEnv`,
+ * `includePaths`, `server`, `logFile`, `targetDir`; not `environment`, which holds versions, or
+ * `profile`). A workspace file can come with a repository.
  */
 const WORKSPACE_REFUSED_NAME = /command|exec|sysroot|licen[cs]e|(?:env|paths?|server)$/i
+const WORKSPACE_REFUSED_PLACE = /(?:^(?:file|dir|directory|folder)|File|Dir|Directory|Folder)$/
+
+const refusedName = (name: string): boolean =>
+  WORKSPACE_REFUSED_NAME.test(name) || WORKSPACE_REFUSED_PLACE.test(name)
 
 /**
  * Reads language-servers.json (JSON with comments and trailing commas). Entries for no known server,
@@ -142,13 +147,25 @@ function withoutRefused(
   const kept: JsonObject = {}
   for (const [name, value] of Object.entries(options)) {
     const path = [...at, name]
-    if (WORKSPACE_REFUSED_NAME.test(name) || refused.some((each) => startsWith(path, each))) {
-      drop(path)
-    } else {
-      kept[name] = isPlainObject(value) ? withoutRefused(value, path, refused, drop) : value
-    }
+    if (refusedName(name) || refused.some((each) => startsWith(path, each))) drop(path)
+    else kept[name] = withoutRefusedIn(value, path, refused, drop)
   }
   return kept
+}
+
+/** A value with refused options taken out of every object in it, lists' items included. */
+function withoutRefusedIn(
+  value: unknown,
+  path: string[],
+  refused: string[][],
+  drop: (path: string[]) => void
+): unknown {
+  if (isPlainObject(value)) return withoutRefused(value, path, refused, drop)
+  if (Array.isArray(value))
+    return value.map((item, index) =>
+      withoutRefusedIn(item, [...path, String(index)], refused, drop)
+    )
+  return value
 }
 
 /** `over` merged into `base`: objects key by key, anything else (lists included) replaced. */

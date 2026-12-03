@@ -71,20 +71,18 @@ test('language-servers.json and the workspace reach the servers, live for settin
   await writeFile(join(bin, 'gopls'), `#!${process.execPath}\n${OPTIONS_SERVER}`, { mode: 0o755 })
   const [userData, cleanUserData] = await makeTempDir('user-data')
   await mkdir(join(userData, 'workspaces'))
-  await writeFile(
-    join(userData, 'workspaces', 'default.hatfield-workspace'),
+  const workspaceFile = join(userData, 'workspaces', 'default.hatfield-workspace')
+  const workspace = (gopls: object, extra: object = {}): string =>
     JSON.stringify({
       version: 1,
       folders: [{ path: project, kind: 'folder' }],
       // Its build flags are refused: they reach every go command gopls runs.
       languageServers: {
-        Go: {
-          settings: { gopls: { staticcheck: true } },
-          initializationOptions: { buildFlags: ['-tags=workspace'] }
-        }
+        Go: { settings: { gopls }, initializationOptions: { buildFlags: ['-tags=workspace'] } },
+        ...extra
       }
     })
-  )
+  await writeFile(workspaceFile, workspace({ staticcheck: true }))
   const file = join(userData, 'language-servers.json')
   try {
     await withApp(
@@ -132,14 +130,27 @@ test('language-servers.json and the workspace reach the servers, live for settin
           'init {"buildFlags":["-tags=again"]} | pushed {"from":"saved"'
         )
 
+        // The workspace file edited by hand reaches the running server too.
+        await writeFile(
+          workspaceFile,
+          workspace({ staticcheck: true, edited: 'by hand' }, { Golang: { settings: {} } })
+        )
+        await expect(options(page)).toContainText(
+          'pulled {"from":"saved","staticcheck":true,"edited":"by hand"}'
+        )
+
         await clickMenuItem(app, 'open-settings')
         const section = page.getByRole('region', { name: 'Language servers' })
         const go = section.getByRole('listitem', { name: 'Go language server' })
         await expect(go).toContainText(join(bin, 'gopls'))
         await expect(go).toContainText(
-          "Your settings and start options from language-servers.json; this workspace's settings and start options over them."
+          "Your settings and start options from language-servers.json, with this workspace's settings and start options over them."
         )
         await expect(go.getByRole('alert')).toContainText('initializationOptions.buildFlags')
+        // An entry for no known server is named, not silently dropped.
+        await expect(
+          section.getByRole('alert', { name: 'Workspace language server problems' })
+        ).toContainText('names "Golang", which isn\'t a language server')
         const licence = section.getByRole('group', { name: 'Intelephense licence key' })
         await expect(licence).toContainText('Licence key: found')
         await expect(licence.getByRole('listitem')).toHaveText([

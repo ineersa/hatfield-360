@@ -23,10 +23,12 @@ import {
 } from './app-state'
 import {
   readWorkspaceFile,
+  type WorkspaceContents,
   type WorkspaceEntry,
   WORKSPACE_FILE_EXTENSION,
   withWorkspaceExtension,
   writeWorkspaceFile,
+  writeWorkspaceFileKeepingOptions,
   copyInstructionsFile,
   defaultInstructionsFile
 } from './workspace-file'
@@ -215,7 +217,7 @@ class WorkspaceStore {
       if (workspace.problem) throw new Error(workspace.problem)
       const folders = workspace.folders.filter((folder) => folder.path !== path)
       if (folders.length === workspace.folders.length) return false
-      await writeWorkspaceFile(workspace.file, { ...workspace, folders })
+      await this.saveOpen(workspace, { ...workspace, folders })
       workspace.folders = folders
       return true
     })
@@ -233,7 +235,7 @@ class WorkspaceStore {
         const { multiRepo: _dropped, ...rest } = folder
         return { ...rest, kind }
       })
-      await writeWorkspaceFile(workspace.file, { ...workspace, folders })
+      await this.saveOpen(workspace, { ...workspace, folders })
       workspace.folders = folders
       return true
     })
@@ -250,7 +252,7 @@ class WorkspaceStore {
         const { multiRepo: _dropped, ...rest } = folder
         return rest
       })
-      await writeWorkspaceFile(workspace.file, { ...workspace, folders })
+      await this.saveOpen(workspace, { ...workspace, folders })
       workspace.folders = folders
       return true
     })
@@ -289,7 +291,7 @@ class WorkspaceStore {
         const { excluded: _old, ...rest } = folder
         return next.length > 0 ? { ...rest, excluded: next } : rest
       })
-      await writeWorkspaceFile(workspace.file, { ...workspace, folders })
+      await this.saveOpen(workspace, { ...workspace, folders })
       workspace.folders = folders
       return true
     })
@@ -391,10 +393,29 @@ class WorkspaceStore {
     return workspace.instructions ?? defaultInstructionsFile(workspace.file)
   }
 
-  /** The open workspace's `languageServers` block as its file has it, unchecked; undefined without one. */
+  /**
+   * The open workspace's `languageServers` block as its file has it now, unchecked; undefined
+   * without one. Read from disk, as the user edits it by hand while the workspace is open.
+   */
   async languageServerOptions(): Promise<Record<string, unknown> | undefined> {
     const { workspace } = await this.ready()
-    return workspace.languageServers
+    const read = await readWorkspaceFile(workspace.file).catch(() => null)
+    return read?.status === 'ok' ? read.languageServers : workspace.languageServers
+  }
+
+  /** The open workspace's file. */
+  async currentFile(): Promise<string> {
+    return (await this.ready()).workspace.file
+  }
+
+  /**
+   * Writes the open workspace with the `languageServers` block its file has now, so a save of the
+   * app's own (folders, terminals) never puts back a block the user has since edited.
+   */
+  private async saveOpen(workspace: OpenWorkspace, contents: WorkspaceContents): Promise<void> {
+    const languageServers = await writeWorkspaceFileKeepingOptions(workspace.file, contents)
+    if (languageServers === undefined) delete workspace.languageServers
+    else workspace.languageServers = languageServers
   }
 
   /** Hatfield's own workspaces folder: the default workspace and where Save As suggests saving. */
@@ -481,7 +502,7 @@ class WorkspaceStore {
           ...workspace.folders,
           { path: folder, kind: (await isRepositoryRoot(folder)) ? 'project' : 'folder' } as const
         ]
-    await writeWorkspaceFile(workspace.file, { ...workspace, folders })
+    await this.saveOpen(workspace, { ...workspace, folders })
     workspace.folders = folders
     return true
   }
@@ -577,7 +598,7 @@ class WorkspaceStore {
       }
       const kept = [...pinned, ...muted]
       if (JSON.stringify(workspace.terminals) === JSON.stringify(layout)) return kept
-      await writeWorkspaceFile(workspace.file, { ...workspace, terminals: layout })
+      await this.saveOpen(workspace, { ...workspace, terminals: layout })
       workspace.terminals = layout
       return kept
     })
