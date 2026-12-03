@@ -104,23 +104,58 @@ function Delivery({ entry }: { entry: MailboxEntry }): React.JSX.Element | null 
   )
 }
 
+/** The first line of the message `entry` answers, which goes to it; a notice answers the message it reports on. */
+function ReplyQuote({
+  entry,
+  original,
+  onOriginal
+}: {
+  entry: MailboxEntry
+  original: MailboxEntry | undefined
+  onOriginal: (id: string) => void
+}): React.JSX.Element | null {
+  if (entry.replyTo === null) return null
+  if (!original)
+    return (
+      <span className="type-hint flex items-center gap-1.5">
+        <CornerUpLeft className="size-3.5 shrink-0" aria-hidden />
+        In reply to {short(entry.replyTo)}, no longer in this mailbox
+      </span>
+    )
+  return (
+    <button
+      type="button"
+      onClick={() => onOriginal(original.id)}
+      title="Go to the message this answers"
+      className="type-hint flex max-w-full min-w-0 items-center gap-1.5 rounded-component text-left hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      <CornerUpLeft className="size-3.5 shrink-0" aria-hidden />
+      <span className="sr-only">In reply to: </span>
+      <span className="truncate">{original.text}</span>
+    </button>
+  )
+}
+
 function Message({
   entry,
   original,
   sessions,
   current,
+  scrollRequest,
   onOriginal
 }: {
   entry: MailboxEntry
   original: MailboxEntry | undefined
   sessions: Map<string, AgentSession>
   current: boolean
+  /** Counts the requests to go to this message, so each one scrolls to it, also when it is already current. */
+  scrollRequest: number | null
   onOriginal: (id: string) => void
 }): React.JSX.Element {
   const ref = useRef<HTMLLIElement>(null)
   useEffect(() => {
-    if (current) ref.current?.scrollIntoView({ block: 'center' })
-  }, [current])
+    if (scrollRequest !== null) ref.current?.scrollIntoView({ block: 'center' })
+  }, [scrollRequest])
   const at = (
     <span className="tabular-nums" title={new Date(entry.sentAt).toLocaleString()}>
       {time(entry.sentAt)}
@@ -146,6 +181,7 @@ function Message({
           <Bell className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           <span className="break-words whitespace-pre-wrap">{entry.text}</span>
         </span>
+        <ReplyQuote entry={entry} original={original} onOriginal={onOriginal} />
         <span className="flex items-center gap-1.5">
           {at}
           <span aria-hidden>·</span>
@@ -189,23 +225,7 @@ function Message({
           current ? 'border-ring' : 'border-separator'
         )}
       >
-        {entry.replyTo === null ? null : original ? (
-          <button
-            type="button"
-            onClick={() => onOriginal(original.id)}
-            title="Go to the message this answers"
-            className="type-hint flex min-w-0 items-center gap-1.5 rounded-component text-left hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          >
-            <CornerUpLeft className="size-3.5 shrink-0" aria-hidden />
-            <span className="sr-only">In reply to: </span>
-            <span className="truncate">{original.text}</span>
-          </button>
-        ) : (
-          <span className="type-hint flex items-center gap-1.5">
-            <CornerUpLeft className="size-3.5 shrink-0" aria-hidden />
-            In reply to {short(entry.replyTo)}, no longer in this mailbox
-          </span>
-        )}
+        <ReplyQuote entry={entry} original={original} onOriginal={onOriginal} />
         <p className="type-body break-words whitespace-pre-wrap text-foreground">{entry.text}</p>
       </div>
     </li>
@@ -225,7 +245,9 @@ function Mailbox({ name }: { name: string }): React.JSX.Element {
   const relation = owner ? peerRelation(owner, all)?.split(' · ').slice(1).join(' · ') : null
   const [correspondent, setCorrespondent] = useState<Correspondent>({ kind: 'all' })
   const [filter, setFilter] = useState('')
-  const [current, setCurrent] = useState<string | null>(null)
+  // The message last gone to; `request` grows with each go, so going to it again scrolls again.
+  const [goTo, setGoTo] = useState<{ id: string; request: number } | null>(null)
+  const current = goTo?.id ?? null
   const list = useRef<HTMLOListElement>(null)
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => input.current?.focus(), [])
@@ -267,7 +289,7 @@ function Mailbox({ name }: { name: string }): React.JSX.Element {
       setCorrespondent({ kind: 'all' })
       setFilter('')
     }
-    setCurrent(id)
+    setGoTo((was) => ({ id, request: (was?.request ?? 0) + 1 }))
   }
 
   const step = (by: number): void => {
@@ -275,7 +297,7 @@ function Mailbox({ name }: { name: string }): React.JSX.Element {
     const next = correspondents[Math.min(Math.max(index + by, 0), correspondents.length - 1)]
     if (next) {
       setCorrespondent(next.value)
-      setCurrent(null)
+      setGoTo(null)
       following.current = true
     }
   }
@@ -322,7 +344,7 @@ function Mailbox({ name }: { name: string }): React.JSX.Element {
                 aria-current={key === selectedKey || undefined}
                 onClick={() => {
                   setCorrespondent(value)
-                  setCurrent(null)
+                  setGoTo(null)
                   following.current = true
                 }}
                 className={cn(
@@ -364,7 +386,7 @@ function Mailbox({ name }: { name: string }): React.JSX.Element {
                 value={filter}
                 onChange={(event) => {
                   setFilter(event.target.value)
-                  setCurrent(null)
+                  setGoTo(null)
                 }}
                 className="type-body min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
               />
@@ -409,6 +431,7 @@ function Mailbox({ name }: { name: string }): React.JSX.Element {
                       original={entry.replyTo === null ? undefined : byId.get(entry.replyTo)}
                       sessions={sessions}
                       current={entry.id === current}
+                      scrollRequest={entry.id === current ? (goTo?.request ?? null) : null}
                       onOriginal={goToOriginal}
                     />
                   </MessageWithDay>

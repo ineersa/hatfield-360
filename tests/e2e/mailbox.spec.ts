@@ -85,6 +85,34 @@ test("an agent's mailbox shows its workers' notices and the mail it sends, updat
         await expect(
           correspondents.getByRole('button', { name: new RegExp(`^${worker} `) })
         ).toHaveAttribute('aria-current', 'true')
+
+        // Enough mail to scroll, all returned when the worker closes: each return notice links its message.
+        await page.evaluate(
+          `window.desktop.writeTerminal(${JSON.stringify(leadTerminal.terminalId)}, ${JSON.stringify('mail\r'.repeat(12))})`
+        )
+        const sentMail = mail.getByRole('listitem', { name: new RegExp(`^Sent to ${worker} at `) })
+        await expect(sentMail).toHaveCount(13)
+        await page.evaluate(
+          `window.desktop.writeTerminal(${JSON.stringify(leadTerminal.terminalId)}, 'close\\r')`
+        )
+        await expect(lead).toContainText('close: ok')
+        await correspondents.getByRole('button', { name: /^App notices / }).click()
+        const returned = mail
+          .getByRole('listitem', { name: /^Notice at / })
+          .filter({ hasText: 'was not delivered' })
+        await expect(returned).toHaveCount(13)
+        const quote = returned.first().getByRole('button', { name: /^In reply to: / })
+        await quote.click()
+        // The notices filter hid the message, so going to it shows all mail.
+        await expect(all).toHaveAttribute('aria-current', 'true')
+        await expect(sentMail.first()).toContainText('Returned')
+        await expect(sentMail.first()).toBeInViewport()
+        // Going to the same message again, after scrolling away, brings it back.
+        await quote.scrollIntoViewIfNeeded()
+        await expect(sentMail.first()).not.toBeInViewport()
+        await quote.click()
+        await expect(sentMail.first()).toBeInViewport()
+
         await page.keyboard.press('Escape')
         await expect(dialog).toBeHidden()
         await expect(tab).toBeFocused()
