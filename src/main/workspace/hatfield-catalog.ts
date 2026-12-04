@@ -190,7 +190,8 @@ function catalogFailure(error: unknown): string {
 export function parseHatfieldCatalog(
   value: unknown,
   project: string,
-  now: number
+  now: number,
+  anyAge = false
 ): {
   sessions: RecentConversation[]
   nextOffset: number | null
@@ -227,7 +228,7 @@ export function parseHatfieldCatalog(
       throw new Error('Invalid session:list session.')
     const lastModified = Date.parse(row.updatedAt)
     if (!Number.isFinite(lastModified)) throw new Error('Invalid session:list activity timestamp.')
-    if (lastModified <= now - RECENT_CONVERSATION_MS) continue
+    if (!anyAge && lastModified <= now - RECENT_CONVERSATION_MS) continue
     sessions.push({
       provider: 'hatfield',
       providerSessionId: row.sessionId,
@@ -245,9 +246,10 @@ export function parseHatfieldCatalog(
 export function hatfieldCatalogCommand(
   profile: AgentProfile,
   cwd: string,
-  since: string,
+  since: string | null,
   offset: number,
-  shell?: ShellCommand
+  shell?: ShellCommand,
+  query?: string
 ): ShellCommand {
   return agentShellCommand(
     {
@@ -258,8 +260,8 @@ export function hatfieldCatalogCommand(
         '--json',
         '--cwd',
         cwd,
-        '--since',
-        since,
+        ...(since === null ? [] : ['--since', since]),
+        ...(query === undefined ? [] : ['--query', query]),
         '--limit',
         '200',
         '--offset',
@@ -291,6 +293,35 @@ async function storeStamp(folder: string): Promise<string | null> {
   return files[0] === null ? null : JSON.stringify(files)
 }
 
+/** Every page of a folder's session:list; without `since`, sessions of any age matching `query`. */
+async function listPages(
+  cwd: string,
+  project: string,
+  profile: AgentProfile,
+  since: string | null,
+  now: number,
+  shell: ShellCommand | undefined,
+  query?: string
+): Promise<RecentConversation[]> {
+  const sessions: RecentConversation[] = []
+  let offset = 0
+  for (;;) {
+    const command = hatfieldCatalogCommand(profile, cwd, since, offset, shell, query)
+    const stdout = await execute(command, { ...process.env, ...profile.env })
+    const page = parseHatfieldCatalog(catalogJson(stdout), project, now, since === null)
+    sessions.push(...page.sessions)
+    if (page.nextOffset === null) return sessions
+    if (page.nextOffset <= offset || page.nextOffset > 20_000)
+      throw new Error('Invalid or excessive session:list pagination.')
+    offset = page.nextOffset
+  }
+}
+
+const scopeFailure = (cwd: string, error: unknown): string =>
+  error instanceof Error && 'code' in error && error.code === 'ENOENT'
+    ? 'Hatfield: the configured command could not be started.'
+    : `Hatfield: could not read the ${basename(cwd)} catalog (${catalogFailure(error)}).`
+
 type ScopeResult = { sessions: RecentConversation[]; error?: string; alias?: string }
 
 async function listScope(
@@ -315,31 +346,44 @@ async function listScope(
   const key = JSON.stringify([cwd, project, profile])
   const cached = listed.get(key)
   if (cached?.stamp === stamp) return { sessions: cached.sessions, ...alias }
-  const sessions: RecentConversation[] = []
-  let offset = 0
+  let sessions: RecentConversation[]
   try {
-    for (;;) {
-      const command = hatfieldCatalogCommand(profile, cwd, since, offset, shell)
-      const stdout = await execute(command, { ...process.env, ...profile.env })
-      const page = parseHatfieldCatalog(catalogJson(stdout), project, now)
-      sessions.push(...page.sessions)
-      if (page.nextOffset === null) break
-      if (page.nextOffset <= offset || page.nextOffset > 20_000)
-        throw new Error('Invalid or excessive session:list pagination.')
-      offset = page.nextOffset
-    }
+    sessions = await listPages(cwd, project, profile, since, now, shell)
   } catch (error) {
     if (isMissingHatfieldCatalog(error)) return { sessions: [], ...alias }
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      return { sessions: [], error: 'Hatfield: the configured command could not be started.' }
-    return {
-      sessions: [],
-      error: `Hatfield: could not read the ${basename(cwd)} catalog (${catalogFailure(error)}).`,
-      ...alias
-    }
+    return { sessions: [], error: scopeFailure(cwd, error), ...alias }
   }
   listed.set(key, { stamp, sessions })
   return { sessions, ...alias }
+}
+
+/**
+ * A session of any age in the store of the workspace folder `scope` names, for resuming by ID a
+ * conversation Recent no longer lists. Throws when that store can't be read.
+ */
+export async function findHatfieldSession(
+  folders: WorkspaceView['folders'],
+  projects: ProjectWorktrees[],
+  profile: AgentProfile,
+  sessionId: string,
+  scope: string,
+  shell?: ShellCommand
+): Promise<RecentConversation | undefined> {
+  for (const [cwd, project] of catalogScopes(folders, projects)) {
+    const canonical = await realpath(cwd).catch(() => null)
+    if (canonical === null || (cwd !== scope && canonical !== scope)) continue
+    if ((await storeStamp(canonical)) === null) continue
+    try {
+      // The query also matches titles and longer numbers; only the exact ID counts.
+      const sessions = await listPages(cwd, project, profile, null, Date.now(), shell, sessionId)
+      const entry = sessions.find((session) => session.providerSessionId === sessionId)
+      if (entry) return entry
+    } catch (error) {
+      if (!isMissingHatfieldCatalog(error))
+        throw new Error(scopeFailure(cwd, error), { cause: error })
+    }
+  }
+  return undefined
 }
 
 export async function listHatfieldCatalog(

@@ -1,5 +1,5 @@
 import { conversationKey, type RecentCatalog } from '../../shared/recent-conversation'
-import { listRecentCatalog } from '../workspace/recent-catalog'
+import { findSavedConversation, listRecentCatalog } from '../workspace/recent-catalog'
 import { basename } from 'node:path'
 import { BrowserWindow } from 'electron'
 import {
@@ -151,8 +151,19 @@ export function registerAgentIpc(): void {
           typeof identity[1] !== 'string'
         )
           throw new Error('Invalid Recent conversation.')
+        const scope: unknown = identity[2]
+        if (scope !== null && typeof scope !== 'string')
+          throw new Error('Invalid Recent conversation.')
         const catalog = await recentCatalog(generation, provider, identity[1])
-        const entry = catalog.sessions.find((session) => conversationKey(session) === key)
+        const entry =
+          catalog.sessions.find((session) => conversationKey(session) === key) ??
+          // Older than Recent lists, as a memory's source can be: found by its ID instead.
+          (await findSavedConversation(
+            (await workspaceStore.view()).folders,
+            provider,
+            identity[1],
+            scope
+          ))
         if (!entry && catalog.errors.length) throw new Error(catalog.errors.join(' '))
         if (entry) saved = { cwd: entry.resumeCwd ?? entry.cwd, agent: entry }
       }

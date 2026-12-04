@@ -116,18 +116,19 @@ function SessionSource({
   source: MemorySource
   hit: MemoryHit
 }): React.JSX.Element {
-  if (source.kind === 'unknown') {
-    const owner = source.provider ? `${AGENT_PROVIDERS[source.provider]} session` : 'Session'
+  if (source.kind === 'unknown' || source.kind === 'older') {
+    const provider = source.kind === 'older' ? source.entry.provider : source.provider
+    const owner = provider ? `${AGENT_PROVIDERS[provider]} session` : 'Session'
     return (
       <span className="type-hint flex min-w-0 items-center gap-1.5">
-        {source.provider ? (
-          <AgentProviderIcon provider={source.provider} className="size-4" />
+        {provider ? (
+          <AgentProviderIcon provider={provider} className="size-4" />
         ) : (
           <CircleDashed className="size-4 shrink-0" aria-hidden />
         )}
         <span className="truncate" title={hit.sessionId}>
-          {owner} {source.provider === 'hatfield' ? `#${hit.sessionId}` : hit.sessionId.slice(0, 8)}{' '}
-          · not in this project&apos;s recent sessions
+          {owner} {provider === 'hatfield' ? `#${hit.sessionId}` : hit.sessionId.slice(0, 8)} · not
+          in this project&apos;s recent sessions
         </span>
       </span>
     )
@@ -331,7 +332,7 @@ function ResultItem({
             <ChevronRight className={cn('size-4', context && 'rotate-90')} aria-hidden />
             Context
           </button>
-          {source.kind === 'unknown' ? (
+          {source.kind === 'unknown' || source.kind === 'older' ? (
             <button
               type="button"
               onClick={() => {
@@ -350,7 +351,8 @@ function ResultItem({
               <Copy className="size-4" aria-hidden />
               Copy session ID
             </button>
-          ) : (
+          ) : null}
+          {source.kind === 'unknown' ? null : (
             <button
               type="button"
               onClick={onOpen}
