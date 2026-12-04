@@ -86,6 +86,25 @@ test('loads existing Claude sessions and filters by workspace scope and provider
         lastModified: Date.parse('2025-02-06T00:00:00Z')
       }
     ])
+    const folders = [
+      {
+        kind: 'project' as const,
+        path: project,
+        missing: false,
+        name: 'project',
+        multiRepo: false,
+        excluded: []
+      }
+    ]
+    const expired = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const at = Date.parse('2025-02-07T00:00:00Z')
+    expect(await listClaudeCatalog(folders, [], at, expired)).toEqual([])
+    expect(
+      (await listClaudeCatalog(folders, [], at, expired, true)).map((entry) => [
+        entry.providerSessionId,
+        entry.title
+      ])
+    ).toEqual([[expired, 'Expired']])
   } finally {
     if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR
     else process.env.CLAUDE_CONFIG_DIR = previous

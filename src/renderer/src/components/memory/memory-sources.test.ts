@@ -49,11 +49,8 @@ describe('memorySource', () => {
   it("opens a Hatfield session's running pane only in the project itself, not a worktree's same number", () => {
     const inWorktree = live({ terminalId: 'terminal-w', cwd: WORKTREE, worktree: WORKTREE })
     const inProject = live({ terminalId: 'terminal-p' })
-    const hit = { provider: 'hatfield' as const, sessionId: '3' }
-    expect(memorySource(hit, PROJECT, [inWorktree], [], new Map())).toEqual({
-      kind: 'unknown',
-      provider: 'hatfield'
-    })
+    const hit = { provider: 'hatfield' as const, sessionId: '3', at: 5 }
+    expect(memorySource(hit, PROJECT, [inWorktree], [], new Map()).kind).toBe('older')
     expect(memorySource(hit, PROJECT, [inWorktree, inProject], [], new Map())).toEqual({
       kind: 'live',
       session: inProject
@@ -64,7 +61,7 @@ describe('memorySource', () => {
     const entry = recent({ provider: 'claude', providerSessionId: CLAUDE_ID })
     const exited = live({ provider: 'claude', providerSessionId: CLAUDE_ID, process: 'exited' })
     const running = live({ provider: 'claude', providerSessionId: CLAUDE_ID.toUpperCase() })
-    const hit = { provider: 'claude' as const, sessionId: CLAUDE_ID }
+    const hit = { provider: 'claude' as const, sessionId: CLAUDE_ID, at: 5 }
     expect(memorySource(hit, PROJECT, [exited], [entry], new Map())).toEqual({
       kind: 'history',
       entry
@@ -82,7 +79,7 @@ describe('memorySource', () => {
       [PROJECT, '/work/app']
     ])
     expect(
-      memorySource({ provider: 'hatfield', sessionId: '3' }, PROJECT, [], [entry], aliases)
+      memorySource({ provider: 'hatfield', sessionId: '3', at: 5 }, PROJECT, [], [entry], aliases)
     ).toEqual({ kind: 'history', entry })
   })
 
@@ -94,7 +91,7 @@ describe('memorySource', () => {
     })
     expect(
       memorySource(
-        { provider: 'claude', sessionId: CLAUDE_ID },
+        { provider: 'claude', sessionId: CLAUDE_ID, at: 5 },
         PROJECT,
         [],
         [elsewhere],
@@ -102,7 +99,40 @@ describe('memorySource', () => {
       )
     ).toEqual({ kind: 'unknown', provider: 'claude' })
     expect(
-      memorySource({ provider: null, sessionId: 'run-7' }, PROJECT, [], [], new Map())
+      memorySource({ provider: null, sessionId: 'run-7', at: 5 }, PROJECT, [], [], new Map())
     ).toEqual({ kind: 'unknown', provider: null })
+  })
+
+  it('offers a session Recent no longer lists for resuming by its ID in the project', () => {
+    const listed = recent({ providerSessionId: '4' })
+    expect(
+      memorySource(
+        { provider: 'hatfield', sessionId: '3', at: 5 },
+        PROJECT,
+        [],
+        [listed],
+        new Map()
+      )
+    ).toEqual({
+      kind: 'older',
+      entry: {
+        provider: 'hatfield',
+        providerSessionId: '3',
+        project: PROJECT,
+        title: null,
+        cwd: PROJECT,
+        branch: null,
+        lastModified: 5
+      }
+    })
+    expect(
+      memorySource(
+        { provider: 'claude', sessionId: CLAUDE_ID.toUpperCase(), at: 5 },
+        PROJECT,
+        [],
+        [],
+        new Map()
+      )
+    ).toMatchObject({ kind: 'older', entry: { provider: 'claude', providerSessionId: CLAUDE_ID } })
   })
 })

@@ -3,6 +3,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  findHatfieldSession,
   hatfieldCatalogCommand,
   isMissingHatfieldCatalog,
   listHatfieldCatalog,
@@ -261,6 +262,39 @@ console.log(JSON.stringify({ version: 1, scope: { cwd }, nextOffset: null, sessi
       await writeFile(join(project, '.hatfield', 'state.sqlite'), 'store with a new session')
       await read(withPlain, profile)
       expect((await readFile(runs, 'utf8')).split('\n').filter(Boolean)).toEqual([project, project])
+    })
+  })
+
+  it('finds a session older than Recent lists by its exact ID, only in the folder named', async () => {
+    await withProject(async (project, folders) => {
+      const script = join(project, 'old-sessions.mjs')
+      // Answers like session:list: --since and --query both narrow the rows.
+      await writeFile(
+        script,
+        `const option = (name) => { const at = process.argv.indexOf(name); return at < 0 ? null : process.argv[at + 1] }
+const cwd = option('--cwd')
+const rows = [['14', '2020-01-01T00:00:00Z'], ['140', '2020-01-02T00:00:00Z']]
+  .filter(([id, at]) => (option('--since') ?? '') <= at && id.includes(option('--query') ?? ''))
+console.log(JSON.stringify({ version: 1, scope: { cwd }, nextOffset: null, sessions: rows.map(
+  ([sessionId, updatedAt]) => ({ sessionId, cwd, updatedAt, displayTitle: 'Old ' + sessionId })) }))\n`
+      )
+      const profile = { executable: process.execPath, args: [script], env: {} }
+      const shell = { file: '/bin/bash', args: ['--norc'] }
+      expect((await read(folders, profile)).sessions).toEqual([])
+      expect(await findHatfieldSession(folders, [], profile, '14', project, shell)).toEqual({
+        provider: 'hatfield',
+        providerSessionId: '14',
+        title: 'Old 14',
+        cwd: project,
+        resumeCwd: project,
+        project,
+        branch: null,
+        lastModified: Date.parse('2020-01-01T00:00:00Z')
+      })
+      expect(await findHatfieldSession(folders, [], profile, '4', project, shell)).toBeUndefined()
+      expect(
+        await findHatfieldSession(folders, [], profile, '14', join(project, 'elsewhere'), shell)
+      ).toBeUndefined()
     })
   })
 

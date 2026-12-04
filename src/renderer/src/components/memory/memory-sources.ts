@@ -10,15 +10,17 @@ import {
 export type MemorySource =
   | { kind: 'live'; session: AgentSession }
   | { kind: 'history'; entry: RecentConversation }
+  /** Not in Recent, which lists 14 days: resumable by its ID if the provider still has it. */
+  | { kind: 'older'; entry: RecentConversation }
   | { kind: 'unknown'; provider: AgentProvider | null }
 
 /**
- * Matches a memory's source session to a running pane or a resumable Recent conversation in the
- * searched project. Hatfield numbers repeat across folders, so they match only in the project
+ * Matches a memory's source session to a running pane or a resumable conversation in the searched
+ * project: one Recent lists, else the session ID itself, which main looks up when resuming. Hatfield numbers repeat across folders, so they match only in the project
  * itself (Librarian never observes linked worktrees); Claude IDs are unique but stay project-scoped.
  */
 export function memorySource(
-  hit: Pick<MemoryHit, 'provider' | 'sessionId'>,
+  hit: Pick<MemoryHit, 'provider' | 'sessionId' | 'at'>,
   project: string,
   live: readonly AgentSession[],
   recent: readonly RecentConversation[],
@@ -40,5 +42,20 @@ export function memorySource(
   if (session) return { kind: 'live', session }
   const entry = recent.find((candidate) => matches(candidate, candidate.project))
   if (entry) return { kind: 'history', entry }
-  return { kind: 'unknown', provider }
+  const id = provider === 'claude' ? hit.sessionId.toLowerCase() : hit.sessionId
+  // A Claude session Recent lists under another project isn't this project's to resume.
+  if (recent.some((other) => other.provider === provider && other.providerSessionId === id))
+    return { kind: 'unknown', provider }
+  return {
+    kind: 'older',
+    entry: {
+      provider,
+      providerSessionId: id,
+      project,
+      title: null,
+      cwd: project,
+      branch: null,
+      lastModified: hit.at
+    }
+  }
 }

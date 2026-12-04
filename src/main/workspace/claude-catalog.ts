@@ -9,7 +9,9 @@ export async function listClaudeCatalog(
   folders: WorkspaceView['folders'],
   projects: ProjectWorktrees[],
   now = Date.now(),
-  sessionId?: string
+  sessionId?: string,
+  /** Resuming by ID: Recent's age limit is for the list, not for what can be resumed. */
+  anyAge = false
 ): Promise<RecentConversation[]> {
   const scopes = catalogScopes(folders, projects)
   const entries = new Map<string, RecentConversation>()
@@ -28,7 +30,7 @@ export async function listClaudeCatalog(
         !isAbsolute(info.cwd) ||
         !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(info.sessionId) ||
         !Number.isFinite(info.lastModified) ||
-        info.lastModified <= now - RECENT_CONVERSATION_MS
+        (!anyAge && info.lastModified <= now - RECENT_CONVERSATION_MS)
       )
         continue
       const id = info.sessionId.toLowerCase()
