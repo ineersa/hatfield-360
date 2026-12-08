@@ -445,6 +445,40 @@ export type PromptInputMessage = {
   files: FileUIPart[]
 }
 
+/** A problem adding files; `files` names the ones that were left out. */
+export type PromptInputError = {
+  code: 'max_files' | 'max_file_size' | 'accept'
+  message: string
+  files: string[]
+}
+
+/** The files that pass the type and size limits, reporting every one that doesn't. */
+function screenFiles(
+  incoming: File[],
+  matchesAccept: (file: File) => boolean,
+  maxFileSize: number | undefined,
+  onError: ((err: PromptInputError) => void) | undefined
+): File[] {
+  const unaccepted = incoming.filter((file) => !matchesAccept(file))
+  if (unaccepted.length > 0) {
+    onError?.({
+      code: 'accept',
+      message: 'Some files do not match the accepted types.',
+      files: unaccepted.map((file) => file.name)
+    })
+  }
+  const accepted = incoming.filter((file) => matchesAccept(file))
+  const oversized = maxFileSize ? accepted.filter((file) => file.size > maxFileSize) : []
+  if (oversized.length > 0) {
+    onError?.({
+      code: 'max_file_size',
+      message: 'Some files exceed the maximum size.',
+      files: oversized.map((file) => file.name)
+    })
+  }
+  return accepted.filter((file) => !oversized.includes(file))
+}
+
 export type PromptInputProps = Omit<HTMLAttributes<HTMLFormElement>, 'onSubmit' | 'onError'> & {
   // e.g., "image/*" or leave undefined for any
   accept?: string
@@ -457,7 +491,7 @@ export type PromptInputProps = Omit<HTMLAttributes<HTMLFormElement>, 'onSubmit' 
   maxFiles?: number
   // bytes
   maxFileSize?: number
-  onError?: (err: { code: 'max_files' | 'max_file_size' | 'accept'; message: string }) => void
+  onError?: (err: PromptInputError) => void
   onSubmit: (message: PromptInputMessage, event: FormEvent<HTMLFormElement>) => void | Promise<void>
 }
 
@@ -527,24 +561,8 @@ export const PromptInput = ({
 
   const addLocal = useCallback(
     (fileList: File[] | FileList) => {
-      const incoming = [...fileList]
-      const accepted = incoming.filter((f) => matchesAccept(f))
-      if (incoming.length && accepted.length === 0) {
-        onError?.({
-          code: 'accept',
-          message: 'No files match the accepted types.'
-        })
-        return
-      }
-      const withinSize = (f: File) => (maxFileSize ? f.size <= maxFileSize : true)
-      const sized = accepted.filter(withinSize)
-      if (accepted.length > 0 && sized.length === 0) {
-        onError?.({
-          code: 'max_file_size',
-          message: 'All files exceed the maximum size.'
-        })
-        return
-      }
+      const sized = screenFiles([...fileList], matchesAccept, maxFileSize, onError)
+      if (sized.length === 0) return
 
       setItems((prev) => {
         const capacity =
@@ -553,7 +571,8 @@ export const PromptInput = ({
         if (typeof capacity === 'number' && sized.length > capacity) {
           onError?.({
             code: 'max_files',
-            message: 'Too many files. Some were not added.'
+            message: 'Too many files. Some were not added.',
+            files: sized.slice(capacity).map((file) => file.name)
           })
         }
         const next: (FileUIPart & { id: string })[] = []
@@ -587,24 +606,8 @@ export const PromptInput = ({
   // Wrapper that validates files before calling provider's add
   const addWithProviderValidation = useCallback(
     (fileList: File[] | FileList) => {
-      const incoming = [...fileList]
-      const accepted = incoming.filter((f) => matchesAccept(f))
-      if (incoming.length && accepted.length === 0) {
-        onError?.({
-          code: 'accept',
-          message: 'No files match the accepted types.'
-        })
-        return
-      }
-      const withinSize = (f: File) => (maxFileSize ? f.size <= maxFileSize : true)
-      const sized = accepted.filter(withinSize)
-      if (accepted.length > 0 && sized.length === 0) {
-        onError?.({
-          code: 'max_file_size',
-          message: 'All files exceed the maximum size.'
-        })
-        return
-      }
+      const sized = screenFiles([...fileList], matchesAccept, maxFileSize, onError)
+      if (sized.length === 0) return
 
       const currentCount = files.length
       const capacity =
@@ -613,7 +616,8 @@ export const PromptInput = ({
       if (typeof capacity === 'number' && sized.length > capacity) {
         onError?.({
           code: 'max_files',
-          message: 'Too many files. Some were not added.'
+          message: 'Too many files. Some were not added.',
+          files: sized.slice(capacity).map((file) => file.name)
         })
       }
 

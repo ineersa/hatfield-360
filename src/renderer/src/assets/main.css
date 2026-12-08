@@ -148,6 +148,8 @@
   --spacing-island-gap: var(--island-gap);
   --spacing-tree-indent: var(--tree-indent);
   --spacing-empty-state-icon: var(--empty-state-icon-size);
+  --spacing-attachment-thumbnail: var(--attachment-thumbnail-size);
+  --spacing-chat-image: var(--chat-image-max-height);
 }
 
 body {

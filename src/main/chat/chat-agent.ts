@@ -1,5 +1,6 @@
 import {
   type ClientContext,
+  type ContentBlock,
   McpOverAcpProvider,
   type RequestPermissionResponse,
   type SessionConfigOption
@@ -17,6 +18,7 @@ import {
   type ChatConfigOption,
   type ChatEvent,
   type ChatEventBody,
+  type ChatImage,
   type ChatStopReason
 } from '../../shared/chat-agent-api'
 import { startAcpAgent } from './acp-agent-process'
@@ -63,6 +65,8 @@ export class ChatAgentSession {
   private mapSessionId: string | null = null
   private mapReply = ''
   private configOptions: ChatConfigOption[] = []
+  /** Whether the agent said it takes images in a prompt. */
+  private images = false
   private readonly permissions = new Map<string, PendingPermission>()
   private stderr: string[] = []
   private playbook: McpServerAdapter | null = null
@@ -80,11 +84,12 @@ export class ChatAgentSession {
       const command = await this.setup.command()
       if (this.ended) return
       const agent = this.spawn(command)
-      await agent.request('initialize', {
+      const initialized = await agent.request('initialize', {
         protocolVersion: 1,
         clientCapabilities: {},
         clientInfo: { name: 'hatfield-360', version: '1' }
       })
+      this.images = initialized.agentCapabilities?.promptCapabilities?.image === true
       const provider = this.provider
       const registration = provider.registerServer(agent, {
         name: 'hatfield',
@@ -105,16 +110,25 @@ export class ChatAgentSession {
       this.sessionId = session.sessionId
       this.configOptions = chatConfigOptions(session.configOptions)
       await this.applyDefaults()
-      this.send({ kind: 'ready', configOptions: this.configOptions })
+      this.send({ kind: 'ready', configOptions: this.configOptions, images: this.images })
     } catch (error) {
       if (this.connectionLost?.aborted) await this.exited()
       this.fail(error)
     }
   }
 
-  prompt(text: string): void {
+  prompt(text: string, images: ChatImage[] = []): void {
     const { agent, sessionId } = this.ready()
-    void agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }).then(
+    if (images.length > 0 && !this.images) throw new Error("This agent doesn't take images.")
+    const prompt: ContentBlock[] = [
+      ...(text.trim() === '' ? [] : [{ type: 'text' as const, text }]),
+      ...images.map((image) => ({
+        type: 'image' as const,
+        mimeType: image.mediaType,
+        data: image.data
+      }))
+    ]
+    void agent.request('session/prompt', { sessionId, prompt }).then(
       (response) => this.send({ kind: 'turn-end', stopReason: response.stopReason }),
       (error: unknown) => this.turnFailed(error)
     )

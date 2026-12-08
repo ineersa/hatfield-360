@@ -18,6 +18,34 @@ export type ChatPermissionOption = {
   kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always'
 }
 
+/** The image types a prompt may carry: those Claude reads. */
+export const CHAT_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const
+export type ChatImageType = (typeof CHAT_IMAGE_TYPES)[number]
+
+/** Claude's limit for one image, which it counts on the image's base64 text. */
+export const CHAT_IMAGE_MAX_BASE64 = 5 * 1024 * 1024
+
+/** The largest image file that fits CHAT_IMAGE_MAX_BASE64 once encoded (3.75 MB). */
+export const CHAT_IMAGE_MAX_BYTES = (CHAT_IMAGE_MAX_BASE64 / 4) * 3
+
+export const CHAT_IMAGE_TOO_LARGE = 'Images must be 3.75 MB or smaller.'
+
+/**
+ * All of one prompt's images together, as base64. The ACP adapter ends the session on a message
+ * over 32 MiB, so this leaves room for the text and the JSON around them.
+ */
+export const CHAT_PROMPT_IMAGES_MAX_BASE64 = 20 * 1024 * 1024
+
+export const CHAT_PROMPT_IMAGES_TOO_LARGE = "One message's images must add up to 15 MB or less."
+
+/** The most images one prompt carries. */
+export const CHAT_IMAGE_CAP = 10
+
+/** An image sent with a prompt; `data` is its bytes in base64. Main reads the type from the bytes. */
+export type ChatImage = { mediaType: ChatImageType; data: string }
+
+export type ChatPrompt = { text: string; images: ChatImage[] }
+
 /** Why a turn ended, as the agent reports it, or `error` when it failed. */
 export type ChatStopReason =
   | 'end_turn'
@@ -29,7 +57,8 @@ export type ChatStopReason =
 
 /** What happens in a chat, in order; the renderer builds the conversation from these. */
 export type ChatEventBody =
-  | { kind: 'ready'; configOptions: ChatConfigOption[] }
+  /** `images`: whether the agent takes images in a prompt. */
+  | { kind: 'ready'; configOptions: ChatConfigOption[]; images: boolean }
   | { kind: 'text'; text: string }
   | { kind: 'thought'; text: string }
   /** A tool call appears, or changes: fields left out keep their last value. */
@@ -78,7 +107,8 @@ export const CHAT_AGENT_CHANNELS = {
 export type ChatAgentApi = {
   /** Ends any running chat and starts a new session in `cwd` (a workspace folder or worktree). */
   startChat: (cwd: string | null) => Promise<{ chatId: string }>
-  sendChatPrompt: (chatId: string, text: string) => Promise<void>
+  /** Text, images or both. */
+  sendChatPrompt: (chatId: string, prompt: ChatPrompt) => Promise<void>
   /** `optionId` null cancels the request. */
   answerChatPermission: (
     chatId: string,
