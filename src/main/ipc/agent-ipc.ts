@@ -18,7 +18,7 @@ import { isPlainObject } from '../../shared/plain-object'
 import type { PaneLayout } from '../../shared/terminal-workspace-api'
 import { agentSnapshot, trackAgentSessions } from '../agent-status/agent-sessions'
 import { worktreeStore } from '../git/worktree-store'
-import { linkedWorktrees } from '../../shared/project-repositories'
+import { workingTrees } from '../../shared/project-repositories'
 import { settingsStore } from '../settings/settings-store'
 import { gridSize, isTerminalId } from '../terminal/terminal-request'
 import { terminalSessions } from '../terminal/terminal-sessions'
@@ -220,7 +220,7 @@ export function registerAgentIpc(): void {
       cwd = placement.cwd
       const linked = worktreeStore
         .view()
-        .find((entry) => linkedWorktrees(entry).some((tree) => tree.path === cwd && !tree.prunable))
+        .find((entry) => workingTrees(entry).some((tree) => tree.path === cwd && !tree.prunable))
       project =
         placement.project ??
         folders.find((folder) => folder.path === cwd)?.path ??
@@ -236,9 +236,10 @@ export function registerAgentIpc(): void {
       project = target.project
       cwd = target.cwd
       const linked = worktreeStore.view().find((entry) => entry.folder === project)
+      // A multi-repo project's repositories are working trees of their own, not linked ones.
       if (
         cwd !== project &&
-        !linkedWorktrees(linked).some((tree) => tree.path === cwd && !tree.prunable)
+        !workingTrees(linked).some((tree) => tree.path === cwd && !tree.prunable)
       )
         throw new Error('Choose a worktree belonging to this project.')
     }

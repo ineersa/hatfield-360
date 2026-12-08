@@ -26,6 +26,13 @@ export function linkedWorktrees(project: ProjectWorktrees | undefined): LinkedWo
   )
 }
 
+/** Every working tree of every repository of a project: each one's own checkout and its linked worktrees. */
+export function workingTrees(project: ProjectWorktrees | undefined): Worktree[] {
+  return projectRepositories(project).flatMap((repository) =>
+    repository.status === 'git' ? repository.worktrees : []
+  )
+}
+
 const within = (path: string, folder: string): boolean =>
   path === folder || path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`)
 
@@ -63,9 +70,7 @@ export function sessionWorktree(
   project: ProjectWorktrees | undefined,
   session: { cwd: string; worktree: string | null }
 ): Worktree | null {
-  const trees = projectRepositories(project).flatMap((repository) =>
-    repository.status === 'git' ? repository.worktrees : []
-  )
+  const trees = workingTrees(project)
   return (
     trees.find((tree) => tree.path === session.worktree) ??
     worktreeOf(project, session.cwd) ??

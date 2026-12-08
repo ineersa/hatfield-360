@@ -116,6 +116,15 @@ test('a folder marked as multi-repo gives each repository inside it the Git pane
         ).toHaveText(['feature'])
         await saveScreenshot(page, 'multi-repo-agents-panel')
 
+        // An agent launches in a repository: the profile's missing program runs there and exits.
+        await page.getByRole('button', { name: 'web repository', exact: true }).click({
+          button: 'right'
+        })
+        await page.getByRole('menuitem', { name: 'Launch Hatfield', exact: true }).click()
+        await expect(page.getByTestId('terminal-pane').getByRole('status')).toHaveText(
+          'Process exited with code 127'
+        )
+
         // Files inside a repository are dimmed by that repository's ignore rules.
         await showView(page, 'Files')
         await fileItem(page, 'apps').click()
