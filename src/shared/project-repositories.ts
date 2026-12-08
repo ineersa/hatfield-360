@@ -27,10 +27,23 @@ export function linkedWorktrees(project: ProjectWorktrees | undefined): LinkedWo
 }
 
 /** Every working tree of every repository of a project: each one's own checkout and its linked worktrees. */
-export function workingTrees(project: ProjectWorktrees | undefined): Worktree[] {
+function workingTrees(project: ProjectWorktrees | undefined): Worktree[] {
   return projectRepositories(project).flatMap((repository) =>
     repository.status === 'git' ? repository.worktrees : []
   )
+}
+
+/**
+ * The folders an agent of the project may run in: each repository's folder as the workspace names
+ * it (git resolves symlinks in the paths it lists) and every working tree that still exists.
+ */
+export function agentFolders(project: ProjectWorktrees | undefined): string[] {
+  return [
+    ...projectRepositories(project).map((repository) => repository.folder),
+    ...workingTrees(project)
+      .filter((tree) => !tree.prunable)
+      .map((tree) => tree.path)
+  ]
 }
 
 const within = (path: string, folder: string): boolean =>
