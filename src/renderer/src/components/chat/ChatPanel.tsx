@@ -53,6 +53,8 @@ import {
   CHAT_IMAGE_MAX_BYTES,
   CHAT_IMAGE_TOO_LARGE,
   CHAT_IMAGE_TYPES,
+  CHAT_PROMPT_IMAGES_MAX_BASE64,
+  CHAT_PROMPT_IMAGES_TOO_LARGE,
   type ChatConfigId,
   type ChatImage,
   type ChatToolStatus
@@ -276,13 +278,16 @@ const DATA_URL = /^data:([^;,]+);base64,(.*)$/
 
 /** The prompt box's attachments as images to send; they arrive as data URLs. */
 function promptImages(files: PromptInputMessage['files']): ChatImage[] {
-  return files.map((file) => {
+  const images = files.map((file) => {
     const match = DATA_URL.exec(file.url)
     const mediaType = CHAT_IMAGE_TYPES.find((type) => type === match?.[1])
     if (!match || mediaType === undefined || match[2] === undefined)
       throw new Error(`${file.filename ?? 'An image'} couldn't be read.`)
     return { mediaType, data: match[2] }
   })
+  if (images.reduce((total, image) => total + image.data.length, 0) > CHAT_PROMPT_IMAGES_MAX_BASE64)
+    throw new Error(CHAT_PROMPT_IMAGES_TOO_LARGE)
+  return images
 }
 
 function Composer(): React.JSX.Element {
@@ -300,17 +305,19 @@ function Composer(): React.JSX.Element {
         multiple
         maxFiles={images ? CHAT_IMAGE_CAP : 0}
         maxFileSize={CHAT_IMAGE_MAX_BYTES}
-        onError={({ code }) =>
+        onError={({ code, files }) =>
           reportComposer(
-            code === 'accept'
-              ? 'Only PNG, JPEG, GIF and WebP images can be attached.'
-              : code === 'max_file_size'
-                ? CHAT_IMAGE_TOO_LARGE
-                : images
-                  ? `A message can carry at most ${CHAT_IMAGE_CAP} images.`
-                  : status === 'ready' || status === 'busy'
-                    ? "This chat's agent doesn't take images."
-                    : 'Images can be attached once the chat is ready.'
+            `${
+              code === 'accept'
+                ? 'Only PNG, JPEG, GIF and WebP images can be attached.'
+                : code === 'max_file_size'
+                  ? CHAT_IMAGE_TOO_LARGE
+                  : images
+                    ? `A message can carry at most ${CHAT_IMAGE_CAP} images.`
+                    : status === 'ready' || status === 'busy'
+                      ? "This chat's agent doesn't take images."
+                      : 'Images can be attached once the chat is ready.'
+            } Not attached: ${files.join(', ')}.`
           )
         }
         onSubmit={({ text, files }) => {

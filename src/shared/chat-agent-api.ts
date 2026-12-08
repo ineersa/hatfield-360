@@ -30,6 +30,14 @@ export const CHAT_IMAGE_MAX_BYTES = (CHAT_IMAGE_MAX_BASE64 / 4) * 3
 
 export const CHAT_IMAGE_TOO_LARGE = 'Images must be 3.75 MB or smaller.'
 
+/**
+ * All of one prompt's images together, as base64. The ACP adapter ends the session on a message
+ * over 32 MiB, so this leaves room for the text and the JSON around them.
+ */
+export const CHAT_PROMPT_IMAGES_MAX_BASE64 = 20 * 1024 * 1024
+
+export const CHAT_PROMPT_IMAGES_TOO_LARGE = "One message's images must add up to 15 MB or less."
+
 /** The most images one prompt carries. */
 export const CHAT_IMAGE_CAP = 10
 

@@ -51,6 +51,18 @@ describe('chatPrompt', () => {
     ).toThrow('Images must be 3.75 MB or smaller.')
   })
 
+  it('refuses images that each fit but together would overflow the agent message limit', () => {
+    const png = Buffer.alloc(3.5 * 1024 * 1024)
+    Buffer.from('\x89PNG\r\n\x1a\n', 'latin1').copy(png)
+    const image = { mediaType: 'image/png', data: png.toString('base64') }
+    expect(
+      chatPrompt({ text: 'x', images: Array.from({ length: 4 }, () => image) }).images
+    ).toHaveLength(4)
+    expect(() => chatPrompt({ text: 'x', images: Array.from({ length: 7 }, () => image) })).toThrow(
+      "One message's images must add up to 15 MB or less."
+    )
+  })
+
   it('refuses more than ten images', () => {
     const images = Array.from({ length: 11 }, () => ({ mediaType: 'image/png', data: PNG }))
     expect(() => chatPrompt({ text: 'x', images })).toThrow(

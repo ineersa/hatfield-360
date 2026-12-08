@@ -3,6 +3,8 @@ import {
   CHAT_IMAGE_MAX_BASE64,
   CHAT_IMAGE_TOO_LARGE,
   CHAT_IMAGE_TYPES,
+  CHAT_PROMPT_IMAGES_MAX_BASE64,
+  CHAT_PROMPT_IMAGES_TOO_LARGE,
   type ChatImage,
   type ChatImageType,
   type ChatPrompt
@@ -47,5 +49,8 @@ export function chatPrompt(value: unknown): ChatPrompt {
   if (images.length > CHAT_IMAGE_CAP)
     throw new Error(`A message can carry at most ${CHAT_IMAGE_CAP} images.`)
   if (text.trim() === '' && images.length === 0) throw new Error('Expected a message')
-  return { text, images: images.map(image) }
+  const checked = images.map(image)
+  if (checked.reduce((total, each) => total + each.data.length, 0) > CHAT_PROMPT_IMAGES_MAX_BASE64)
+    throw new Error(CHAT_PROMPT_IMAGES_TOO_LARGE)
+  return { text, images: checked }
 }

@@ -170,11 +170,17 @@ test('an attached image goes with the message, and Claude reads it', async () =>
         const files = chat.getByLabel('Upload files')
         const attached = chat.getByLabel('Attached images')
 
-        // Only images Claude reads are attached.
-        await files.setInputFiles(join(repo, 'README.md'))
+        // Only images Claude reads are attached; the rest of a batch is named, not dropped silently.
+        const image = join(fixtures, 'red-square.png')
+        await files.setInputFiles([join(repo, 'README.md'), image])
         await expect(chat.getByRole('alert')).toHaveText(
-          'Only PNG, JPEG, GIF and WebP images can be attached.'
+          'Only PNG, JPEG, GIF and WebP images can be attached. Not attached: README.md.'
         )
+        await expect(attached.getByRole('img')).toHaveCount(1)
+        await expect(attached.getByRole('img', { name: 'red-square.png' })).toBeVisible()
+
+        // An attached image can be taken off again before sending.
+        await attached.getByRole('button', { name: 'Remove red-square.png' }).click()
         await expect(attached).toHaveCount(0)
 
         // Main reads the type from the bytes: a refused message stays in the box, unsent.
@@ -192,13 +198,6 @@ test('an attached image goes with the message, and Claude reads it', async () =>
         await expect(chat.getByLabel('Your message')).toHaveCount(0)
         await expect(message).toHaveValue('Is this an image?')
         await attached.getByRole('button', { name: 'Remove fake.png' }).click()
-        await expect(attached).toHaveCount(0)
-
-        // An attached image can be taken off again before sending.
-        const image = join(fixtures, 'red-square.png')
-        await files.setInputFiles(image)
-        await expect(attached.getByRole('img', { name: 'red-square.png' })).toBeVisible()
-        await attached.getByRole('button', { name: 'Remove red-square.png' }).click()
         await expect(attached).toHaveCount(0)
 
         // The replayer checks the prompt carries the image's bytes, as recorded.
