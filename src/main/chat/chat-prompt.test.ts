@@ -25,15 +25,15 @@ describe('chatPrompt', () => {
     ).toEqual([{ mediaType: 'image/png', data: PNG }])
   })
 
-  it('refuses an image whose bytes are another type than it claims', () => {
-    expect(() =>
-      chatPrompt({ text: '', images: [{ mediaType: 'image/png', data: JPEG }] })
-    ).toThrow("An image isn't the image/png it claims.")
+  it('reads the type from the bytes, not the type the file was named as', () => {
+    expect(
+      chatPrompt({ text: '', images: [{ mediaType: 'image/png', data: WEBP }] }).images
+    ).toEqual([{ mediaType: 'image/webp', data: WEBP }])
   })
 
-  it('refuses a type Claude does not read', () => {
+  it('refuses bytes that are none of the types Claude reads', () => {
     expect(() =>
-      chatPrompt({ text: 'x', images: [{ mediaType: 'image/svg+xml', data: base64('<svg/>') }] })
+      chatPrompt({ text: 'x', images: [{ mediaType: 'image/png', data: base64('<svg/>') }] })
     ).toThrow('Only PNG, JPEG, GIF and WebP images can be sent.')
   })
 
@@ -43,12 +43,12 @@ describe('chatPrompt', () => {
     ).toThrow('Expected an image')
   })
 
-  it('refuses an image over 5 MB', () => {
-    const big = Buffer.alloc(5 * 1024 * 1024 + 1)
+  it('refuses an image whose base64 is over 5 MB', () => {
+    const big = Buffer.alloc((5 * 1024 * 1024 * 3) / 4 + 3)
     Buffer.from('\x89PNG\r\n\x1a\n', 'latin1').copy(big)
     expect(() =>
       chatPrompt({ text: 'x', images: [{ mediaType: 'image/png', data: big.toString('base64') }] })
-    ).toThrow('An image is larger than 5 MB.')
+    ).toThrow('Images must be 3.75 MB or smaller.')
   })
 
   it('refuses more than ten images', () => {

@@ -8,7 +8,7 @@ import type {
 /** One entry of the conversation as the panel shows it. */
 export type ChatItem =
   /** `images`: the attached images, as data URLs. */
-  | { kind: 'user'; id: string; text: string; images: string[] }
+  | { kind: 'user'; id: string; text: string; images: { id: string; url: string }[] }
   | { kind: 'assistant'; id: string; text: string }
   | { kind: 'thought'; id: string; text: string }
   | {
@@ -130,7 +130,10 @@ export const withUserMessage = (
     kind: 'user',
     id: nextId(),
     text,
-    images: images.map((image) => `data:${image.mediaType};base64,${image.data}`)
+    images: images.map((image) => ({
+      id: nextId(),
+      url: `data:${image.mediaType};base64,${image.data}`
+    }))
   })
 
 /** The conversation with the user's answer recorded on its permission request. */

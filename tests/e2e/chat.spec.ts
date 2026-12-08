@@ -177,6 +177,23 @@ test('an attached image goes with the message, and Claude reads it', async () =>
         )
         await expect(attached).toHaveCount(0)
 
+        // Main reads the type from the bytes: a refused message stays in the box, unsent.
+        const message = chat.getByRole('textbox', { name: 'Message' })
+        await files.setInputFiles({
+          name: 'fake.png',
+          mimeType: 'image/png',
+          buffer: Buffer.from('not an image')
+        })
+        await message.fill('Is this an image?')
+        await message.press('Enter')
+        await expect(chat.getByRole('alert')).toContainText(
+          'Only PNG, JPEG, GIF and WebP images can be sent.'
+        )
+        await expect(chat.getByLabel('Your message')).toHaveCount(0)
+        await expect(message).toHaveValue('Is this an image?')
+        await attached.getByRole('button', { name: 'Remove fake.png' }).click()
+        await expect(attached).toHaveCount(0)
+
         // An attached image can be taken off again before sending.
         const image = join(fixtures, 'red-square.png')
         await files.setInputFiles(image)
@@ -187,7 +204,6 @@ test('an attached image goes with the message, and Claude reads it', async () =>
         // The replayer checks the prompt carries the image's bytes, as recorded.
         await files.setInputFiles(image)
         await expect(attached.getByRole('img', { name: 'red-square.png' })).toBeVisible()
-        const message = chat.getByRole('textbox', { name: 'Message' })
         await message.fill('What colour is the attached image? Reply with one word.')
         await saveScreenshot(page, 'chat-image-attached')
         await message.press('Enter')

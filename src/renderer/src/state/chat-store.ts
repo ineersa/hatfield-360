@@ -36,8 +36,11 @@ type ChatState = {
   /** Closes the panel, ending its chat. */
   close: () => void
   newChat: () => void
-  /** Sends the prompt; false when it can't go (nothing to expand a reference with, no chat). */
-  send: (text: string, images?: ChatImage[]) => boolean
+  /**
+   * Sends the prompt; rejects when it didn't go (no chat, a reference with nothing to expand, or
+   * main refused it), taking its message back out of the conversation.
+   */
+  send: (text: string, images?: ChatImage[]) => Promise<void>
   /** Shows a problem with the prompt being written (an image that can't be attached). */
   reportComposer: (message: string) => void
   stop: () => void
@@ -148,24 +151,26 @@ export const useChatStore = create<ChatState>((set, get) => ({
         report('Starting the chat')(error)
       })
   },
-  send: (text, images = []) => {
+  send: async (text, images = []) => {
     const { chatId, status } = get()
-    if (chatId === null || status !== 'ready') return false
-    if (text.trim() === '' && images.length === 0) return false
+    if (chatId === null || status !== 'ready' || (text.trim() === '' && images.length === 0))
+      throw new Error('The chat is not ready for a message.')
     const expanded = expandPromptReferences(text, editorPromptContext())
     if (!expanded.ok) {
       set({ error: expanded.error })
-      return false
+      throw new Error(expanded.error)
     }
-    set((state) => ({
-      items: withUserMessage(state.items, text, images),
-      status: 'busy',
-      error: null
-    }))
-    window.desktop
-      .sendChatPrompt(chatId, { text: expanded.text, images })
-      .catch(refused('Sending the message', chatId))
-    return true
+    const items = withUserMessage(get().items, text, images)
+    const sent = items.at(-1)
+    set({ items, status: 'busy', error: null })
+    try {
+      await window.desktop.sendChatPrompt(chatId, { text: expanded.text, images })
+    } catch (error) {
+      refused('Sending the message', chatId)(error)
+      if (get().chatId === chatId)
+        set((state) => ({ items: state.items.filter((item) => item !== sent) }))
+      throw error
+    }
   },
   reportComposer: (message) => set({ error: message }),
   stop: () => {

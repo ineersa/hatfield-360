@@ -22,13 +22,18 @@ export type ChatPermissionOption = {
 export const CHAT_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const
 export type ChatImageType = (typeof CHAT_IMAGE_TYPES)[number]
 
-/** Claude's limit for one image. */
-export const CHAT_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+/** Claude's limit for one image, which it counts on the image's base64 text. */
+export const CHAT_IMAGE_MAX_BASE64 = 5 * 1024 * 1024
+
+/** The largest image file that fits CHAT_IMAGE_MAX_BASE64 once encoded (3.75 MB). */
+export const CHAT_IMAGE_MAX_BYTES = (CHAT_IMAGE_MAX_BASE64 / 4) * 3
+
+export const CHAT_IMAGE_TOO_LARGE = 'Images must be 3.75 MB or smaller.'
 
 /** The most images one prompt carries. */
 export const CHAT_IMAGE_CAP = 10
 
-/** An image sent with a prompt; `data` is its bytes in base64. */
+/** An image sent with a prompt; `data` is its bytes in base64. Main reads the type from the bytes. */
 export type ChatImage = { mediaType: ChatImageType; data: string }
 
 export type ChatPrompt = { text: string; images: ChatImage[] }

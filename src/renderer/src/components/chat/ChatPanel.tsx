@@ -51,6 +51,7 @@ import { SIDE_PANEL_MIN_WIDTH, useShellLayoutStore } from '@/state/shell-layout-
 import {
   CHAT_IMAGE_CAP,
   CHAT_IMAGE_MAX_BYTES,
+  CHAT_IMAGE_TOO_LARGE,
   CHAT_IMAGE_TYPES,
   type ChatConfigId,
   type ChatImage,
@@ -104,10 +105,10 @@ function Item({ item, live }: { item: ChatItem; live: boolean }): React.JSX.Elem
           <MessageContent className="whitespace-pre-wrap">
             {item.images.length === 0 ? null : (
               <div className="flex flex-wrap gap-1">
-                {item.images.map((url, index) => (
+                {item.images.map((image, index) => (
                   <img
-                    key={url}
-                    src={url}
+                    key={image.id}
+                    src={image.url}
                     alt={`Attached image ${index + 1}`}
                     className="max-h-chat-image max-w-full rounded-component object-contain"
                   />
@@ -304,10 +305,12 @@ function Composer(): React.JSX.Element {
             code === 'accept'
               ? 'Only PNG, JPEG, GIF and WebP images can be attached.'
               : code === 'max_file_size'
-                ? 'Images must be 5 MB or smaller.'
+                ? CHAT_IMAGE_TOO_LARGE
                 : images
                   ? `A message can carry at most ${CHAT_IMAGE_CAP} images.`
-                  : "This chat's agent doesn't take images."
+                  : status === 'ready' || status === 'busy'
+                    ? "This chat's agent doesn't take images."
+                    : 'Images can be attached once the chat is ready.'
           )
         }
         onSubmit={({ text, files }) => {
@@ -318,8 +321,8 @@ function Composer(): React.JSX.Element {
             reportComposer(error instanceof Error ? error.message : String(error))
             throw error
           }
-          // Throwing keeps the text and images in the box: they weren't sent.
-          if (!send(text, attached)) throw new Error('The message was not sent.')
+          // A rejection keeps the text and images in the box: they weren't sent.
+          return send(text, attached)
         }}
       >
         <Attachments />
