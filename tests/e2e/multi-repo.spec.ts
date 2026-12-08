@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { changes, git, gitOutput, row, showGit } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
@@ -17,7 +17,8 @@ async function repository(parent: string, name: string, file: string): Promise<s
 /**
  * `apps`, a folder that isn't a repository, holding the repositories `api` (with a linked worktree
  * outside `apps` and an ignored `dist`) and `web` (with an uncommitted change), a plain `docs`
- * folder and the shared CLAUDE.md; a workspace with `apps` as a project, not yet marked.
+ * folder and the shared CLAUDE.md; a workspace with `apps` as a project, not yet marked. Its Claude
+ * profile writes the folder it runs in to `agentCwd` and exits with code 3.
  */
 async function multiRepoFixture() {
   const [dir, cleanup] = await makeTempDir('multi-repo')
@@ -35,6 +36,19 @@ async function multiRepoFixture() {
   await writeFile(join(web, 'w.txt'), 'w.txt two\n')
   const userData = join(root, 'user-data')
   await mkdir(join(userData, 'workspaces'), { recursive: true })
+  const agentCwd = join(root, 'agent-cwd')
+  const agent = join(root, 'record-cwd.mjs')
+  await writeFile(
+    agent,
+    `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(agentCwd)}, process.cwd())\nprocess.exit(3)\n`
+  )
+  await writeFile(
+    join(userData, 'settings.json'),
+    JSON.stringify({
+      'agents.claude': { executable: process.execPath, args: [agent] },
+      'agents.hatfield': { executable: 'hatfield-360-e2e-no-agent', args: [] }
+    })
+  )
   const workspace = join(userData, 'workspaces', 'default.hatfield-workspace')
   await writeFile(
     workspace,
@@ -47,9 +61,11 @@ async function multiRepoFixture() {
     '[user]\n\tname = Tester\n\temail = tester@example.com\n[commit]\n\tgpgsign = false\n'
   )
   return {
+    root,
     apps,
     api,
     web,
+    agentCwd,
     workspace,
     userData,
     env: { GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1' },
@@ -67,6 +83,16 @@ const fileItem = (page: Page, name: string) =>
 async function savedFolders(workspace: string): Promise<unknown> {
   const saved: unknown = JSON.parse(await readFile(workspace, 'utf8'))
   return typeof saved === 'object' && saved !== null && 'folders' in saved ? saved.folders : null
+}
+/** Launches Claude from a repository's row and waits for the profile's program to finish; failing keeps its pane open. */
+async function launchClaudeIn(page: Page, name: string): Promise<void> {
+  await page
+    .getByRole('button', { name: `${name} repository`, exact: true })
+    .click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Launch Claude', exact: true }).click()
+  await expect(
+    page.getByTestId('terminal-pane').filter({ visible: true }).getByRole('status')
+  ).toHaveText('Process exited with code 3')
 }
 const notGit = (page: Page) => changes(page).getByText('Not a git repository')
 
@@ -116,6 +142,10 @@ test('a folder marked as multi-repo gives each repository inside it the Git pane
         ).toHaveText(['feature'])
         await saveScreenshot(page, 'multi-repo-agents-panel')
 
+        // An agent launches in a repository's own folder.
+        await launchClaudeIn(page, 'web')
+        expect(await readFile(fixture.agentCwd, 'utf8')).toBe(fixture.web)
+
         // Files inside a repository are dimmed by that repository's ignore rules.
         await showView(page, 'Files')
         await fileItem(page, 'apps').click()
@@ -150,6 +180,28 @@ test('a folder marked as multi-repo gives each repository inside it the Git pane
         expect(await savedFolders(fixture.workspace)).toEqual([
           { path: fixture.apps, kind: 'project' }
         ])
+      },
+      { userDataDir: fixture.userData, env: fixture.env }
+    )
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('an agent launches in a repository of a multi-repo folder the workspace reaches through a symlink', async () => {
+  const fixture = await multiRepoFixture()
+  try {
+    // Git lists the repository's working tree by its resolved path, the workspace by the link.
+    const linked = join(fixture.root, 'apps-link')
+    await symlink(fixture.apps, linked)
+    await writeFile(
+      fixture.workspace,
+      JSON.stringify({ version: 1, folders: [{ path: linked, kind: 'project', multiRepo: true }] })
+    )
+    await withApp(
+      async (_app, page) => {
+        await launchClaudeIn(page, 'web')
+        expect(await readFile(fixture.agentCwd, 'utf8')).toBe(fixture.web)
       },
       { userDataDir: fixture.userData, env: fixture.env }
     )

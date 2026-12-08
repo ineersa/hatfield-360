@@ -18,7 +18,7 @@ import { isPlainObject } from '../../shared/plain-object'
 import type { PaneLayout } from '../../shared/terminal-workspace-api'
 import { agentSnapshot, trackAgentSessions } from '../agent-status/agent-sessions'
 import { worktreeStore } from '../git/worktree-store'
-import { linkedWorktrees } from '../../shared/project-repositories'
+import { agentFolders } from '../../shared/project-repositories'
 import { settingsStore } from '../settings/settings-store'
 import { gridSize, isTerminalId } from '../terminal/terminal-request'
 import { terminalSessions } from '../terminal/terminal-sessions'
@@ -218,9 +218,7 @@ export function registerAgentIpc(): void {
       const placement = terminalSessions.directory(event.sender, target.sourceTerminalId)
       if (!placement) throw new Error('The original terminal is no longer available.')
       cwd = placement.cwd
-      const linked = worktreeStore
-        .view()
-        .find((entry) => linkedWorktrees(entry).some((tree) => tree.path === cwd && !tree.prunable))
+      const linked = worktreeStore.view().find((entry) => agentFolders(entry).includes(cwd))
       project =
         placement.project ??
         folders.find((folder) => folder.path === cwd)?.path ??
@@ -236,10 +234,7 @@ export function registerAgentIpc(): void {
       project = target.project
       cwd = target.cwd
       const linked = worktreeStore.view().find((entry) => entry.folder === project)
-      if (
-        cwd !== project &&
-        !linkedWorktrees(linked).some((tree) => tree.path === cwd && !tree.prunable)
-      )
+      if (cwd !== project && !agentFolders(linked).includes(cwd))
         throw new Error('Choose a worktree belonging to this project.')
     }
     return launch(event.sender, provider, await settingsStore.agentProfile(provider), project, {
