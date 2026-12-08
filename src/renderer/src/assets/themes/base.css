@@ -29,6 +29,8 @@
   /* One nesting level of the file tree. */
   --file-tree-indent: calc(var(--app-font-size) * 18 / 13);
   --empty-state-icon-size: calc(var(--app-font-size) * 40 / 13);
+  --attachment-thumbnail-size: calc(var(--app-font-size) * 48 / 13);
+  --chat-image-max-height: calc(var(--app-font-size) * 200 / 13);
 
   /* Text styles: size, weight and colour per kind of text. */
   --type-display-size: calc(var(--app-font-size) + 10px);

@@ -5,10 +5,8 @@ import {
   type ChatConfigId
 } from '../../shared/chat-agent-api'
 import { chatAgentHost } from '../chat/chat-agent-host'
+import { chatPrompt } from '../chat/chat-prompt'
 import { handleTrusted } from './trusted-ipc'
-
-/** Prompts past this are refused; a chat message is typed, not a pasted file. */
-const PROMPT_CAP = 100_000
 
 function id(value: unknown): string {
   if (typeof value !== 'string' || !/^[\w-]{1,128}$/.test(value)) throw new Error('Expected an id')
@@ -35,10 +33,9 @@ export function registerChatAgentIpc(): void {
     if (cwd !== null && typeof cwd !== 'string') throw new Error('Expected a folder or null')
     return chatAgentHost.start(event.sender, cwd)
   })
-  handleTrusted(CHAT_AGENT_CHANNELS.prompt, (_event, chatId, text) => {
-    if (typeof text !== 'string' || text.trim() === '' || text.length > PROMPT_CAP)
-      throw new Error('Expected a message')
-    chatAgentHost.chat(id(chatId)).prompt(text)
+  handleTrusted(CHAT_AGENT_CHANNELS.prompt, (_event, chatId, prompt) => {
+    const { text, images } = chatPrompt(prompt)
+    chatAgentHost.chat(id(chatId)).prompt(text, images)
   })
   handleTrusted(CHAT_AGENT_CHANNELS.answerPermission, (_event, chatId, requestId, optionId) => {
     chatAgentHost

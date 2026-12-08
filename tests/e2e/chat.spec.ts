@@ -157,6 +157,54 @@ test('every file a reply names opens the editor at its line, and a missing one s
   }
 })
 
+test('an attached image goes with the message, and Claude reads it', async () => {
+  const [repo, userData, cleanup] = await recordedProject()
+  try {
+    await withApp(
+      async (_app, page) => {
+        await expect(page.getByRole('main')).toBeVisible()
+        await newChatKey(page)
+        const chat = panel(page)
+        await expect(picker(chat, 'Model')).toHaveText('Haiku 5.5')
+        await expect(chat.getByRole('button', { name: 'Attach Images' })).toBeVisible()
+        const files = chat.getByLabel('Upload files')
+        const attached = chat.getByLabel('Attached images')
+
+        // Only images Claude reads are attached.
+        await files.setInputFiles(join(repo, 'README.md'))
+        await expect(chat.getByRole('alert')).toHaveText(
+          'Only PNG, JPEG, GIF and WebP images can be attached.'
+        )
+        await expect(attached).toHaveCount(0)
+
+        // An attached image can be taken off again before sending.
+        const image = join(fixtures, 'red-square.png')
+        await files.setInputFiles(image)
+        await expect(attached.getByRole('img', { name: 'red-square.png' })).toBeVisible()
+        await attached.getByRole('button', { name: 'Remove red-square.png' }).click()
+        await expect(attached).toHaveCount(0)
+
+        // The replayer checks the prompt carries the image's bytes, as recorded.
+        await files.setInputFiles(image)
+        await expect(attached.getByRole('img', { name: 'red-square.png' })).toBeVisible()
+        const message = chat.getByRole('textbox', { name: 'Message' })
+        await message.fill('What colour is the attached image? Reply with one word.')
+        await saveScreenshot(page, 'chat-image-attached')
+        await message.press('Enter')
+        const sent = chat.getByLabel('Your message')
+        await expect(sent.getByRole('img', { name: 'Attached image 1' })).toBeVisible()
+        await expect(sent).toContainText('What colour is the attached image?')
+        await expect(attached).toHaveCount(0)
+        await expect(chat.getByLabel("Claude's reply")).toHaveText('Red')
+        await saveScreenshot(page, 'chat-image')
+      },
+      { userDataDir: userData, env: replaying('image') }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
 test('the chat shows why the agent stopped when it fails', async () => {
   const [, userData, cleanup] = await recordedProject()
   try {

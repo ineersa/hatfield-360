@@ -1,4 +1,4 @@
-import { FilePen, Map as MapIcon, Plus, X } from 'lucide-react'
+import { FilePen, ImagePlus, Map as MapIcon, Plus, X } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import {
   Confirmation,
@@ -18,7 +18,10 @@ import { Message, MessageContent } from '@/components/ai-elements/message'
 import {
   PromptInput,
   PromptInputBody,
+  PromptInputButton,
   PromptInputFooter,
+  PromptInputHeader,
+  type PromptInputMessage,
   PromptInputProvider,
   PromptInputSelect,
   PromptInputSelectContent,
@@ -27,7 +30,8 @@ import {
   PromptInputSelectValue,
   PromptInputSubmit,
   PromptInputTextarea,
-  PromptInputTools
+  PromptInputTools,
+  usePromptInputAttachments
 } from '@/components/ai-elements/prompt-input'
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning'
 import { Shimmer } from '@/components/ai-elements/shimmer'
@@ -44,7 +48,14 @@ import { useKeymapStore } from '@/state/keymap-store'
 import type { ChatItem } from '@/state/chat-transcript'
 import { useSettingsStore } from '@/state/settings-store'
 import { SIDE_PANEL_MIN_WIDTH, useShellLayoutStore } from '@/state/shell-layout-store'
-import type { ChatConfigId, ChatToolStatus } from '../../../../shared/chat-agent-api'
+import {
+  CHAT_IMAGE_CAP,
+  CHAT_IMAGE_MAX_BYTES,
+  CHAT_IMAGE_TYPES,
+  type ChatConfigId,
+  type ChatImage,
+  type ChatToolStatus
+} from '../../../../shared/chat-agent-api'
 import { ChatMarkdown } from './ChatMarkdown'
 
 function IconButton({
@@ -90,7 +101,21 @@ function Item({ item, live }: { item: ChatItem; live: boolean }): React.JSX.Elem
     case 'user':
       return (
         <Message from="user" aria-label="Your message">
-          <MessageContent className="whitespace-pre-wrap">{item.text}</MessageContent>
+          <MessageContent className="whitespace-pre-wrap">
+            {item.images.length === 0 ? null : (
+              <div className="flex flex-wrap gap-1">
+                {item.images.map((url, index) => (
+                  <img
+                    key={url}
+                    src={url}
+                    alt={`Attached image ${index + 1}`}
+                    className="max-h-chat-image max-w-full rounded-component object-contain"
+                  />
+                ))}
+              </div>
+            )}
+            {item.text}
+          </MessageContent>
         </Message>
       )
     case 'assistant':
@@ -210,20 +235,94 @@ function ConfigPickers(): React.JSX.Element {
   )
 }
 
+/** The images waiting in the prompt box, each removable before the message goes. */
+function Attachments(): React.JSX.Element | null {
+  const { files, remove } = usePromptInputAttachments()
+  if (files.length === 0) return null
+  return (
+    <PromptInputHeader aria-label="Attached images">
+      {files.map((file, index) => (
+        <div key={file.id} className="group relative">
+          <img
+            src={file.url}
+            alt={file.filename ?? `Image ${index + 1}`}
+            className="size-attachment-thumbnail rounded-component border object-cover"
+          />
+          <button
+            type="button"
+            aria-label={`Remove ${file.filename ?? `image ${index + 1}`}`}
+            onClick={() => remove(file.id)}
+            className="absolute -top-1 -right-1 flex rounded-button bg-island text-muted-foreground shadow-sm hover:bg-hover"
+          >
+            <X className="size-3.5" aria-hidden />
+          </button>
+        </div>
+      ))}
+    </PromptInputHeader>
+  )
+}
+
+function AttachButton(): React.JSX.Element {
+  const { openFileDialog } = usePromptInputAttachments()
+  return (
+    <PromptInputButton aria-label="Attach Images" tooltip="Attach Images" onClick={openFileDialog}>
+      <ImagePlus className="size-4" aria-hidden />
+    </PromptInputButton>
+  )
+}
+
+const DATA_URL = /^data:([^;,]+);base64,(.*)$/
+
+/** The prompt box's attachments as images to send; they arrive as data URLs. */
+function promptImages(files: PromptInputMessage['files']): ChatImage[] {
+  return files.map((file) => {
+    const match = DATA_URL.exec(file.url)
+    const mediaType = CHAT_IMAGE_TYPES.find((type) => type === match?.[1])
+    if (!match || mediaType === undefined || match[2] === undefined)
+      throw new Error(`${file.filename ?? 'An image'} couldn't be read.`)
+    return { mediaType, data: match[2] }
+  })
+}
+
 function Composer(): React.JSX.Element {
   const status = useChatStore((state) => state.status)
   const send = useChatStore((state) => state.send)
   const stop = useChatStore((state) => state.stop)
+  const images = useChatStore((state) => state.images)
+  const reportComposer = useChatStore((state) => state.reportComposer)
   const busy = status === 'busy'
   return (
     <PromptInputProvider>
       <PromptInput
         className="shrink-0 p-2"
-        onSubmit={({ text }) => {
-          // Throwing keeps the text in the box: it wasn't sent.
-          if (!send(text)) throw new Error('The message was not sent.')
+        accept={CHAT_IMAGE_TYPES.join(',')}
+        multiple
+        maxFiles={images ? CHAT_IMAGE_CAP : 0}
+        maxFileSize={CHAT_IMAGE_MAX_BYTES}
+        onError={({ code }) =>
+          reportComposer(
+            code === 'accept'
+              ? 'Only PNG, JPEG, GIF and WebP images can be attached.'
+              : code === 'max_file_size'
+                ? 'Images must be 5 MB or smaller.'
+                : images
+                  ? `A message can carry at most ${CHAT_IMAGE_CAP} images.`
+                  : "This chat's agent doesn't take images."
+          )
+        }
+        onSubmit={({ text, files }) => {
+          let attached: ChatImage[]
+          try {
+            attached = promptImages(files)
+          } catch (error) {
+            reportComposer(error instanceof Error ? error.message : String(error))
+            throw error
+          }
+          // Throwing keeps the text and images in the box: they weren't sent.
+          if (!send(text, attached)) throw new Error('The message was not sent.')
         }}
       >
+        <Attachments />
         <PromptInputBody>
           <PromptInputTextarea
             aria-label="Message"
@@ -233,6 +332,7 @@ function Composer(): React.JSX.Element {
           />
         </PromptInputBody>
         <PromptInputFooter>
+          {images ? <AttachButton /> : null}
           <ConfigPickers />
           <PromptInputSubmit
             aria-label={busy ? 'Stop (Esc)' : 'Send (Enter)'}

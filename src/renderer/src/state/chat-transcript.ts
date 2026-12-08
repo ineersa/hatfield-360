@@ -1,12 +1,14 @@
 import type {
   ChatEventBody,
+  ChatImage,
   ChatPermissionOption,
   ChatToolStatus
 } from '../../../shared/chat-agent-api'
 
 /** One entry of the conversation as the panel shows it. */
 export type ChatItem =
-  | { kind: 'user'; id: string; text: string }
+  /** `images`: the attached images, as data URLs. */
+  | { kind: 'user'; id: string; text: string; images: string[] }
   | { kind: 'assistant'; id: string; text: string }
   | { kind: 'thought'; id: string; text: string }
   | {
@@ -118,9 +120,18 @@ export function applyChatEvent(items: ChatItem[], event: ChatEventBody): ChatIte
   return items
 }
 
-/** The conversation with the user's message added, as typed. */
-export const withUserMessage = (items: ChatItem[], text: string): ChatItem[] =>
-  append(items, { kind: 'user', id: nextId(), text })
+/** The conversation with the user's message added, as typed, with its images. */
+export const withUserMessage = (
+  items: ChatItem[],
+  text: string,
+  images: ChatImage[] = []
+): ChatItem[] =>
+  append(items, {
+    kind: 'user',
+    id: nextId(),
+    text,
+    images: images.map((image) => `data:${image.mediaType};base64,${image.data}`)
+  })
 
 /** The conversation with the user's answer recorded on its permission request. */
 export const withPermissionAnswer = (

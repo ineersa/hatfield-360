@@ -36,7 +36,8 @@ import { type ProjectWorktrees, WORKTREE_CHANNELS } from '../shared/worktree-api
 const desktopApi: DesktopApi = {
   reportSlowTask: (report) => ipcRenderer.invoke(DIAGNOSTICS_CHANNELS.reportSlowTask, report),
   startChat: (cwd) => ipcRenderer.invoke(CHAT_AGENT_CHANNELS.start, cwd),
-  sendChatPrompt: (chatId, text) => ipcRenderer.invoke(CHAT_AGENT_CHANNELS.prompt, chatId, text),
+  sendChatPrompt: (chatId, prompt) =>
+    ipcRenderer.invoke(CHAT_AGENT_CHANNELS.prompt, chatId, prompt),
   answerChatPermission: (chatId, requestId, optionId) =>
     ipcRenderer.invoke(CHAT_AGENT_CHANNELS.answerPermission, chatId, requestId, optionId),
   setChatConfig: (chatId, configId, value) =>

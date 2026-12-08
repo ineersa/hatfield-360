@@ -1,5 +1,10 @@
 import { create } from 'zustand'
-import type { ChatConfigId, ChatConfigOption, ChatEvent } from '../../../shared/chat-agent-api'
+import type {
+  ChatConfigId,
+  ChatConfigOption,
+  ChatEvent,
+  ChatImage
+} from '../../../shared/chat-agent-api'
 import { expandPromptReferences } from '../../../shared/chat-references'
 import { editorPromptContext } from './editor-selection'
 import { useEditorTabStore } from './editor-tab-store'
@@ -20,6 +25,8 @@ type ChatState = {
   status: ChatStatus
   items: ChatItem[]
   configOptions: ChatConfigOption[]
+  /** Whether the chat's agent takes images in a prompt. */
+  images: boolean
   /** A problem with the last action (a prompt that couldn't expand, a failed start). */
   error: string | null
   /** Follows the chats' events from main; returns the unsubscribe. */
@@ -30,7 +37,9 @@ type ChatState = {
   close: () => void
   newChat: () => void
   /** Sends the prompt; false when it can't go (nothing to expand a reference with, no chat). */
-  send: (text: string) => boolean
+  send: (text: string, images?: ChatImage[]) => boolean
+  /** Shows a problem with the prompt being written (an image that can't be attached). */
+  reportComposer: (message: string) => void
   stop: () => void
   answerPermission: (requestId: string, optionId: string | null, label: string) => void
   setConfig: (configId: ChatConfigId, value: string) => void
@@ -67,6 +76,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   status: 'none',
   items: [],
   configOptions: [],
+  images: false,
   error: null,
   connect: () =>
     window.desktop.subscribeChatEvents((event: ChatEvent) => {
@@ -75,7 +85,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const items = applyChatEvent(state.items, event)
       switch (event.kind) {
         case 'ready':
-          set({ items, status: 'ready', configOptions: event.configOptions })
+          set({
+            items,
+            status: 'ready',
+            configOptions: event.configOptions,
+            images: event.images
+          })
           return
         case 'config':
           set({ items, configOptions: event.configOptions })
@@ -97,13 +112,28 @@ export const useChatStore = create<ChatState>((set, get) => ({
   close: () => {
     starts++
     const { chatId } = get()
-    set({ open: false, chatId: null, status: 'none', items: [], configOptions: [], error: null })
+    set({
+      open: false,
+      chatId: null,
+      status: 'none',
+      items: [],
+      configOptions: [],
+      images: false,
+      error: null
+    })
     if (chatId !== null) window.desktop.endChat(chatId).catch(() => undefined)
   },
   newChat: () => {
     const previous = get().chatId
     const start = ++starts
-    set({ chatId: null, status: 'starting', items: [], configOptions: [], error: null })
+    set({
+      chatId: null,
+      status: 'starting',
+      items: [],
+      configOptions: [],
+      images: false,
+      error: null
+    })
     if (previous !== null) window.desktop.endChat(previous).catch(() => undefined)
     window.desktop
       .startChat(null)
@@ -118,20 +148,26 @@ export const useChatStore = create<ChatState>((set, get) => ({
         report('Starting the chat')(error)
       })
   },
-  send: (text) => {
+  send: (text, images = []) => {
     const { chatId, status } = get()
-    if (chatId === null || status !== 'ready' || text.trim() === '') return false
+    if (chatId === null || status !== 'ready') return false
+    if (text.trim() === '' && images.length === 0) return false
     const expanded = expandPromptReferences(text, editorPromptContext())
     if (!expanded.ok) {
       set({ error: expanded.error })
       return false
     }
-    set((state) => ({ items: withUserMessage(state.items, text), status: 'busy', error: null }))
+    set((state) => ({
+      items: withUserMessage(state.items, text, images),
+      status: 'busy',
+      error: null
+    }))
     window.desktop
-      .sendChatPrompt(chatId, expanded.text)
+      .sendChatPrompt(chatId, { text: expanded.text, images })
       .catch(refused('Sending the message', chatId))
     return true
   },
+  reportComposer: (message) => set({ error: message }),
   stop: () => {
     const { chatId } = get()
     if (chatId !== null) window.desktop.stopChat(chatId).catch(report('Stopping'))

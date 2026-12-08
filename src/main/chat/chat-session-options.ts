@@ -1,9 +1,6 @@
 import type { McpServer, NewSessionRequest } from '@agentclientprotocol/sdk/unstable'
 import { COMMIT_MESSAGE_SYSTEM_PROMPT } from '../git/commit-message-context'
 
-/** Claude Code's tools a chat may use; the preset's subagents, web and todo tools are left out. */
-const CHAT_TOOLS = ['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'Write', 'Skill'] as const
-
 /** The workspace map and hunk answers only read. */
 export const READ_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob']
 
@@ -46,9 +43,9 @@ type SessionSetup = {
 }
 
 /**
- * A lean, unpersisted Claude Code session: only the basic tools and no MCP servers but the app's.
- * A chat also loads the user's and the project's settings, CLAUDE.md and skills (hunk's
- * `hunk-review`, say), as Claude Code would; the one-turn sessions load none of them.
+ * An unpersisted Claude Code session. A chat runs as Claude Code would in a terminal: every
+ * built-in tool, and the user's, project's and local settings, CLAUDE.md, skills, plugins and MCP
+ * servers beside the app's. The one-turn sessions get only their few tools and the app's servers.
  */
 export function newSessionRequest({
   cwd,
@@ -57,12 +54,7 @@ export function newSessionRequest({
   mcpServers,
   purpose
 }: SessionSetup): NewSessionRequest {
-  const tools =
-    purpose === 'chat'
-      ? [...CHAT_TOOLS]
-      : purpose === 'map' || purpose === 'hunk-answers'
-        ? [...READ_TOOLS]
-        : []
+  const tools = purpose === 'map' || purpose === 'hunk-answers' ? [...READ_TOOLS] : []
   const append =
     purpose === 'chat'
       ? [CHAT_PROMPT, instructions ? `# Workspace instructions\n\n${instructions}` : '']
@@ -82,11 +74,9 @@ export function newSessionRequest({
       claudeCode: {
         options: {
           persistSession: false,
-          tools,
-          strictMcpConfig: true,
           ...(purpose === 'chat'
-            ? { settingSources: ['user', 'project'], skills: 'all' }
-            : { settingSources: [] }),
+            ? { settingSources: ['user', 'project', 'local'], skills: 'all' }
+            : { tools, strictMcpConfig: true, settingSources: [] }),
           // Without this Claude Code keeps a memory folder under ~/.claude/projects.
           settings: { autoMemoryEnabled: false }
         }

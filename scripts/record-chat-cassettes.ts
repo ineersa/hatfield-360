@@ -87,6 +87,10 @@ const linksPrompt = (cwd: string): string =>
     `The greeting is in src/greeting.js:2:10 and is called from __src/main.js:1, 3__; the readme is **README.md**, see also \`src/greeting.js#L2-L3\` and [its last line](<${cwd}/src/greeting.js#L3>). There is no src/missing.js:4.`
   ].join('\n')
 
+/** A red square, sent with IMAGE_PROMPT; tests/e2e/chat.spec.ts attaches the same. */
+const IMAGE_FIXTURE = 'red-square.png'
+const IMAGE_PROMPT = 'What colour is the attached image? Reply with one word.'
+
 /** The scripted sessions, one cassette each; README.md describes what each must contain. */
 const SCRIPTS: Record<string, Script> = {
   answer: async (chat, driver) => {
@@ -125,6 +129,11 @@ const SCRIPTS: Record<string, Script> = {
     chat.generateMap()
     await written
     await ended
+  },
+  image: async (chat, driver) => {
+    const data = (await readFile(join(fixtures, IMAGE_FIXTURE))).toString('base64')
+    chat.prompt(IMAGE_PROMPT, [{ mediaType: 'image/png', data }])
+    await turn(driver)
   },
   playbook: async (chat, driver) => {
     chat.prompt('Save this to the playbook: run the tests with npm test.')
