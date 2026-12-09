@@ -1,5 +1,21 @@
-import { lstat, mkdir, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import {
+  copyFile,
+  cp,
+  lstat,
+  mkdir,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  symlink,
+  unlink,
+  writeFile
+} from 'node:fs/promises'
+import { basename, dirname, extname, isAbsolute, join } from 'node:path'
+import type { TransferResult } from '../../shared/file-tree-api'
 import { isPathInside, realRoots, resolveInsideRoots } from './path-containment'
 
 const exists = (path: string): Promise<boolean> =>
@@ -86,6 +102,114 @@ export async function moveEntry(path: string, target: string, roots: string[]): 
   return target
 }
 
+/** The real folder `folder` names, when it is a folder inside `roots`. */
+async function targetFolder(folder: string, roots: string[]): Promise<string> {
+  const real = await resolveInsideRoots(folder, roots)
+  if (real === null || !(await stat(real)).isDirectory())
+    throw new Error(`${basename(folder)} is not a folder in the workspace`)
+  return real
+}
+
+/** Refuses putting a folder inside itself, which would never end; a link is moved or copied as itself. */
+async function refuseInsideItself(entry: string, folder: string): Promise<void> {
+  if (!(await lstat(entry)).isDirectory()) return
+  if (isPathInside(folder, await realpath(entry)))
+    throw new Error(`${basename(entry)} can't be put inside itself`)
+}
+
+/** Moves the entry at `path` into `folder` under its own name; never replaces another entry. */
+export async function moveInto(path: string, folder: string, roots: string[]): Promise<string> {
+  const entry = await resolveChangeableEntry(path, roots)
+  await refuseInsideItself(entry, await targetFolder(folder, roots))
+  return moveEntry(path, join(folder, basename(path)), roots)
+}
+
+/** `name`, then `stem (1).ext`, `stem (2).ext`… as the names a copy tries in turn. */
+function* copyNames(name: string, folder: boolean): Generator<string> {
+  yield name
+  const extension = folder ? '' : extname(name)
+  const stem = name.slice(0, name.length - extension.length)
+  for (let n = 1; ; n++) yield `${stem} (${n})${extension}`
+}
+
+/** Runs `claim` on each free name in turn until one isn't taken; returns the name it got. */
+async function claimName(
+  name: string,
+  folder: boolean,
+  claim: (name: string) => Promise<unknown>
+): Promise<string> {
+  for (const each of copyNames(name, folder)) {
+    try {
+      await claim(each)
+      return each
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST') throw error
+    }
+  }
+  throw new Error(`No free name for ${name}`)
+}
+
+/**
+ * Copies `source`, an entry anywhere, into the real folder `real` under the first free name: a copy
+ * never replaces an entry. A link is copied as the link, as are links inside a copied folder.
+ */
+async function copyInto(source: string, real: string): Promise<string> {
+  const info = await lstat(source)
+  const name = basename(source)
+  if (info.isSymbolicLink()) {
+    const link = await readlink(source)
+    return claimName(name, false, (each) => symlink(link, join(real, each)))
+  }
+  if (!info.isDirectory() && !info.isFile()) throw new Error(`${name} is not a file or a folder`)
+  // The free name is taken by an empty entry first, so nothing that comes in between is replaced.
+  const directory = info.isDirectory()
+  const chosen = await claimName(name, directory, (each) =>
+    directory ? mkdir(join(real, each)) : writeFile(join(real, each), '', { flag: 'wx' })
+  )
+  const destination = join(real, chosen)
+  try {
+    if (!directory) await copyFile(source, destination)
+    // Into the claimed folder child by child: cp refuses a folder that already exists.
+    else
+      for (const child of await readdir(source)) {
+        await cp(join(source, child), join(destination, child), {
+          recursive: true,
+          force: false,
+          errorOnExist: true,
+          verbatimSymlinks: true
+        })
+      }
+  } catch (error) {
+    await rm(destination, { recursive: true, force: true })
+    throw error
+  }
+  return chosen
+}
+
+/**
+ * Copies the entry at `path`, inside `roots`, into `folder` and returns the copy's path; on a name
+ * clash, even in its own folder, the copy takes the next free name.
+ */
+export async function copyEntry(path: string, folder: string, roots: string[]): Promise<string> {
+  if (!isAbsolute(path)) throw new Error('Expected an absolute path')
+  const entry = await resolveChangeableEntry(path, roots)
+  const real = await targetFolder(folder, roots)
+  await refuseInsideItself(entry, real)
+  return join(folder, await copyInto(entry, real))
+}
+
+/**
+ * Copies `path`, an entry the user dropped from anywhere on disk, into `folder` inside `roots`;
+ * only the target is held to the workspace.
+ */
+export async function copyInEntry(path: string, folder: string, roots: string[]): Promise<string> {
+  if (!isAbsolute(path)) throw new Error('Expected an absolute path')
+  const real = await targetFolder(folder, roots)
+  if (!(await exists(path))) throw new Error(`${basename(path)} no longer exists`)
+  await refuseInsideItself(path, real)
+  return join(folder, await copyInto(path, real))
+}
+
 const errorCode = (error: unknown): unknown =>
   error instanceof Error && 'code' in error ? error.code : undefined
 
@@ -122,6 +246,28 @@ export async function createEntry(
   if (kind === 'directory') await mkdir(target)
   else await writeFile(target, '', { flag: 'wx' })
   return join(folder, ...names)
+}
+
+/**
+ * Runs `operate` on each of `paths` in turn, those inside another of them left out (they go along
+ * with it); a failed entry doesn't stop the rest.
+ */
+export async function transferEach(
+  paths: string[],
+  operate: (path: string) => Promise<string>
+): Promise<TransferResult> {
+  const result: TransferResult = { paths: [], failures: [] }
+  for (const path of outermostPaths(paths)) {
+    try {
+      result.paths.push(await operate(path))
+    } catch (error) {
+      result.failures.push({
+        path,
+        message: error instanceof Error ? error.message : String(error)
+      })
+    }
+  }
+  return result
 }
 
 /** `paths` without those inside another of them: trashing a folder takes what is in it along. */

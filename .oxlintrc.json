@@ -139,8 +139,8 @@
             "paths": [
               {
                 "name": "electron",
-                "allowImportNames": ["contextBridge", "ipcRenderer"],
-                "message": "Preload is a thin bridge: contextBridge and ipcRenderer only."
+                "allowImportNames": ["contextBridge", "ipcRenderer", "webUtils"],
+                "message": "Preload is a thin bridge: contextBridge, ipcRenderer and webUtils (a dropped file's path) only."
               }
             ],
             "patterns": [

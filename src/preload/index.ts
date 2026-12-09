@@ -4,7 +4,7 @@ import {
   type AgentSnapshot,
   type AgentWorkerRequest
 } from '../shared/agent-api'
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { CHAT_AGENT_CHANNELS, type ChatEvent } from '../shared/chat-agent-api'
 import { type DesktopApi, IPC_CHANNELS } from '../shared/desktop-api'
 import { EDITOR_CHANNELS } from '../shared/editor-api'
@@ -168,6 +168,15 @@ const desktopApi: DesktopApi = {
   trashPaths: (paths) => ipcRenderer.invoke(FILE_TREE_CHANNELS.trash, paths),
   renamePath: (path, name) => ipcRenderer.invoke(FILE_TREE_CHANNELS.rename, path, name),
   movePath: (path, target) => ipcRenderer.invoke(FILE_TREE_CHANNELS.move, path, target),
+  movePathsInto: (paths, folder) => ipcRenderer.invoke(FILE_TREE_CHANNELS.moveInto, paths, folder),
+  copyPathsInto: (paths, folder) => ipcRenderer.invoke(FILE_TREE_CHANNELS.copyInto, paths, folder),
+  // Only a file the user dropped or picked has a path; the page can't name one of its own.
+  copyDroppedFiles: (files, folder) =>
+    ipcRenderer.invoke(
+      FILE_TREE_CHANNELS.copyIn,
+      files.map((file) => webUtils.getPathForFile(file)).filter((path) => path !== ''),
+      folder
+    ),
   createEntry: (folder, name, kind) =>
     ipcRenderer.invoke(FILE_TREE_CHANNELS.create, folder, name, kind),
   subscribeDirectoryChanges: (callback) => {

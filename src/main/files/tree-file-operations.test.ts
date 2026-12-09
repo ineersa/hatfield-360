@@ -1,6 +1,7 @@
 import {
   mkdir,
   mkdtemp,
+  readlink,
   readdir,
   readFile,
   realpath,
@@ -13,9 +14,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  copyEntry,
+  copyInEntry,
   createEntry,
   invalidEntryName,
   moveEntry,
+  moveInto,
+  transferEach,
   outermostPaths,
   renameEntry,
   resolveChangeableEntry
@@ -171,5 +176,117 @@ describe('outermostPaths', () => {
     expect(
       outermostPaths(['/w/a', '/w/a/b', '/w/a/b/c.ts', '/w/ab', '/w/d.ts', '/w/d.ts'])
     ).toEqual(['/w/a', '/w/ab', '/w/d.ts'])
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('moving and copying into a folder', () => {
+  let dir: string
+  let root: string
+  let outside: string
+
+  beforeEach(async () => {
+    dir = await realpath(await mkdtemp(join(tmpdir(), 'tree-transfer-')))
+    root = join(dir, 'app')
+    outside = join(dir, 'outside')
+    await mkdir(join(root, 'src', 'nested'), { recursive: true })
+    await mkdir(join(root, 'lib'))
+    await mkdir(outside)
+    await writeFile(join(root, 'src', 'a.ts'), 'a')
+    await writeFile(join(root, 'src', 'nested', 'n.ts'), 'n')
+    await symlink('a.ts', join(root, 'src', 'link.ts'))
+    await writeFile(join(outside, 'dropped.txt'), 'd')
+  })
+
+  afterEach(() => rm(dir, { recursive: true, force: true }))
+
+  it('copies a file and a folder tree, keeping links as links', async () => {
+    await expect(copyEntry(join(root, 'src', 'a.ts'), join(root, 'lib'), [root])).resolves.toBe(
+      join(root, 'lib', 'a.ts')
+    )
+    expect(await readFile(join(root, 'lib', 'a.ts'), 'utf8')).toBe('a')
+    await expect(copyEntry(join(root, 'src'), join(root, 'lib'), [root])).resolves.toBe(
+      join(root, 'lib', 'src')
+    )
+    expect(await readFile(join(root, 'lib', 'src', 'nested', 'n.ts'), 'utf8')).toBe('n')
+    expect(await readlink(join(root, 'lib', 'src', 'link.ts'))).toBe('a.ts')
+    await expect(copyEntry(join(root, 'src', 'link.ts'), join(root, 'lib'), [root])).resolves.toBe(
+      join(root, 'lib', 'link.ts')
+    )
+    expect(await readlink(join(root, 'lib', 'link.ts'))).toBe('a.ts')
+    // The original is left in place.
+    expect(await readFile(join(root, 'src', 'a.ts'), 'utf8')).toBe('a')
+  })
+
+  it('gives a copy the next free name, in its own folder too, and never replaces an entry', async () => {
+    const source = join(root, 'src', 'a.ts')
+    await expect(copyEntry(source, join(root, 'src'), [root])).resolves.toBe(
+      join(root, 'src', 'a (1).ts')
+    )
+    await expect(copyEntry(source, join(root, 'src'), [root])).resolves.toBe(
+      join(root, 'src', 'a (2).ts')
+    )
+    await expect(copyEntry(join(root, 'src', 'nested'), join(root, 'src'), [root])).resolves.toBe(
+      join(root, 'src', 'nested (1)')
+    )
+    await writeFile(join(root, 'lib', 'a.ts'), 'kept')
+    await expect(copyEntry(source, join(root, 'lib'), [root])).resolves.toBe(
+      join(root, 'lib', 'a (1).ts')
+    )
+    expect(await readFile(join(root, 'lib', 'a.ts'), 'utf8')).toBe('kept')
+  })
+
+  it('moves into a folder under the same name, refusing a taken name and a folder into itself', async () => {
+    await expect(moveInto(join(root, 'src', 'a.ts'), join(root, 'lib'), [root])).resolves.toBe(
+      join(root, 'lib', 'a.ts')
+    )
+    await writeFile(join(root, 'src', 'a.ts'), 'other')
+    await expect(moveInto(join(root, 'src', 'a.ts'), join(root, 'lib'), [root])).rejects.toThrow(
+      'a.ts already exists'
+    )
+    expect(await readFile(join(root, 'src', 'a.ts'), 'utf8')).toBe('other')
+    expect(await readFile(join(root, 'lib', 'a.ts'), 'utf8')).toBe('a')
+    for (const into of [join(root, 'src'), join(root, 'src', 'nested')]) {
+      await expect(moveInto(join(root, 'src'), into, [root])).rejects.toThrow(
+        "src can't be put inside itself"
+      )
+      await expect(copyEntry(join(root, 'src'), into, [root])).rejects.toThrow(
+        "src can't be put inside itself"
+      )
+    }
+    await expect(moveInto(root, join(root, 'lib'), [root])).rejects.toThrow(
+      'is or holds a workspace folder'
+    )
+    await expect(copyEntry(join(root, 'lib'), outside, [root])).rejects.toThrow(
+      'outside is not a folder in the workspace'
+    )
+    expect(await readdir(outside)).toEqual(['dropped.txt'])
+  })
+
+  it('copies a dropped entry in from outside the roots, holding only the target to them', async () => {
+    await expect(
+      copyEntry(join(outside, 'dropped.txt'), join(root, 'lib'), [root])
+    ).rejects.toThrow('Not inside the workspace')
+    await expect(
+      copyInEntry(join(outside, 'dropped.txt'), join(root, 'lib'), [root])
+    ).resolves.toBe(join(root, 'lib', 'dropped.txt'))
+    await expect(
+      copyInEntry(join(outside, 'dropped.txt'), join(root, 'lib'), [root])
+    ).resolves.toBe(join(root, 'lib', 'dropped (1).txt'))
+    await expect(copyInEntry(join(outside, 'dropped.txt'), dir, [root])).rejects.toThrow(
+      'is not a folder in the workspace'
+    )
+  })
+
+  it('goes on past a failed entry and leaves out what a moved folder takes along', async () => {
+    await writeFile(join(root, 'lib', 'a.ts'), 'taken')
+    const result = await transferEach(
+      [join(root, 'src', 'a.ts'), join(root, 'src', 'nested'), join(root, 'src', 'nested', 'n.ts')],
+      (path) => moveInto(path, join(root, 'lib'), [root])
+    )
+    expect(result).toEqual({
+      paths: [join(root, 'lib', 'nested')],
+      failures: [{ path: join(root, 'src', 'a.ts'), message: 'a.ts already exists' }]
+    })
+    expect(await readFile(join(root, 'lib', 'nested', 'n.ts'), 'utf8')).toBe('n')
   })
 })

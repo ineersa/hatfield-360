@@ -1,0 +1,116 @@
+import { expect, test, type Page } from '@playwright/test'
+import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+import { seedWorkspace } from './workspace-seed'
+
+const tree = (page: Page) => page.getByRole('tree', { name: 'Files' })
+const item = (page: Page, name: string) => tree(page).getByRole('treeitem', { name, exact: true })
+const toast = (page: Page, title: string) =>
+  page.getByRole('region', { name: 'Notification toasts' }).getByRole('alert', { name: title })
+/** The menu's Copy, not Copy Path or Copy Reference. */
+const copyItem = (page: Page) => page.getByRole('menuitem', { name: /^Copy (Ctrl\+C|⌘C)$/ })
+const listed = async (folder: string) => (await readdir(folder)).toSorted()
+
+/** The row of a real file, dropped from outside the app onto `row`: a file input's File has its disk path. */
+async function dropFromOutside(page: Page, file: string, row: ReturnType<typeof item>) {
+  // Page code as a string: the E2E project has no DOM types.
+  await page.evaluate(`(() => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.id = 'outside-file'
+    input.hidden = true
+    document.body.append(input)
+  })()`)
+  await page.locator('#outside-file').setInputFiles(file)
+  const dataTransfer = await page.evaluateHandle(`(() => {
+    const transfer = new DataTransfer()
+    for (const each of document.querySelector('#outside-file').files) transfer.items.add(each)
+    return transfer
+  })()`)
+  for (const type of ['dragenter', 'dragover', 'drop'])
+    await row.dispatchEvent(type, { dataTransfer })
+}
+
+test('entries move and copy by dragging, Cut, Copy and Paste, and drops from outside the app', async () => {
+  const [projects, cleanProjects] = await makeTempDir('projects')
+  const root = join(await realpath(projects), 'notes')
+  const drafts = join(root, 'drafts')
+  const archive = join(root, 'archive')
+  await mkdir(drafts, { recursive: true })
+  await mkdir(archive)
+  for (const name of ['a.md', 'b.md', 'c.md', 'd.md']) await writeFile(join(root, name), name)
+  await writeFile(join(drafts, 'd.md'), 'older d')
+  const outside = join(await realpath(projects), 'outside.txt')
+  await writeFile(outside, 'from the file manager')
+  const [userData, cleanUserData] = await seedWorkspace([{ path: root, kind: 'folder' }])
+  try {
+    await withApp(
+      async (_app, page) => {
+        await page
+          .getByRole('navigation', { name: 'Views' })
+          .getByRole('button', { name: 'Files', exact: true })
+          .click()
+        await item(page, 'notes').click()
+
+        // A drag onto a folder moves the entry there, which is then selected.
+        await item(page, 'a.md').dragTo(item(page, 'drafts'))
+        await expect(item(page, 'a.md')).toHaveAttribute('aria-selected', 'true')
+        expect(await listed(drafts)).toEqual(['a.md', 'd.md'])
+        expect(await listed(root)).toEqual(['archive', 'b.md', 'c.md', 'd.md', 'drafts'])
+
+        // With Ctrl (Option on macOS) held, it copies.
+        await page.keyboard.down(process.platform === 'darwin' ? 'Alt' : 'Control')
+        await item(page, 'b.md').dragTo(item(page, 'archive'))
+        await page.keyboard.up(process.platform === 'darwin' ? 'Alt' : 'Control')
+        await expect(item(page, 'b.md')).toHaveCount(2)
+        expect(await readFile(join(archive, 'b.md'), 'utf8')).toBe('b.md')
+        expect(await readFile(join(root, 'b.md'), 'utf8')).toBe('b.md')
+
+        // Copy and Paste in the entry's own folder makes a copy under the next free name.
+        await item(page, 'c.md').click({ button: 'right' })
+        await expect(copyItem(page)).toBeVisible()
+        await saveScreenshot(page, 'file-tree-transfer-menu')
+        await copyItem(page).click()
+        await item(page, 'c.md').click({ button: 'right' })
+        await page.getByRole('menuitem', { name: /^Paste/ }).click()
+        await expect(item(page, 'c (1).md')).toHaveAttribute('aria-selected', 'true')
+        expect(await readFile(join(root, 'c (1).md'), 'utf8')).toBe('c.md')
+
+        // A move onto a taken name says why and keeps both files (the root's d.md is the last row).
+        await item(page, 'd.md').last().click()
+        await page.keyboard.press('ControlOrMeta+KeyX')
+        await expect(item(page, 'd.md').last()).toHaveAccessibleDescription('Cut')
+        await item(page, 'drafts').click()
+        await page.keyboard.press('ControlOrMeta+KeyV')
+        await expect(toast(page, "Couldn't move an entry")).toContainText(
+          'd.md: d.md already exists'
+        )
+        expect(await readFile(join(root, 'd.md'), 'utf8')).toBe('d.md')
+        expect(await readFile(join(drafts, 'd.md'), 'utf8')).toBe('older d')
+
+        // Several selected entries cut together are pasted together.
+        await item(page, 'c.md').click()
+        await item(page, 'c (1).md').click({ modifiers: ['ControlOrMeta'] })
+        await page.keyboard.press('ControlOrMeta+KeyX')
+        await item(page, 'archive').click()
+        await page.keyboard.press('ControlOrMeta+KeyV')
+        // The first pasted entry is selected, now in archive.
+        await expect(item(page, 'c.md')).toHaveAttribute('aria-level', '3')
+        await expect(item(page, 'c.md')).toHaveAttribute('aria-selected', 'true')
+        expect(await listed(archive)).toEqual(['b.md', 'c (1).md', 'c.md'])
+        expect(await listed(root)).toEqual(['archive', 'b.md', 'd.md', 'drafts'])
+
+        // A file dropped from outside the app is copied into the folder it lands on.
+        await dropFromOutside(page, outside, item(page, 'drafts'))
+        await expect(item(page, 'outside.txt')).toHaveAttribute('aria-selected', 'true')
+        expect(await readFile(join(drafts, 'outside.txt'), 'utf8')).toBe('from the file manager')
+        expect(await readFile(outside, 'utf8')).toBe('from the file manager')
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanProjects()
+  }
+})

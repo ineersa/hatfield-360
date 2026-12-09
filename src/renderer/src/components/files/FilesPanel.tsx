@@ -1,5 +1,7 @@
 import { HidePanelButton } from '@/components/shell/HidePanelButton'
 import {
+  type DragTarget,
+  dragAndDropFeature,
   hotkeysCoreFeature,
   type ItemInstance,
   renamingFeature,
@@ -12,6 +14,8 @@ import { useTree } from '@headless-tree/react'
 import {
   Ban,
   ChevronRight,
+  ClipboardPaste,
+  Copy,
   ChevronsDownUp,
   CircleAlert,
   Crosshair,
@@ -27,6 +31,7 @@ import {
   GitBranch,
   PencilLine,
   RefreshCw,
+  Scissors,
   Search,
   Trash2
 } from 'lucide-react'
@@ -41,6 +46,7 @@ import { OpenTerminalMenuContent } from '@/components/terminal/OpenTerminalMenuC
 import { PathMenuItems } from '@/components/tree/PathMenuItems'
 import { useAfterMenu } from '@/components/tree/use-after-menu'
 import { DELETE_LABEL, isDeleteKey } from './delete-key'
+import { isCopyDrag, transferAction, transferLabel } from './transfer-keys'
 import { TrashDialog } from './TrashDialog'
 import {
   AlertDialog,
@@ -168,6 +174,28 @@ function searchScope(tree: Tree, item: Item): string[] {
   return [...new Set(folders)]
 }
 
+/** The folder a drop or paste on `row` puts entries in: a folder row's own, or the folder holding a file. */
+function intoFolder(row: Row): string | null {
+  return folderOf(row) ?? (row.type === 'entry' ? row.folder : null)
+}
+
+const dropFolder = (target: DragTarget<Row> | null): string | null =>
+  target === null ? null : intoFolder(target.item.getItemData())
+
+/** Whether `entry` can go into `folder`: never a folder into itself, and a move never where it already is. */
+function canGoInto(
+  entry: DirectoryEntry,
+  entryFolder: string,
+  folder: string,
+  copy: boolean
+): boolean {
+  if (!copy && entryFolder === folder) return false
+  return (
+    entry.kind !== 'directory' ||
+    (folder !== entry.path && !folder.startsWith(entry.path + separatorOf(entry.path)))
+  )
+}
+
 type RowState = {
   /** headless-tree's props for the row element: focus, selection, clicks and ARIA. */
   props: Record<string, unknown>
@@ -177,6 +205,13 @@ type RowState = {
   onFindInFolder: () => void
   /** Asks for the name of a new file or folder to create in `folder`. */
   onCreate: (folder: string, kind: DirectoryEntry['kind']) => void
+  /** Puts this row, or the selection it is part of, aside to move or copy. */
+  onCut: () => void
+  onCopy: () => void
+  /** Pastes what was cut or copied into this row's folder. */
+  onPaste: () => void
+  /** The folder a drag over the tree would drop into is this row's. */
+  dropTarget: boolean
 }
 
 function TreeRow({
@@ -185,8 +220,10 @@ function TreeRow({
   description,
   expanded,
   dimmed = false,
+  faded = false,
   props,
   selected,
+  dropTarget,
   onContextMenu,
   onOpen,
   icon,
@@ -202,6 +239,8 @@ function TreeRow({
   expanded?: boolean
   /** Ignored by git: in the ignored-file colour, as JetBrains trees show it. */
   dimmed?: boolean
+  /** Cut, waiting to be pasted. */
+  faded?: boolean
   /** Double-clicked, as JetBrains trees open files; a single click only selects. */
   onOpen?: () => void
   icon: ReactNode
@@ -221,10 +260,13 @@ function TreeRow({
       aria-label={label}
       aria-description={description}
       data-ignored={dimmed || undefined}
+      data-drop-target={dropTarget || undefined}
       className={cn(
         treeRowClass(selected),
         'data-[state=open]:ring-1 data-[state=open]:ring-ring data-[state=open]:ring-inset',
-        dimmed && 'text-file-ignored'
+        dropTarget && 'ring-1 ring-ring ring-inset',
+        dimmed && 'text-file-ignored',
+        faded && 'opacity-60'
       )}
       style={{ paddingLeft: treeIndent(row.depth) }}
       onDoubleClick={onOpen}
@@ -331,6 +373,42 @@ function FindInFolderItem({ onSelect }: { onSelect: () => void }): React.JSX.Ele
   )
 }
 
+/** Cut and Copy for an entry's row, then Paste into the row's folder; each once the menu has closed. */
+function TransferItems({
+  entry,
+  state,
+  choose
+}: {
+  entry: boolean
+  state: RowState
+  choose: (action: () => void) => void
+}): React.JSX.Element {
+  const canPaste = useFileTreeStore((store) => store.clipboard !== null)
+  return (
+    <>
+      {entry ? (
+        <>
+          <ContextMenuItem onSelect={state.onCut}>
+            <Scissors aria-hidden />
+            Cut
+            <ContextMenuShortcut>{transferLabel('cut')}</ContextMenuShortcut>
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={state.onCopy}>
+            <Copy aria-hidden />
+            Copy
+            <ContextMenuShortcut>{transferLabel('copy')}</ContextMenuShortcut>
+          </ContextMenuItem>
+        </>
+      ) : null}
+      <ContextMenuItem disabled={!canPaste} onSelect={() => choose(state.onPaste)}>
+        <ClipboardPaste aria-hidden />
+        Paste
+        <ContextMenuShortcut>{transferLabel('paste')}</ContextMenuShortcut>
+      </ContextMenuItem>
+    </>
+  )
+}
+
 function RootRow({
   row,
   root,
@@ -389,6 +467,7 @@ function RootRow({
           {missing ? null : (
             <>
               <CreateItems folder={root.path} onCreate={state.onCreate} choose={afterMenu.choose} />
+              <TransferItems entry={false} state={state} choose={afterMenu.choose} />
               <ContextMenuSeparator />
               <FindInFolderItem onSelect={() => afterMenu.choose(state.onFindInFolder)} />
               <ContextMenuSeparator />
@@ -449,6 +528,7 @@ function WorktreeRow({
           onCloseAutoFocus={afterMenu.onCloseAutoFocus}
         >
           <CreateItems folder={worktree.path} onCreate={state.onCreate} choose={afterMenu.choose} />
+          <TransferItems entry={false} state={state} choose={afterMenu.choose} />
           <ContextMenuSeparator />
           <FindInFolderItem onSelect={() => afterMenu.choose(state.onFindInFolder)} />
           <ContextMenuSeparator />
@@ -551,19 +631,25 @@ function EntryRow({
   onDelete: () => void
 }): React.JSX.Element {
   const openFile = useEditorTabStore((store) => store.open)
+  const cut = useFileTreeStore(
+    (store) => store.clipboard?.cut === true && store.clipboard.paths.includes(entry.path)
+  )
   const afterMenu = useAfterMenu()
   const directory = entry.kind === 'directory'
   return (
     <TreeRow
       row={row}
       label={entry.name}
-      {...(excluded
-        ? { description: 'Excluded' }
-        : ignored
-          ? { description: 'Ignored by git' }
-          : {})}
+      {...(cut
+        ? { description: 'Cut' }
+        : excluded
+          ? { description: 'Excluded' }
+          : ignored
+            ? { description: 'Ignored by git' }
+            : {})}
       {...(directory ? { expanded } : { onOpen: () => openFile(entry.path) })}
       dimmed={ignored}
+      faded={cut}
       {...state}
       icon={
         <FileTreeIcon
@@ -585,6 +671,8 @@ function EntryRow({
             onCreate={state.onCreate}
             choose={afterMenu.choose}
           />
+          <ContextMenuSeparator />
+          <TransferItems entry state={state} choose={afterMenu.choose} />
           <ContextMenuSeparator />
           {directory ? (
             <>
@@ -791,6 +879,12 @@ export function FilesPanel(): React.JSX.Element {
   const reload = useFileTreeStore((state) => state.reload)
   const copyPath = useFileTreeStore((state) => state.copyPath)
   const rename = useFileTreeStore((state) => state.rename)
+  const setClipboard = useFileTreeStore((state) => state.setClipboard)
+  const paste = useFileTreeStore((state) => state.paste)
+  const transfer = useFileTreeStore((state) => state.transfer)
+  const copyDropped = useFileTreeStore((state) => state.copyDropped)
+  // Whether the drag now over the tree copies; the drop handlers don't get the event.
+  const copyDragging = useRef(false)
   const locating = useFileTreeStore((state) => state.locating)
   const selectOpenedFile = useFileTreeStore((state) => state.selectOpenedFile)
   const locateDone = useFileTreeStore((state) => state.locateDone)
@@ -872,6 +966,37 @@ export function FilesPanel(): React.JSX.Element {
     getItemName: (item) => nameOf(item.getItemData()) ?? '',
     isItemFolder: (item) => folderOf(item.getItemData()) !== null,
     canRename: (item) => item.getItemData().type === 'entry',
+    canReorder: false,
+    canDrag: (items) => items.every((item) => item.getItemData().type === 'entry'),
+    canDrop: (items, target) => {
+      const folder = dropFolder(target)
+      return (
+        folder !== null &&
+        items.every((item) => {
+          const row = item.getItemData()
+          return (
+            row.type === 'entry' && canGoInto(row.entry, row.folder, folder, copyDragging.current)
+          )
+        })
+      )
+    },
+    onDrop: (items, target) => {
+      const folder = dropFolder(target)
+      if (folder === null) return
+      const paths = items.flatMap((item) => {
+        const row = item.getItemData()
+        return row.type === 'entry' ? [row.entry.path] : []
+      })
+      void transfer(paths, folder, copyDragging.current)
+    },
+    canDragForeignDragObjectOver: (dataTransfer, target) =>
+      dataTransfer.types.includes('Files') && dropFolder(target) !== null,
+    canDropForeignDragObject: (dataTransfer, target) =>
+      dataTransfer.types.includes('Files') && dropFolder(target) !== null,
+    onDropForeignDragObject: (dataTransfer, target) => {
+      const folder = dropFolder(target)
+      if (folder !== null) void copyDropped([...dataTransfer.files], folder)
+    },
     onRename: (item, value) => {
       const row = item.getItemData()
       if (row.type !== 'entry' || row.parent === null || value === row.entry.name) return
@@ -911,7 +1036,13 @@ export function FilesPanel(): React.JSX.Element {
       setRenamingValue(
         (current) => (typeof update === 'function' ? update(current) : update) ?? ''
       ),
-    features: [syncDataLoaderFeature, selectionFeature, hotkeysCoreFeature, renamingFeature],
+    features: [
+      syncDataLoaderFeature,
+      selectionFeature,
+      hotkeysCoreFeature,
+      renamingFeature,
+      dragAndDropFeature
+    ],
     // Plain arrows move the selection with the focus, as in JetBrains trees, passing status rows by.
     // Each keeps its key: headless-tree matches keys on the override alone, not merged with the preset.
     hotkeys: {
@@ -985,6 +1116,16 @@ export function FilesPanel(): React.JSX.Element {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [selectOpenedFile])
 
+  const putAside = (item: Item, cut: boolean): void =>
+    setClipboard(
+      targetEntries(tree, item).map((entry) => entry.path),
+      cut
+    )
+  const pasteInto = (item: Item): void => {
+    const folder = intoFolder(item.getItemData())
+    if (folder !== null) void paste(folder)
+  }
+
   const askDelete = (item: Item): void => {
     const entries = targetEntries(tree, item)
     if (entries.length > 0) setDeleting(entries)
@@ -1013,6 +1154,13 @@ export function FilesPanel(): React.JSX.Element {
       event.preventDefault()
       const path = pathOf(row)
       if (path !== null && (form === 'absolute' || row.type === 'entry')) copyPath(path, form)
+      return
+    }
+    const action = transferAction(event)
+    if (action !== null) {
+      event.preventDefault()
+      if (action === 'paste') pasteInto(item)
+      else if (row.type === 'entry') putAside(item, action === 'cut')
       return
     }
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey
@@ -1060,6 +1208,7 @@ export function FilesPanel(): React.JSX.Element {
     }
   }
 
+  const dropping = dropFolder(tree.getDragTarget())
   const renderItem = (item: Item): React.JSX.Element => {
     const row = item.getItemData()
     const key = item.getKey()
@@ -1072,7 +1221,11 @@ export function FilesPanel(): React.JSX.Element {
         if (!item.isSelected()) selectOnly(tree, item)
       },
       onFindInFolder: () => useSearchStore.getState().findInFiles(searchScope(tree, item)),
-      onCreate: (folder, kind) => setCreating({ folder, kind })
+      onCreate: (folder, kind) => setCreating({ folder, kind }),
+      onCut: () => putAside(item, true),
+      onCopy: () => putAside(item, false),
+      onPaste: () => pasteInto(item),
+      dropTarget: dropping !== null && folderOf(row) === dropping
     }
     switch (row.type) {
       case 'root':
@@ -1195,6 +1348,12 @@ export function FilesPanel(): React.JSX.Element {
           aria-multiselectable
           className="group/tree flex min-h-0 scroll-pt-tree-row flex-col gap-px overflow-y-auto px-2 pb-2"
           onKeyDown={onTreeKeyDown}
+          onDragOverCapture={(event) => {
+            copyDragging.current = isCopyDrag(event)
+          }}
+          onDropCapture={(event) => {
+            copyDragging.current = isCopyDrag(event)
+          }}
         >
           {tree.getItems().map(renderItem)}
         </div>
