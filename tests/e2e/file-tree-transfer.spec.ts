@@ -95,11 +95,13 @@ test('entries move and copy by dragging, Cut, Copy and Paste, and drops from out
         await page.keyboard.press('ControlOrMeta+KeyX')
         await item(page, 'archive').click()
         await page.keyboard.press('ControlOrMeta+KeyV')
-        // The first pasted entry is selected, now in archive.
-        await expect(item(page, 'c.md')).toHaveAttribute('aria-level', '3')
-        await expect(item(page, 'c.md')).toHaveAttribute('aria-selected', 'true')
+        // The first pasted entry is selected in archive once the whole paste is done.
+        await expect(
+          tree(page).locator('[aria-level="3"][aria-label="c.md"][aria-selected="true"]')
+        ).toBeVisible()
         expect(await listed(archive)).toEqual(['b.md', 'c (1).md', 'c.md'])
         expect(await listed(root)).toEqual(['archive', 'b.md', 'd.md', 'drafts'])
+        await expect(tree(page).locator('[aria-level="2"][aria-label="c.md"]')).toHaveCount(0)
 
         // A file dropped from outside the app is copied into the folder it lands on.
         await dropFromOutside(page, outside, item(page, 'drafts'))

@@ -164,16 +164,16 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => {
     folders: string[],
     copy: boolean
   ): Promise<void> => {
-    try {
-      const result = await request
-      reportFailures(result, copy)
-      const first = result.paths[0]
-      if (first !== undefined) get().select(first, true)
-    } catch (error) {
+    const result = await request.catch((error: unknown) => {
       failed(error)
-    } finally {
-      for (const folder of new Set(folders)) if (get().listings[folder]) load(folder)
-    }
+      return null
+    })
+    // Listed before selecting, so the new row isn't shown while its old place still is.
+    for (const folder of new Set(folders)) if (get().listings[folder]) load(folder)
+    if (result === null) return
+    reportFailures(result, copy)
+    const first = result.paths[0]
+    if (first !== undefined) get().select(first, true)
   }
   const load = (path: string): void => {
     const request = ++requestCount
