@@ -1,4 +1,5 @@
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readlink,
@@ -260,6 +261,27 @@ describe.skipIf(process.platform === 'win32')('moving and copying into a folder'
       'outside is not a folder in the workspace'
     )
     expect(await readdir(outside)).toEqual(['dropped.txt'])
+  })
+
+  it('leaves an entry moved into its own folder where it is', async () => {
+    await expect(moveInto(join(root, 'src', 'a.ts'), join(root, 'src'), [root])).resolves.toBe(
+      join(root, 'src', 'a.ts')
+    )
+    await expect(moveInto(join(root, 'src', 'nested'), join(root, 'src'), [root])).resolves.toBe(
+      join(root, 'src', 'nested')
+    )
+    expect(await readdir(join(root, 'src'))).toEqual(['a.ts', 'link.ts', 'nested'])
+    expect(await readFile(join(root, 'src', 'a.ts'), 'utf8')).toBe('a')
+  })
+
+  it("keeps a copied file's and folder's permissions", async () => {
+    await chmod(join(root, 'src', 'a.ts'), 0o640)
+    await chmod(join(root, 'src', 'nested'), 0o700)
+    await copyEntry(join(root, 'src', 'a.ts'), join(root, 'lib'), [root])
+    await copyEntry(join(root, 'src', 'nested'), join(root, 'lib'), [root])
+    expect((await stat(join(root, 'lib', 'a.ts'))).mode & 0o777).toBe(0o640)
+    expect((await stat(join(root, 'lib', 'nested'))).mode & 0o777).toBe(0o700)
+    expect(await readFile(join(root, 'lib', 'nested', 'n.ts'), 'utf8')).toBe('n')
   })
 
   it('copies a dropped entry in from outside the roots, holding only the target to them', async () => {

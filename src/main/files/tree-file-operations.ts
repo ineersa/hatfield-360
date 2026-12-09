@@ -1,8 +1,10 @@
+import { createReadStream } from 'node:fs'
 import {
-  copyFile,
+  chmod,
   cp,
   lstat,
   mkdir,
+  open,
   readdir,
   readlink,
   realpath,
@@ -117,10 +119,15 @@ async function refuseInsideItself(entry: string, folder: string): Promise<void> 
     throw new Error(`${basename(entry)} can't be put inside itself`)
 }
 
-/** Moves the entry at `path` into `folder` under its own name; never replaces another entry. */
+/**
+ * Moves the entry at `path` into `folder` under its own name; never replaces another entry. An
+ * entry already in `folder` is left where it is.
+ */
 export async function moveInto(path: string, folder: string, roots: string[]): Promise<string> {
   const entry = await resolveChangeableEntry(path, roots)
-  await refuseInsideItself(entry, await targetFolder(folder, roots))
+  const real = await targetFolder(folder, roots)
+  if (dirname(entry) === real) return path
+  await refuseInsideItself(entry, real)
   return moveEntry(path, join(folder, basename(path)), roots)
 }
 
@@ -132,16 +139,15 @@ function* copyNames(name: string, folder: boolean): Generator<string> {
   for (let n = 1; ; n++) yield `${stem} (${n})${extension}`
 }
 
-/** Runs `claim` on each free name in turn until one isn't taken; returns the name it got. */
-async function claimName(
+/** Runs `claim` on each name in turn until one isn't taken; returns that name and what `claim` gave. */
+async function claimName<T>(
   name: string,
   folder: boolean,
-  claim: (name: string) => Promise<unknown>
-): Promise<string> {
+  claim: (name: string) => Promise<T>
+): Promise<[string, T]> {
   for (const each of copyNames(name, folder)) {
     try {
-      await claim(each)
-      return each
+      return [each, await claim(each)]
     } catch (error) {
       if (errorCode(error) !== 'EEXIST') throw error
     }
@@ -156,29 +162,42 @@ async function claimName(
 async function copyInto(source: string, real: string): Promise<string> {
   const info = await lstat(source)
   const name = basename(source)
+  const mode = info.mode & 0o7777
   if (info.isSymbolicLink()) {
     const link = await readlink(source)
-    return claimName(name, false, (each) => symlink(link, join(real, each)))
+    const [chosen] = await claimName(name, false, (each) => symlink(link, join(real, each)))
+    return chosen
   }
-  if (!info.isDirectory() && !info.isFile()) throw new Error(`${name} is not a file or a folder`)
-  // The free name is taken by an empty entry first, so nothing that comes in between is replaced.
-  const directory = info.isDirectory()
-  const chosen = await claimName(name, directory, (each) =>
-    directory ? mkdir(join(real, each)) : writeFile(join(real, each), '', { flag: 'wx' })
-  )
+  if (info.isFile()) {
+    // Written through the handle that claimed the name, so a link put there since isn't followed.
+    const [chosen, output] = await claimName(name, false, (each) => open(join(real, each), 'wx'))
+    try {
+      await output.writeFile(createReadStream(source))
+      await output.chmod(mode)
+    } catch (error) {
+      await rm(join(real, chosen), { force: true })
+      throw error
+    } finally {
+      await output.close()
+    }
+    return chosen
+  }
+  if (!info.isDirectory()) throw new Error(`${name} is not a file or a folder`)
+  // The free name is taken by an empty folder first, so nothing that comes in between is replaced.
+  const [chosen] = await claimName(name, true, (each) => mkdir(join(real, each)))
   const destination = join(real, chosen)
   try {
-    if (!directory) await copyFile(source, destination)
     // Into the claimed folder child by child: cp refuses a folder that already exists.
-    else
-      for (const child of await readdir(source)) {
-        await cp(join(source, child), join(destination, child), {
-          recursive: true,
-          force: false,
-          errorOnExist: true,
-          verbatimSymlinks: true
-        })
-      }
+    for (const child of await readdir(source)) {
+      await cp(join(source, child), join(destination, child), {
+        recursive: true,
+        force: false,
+        errorOnExist: true,
+        verbatimSymlinks: true
+      })
+    }
+    // Last, so a read-only folder is still filled.
+    await chmod(destination, mode)
   } catch (error) {
     await rm(destination, { recursive: true, force: true })
     throw error
