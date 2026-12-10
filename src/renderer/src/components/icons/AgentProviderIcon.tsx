@@ -1,4 +1,4 @@
-import agy from '@/assets/agy-rising.svg'
+import agy from '@/assets/antigravity-color.svg'
 import claude from '@/assets/claudecode-color.svg'
 import hatfield from '@/assets/hatfield-plushie.svg'
 import { cn } from '@/lib/class-names'
