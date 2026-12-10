@@ -3,6 +3,7 @@ import { writeFileAtomic } from '../files/atomic-write'
 import { isPlainObject } from '../../shared/plain-object'
 import { conversationKey } from '../../shared/recent-conversation'
 import type { WorkerRecord } from './worker-host'
+import { isProvider } from './agent-mail-protocol'
 
 const text = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 4096
@@ -10,7 +11,7 @@ const text = (value: unknown): value is string =>
 function record(value: unknown): WorkerRecord | undefined {
   if (!isPlainObject(value)) return undefined
   const { lead, name, provider, sessionId, folder, path } = value
-  if (provider !== 'claude' && provider !== 'hatfield') return undefined
+  if (!isProvider(provider)) return undefined
   return text(lead) && text(name) && text(sessionId) && text(folder) && text(path)
     ? { lead, name, provider, sessionId, folder, path }
     : undefined

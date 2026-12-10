@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path'
+import { isAgentProvider } from '../../shared/agent-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type { PaneLayout, TerminalLayout } from '../../shared/terminal-workspace-api'
 import { isTerminalId } from '../terminal/terminal-request'
@@ -41,7 +42,7 @@ export function parseTerminalLayout(
         const agent = node.agent
         if (
           !isPlainObject(agent) ||
-          (agent.provider !== 'hatfield' && agent.provider !== 'claude') ||
+          !isAgentProvider(agent.provider) ||
           !nullableString(agent.providerSessionId, 128) ||
           !nullableString(agent.title, 1024) ||
           !path(agent.project)

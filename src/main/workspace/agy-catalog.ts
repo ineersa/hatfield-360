@@ -1,7 +1,8 @@
 import { access, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DatabaseSync } from 'node:sqlite'
+import { Worker } from 'node:worker_threads'
+import { isPlainObject } from '../../shared/plain-object'
 import { RECENT_CONVERSATION_MS, type RecentConversation } from '../../shared/recent-conversation'
 import type { WorkspaceView } from '../../shared/workspace-api'
 import type { ProjectWorktrees } from '../../shared/worktree-api'
@@ -41,45 +42,70 @@ function firstWorkspace(value: unknown): string | null {
   }
 }
 
-/** The top-level conversations AGY's summary index lists; its subagents' conversations are left out. */
-function readSummaries(dataDir: string, sessionId?: string): Summary[] {
-  // A read-only connection never writes, so it can't disturb a running AGY.
-  const database = new DatabaseSync(join(dataDir, 'conversation_summaries.db'), {
-    readOnly: true,
-    timeout: 1000
+// node:sqlite only reads synchronously, and a running AGY may hold the file's lock: the query runs
+// on a thread of its own so the main process never waits for it. A read-only connection never
+// writes, so it can't disturb a running AGY.
+const QUERY_THREAD = `
+const { parentPort, workerData } = require('node:worker_threads')
+const { DatabaseSync } = require('node:sqlite')
+const database = new DatabaseSync(workerData.file, { readOnly: true, timeout: 1000 })
+try {
+  parentPort.postMessage(database.prepare(
+    "SELECT conversation_id, title, preview, workspace_uris, last_modified_time, last_user_input_time " +
+    "FROM conversation_summaries WHERE parent_conversation_id = '' AND nesting_depth = 0 " +
+    "AND (? IS NULL OR conversation_id = ?)"
+  ).all(workerData.sessionId, workerData.sessionId))
+} finally {
+  database.close()
+}
+`
+const QUERY_LIMIT_MS = 10_000
+
+function queryRows(file: string, sessionId: string | null): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const thread = new Worker(QUERY_THREAD, { eval: true, workerData: { file, sessionId } })
+    const timer = setTimeout(() => {
+      void thread.terminate()
+      reject(new Error("AGY's conversation index didn't answer."))
+    }, QUERY_LIMIT_MS)
+    thread.once('message', (rows: unknown) => {
+      clearTimeout(timer)
+      resolve(rows)
+    })
+    thread.once('error', (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+    thread.once('exit', () => {
+      clearTimeout(timer)
+      reject(new Error("AGY's conversation index couldn't be read."))
+    })
   })
-  try {
-    const rows = database
-      .prepare(
-        `SELECT conversation_id, title, preview, workspace_uris, last_modified_time, last_user_input_time
-         FROM conversation_summaries
-         WHERE parent_conversation_id = '' AND nesting_depth = 0
-           AND (? IS NULL OR conversation_id = ?)`
-      )
-      .all(sessionId ?? null, sessionId ?? null)
-    const summaries: Summary[] = []
-    for (const row of rows) {
-      const id = row.conversation_id
-      const cwd = firstWorkspace(row.workspace_uris)
-      const lastModified = Math.max(
-        ...[row.last_modified_time, row.last_user_input_time]
-          .map(summaryTime)
-          .filter(Number.isFinite)
-      )
-      if (typeof id !== 'string' || !AGY_ID.test(id) || !cwd || !Number.isFinite(lastModified))
-        continue
-      summaries.push({
-        id,
-        title: typeof row.title === 'string' ? row.title : '',
-        preview: typeof row.preview === 'string' ? row.preview : '',
-        cwd,
-        lastModified
-      })
-    }
-    return summaries
-  } finally {
-    database.close()
+}
+
+/** The top-level conversations AGY's summary index lists; its subagents' conversations are left out. */
+async function readSummaries(dataDir: string, sessionId?: string): Promise<Summary[]> {
+  const rows = await queryRows(join(dataDir, 'conversation_summaries.db'), sessionId ?? null)
+  if (!Array.isArray(rows)) return []
+  const summaries: Summary[] = []
+  for (const row of rows) {
+    if (!isPlainObject(row)) continue
+    const id = row.conversation_id
+    const cwd = firstWorkspace(row.workspace_uris)
+    const lastModified = Math.max(
+      ...[row.last_modified_time, row.last_user_input_time].map(summaryTime).filter(Number.isFinite)
+    )
+    if (typeof id !== 'string' || !AGY_ID.test(id) || !cwd || !Number.isFinite(lastModified))
+      continue
+    summaries.push({
+      id,
+      title: typeof row.title === 'string' ? row.title : '',
+      preview: typeof row.preview === 'string' ? row.preview : '',
+      cwd,
+      lastModified
+    })
   }
+  return summaries
 }
 
 /** A folder by its own path and, when it is reached through a symlink, by the path AGY records. */
@@ -116,7 +142,7 @@ export async function listAgyCatalog(
   )
     return []
   const entries: RecentConversation[] = []
-  for (const summary of readSummaries(dataDir, id)) {
+  for (const summary of await readSummaries(dataDir, id)) {
     const project = scopes.get(summary.cwd)
     if (project === undefined || (!anyAge && summary.lastModified <= now - RECENT_CONVERSATION_MS))
       continue

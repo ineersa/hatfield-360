@@ -24,11 +24,17 @@ describe('workerRecordsFile', () => {
     path: '/work/app'
   }
 
-  it('returns what was saved', async () => {
+  it('returns what was saved, of every provider', async () => {
     const path = await file()
     const records = workerRecordsFile(() => path)
-    await records.save([otter])
-    expect(await workerRecordsFile(() => path).load()).toEqual([otter])
+    const heron = {
+      ...otter,
+      name: 'heron-404',
+      provider: 'agy' as const,
+      sessionId: '7346ae7c-f1d4-49ff-87a4-882e09609712'
+    }
+    await records.save([otter, heron])
+    expect(await workerRecordsFile(() => path).load()).toEqual([otter, heron])
   })
 
   it('holds nothing when the file is missing', async () => {
