@@ -9,6 +9,7 @@ import type { TERMINAL_THEMES } from './themes/terminal-theme-catalog'
 export type Settings = {
   'agents.hatfield': AgentProfile
   'agents.claude': AgentProfile
+  'agents.agy': AgentProfile
   /** How many open workers one assistant may have started; 0 turns workers off. */
   'agents.workersPerLead': number
   /** Seconds between restored Hatfield sessions starting after a restart; 0 starts them back to back. */
@@ -114,6 +115,7 @@ const MONOSPACE_FONTS =
 export const DEFAULT_SETTINGS: Settings = {
   'agents.hatfield': { executable: 'hatfield', args: [], env: {} },
   'agents.claude': { executable: 'claude', args: [], env: {} },
+  'agents.agy': { executable: 'agy', args: [], env: {} },
   'agents.workersPerLead': 4,
   'agents.hatfieldRestoreDelaySeconds': 1.5,
   'chat.model': 'haiku',

@@ -7,6 +7,7 @@ import {
   MAIL_APP_SENDER,
   MAIL_LEAD_ADDRESS,
   MAIL_MAX_TEXT_LENGTH,
+  MAIL_PROVIDERS,
   type MailAgent,
   parseMailReply,
   type MailMessage,
@@ -79,7 +80,7 @@ const LEAD_TOOLS = [
       properties: {
         provider: {
           type: 'string',
-          enum: ['claude', 'hatfield'],
+          enum: [...MAIL_PROVIDERS],
           description: 'Which assistant to start.'
         },
         folder: {
@@ -288,7 +289,7 @@ const ERRORS: Record<string, string> = {
     'You have as many open workers as Settings allows. Close one with close_worker first.',
   'no-session':
     "Your session hasn't reported to Hatfield 360 yet. Try again after your current turn.",
-  'unknown-provider': 'The provider must be "claude" or "hatfield".',
+  'unknown-provider': 'The provider must be "claude", "hatfield" or "agy".',
   'unknown-folder':
     'That is not a project folder of the open workspace. Run list_peers to see the folders you can use.',
   'unknown-worker':

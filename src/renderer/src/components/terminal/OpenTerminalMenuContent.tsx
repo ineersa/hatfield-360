@@ -1,5 +1,5 @@
 import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
-import { AGENT_PROVIDERS } from '../../../../shared/agent-api'
+import { AGENT_PROVIDER_LIST, AGENT_PROVIDERS } from '../../../../shared/agent-api'
 import { SquareTerminal } from 'lucide-react'
 import { type ReactNode, useRef } from 'react'
 import { focusActiveTerminal } from '@/components/terminal/use-terminal-commands'
@@ -48,7 +48,7 @@ export function OpenTerminalMenuContent({
       </ContextMenuItem>
       {project === undefined
         ? null
-        : (['hatfield', 'claude'] as const).map((provider) => (
+        : AGENT_PROVIDER_LIST.map((provider) => (
             <ContextMenuItem
               key={provider}
               disabled={disabled}

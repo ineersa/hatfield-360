@@ -40,8 +40,8 @@ export type ParsedSettings = {
   unusableProfiles: AgentProfileKey[]
 }
 
-export type AgentProfileKey = 'agents.hatfield' | 'agents.claude'
-const PROFILE_KEYS: readonly AgentProfileKey[] = ['agents.hatfield', 'agents.claude']
+export type AgentProfileKey = 'agents.hatfield' | 'agents.claude' | 'agents.agy'
+const PROFILE_KEYS: readonly AgentProfileKey[] = ['agents.hatfield', 'agents.claude', 'agents.agy']
 
 /** A checked value, or why it was rejected. A clamped value is used but still reported. */
 type Checked<T> = { value: T; problem?: string } | { problem: string }
@@ -140,6 +140,7 @@ function environmentVariable(value: unknown): Checked<string> {
 const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = {
   'agents.hatfield': checkAgentProfile,
   'agents.claude': checkAgentProfile,
+  'agents.agy': checkAgentProfile,
   'agents.workersPerLead': wholeNumber(WORKERS_PER_LEAD_RANGE, 'must be a whole number'),
   'agents.hatfieldRestoreDelaySeconds': inRange(RESTORE_DELAY_RANGE),
   'chat.model': agentOptionId,

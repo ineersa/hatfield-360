@@ -42,7 +42,7 @@ export function memorySource(
   if (session) return { kind: 'live', session }
   const entry = recent.find((candidate) => matches(candidate, candidate.project))
   if (entry) return { kind: 'history', entry }
-  const id = provider === 'claude' ? hit.sessionId.toLowerCase() : hit.sessionId
+  const id = provider === 'hatfield' ? hit.sessionId : hit.sessionId.toLowerCase()
   // A Claude session Recent lists under another project isn't this project's to resume.
   if (recent.some((other) => other.provider === provider && other.providerSessionId === id))
     return { kind: 'unknown', provider }

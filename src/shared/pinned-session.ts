@@ -12,7 +12,7 @@ export function pinKey({
   if (!providerSessionId) return null
   return JSON.stringify([
     provider,
-    provider === 'claude' ? providerSessionId.toLowerCase() : providerSessionId,
+    provider === 'hatfield' ? providerSessionId : providerSessionId.toLowerCase(),
     provider === 'hatfield' ? project : null
   ])
 }

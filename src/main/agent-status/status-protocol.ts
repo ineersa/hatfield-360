@@ -32,7 +32,7 @@ const nullable =
     value === null || validate(value)
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1024
-const provider = oneOf('hatfield', 'claude')
+const provider = oneOf('hatfield', 'claude', 'agy')
 const turnStatus = oneOf('working', 'completed', 'failed', 'cancelled', 'unknown')
 const trigger = oneOf('user', 'schedule')
 type Turn = {

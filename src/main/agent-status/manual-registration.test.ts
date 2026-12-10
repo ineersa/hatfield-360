@@ -100,9 +100,10 @@ it.skipIf(process.platform !== 'linux')(
       expect(next).toMatchObject({ ok: true })
       expect(next).not.toEqual(result)
       const nested = await owner(shell)
-      expect(await send({ ...request, owner: nested, instanceId: randomUUID() })).toMatchObject({
-        ok: true
-      })
+      // A second agent in the same shell may be another provider.
+      expect(
+        await send({ ...request, provider: 'agy', owner: nested, instanceId: randomUUID() })
+      ).toMatchObject({ ok: true })
       expect(server.snapshot()).toHaveLength(2)
       server.closeBootstrap(bootstrap.token)
       expect(server.snapshot()).toEqual([])

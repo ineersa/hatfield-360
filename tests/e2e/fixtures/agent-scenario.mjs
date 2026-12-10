@@ -139,6 +139,18 @@ if (marker === 'catalog-resume') {
   snapshot.title = `Catalog resume ${requested.slice(-3)}`
   await report()
 }
+// AGY resumes with one joined option and, like Hatfield, gets only the mail endpoint.
+if (marker === 'agy') {
+  const requested = process.argv.slice(5)
+  if (requested.length) {
+    const id = /^--conversation=([a-f0-9-]{36})$/.exec(requested[0] ?? '')?.[1]
+    if (requested.length !== 1 || !id || !process.env.H360_MAIL_ENDPOINT)
+      throw new Error('Expected one --conversation=<id> argument and H360_MAIL_ENDPOINT')
+    sessionId = id
+    snapshot.title = `AGY resume ${id.slice(-3)}`
+    await report()
+  }
+}
 const input = createInterface({ input: process.stdin, terminal: false })
 for await (const command of input) {
   try {

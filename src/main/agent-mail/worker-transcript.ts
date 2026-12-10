@@ -1,6 +1,6 @@
 import { open, realpath, type FileHandle } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import { TextDecoder } from 'node:util'
 import type { MailProvider, WorkerRead } from './agent-mail-protocol'
@@ -40,8 +40,29 @@ function assistantText(message: unknown): string {
   )
 }
 
+function agyEntries(value: Record<string, unknown>, tools: boolean): Entry[] {
+  const content = typeof value.content === 'string' ? value.content : ''
+  if (value.type === 'USER_INPUT') {
+    const text = (
+      /<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(content)?.[1] ?? content
+    ).trim()
+    return text ? [{ role: 'user', text, turn: null }] : []
+  }
+  if (value.type === 'PLANNER_RESPONSE') {
+    const result: Entry[] = content ? [{ role: 'assistant', text: content, turn: null }] : []
+    if (tools && Array.isArray(value.tool_calls))
+      for (const call of value.tool_calls)
+        result.push({ role: 'tool', text: JSON.stringify(call), turn: null })
+    return result
+  }
+  return tools && value.type === 'GENERIC' && content
+    ? [{ role: 'tool', text: content, turn: null }]
+    : []
+}
+
 function entries(value: unknown, provider: MailProvider, session: string, tools: boolean): Entry[] {
   if (!isPlainObject(value)) return []
+  if (provider === 'agy') return agyEntries(value, tools)
   if (provider === 'claude') {
     if (value.sessionId !== session || !isPlainObject(value.message)) return []
     const message = value.message
@@ -100,24 +121,53 @@ async function generation(file: FileHandle): Promise<{ size: number; generation:
   }
 }
 
+const AGY_SESSION = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/
+
+/** The transcript AGY keeps untruncated beside the one it reports, when there is one. */
+async function agyTranscript(resolved: string): Promise<string> {
+  if (basename(resolved) !== 'transcript.jsonl') return resolved
+  try {
+    return await realpath(join(dirname(resolved), 'transcript_full.jsonl'))
+  } catch {
+    return resolved
+  }
+}
+
+async function trustedLocation(
+  resolved: string,
+  provider: MailProvider,
+  session: string,
+  cwd: string,
+  dataDir: string | undefined
+): Promise<boolean> {
+  if (provider === 'hatfield')
+    return (
+      relative(await realpath(cwd), resolved) ===
+      join('.hatfield', 'sessions', session, 'events.jsonl')
+    )
+  if (dataDir === undefined)
+    throw new TranscriptFailure('Trusted provider data location is unavailable.')
+  const inside = relative(await realpath(dataDir), resolved)
+  if (provider === 'claude')
+    return inside === join('projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${session}.jsonl`)
+  const logs = join('brain', session, '.system_generated', 'logs')
+  return (
+    AGY_SESSION.test(session) &&
+    (inside === join(logs, 'transcript.jsonl') || inside === join(logs, 'transcript_full.jsonl'))
+  )
+}
+
 async function source(
   path: string,
   provider: MailProvider,
   session: string,
   cwd: string,
-  claudeConfigDir?: string
+  dataDir?: string
 ): Promise<Source> {
   if (!isAbsolute(path)) throw new TranscriptFailure('Transcript location is not absolute.')
-  const resolved = await realpath(path)
-  if (provider === 'claude' && claudeConfigDir === undefined)
-    throw new TranscriptFailure('Trusted Claude configuration location is unavailable.')
-  if (
-    provider === 'claude'
-      ? relative(await realpath(claudeConfigDir ?? ''), resolved) !==
-        join('projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${session}.jsonl`)
-      : relative(await realpath(cwd), resolved) !==
-        join('.hatfield', 'sessions', session, 'events.jsonl')
-  )
+  let resolved = await realpath(path)
+  if (provider === 'agy') resolved = await agyTranscript(resolved)
+  if (!(await trustedLocation(resolved, provider, session, cwd, dataDir)))
     throw new TranscriptFailure('Transcript location does not match the worker session.')
   const file = await open(
     resolved,
@@ -204,11 +254,11 @@ export async function readWorkerTranscript(
   tools: boolean,
   cursor?: string,
   limit = 4000,
-  claudeConfigDir?: string
+  dataDir?: string
 ): Promise<WorkerRead | null> {
   let opened: Source | undefined
   try {
-    opened = await source(path, provider, session, cwd, claudeConfigDir)
+    opened = await source(path, provider, session, cwd, dataDir)
     const records = new BackwardRecords(opened.file)
     let position = opened.size
     let offset = 0

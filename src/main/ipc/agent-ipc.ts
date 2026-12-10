@@ -6,7 +6,8 @@ import {
   AGENT_CHANNELS,
   type AgentNotification,
   type AgentProfile,
-  type AgentProvider
+  type AgentProvider,
+  isAgentProvider
 } from '../../shared/agent-api'
 import { workerLaunchArgs } from '../agent-mail/worker-launch-args'
 import {
@@ -55,7 +56,7 @@ async function conversationProfile(provider: AgentProvider): Promise<AgentProfil
   if (
     directClaudePrompt ||
     profile.args.some((arg) =>
-      /^(?:--(?:resume|continue|fork-session|from-pr|session-id|prompt|print|cwd|storage)(?:=|$)|-[rcp]|--)$/u.test(
+      /^(?:--(?:resume|continue|conversation|fork-session|from-pr|session-id|prompt|prompt-interactive|print|cwd|storage)(?:=|$)|-[rcp]|--)$/u.test(
         arg.split('=')[0] ?? ''
       )
     )
@@ -85,11 +86,7 @@ export function registerAgentIpc(): void {
     answerWorkerClose(event.sender, ticket, closed)
   })
   handleTrusted(AGENT_CHANNELS.launch, async (event, value) => {
-    if (
-      !isPlainObject(value) ||
-      (value.provider !== 'hatfield' && value.provider !== 'claude') ||
-      !isPlainObject(value.target)
-    )
+    if (!isPlainObject(value) || !isAgentProvider(value.provider) || !isPlainObject(value.target))
       throw new Error('Invalid agent launch request.')
     const size = gridSize(value.cols, value.rows)
     if (!size) throw new Error('Invalid agent terminal size.')
@@ -197,10 +194,7 @@ export function registerAgentIpc(): void {
         provider,
         {
           ...profile,
-          args: [
-            ...profile.args,
-            ...(provider === 'hatfield' ? [`--resume=${id}`] : ['--resume', id])
-          ]
+          args: [...profile.args, ...workerLaunchArgs(provider, { resume: id }).options]
         },
         saved.agent.project,
         { ...size, cwd: directory },
