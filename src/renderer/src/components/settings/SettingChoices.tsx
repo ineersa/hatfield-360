@@ -1,24 +1,20 @@
 import { useId } from 'react'
 import { useSettingsStore } from '@/state/settings-store'
-import type { SettingKey } from '../../../../shared/settings-api'
+import type { SettingKey, Settings } from '../../../../shared/settings-api'
 import { ResetButton } from './ResetButton'
 
 const CHOICE =
   'relative flex h-control cursor-pointer items-center rounded-component border border-input-border px-3 has-checked:border-primary has-checked:bg-selection has-focus-visible:ring-2 has-focus-visible:ring-ring has-disabled:cursor-default has-disabled:opacity-50'
 
 /** One choice of a setting, as a row of radio buttons. */
-export function SettingChoices({
+export function SettingChoices<K extends 'chat.provider' | 'git.commitMessage.provider'>({
   settingKey,
   label,
   choices
 }: {
-  settingKey:
-    | 'chat.provider'
-    | 'git.commitMessage.provider'
-    | 'git.commitMessage.model'
-    | 'git.commitMessage.effort'
+  settingKey: K
   label: string
-  choices: readonly { value: string; name: string }[]
+  choices: readonly { value: Settings[K]; name: string }[]
 }): React.JSX.Element {
   const current = useSettingsStore((state) => state.values[settingKey])
   const editable = useSettingsStore((state) => state.editable)

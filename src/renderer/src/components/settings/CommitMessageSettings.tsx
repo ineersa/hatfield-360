@@ -11,17 +11,23 @@ import { ConfigPicker } from '@/components/chat/ConfigPicker'
 import { ResetButton } from './ResetButton'
 import { SettingChoices as Choices } from './SettingChoices'
 
-// The dropdown can't hold an empty value; the setting's empty value is Hatfield's default.
-const HATFIELD_DEFAULT = '(hatfield-default)'
+// The dropdown can't hold an empty value, which stands for the agent's own default.
+const EMPTY = '(default)'
 
-/** One of Hatfield's settings as the chat's dropdown, with Hatfield's default first. */
-function HatfieldPicker({
+const HATFIELD_DEFAULT = { value: '', name: 'Hatfield default' }
+
+/** A commit-message model or effort setting as the chat's dropdown. */
+function SettingPicker({
   settingKey,
   label,
   choices,
   shown
 }: {
-  settingKey: 'git.commitMessage.hatfield.model' | 'git.commitMessage.hatfield.effort'
+  settingKey:
+    | 'git.commitMessage.model'
+    | 'git.commitMessage.effort'
+    | 'git.commitMessage.hatfield.model'
+    | 'git.commitMessage.hatfield.effort'
   label: string
   choices: readonly { value: string; name: string }[]
   /** The value shown when it isn't the saved one, such as the default a saved value falls back to. */
@@ -31,21 +37,22 @@ function HatfieldPicker({
   const editable = useSettingsStore((state) => state.editable)
   const update = useSettingsStore((state) => state.update)
   const current = shown ?? saved
-  // A saved value missing from the list, such as while it is read, still shows as itself.
-  const listed =
-    current === '' || choices.some((choice) => choice.value === current)
-      ? choices
-      : [...choices, { value: current, name: current }]
+  // A saved value missing from the list, such as while Hatfield's are read, still shows as itself.
+  const listed = choices.some((choice) => choice.value === current)
+    ? choices
+    : [...choices, { value: current, name: current }]
   return (
     <div className="flex flex-col gap-1">
       <span className="type-description">{label}</span>
       <div className="flex items-center gap-2">
         <ConfigPicker
           label={label}
-          value={current === '' ? HATFIELD_DEFAULT : current}
-          choices={[{ value: HATFIELD_DEFAULT, name: 'Hatfield default' }, ...listed]}
+          value={current === '' ? EMPTY : current}
+          choices={listed.map((choice) =>
+            choice.value === '' ? { ...choice, value: EMPTY } : choice
+          )}
           disabled={!editable}
-          onChange={(value) => void update(settingKey, value === HATFIELD_DEFAULT ? '' : value)}
+          onChange={(value) => void update(settingKey, value === EMPTY ? '' : value)}
         />
         <ResetButton settingKey={settingKey} label={label} />
       </div>
@@ -81,15 +88,15 @@ function HatfieldChoices(): React.JSX.Element {
     !efforts.some((each) => each.value === effort)
   return (
     <>
-      <HatfieldPicker
+      <SettingPicker
         settingKey="git.commitMessage.hatfield.model"
         label="Model"
-        choices={offered('model')}
+        choices={[HATFIELD_DEFAULT, ...offered('model')]}
       />
-      <HatfieldPicker
+      <SettingPicker
         settingKey="git.commitMessage.hatfield.effort"
         label="Effort"
-        choices={efforts}
+        choices={[HATFIELD_DEFAULT, ...efforts]}
         {...(effortGone ? { shown: '' } : {})}
       />
       {outcome === null || reading ? (
@@ -148,12 +155,12 @@ export function CommitMessageSettings(): React.JSX.Element {
         <HatfieldChoices />
       ) : (
         <>
-          <Choices
+          <SettingPicker
             settingKey="git.commitMessage.model"
             label="Model"
             choices={COMMIT_MESSAGE_MODELS}
           />
-          <Choices
+          <SettingPicker
             settingKey="git.commitMessage.effort"
             label="Effort"
             choices={COMMIT_MESSAGE_EFFORTS}

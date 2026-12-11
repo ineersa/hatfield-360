@@ -119,7 +119,7 @@ test("a model id main refuses gets Hatfield's options read answered with the ref
   })
 })
 
-test("Settings reads Hatfield's models and efforts in the workspace's folder and offers them as the chat's dropdowns", async () => {
+test("Settings reads Hatfield's models and efforts in the workspace's folder and offers them, like Claude Code's, as the chat's dropdowns", async () => {
   // Hatfield refuses a session outside the folder it runs in, and a sandboxed profile runs only
   // in the user's folders: the replay takes only the workspace's project as the session's folder.
   const [dir, clean] = await makeTempDir('options-cassette')
@@ -154,6 +154,23 @@ test("Settings reads Hatfield's models and efforts in the workspace's folder and
         await page.getByRole('option', { name: 'high' }).click()
         await expect(effort).toHaveText('high')
         await saveScreenshot(page, 'settings-hatfield-commit-message')
+        // Claude Code's choices are the same dropdowns, with its own saved values.
+        await settings
+          .getByRole('radiogroup', { name: 'Agent', exact: true })
+          .getByText('Claude Code')
+          .click()
+        await expect(model).toHaveText('Haiku (fastest)')
+        await expect(effort).toHaveText('Low (fastest)')
+        await model.click()
+        await expect(page.getByRole('option')).toHaveText([
+          'Haiku (fastest)',
+          'Sonnet',
+          'Opus',
+          'Claude Code default'
+        ])
+        await page.getByRole('option', { name: 'Opus' }).click()
+        await expect(model).toHaveText('Opus')
+        await saveScreenshot(page, 'settings-claude-commit-message')
       },
       {
         'git.commitMessage.provider': 'hatfield',
