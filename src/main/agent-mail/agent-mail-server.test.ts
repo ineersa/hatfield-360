@@ -1,13 +1,14 @@
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentStatusServer } from '../agent-status/status-server'
-import { MAIL_APP_SENDER, MAIL_UNREAD_TTL_MS } from './agent-mail-protocol'
+import { MAIL_APP_SENDER, MAIL_UNREAD_TTL_MS, type MailProvider } from './agent-mail-protocol'
 import { AgentMailServer } from './agent-mail-server'
+import { peerNamesFile } from './peer-names-file'
 import type { SavedConversation, WorkerHost, WorkerLaunch, WorkerRecord } from './worker-host'
 import { COPY_NOTE, resumedWorkerPrompt, workerJoinedNotice } from './worker-notices'
 
@@ -438,6 +439,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     let records: WorkerRecord[] = []
     let recordsReadable = true
     let beforeClose: (() => Promise<void>) | undefined
+    let beforeLaunch: (() => Promise<void>) | undefined
     const folders = FOLDERS.map((folder) => ({ ...folder }))
     /** Recent history, newest first. */
     const history: SavedConversation[] = []
@@ -449,6 +451,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     // Launches the way the app does: a registered status launch whose credentials the pane inherits.
     const host: WorkerHost = {
       launch: async (request) => {
+        await beforeLaunch?.()
         const credential = status.registerLaunch({
           terminalId: `worker-${launches.length}`,
           cwd: request.folder.path,
@@ -485,13 +488,18 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       }
     }
     const dir = await mkdtemp(join(tmpdir(), 'h360-mail-test-'))
+    const namesPath = join(dir, 'peer-names.json')
     cleanups.push(
       () => rm(dir, { recursive: true, force: true }),
       () => status.stop()
     )
     await status.start()
     const startMail = async () => {
-      const mail = new AgentMailServer(status, { workers: host, now: () => now })
+      const mail = new AgentMailServer(status, {
+        workers: host,
+        names: peerNamesFile(() => namesPath),
+        now: () => now
+      })
       cleanups.push(() => mail.stop())
       const path = await mail.start(dir)
       if (!path) throw new Error('Expected a Unix socket')
@@ -556,7 +564,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     const lead = async (
       project: string,
       sessionId = `${project}-session`,
-      provider: 'claude' | 'hatfield' = 'claude'
+      provider: MailProvider = 'claude'
     ) => {
       const credential = status.registerLaunch({
         terminalId: project,
@@ -602,7 +610,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       project: string,
       sessionId: string,
       ambiguous: string[] = [],
-      provider: 'claude' | 'hatfield' = 'claude',
+      provider: MailProvider = 'claude',
       saved: string[] = []
     ) => {
       const credential = status.registerLaunch({
@@ -635,6 +643,10 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       beforeClose: (action: () => Promise<void>) => {
         beforeClose = action
       },
+      beforeLaunch: (action: (() => Promise<void>) | undefined) => {
+        beforeLaunch = action
+      },
+      namesPath,
       records: () => structuredClone(records),
       peer: (launchId: string) => mail.peer(launchId),
       folders,
@@ -1460,5 +1472,278 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       resume: 'switched',
       prompt: resumedWorkerPrompt('Again.', alpha.name)
     })
+  })
+
+  it('keeps lead and worker peer names across restarts for Claude, Hatfield and AGY and keeps worker relations matched', async () => {
+    const context = await setup()
+    const claudeLead = await context.lead('alpha', 'claude-lead-session', 'claude')
+    const claudeWorker = await context.startWorker(claudeLead)
+    await context.snapshot(claudeWorker.credential, 'claude-worker-session', { provider: 'claude' })
+
+    const hatfieldAlpha = await context.lead('alpha', '42', 'hatfield')
+    const hatfieldDocs = await context.lead('docs', '42', 'hatfield')
+    expect(hatfieldDocs.name).not.toBe(hatfieldAlpha.name)
+
+    const agyLead = await context.lead('alpha', '7346ae7c-f1d4-49ff-87a4-882e09609712', 'agy')
+    const agyWorker = await context.startWorker(agyLead, { provider: 'agy' })
+    await context.snapshot(agyWorker.credential, '91c1d305-e454-47f4-9c4c-b53bf412b202', {
+      provider: 'agy'
+    })
+
+    await context.restartMail(true)
+
+    const restoredClaudeLead = await context.restore('alpha', 'claude-lead-session', [], 'claude')
+    const restoredClaudeWorker = await context.restore(
+      'docs',
+      'claude-worker-session',
+      [],
+      'claude'
+    )
+    const restoredHatfieldAlpha = await context.restore('alpha', '42', [], 'hatfield')
+    const restoredHatfieldDocs = await context.restore('docs', '42', [], 'hatfield')
+    const restoredAgyLead = await context.restore(
+      'alpha',
+      '7346ae7c-f1d4-49ff-87a4-882e09609712',
+      [],
+      'agy'
+    )
+    const restoredAgyWorker = await context.restore(
+      'docs',
+      '91c1d305-e454-47f4-9c4c-b53bf412b202',
+      [],
+      'agy'
+    )
+
+    expect(restoredClaudeLead.name).toBe(claudeLead.name)
+    expect(restoredClaudeWorker.name).toBe(claudeWorker.name)
+    expect(restoredHatfieldAlpha.name).toBe(hatfieldAlpha.name)
+    expect(restoredHatfieldDocs.name).toBe(hatfieldDocs.name)
+    expect(restoredAgyLead.name).toBe(agyLead.name)
+    expect(restoredAgyWorker.name).toBe(agyWorker.name)
+
+    // Restored workers get the joined notice naming their lead under its kept name.
+    expect(await mailFrom(restoredClaudeWorker)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: workerJoinedNotice(claudeLead.name)
+    })
+    expect(await mailFrom(restoredAgyWorker)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: workerJoinedNotice(agyLead.name)
+    })
+
+    // Workers see their lead under its kept name in list_peers and on delivered events.
+    expect((await context.ask(restoredClaudeWorker, { type: 'agents' })).agents).toContainEqual(
+      expect.objectContaining({ name: claudeLead.name, worker: false })
+    )
+    expect((await context.ask(restoredAgyWorker, { type: 'agents' })).agents).toContainEqual(
+      expect.objectContaining({ name: agyLead.name, worker: false })
+    )
+    expect(
+      await context.ask(restoredClaudeLead, {
+        type: 'send',
+        to: claudeWorker.name,
+        text: 'Same name after restart.'
+      })
+    ).toMatchObject({ ok: true, delivered: true })
+    expect(await mailFrom(restoredClaudeWorker)).toMatchObject({
+      from: claudeLead.name,
+      text: 'Same name after restart.'
+    })
+  })
+
+  it('restores a saved conversation name on resume_worker, Recent reopen and start_worker with session, while giving fresh names to unknown or sessionless panes', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha', 'lead-session')
+    const worker = await context.startWorker(lead)
+    await context.snapshot(worker.credential, 'worker-session')
+    expect(await context.ask(lead, { type: 'close', name: worker.name })).toMatchObject({
+      ok: true
+    })
+
+    // Ordinary conversation that closes and is later reopened by start_worker(session).
+    const earlier = await context.lead('docs', 'earlier-session')
+    context.history.push({
+      provider: 'claude',
+      sessionId: 'earlier-session',
+      folder: { name: 'docs', path: '/work/docs' },
+      title: 'Earlier work',
+      lastModified: savedAt(10)
+    })
+    context.status.revokeLaunch(earlier.credential.launchId)
+
+    // Reopening from Recent in the same run returns the earlier name before hello/snapshot.
+    const reopenedEarlier = await context.restore('docs', 'earlier-session')
+    expect(reopenedEarlier.name).toBe(earlier.name)
+    context.status.revokeLaunch(reopenedEarlier.credential.launchId)
+
+    await context.restartMail(true)
+
+    const restoredLead = await context.restore('alpha', 'lead-session')
+    expect(restoredLead.name).toBe(lead.name)
+
+    // resume_worker gives back the closed worker's saved name.
+    expect(await context.ask(restoredLead, { type: 'resume', name: worker.name })).toMatchObject({
+      ok: true,
+      worker: worker.name
+    })
+    const resumedLaunch = context.launches.at(-1)
+    if (!resumedLaunch) throw new Error('Expected resumed worker launch')
+    const resumedWorker = await context.connect(resumedLaunch.credential)
+    expect(resumedWorker.name).toBe(worker.name)
+
+    // start_worker with session gives the saved conversation its earlier name.
+    const startedFromRecent = await context.startWorker(restoredLead, {
+      session: 'earlier-session',
+      prompt: 'Continue earlier work.'
+    })
+    expect(startedFromRecent.name).toBe(earlier.name)
+
+    // A conversation with no saved name and a pane without a session ID both get fresh names.
+    const neverSaved = await context.restore('alpha', 'brand-new-session')
+    const sessionlessCredential = context.status.registerLaunch({
+      terminalId: 'sessionless',
+      cwd: '/work/alpha',
+      agent: { provider: 'claude', project: 'alpha' }
+    })
+    const sessionless = await context.connect(sessionlessCredential)
+    const earlierNames = new Set([lead.name, worker.name, earlier.name])
+    expect(earlierNames.has(neverSaved.name)).toBe(false)
+    expect(earlierNames.has(sessionless.name)).toBe(false)
+    expect(sessionless.name).not.toBe(neverSaved.name)
+  })
+
+  it('never reissues a recorded peer name to another conversation across restarts', async () => {
+    const context = await setup()
+    const first = await context.lead('alpha', 'first-session')
+    context.status.revokeLaunch(first.credential.launchId)
+    await context.restartMail(true)
+
+    const saved = await peerNamesFile(() => context.namesPath).load()
+    expect(saved.issued).toContain(first.name)
+    expect(saved.conversations).toContainEqual({
+      conversation: '["claude","first-session",null]',
+      name: first.name
+    })
+
+    const second = await context.lead('alpha', 'second-session')
+    expect(second.name).not.toBe(first.name)
+
+    // Even after closing first and running another restart, first.name stays bound to first-session.
+    await context.restartMail(true)
+    const reopenedFirst = await context.restore('alpha', 'first-session')
+    expect(reopenedFirst.name).toBe(first.name)
+  })
+
+  it('gives only the first concurrent live pane a conversation saved name and keeps the saved mapping intact', async () => {
+    const context = await setup()
+    const original = await context.lead('alpha', 'shared-session')
+    await context.restartMail(true)
+
+    const first = await context.restore('alpha', 'shared-session')
+    const second = await context.restore('alpha', 'shared-session')
+    expect(first.name).toBe(original.name)
+    expect(second.name).not.toBe(original.name)
+
+    // Closing both and reopening once returns the original saved name.
+    context.status.revokeLaunch(first.credential.launchId)
+    context.status.revokeLaunch(second.credential.launchId)
+    const third = await context.restore('alpha', 'shared-session')
+    expect(third.name).toBe(original.name)
+
+    // While start_worker(session) is in flight, a concurrent reopen gets a fresh name instead of sharing it.
+    const docsLead = await context.lead('docs', 'docs-session')
+    context.history.push({
+      provider: 'claude',
+      sessionId: 'docs-session',
+      folder: { name: 'docs', path: '/work/docs' },
+      title: 'Docs work',
+      lastModified: savedAt(15)
+    })
+    context.status.revokeLaunch(docsLead.credential.launchId)
+
+    let concurrentName = ''
+    context.beforeLaunch(async () => {
+      context.beforeLaunch(undefined)
+      const concurrent = await context.restore('docs', 'docs-session')
+      concurrentName = concurrent.name
+    })
+    const started = await context.startWorker(third, {
+      session: 'docs-session',
+      prompt: 'Take over docs.'
+    })
+    expect(started.name).toBe(docsLead.name)
+    expect(concurrentName).not.toBe(docsLead.name)
+    expect(concurrentName).toMatch(/^[a-z]+-\d{3}$/)
+  })
+
+  it('reports corrupted peer names, restores nothing from them and preserves the file on disk', async () => {
+    const context = await setup()
+    const original = await context.lead('alpha', 'alpha-session')
+    await context.restartMail(true)
+    await writeFile(context.namesPath, '{ corrupted peer names')
+    await context.restartMail(true)
+
+    const reopened = await context.restore('alpha', 'alpha-session')
+    expect(reopened.name).not.toBe(original.name)
+    const errorNotice = await mailFrom(reopened)
+    expect(errorNotice).toMatchObject({ from: MAIL_APP_SENDER })
+    expect(errorNotice).toHaveProperty(
+      'text',
+      expect.stringContaining('Peer names could not be read')
+    )
+
+    // Stopping after new launches must not overwrite the preserved corrupted file.
+    await context.restartMail(false)
+    expect(await readFile(context.namesPath, 'utf8')).toBe('{ corrupted peer names')
+  })
+
+  it('rebinds a worker name when its pane switches conversations so the old conversation never collides with the worker', async () => {
+    const context = await setup()
+    const leadA = await context.lead('alpha', 'lead-a')
+    const leadB = await context.lead('docs', 'lead-b')
+    const worker = await context.startWorker(leadA)
+    await context.snapshot(worker.credential, 'worker-c1')
+    // User switches the worker's pane to another conversation, then leadA closes it.
+    await context.snapshot(worker.credential, 'worker-c2', { sessionEpoch: 2 })
+    expect(await context.ask(leadA, { type: 'close', name: worker.name })).toMatchObject({
+      ok: true
+    })
+
+    // Reopening the old conversation gets a fresh name instead of the worker's name.
+    const reopenedOld = await context.restore('docs', 'worker-c1')
+    expect(reopenedOld.name).not.toBe(worker.name)
+
+    // Resuming the worker restores worker-c2 under worker.name with no duplicate live peer name.
+    expect(await context.ask(leadA, { type: 'resume', name: worker.name })).toMatchObject({
+      ok: true,
+      worker: worker.name
+    })
+    const resumedLaunch = context.launches.at(-1)
+    if (!resumedLaunch) throw new Error('Expected resumed worker launch')
+    const resumedWorker = await context.connect(resumedLaunch.credential)
+    expect(resumedWorker.name).toBe(worker.name)
+    expect(await context.ask(leadA, { type: 'read', name: worker.name })).toMatchObject({
+      ok: true,
+      worker: worker.name
+    })
+    expect(await context.ask(leadA, { type: 'close', name: worker.name })).toMatchObject({
+      ok: true
+    })
+    context.status.revokeLaunch(reopenedOld.credential.launchId)
+
+    // Another lead starting a worker on worker-c1 does not reuse worker.name or overwrite leadA's closed worker.
+    const otherWorker = await context.startWorker(leadB, {
+      session: 'worker-c1',
+      prompt: 'Reuse old conversation.'
+    })
+    expect(otherWorker.name).not.toBe(worker.name)
+    expect(await context.ask(leadA, { type: 'agents', show: 'closed' })).toMatchObject({
+      closed: [{ name: worker.name, provider: 'claude', folder: 'docs' }]
+    })
+
+    // After restart, restoring worker-c2 before leadA gives worker.name immediately on hello (no post-hello rename).
+    await context.restartMail(true)
+    const restoredWorkerBeforeLead = await context.restore('docs', 'worker-c2')
+    expect(restoredWorkerBeforeLead.name).toBe(worker.name)
   })
 })
