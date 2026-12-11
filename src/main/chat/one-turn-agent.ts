@@ -7,7 +7,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import type { ChatConfigId, ChatConfigOption } from '../../shared/chat-agent-api'
 import { isPlainObject } from '../../shared/plain-object'
-import type { ChatProvider } from '../../shared/settings-api'
+import type { CommitMessageProvider } from '../../shared/settings-api'
 import {
   type AcpAgentProcess,
   requireHatfieldSystemPrompt,
@@ -30,14 +30,19 @@ const CANCELLED: RequestPermissionResponse = { outcome: { outcome: 'cancelled' }
 
 /**
  * What one turn takes: the prompt, the settings it runs on, and what it may use. A commit message
- * may ask for a file's diff; hunk answers may read the repository.
+ * may ask for a file's diff, and may run on Hatfield; hunk answers run on Claude Code and may read
+ * the repository.
  */
 export type AgentTurn = {
   prompt: string
   model: string
   effort: string
 } & (
-  | { purpose: 'commit-message'; diff: (path: string) => Promise<string> }
+  | {
+      purpose: 'commit-message'
+      provider: CommitMessageProvider
+      diff: (path: string) => Promise<string>
+    }
   | { purpose: 'hunk-answers' }
 )
 
@@ -106,8 +111,8 @@ const allowed = (turn: AgentTurn, tool: unknown): boolean =>
     ? tool === FILE_DIFF_CALL
     : typeof tool === 'string' && READ_TOOLS.includes(tool)
 
-/** The agent to start: its command, its folder and which agent it is (Claude Code when not given). */
-type OneTurnAgent = { command: ChatAgentCommand; cwd: string; provider?: ChatProvider }
+/** The agent to start: its command and its folder. */
+type OneTurnAgent = { command: ChatAgentCommand; cwd: string }
 
 /**
  * Starts the agent, has it answer one prompt and stops it: nothing runs between turns.
@@ -115,11 +120,12 @@ type OneTurnAgent = { command: ChatAgentCommand; cwd: string; provider?: ChatPro
  * the diffs in its prompt instead of the file_diff tool, which it can't be offered.
  */
 export async function runOneTurn(
-  { command, cwd, provider: agentProvider = 'claude' }: OneTurnAgent,
+  { command, cwd }: OneTurnAgent,
   turn: AgentTurn,
   signal: AbortSignal
 ): Promise<AgentReply> {
   if (signal.aborted) return STOPPED
+  const agentProvider = turn.purpose === 'commit-message' ? turn.provider : 'claude'
   const provider = new McpOverAcpProvider()
   let sessionId: string | null = null
   let text = ''
@@ -235,20 +241,26 @@ export async function runOneTurn(
  * Hatfield deletes it when its input closes.
  */
 export async function hatfieldConfigOptions(
-  { command, cwd }: Omit<OneTurnAgent, 'provider'>,
-  model: string
+  { command, cwd }: OneTurnAgent,
+  model: string,
+  signal: AbortSignal
 ): Promise<ChatConfigOption[]> {
+  signal.throwIfAborted()
   const process = startAcpAgent(command, cwd, (app) =>
     app.onRequest('session/request_permission', () => CANCELLED)
   )
   const { agent } = process
   const exited = exitOf(process)
-  /** The request's outcome, or the agent's exit, with what it printed, when it went away under it. */
+  const stopped = new Promise<never>((_resolve, reject) =>
+    signal.addEventListener('abort', () => reject(new Error('Stopped.')), { once: true })
+  )
+  stopped.catch(() => undefined)
+  /** The request's outcome, or the agent's exit, with what it printed, when it went away under it; a stop wins. */
   const step = async <T>(request: Promise<T>): Promise<T> => {
     try {
-      return await Promise.race([request, exited])
+      return await Promise.race([request, exited, stopped])
     } catch (error) {
-      if (process.connectionLost.aborted) await exited
+      if (process.connectionLost.aborted) await Promise.race([exited, stopped])
       throw error
     }
   }

@@ -271,7 +271,10 @@ export async function contextDiffs(root: string, context: CommitMessageContext):
       diffs.push(`[${paths.length - index} more files' diffs are left out.]`)
       break
     }
-    const diff = await contextFileDiff(root, context, path)
+    const diff = await contextFileDiff(root, context, path).catch(
+      (error: unknown) =>
+        `[${path}: diff unavailable: ${error instanceof Error ? error.message : String(error)}]`
+    )
     diffs.push(diff)
     size += diff.length
   }

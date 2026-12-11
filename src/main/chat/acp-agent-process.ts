@@ -54,8 +54,22 @@ export function startAcpAgent(
   return { child, agent: connection.agent, connectionLost: connection.signal, stderr }
 }
 
-/** Ends the agent's process; Hatfield first gets its input closed, its own way to end. */
+/** The exits of agents stopped with `stopAcpAgent` that haven't exited yet. */
+const stopping = new Set<Promise<void>>()
+
+/**
+ * Ends the agent's process; Hatfield first gets its input closed, its own way to end. Quitting
+ * waits for it in `agentsStopped`, so the fallback kill isn't lost with the app.
+ */
 export function stopAcpAgent(child: ChildProcess, provider: ChatProvider): void {
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = new Promise<void>((resolve) => {
+      child.once('exit', () => resolve())
+      child.once('error', () => resolve())
+    })
+    stopping.add(exited)
+    void exited.then(() => stopping.delete(exited))
+  }
   if (provider !== 'hatfield') {
     child.kill()
     return
@@ -63,6 +77,11 @@ export function stopAcpAgent(child: ChildProcess, provider: ChatProvider): void 
   // Only a client disconnect deletes a temporary Hatfield session; a kill leaves it on disk for a day.
   child.stdin?.end()
   setTimeout(() => child.kill(), HATFIELD_EXIT_GRACE_MS).unref()
+}
+
+/** Resolves once every agent stopped so far has exited. */
+export async function agentsStopped(): Promise<void> {
+  await Promise.all(stopping)
 }
 
 /** Refuses a Hatfield too old to take the client's system prompt, which the app's sessions need. */

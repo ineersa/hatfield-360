@@ -8,6 +8,7 @@ import {
 } from '../../shared/commit-message-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type { CommitMessageProvider, Settings } from '../../shared/settings-api'
+import { agentsStopped } from '../chat/acp-agent-process'
 import { hatfieldConfigOptions, runOneTurn } from '../chat/one-turn-agent'
 import {
   type ChatAgentCommand,
@@ -28,6 +29,16 @@ import { handleTrusted } from './trusted-ipc'
 
 /** The generation each window is running, by its webContents id: only that window may stop it. */
 const running = new Map<number, AbortController>()
+/** Each window's read of Hatfield's options, by its webContents id. */
+const probes = new Map<number, AbortController>()
+/** Generations and reads not yet answered: a stopped one stops its agent before it answers. */
+const answering = new Set<Promise<unknown>>()
+
+function answered<T>(answer: Promise<T>): Promise<T> {
+  answering.add(answer)
+  void answer.finally(() => answering.delete(answer))
+  return answer
+}
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
@@ -113,9 +124,10 @@ async function generate(
       provider === 'hatfield' ? `${prompt}\n\n${await contextDiffs(root, context)}` : prompt
     if (controller.signal.aborted) return cancelled
     const reply = await runOneTurn(
-      { ...command, provider },
+      command,
       {
         purpose: 'commit-message',
+        provider,
         prompt: withDiffs,
         model: values[CHOICES[provider].model],
         effort: values[CHOICES[provider].effort],
@@ -138,29 +150,46 @@ async function generate(
 }
 
 /** Hatfield's choices, from a session in a private folder: Hatfield keeps its project files there. */
-async function hatfieldOptions(requested: unknown): Promise<HatfieldOptionsOutcome> {
+async function hatfieldOptions(
+  sender: Electron.WebContents,
+  requested: unknown
+): Promise<HatfieldOptionsOutcome> {
   const model = checkSettingValue('git.commitMessage.hatfield.model', requested)
+  // A newer read, for another model, replaces this window's last one.
+  const controller = new AbortController()
+  probes.get(sender.id)?.abort()
+  probes.set(sender.id, controller)
   try {
     const cwd = join(app.getPath('userData'), 'hatfield-options')
     await mkdir(cwd, { recursive: true })
     const command = await LAUNCHES.hatfield(cwd)
-    return { ok: true, options: await hatfieldConfigOptions({ command, cwd }, model) }
+    return {
+      ok: true,
+      options: await hatfieldConfigOptions({ command, cwd }, model, controller.signal)
+    }
   } catch (error) {
     return { ok: false, error: message(error) }
+  } finally {
+    if (probes.get(sender.id) === controller) probes.delete(sender.id)
   }
 }
 
 export function registerCommitMessageIpc(): void {
   handleTrusted(COMMIT_MESSAGE_CHANNELS.generate, (event, request) =>
-    generate(event.sender, request)
+    answered(generate(event.sender, request))
   )
   handleTrusted(COMMIT_MESSAGE_CHANNELS.cancel, (event) => {
     running.get(event.sender.id)?.abort()
   })
-  handleTrusted(COMMIT_MESSAGE_CHANNELS.hatfieldOptions, (_event, model) => hatfieldOptions(model))
+  handleTrusted(COMMIT_MESSAGE_CHANNELS.hatfieldOptions, (event, model) =>
+    answered(hatfieldOptions(event.sender, model))
+  )
 }
 
 /** Stops every running generation, and so its agent, with the app. */
-export function endCommitMessageAgents(): void {
-  for (const controller of running.values()) controller.abort()
+/** Stops every generation and options read, and resolves once their agents have exited. */
+export async function endCommitMessageAgents(): Promise<void> {
+  for (const controller of [...running.values(), ...probes.values()]) controller.abort()
+  await Promise.allSettled(answering)
+  await agentsStopped()
 }

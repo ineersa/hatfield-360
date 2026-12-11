@@ -1,4 +1,4 @@
-import { cp, mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -7,12 +7,14 @@ import {
   COMMIT_MESSAGE_PATH,
   makeCommitMessageRepo
 } from '../../../tests/fixtures/acp/commit-message-repo.mjs'
+import { parseCassette, serializeCassette } from '../../../tests/fixtures/acp/cassette.mjs'
 import {
   commitMessageContext,
   commitMessagePrompt,
   contextDiffs
 } from '../git/commit-message-context'
 import type { ChatAgentCommand } from './chat-agent-launch'
+import { agentsStopped } from './acp-agent-process'
 import { hatfieldConfigOptions, runOneTurn } from './one-turn-agent'
 
 const fixtures = resolve(import.meta.dirname, '../../../tests/fixtures/acp')
@@ -35,14 +37,17 @@ const replayed = (cassette: string): ChatAgentCommand => ({
   args: [join(fixtures, 'acp-replayer.mjs')],
   env: {
     PATH: process.env['PATH'] ?? '',
-    HATFIELD_CHAT_CASSETTE: join(fixtures, 'hatfield', `${cassette}.jsonl`)
+    HATFIELD_CHAT_CASSETTE: cassette.startsWith('/')
+      ? cassette
+      : join(fixtures, 'hatfield', `${cassette}.jsonl`)
   }
 })
 
 it("reads Hatfield's models and the efforts of the chosen model, which differ from its default's", async () => {
   const options = await hatfieldConfigOptions(
     { command: replayed('commit-message-options'), cwd },
-    MODEL
+    MODEL,
+    new AbortController().signal
   )
   expect(options.map((option) => option.id)).toEqual(['model', 'effort'])
   const [models, efforts] = options
@@ -55,9 +60,10 @@ it('has Hatfield write a commit message from the diffs in its prompt, on the mod
   makeCommitMessageRepo(cwd)
   const context = await commitMessageContext(cwd, { paths: [COMMIT_MESSAGE_PATH], amend: false })
   const reply = await runOneTurn(
-    { command: replayed('commit-message'), cwd, provider: 'hatfield' },
+    { command: replayed('commit-message'), cwd },
     {
       purpose: 'commit-message',
+      provider: 'hatfield',
       prompt: `${commitMessagePrompt(context, COMMIT_MESSAGE_INSTRUCTIONS)}\n\n${await contextDiffs(cwd, context)}`,
       model: MODEL,
       effort: 'low',
@@ -74,9 +80,46 @@ it('has Hatfield write a commit message from the diffs in its prompt, on the mod
 it('refuses a Hatfield too old to take the system prompt', async () => {
   await expect(
     runOneTurn(
-      { command: replayed('old'), cwd, provider: 'hatfield' },
-      { purpose: 'hunk-answers', prompt: 'unused', model: '', effort: '' },
+      { command: replayed('old'), cwd },
+      {
+        purpose: 'commit-message',
+        provider: 'hatfield',
+        prompt: 'unused',
+        model: '',
+        effort: '',
+        diff: () => Promise.reject(new Error('unused'))
+      },
       new AbortController().signal
     )
   ).rejects.toThrow('Update Hatfield to v0.1.12 or later.')
+})
+
+it('stops an options read that Hatfield never answers, and its agent exits', async () => {
+  // The recording up to the first request: the agent never answers it.
+  const recorded = parseCassette(
+    await readFile(join(fixtures, 'hatfield', 'commit-message-options.jsonl'), 'utf8')
+  )
+  const silent = join(work, 'silent.jsonl')
+  await writeFile(silent, serializeCassette(recorded.header, recorded.entries.slice(0, 1)))
+  const controller = new AbortController()
+  const read = hatfieldConfigOptions({ command: replayed(silent), cwd }, MODEL, controller.signal)
+  controller.abort()
+  await expect(read).rejects.toThrow('Stopped.')
+  // Resolves only once the stopped agent has exited.
+  await agentsStopped()
+})
+
+it("puts git's error in place of a diff it can't give, and keeps the other files' diffs", async () => {
+  makeCommitMessageRepo(cwd)
+  const context = await commitMessageContext(cwd, { paths: [COMMIT_MESSAGE_PATH], amend: false })
+  const outside = {
+    path: '../outside.txt',
+    from: null,
+    kind: 'modified' as const,
+    added: 1,
+    deleted: 0
+  }
+  const diffs = await contextDiffs(cwd, { ...context, files: [...context.files, outside] })
+  expect(diffs).toContain('+  return `Welcome back, ${name}!`')
+  expect(diffs).toMatch(/\[\.\.\/outside\.txt: diff unavailable: fatal: .*outside repository/)
 })

@@ -191,6 +191,7 @@ async function commitMessage(claude: string, cwd: string, log: string): Promise<
     { command: teedCommand(claude, log), cwd },
     {
       purpose: 'commit-message',
+      provider: 'claude',
       prompt: commitMessagePrompt(context, COMMIT_MESSAGE_INSTRUCTIONS),
       model: 'haiku',
       effort: 'low',
@@ -228,11 +229,11 @@ async function hatfieldCommitMessage(cwd: string, log: string): Promise<void> {
         hatfieldAgentCommand(HATFIELD, cwd, 'cassette', undefined, ['--tools=read']),
         log
       ),
-      cwd,
-      provider: 'hatfield'
+      cwd
     },
     {
       purpose: 'commit-message',
+      provider: 'hatfield',
       prompt: `${commitMessagePrompt(context, COMMIT_MESSAGE_INSTRUCTIONS)}\n\n${await contextDiffs(cwd, context)}`,
       model: HATFIELD_COMMIT_MODEL,
       effort: 'low',
@@ -255,7 +256,8 @@ async function hatfieldCommitOptions(cwd: string, log: string): Promise<void> {
       ),
       cwd
     },
-    HATFIELD_COMMIT_MODEL
+    HATFIELD_COMMIT_MODEL,
+    new AbortController().signal
   )
   process.stdout.write(
     `  efforts: ${options
