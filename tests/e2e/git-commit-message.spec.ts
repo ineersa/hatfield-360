@@ -91,9 +91,7 @@ test('with Hatfield chosen, Generate runs its profile on the model and effort fr
       await showGit(page)
       await include(page).click()
       await generate(page).click()
-      await expect(message(page)).toHaveValue(
-        'greeting: Say "Welcome back" instead of "Hello" in the greeting'
-      )
+      await expect(message(page)).toHaveValue('greeting: Change greeting message to "Welcome back"')
       await expect(page.getByRole('alert')).toHaveCount(0)
     },
     {
@@ -107,6 +105,18 @@ test('with Hatfield chosen, Generate runs its profile on the model and effort fr
       }
     }
   )
+})
+
+test("a model id main refuses gets Hatfield's options read answered with the refusal, not a rejection", async () => {
+  await withCommitMessageApp(join(fixtures, 'no-such-cassette.jsonl'), async (page) => {
+    const outcome = await page.evaluate<unknown>(
+      'window.desktop.hatfieldCommitMessageOptions("not a model id; rm -rf /")'
+    )
+    expect(outcome).toEqual({
+      ok: false,
+      error: expect.stringContaining('"git.commitMessage.hatfield.model"') as unknown
+    })
+  })
 })
 
 test('Stop Generating ends the wait and leaves the message box as it was', async () => {

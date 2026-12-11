@@ -12,8 +12,8 @@ import type { ChatAgentCommand } from './chat-agent-launch'
 /** Lines of the agent's stderr kept to explain a failed start or crash. */
 const STDERR_LINES = 20
 
-/** How long a Hatfield agent gets to delete its temporary sessions once its input is closed. */
-const HATFIELD_EXIT_GRACE_MS = 5000
+/** How long a stopped agent gets to exit: Hatfield deletes its temporary sessions in it. */
+const EXIT_GRACE_MS = 5000
 
 type ClientBuilder = ReturnType<typeof client>
 
@@ -70,13 +70,13 @@ export function stopAcpAgent(child: ChildProcess, provider: ChatProvider): void 
     stopping.add(exited)
     void exited.then(() => stopping.delete(exited))
   }
-  if (provider !== 'hatfield') {
-    child.kill()
-    return
-  }
   // Only a client disconnect deletes a temporary Hatfield session; a kill leaves it on disk for a day.
-  child.stdin?.end()
-  setTimeout(() => child.kill(), HATFIELD_EXIT_GRACE_MS).unref()
+  if (provider === 'hatfield') child.stdin?.end()
+  else child.kill()
+  // One that hasn't exited by then is killed outright, so quitting never waits on it forever.
+  setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  }, EXIT_GRACE_MS).unref()
 }
 
 /** Resolves once every agent stopped so far has exited. */

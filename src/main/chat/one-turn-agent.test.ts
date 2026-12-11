@@ -64,7 +64,7 @@ it('has Hatfield write a commit message from the diffs in its prompt, on the mod
     {
       purpose: 'commit-message',
       provider: 'hatfield',
-      prompt: `${commitMessagePrompt(context, COMMIT_MESSAGE_INSTRUCTIONS)}\n\n${await contextDiffs(cwd, context)}`,
+      prompt: `${commitMessagePrompt(context, COMMIT_MESSAGE_INSTRUCTIONS)}\n\n${await contextDiffs(cwd, context, new AbortController().signal)}`,
       model: MODEL,
       effort: 'low',
       diff: () => Promise.reject(new Error('Hatfield is offered no file_diff tool'))
@@ -73,7 +73,7 @@ it('has Hatfield write a commit message from the diffs in its prompt, on the mod
   )
   expect(reply).toEqual({
     stopReason: 'end_turn',
-    text: 'greeting: Say "Welcome back" instead of "Hello" in the greeting'
+    text: 'greeting: Change greeting message to "Welcome back"'
   })
 })
 
@@ -119,7 +119,30 @@ it("puts git's error in place of a diff it can't give, and keeps the other files
     added: 1,
     deleted: 0
   }
-  const diffs = await contextDiffs(cwd, { ...context, files: [...context.files, outside] })
+  const diffs = await contextDiffs(
+    cwd,
+    { ...context, files: [...context.files, outside] },
+    new AbortController().signal
+  )
+  expect(diffs).toMatch(/^<diffs>\n[^]*\n<\/diffs>$/)
   expect(diffs).toContain('+  return `Welcome back, ${name}!`')
   expect(diffs).toMatch(/\[\.\.\/outside\.txt: diff unavailable: fatal: .*outside repository/)
+})
+
+it('diffs at most 50 files, naming how many more are left out, and a stop ends the walk', async () => {
+  makeCommitMessageRepo(cwd)
+  const context = await commitMessageContext(cwd, { paths: [COMMIT_MESSAGE_PATH], amend: false })
+  // Paths git has no changes for: each diff is empty, so only the file count can stop the walk.
+  const unchanged = Array.from({ length: 52 }, (_, index) => ({
+    path: `unchanged-${index}.txt`,
+    from: null,
+    kind: 'modified' as const,
+    added: 0,
+    deleted: 0
+  }))
+  const many = { ...context, files: [...context.files, ...unchanged] }
+  expect(await contextDiffs(cwd, many, new AbortController().signal)).toContain(
+    "[3 more files' diffs are left out.]"
+  )
+  expect(await contextDiffs(cwd, many, AbortSignal.abort())).toBe('<diffs>\n\n</diffs>')
 })

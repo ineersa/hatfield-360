@@ -234,7 +234,7 @@ async function hatfieldCommitMessage(cwd: string, log: string): Promise<void> {
     {
       purpose: 'commit-message',
       provider: 'hatfield',
-      prompt: `${commitMessagePrompt(context, COMMIT_MESSAGE_INSTRUCTIONS)}\n\n${await contextDiffs(cwd, context)}`,
+      prompt: `${commitMessagePrompt(context, COMMIT_MESSAGE_INSTRUCTIONS)}\n\n${await contextDiffs(cwd, context, new AbortController().signal)}`,
       model: HATFIELD_COMMIT_MODEL,
       effort: 'low',
       diff: () => Promise.reject(new Error('Hatfield has no file_diff tool'))

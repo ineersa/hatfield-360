@@ -36,7 +36,10 @@ const answering = new Set<Promise<unknown>>()
 
 function answered<T>(answer: Promise<T>): Promise<T> {
   answering.add(answer)
-  void answer.finally(() => answering.delete(answer))
+  const drop = (): void => {
+    answering.delete(answer)
+  }
+  answer.then(drop, drop)
   return answer
 }
 
@@ -121,7 +124,9 @@ async function generate(
     const command = await agentCommand(values, root)
     const prompt = commitMessagePrompt(context, values['git.commitMessage.instructions'])
     const withDiffs =
-      provider === 'hatfield' ? `${prompt}\n\n${await contextDiffs(root, context)}` : prompt
+      provider === 'hatfield'
+        ? `${prompt}\n\n${await contextDiffs(root, context, controller.signal)}`
+        : prompt
     if (controller.signal.aborted) return cancelled
     const reply = await runOneTurn(
       command,
@@ -154,12 +159,12 @@ async function hatfieldOptions(
   sender: Electron.WebContents,
   requested: unknown
 ): Promise<HatfieldOptionsOutcome> {
-  const model = checkSettingValue('git.commitMessage.hatfield.model', requested)
   // A newer read, for another model, replaces this window's last one.
   const controller = new AbortController()
   probes.get(sender.id)?.abort()
   probes.set(sender.id, controller)
   try {
+    const model = checkSettingValue('git.commitMessage.hatfield.model', requested)
     const cwd = join(app.getPath('userData'), 'hatfield-options')
     await mkdir(cwd, { recursive: true })
     const command = await LAUNCHES.hatfield(cwd)
