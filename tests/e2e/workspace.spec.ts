@@ -46,6 +46,7 @@ test('File menu has the workspace actions', async () => {
     )
     expect(labels?.slice(0, -1)).toEqual([
       'Open Folder…',
+      'New Workspace',
       'Open Workspace from File…',
       'Open Recent',
       'Save',

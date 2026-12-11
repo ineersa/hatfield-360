@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { clickMenuItem, clickSubmenuItem, submenuLabels } from './app-menu'
+import { makeRepo } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 
 type RecentItem = { kind: 'workspace' | 'folder'; path: string }
@@ -312,6 +313,144 @@ test('changes whose app state cannot be saved leave main and the window in agree
         ).rejects.toThrow()
       },
       { userDataDir: userData }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanProjects()
+  }
+})
+
+test('a second instance opens a generated workspace while default is held, cleans it up if empty, and default reopens after the first exits', async () => {
+  const [userData, cleanUserData] = await makeTempDir('user-data')
+  try {
+    let generatedName = ''
+    await withApp(
+      async (firstApp, firstPage) => {
+        await expect(firstPage).toHaveTitle('Default Workspace — Hatfield 360')
+
+        const fileMenuLabels = await firstApp.evaluate(({ Menu }) =>
+          Menu.getApplicationMenu()
+            ?.items.find((item) => item.label === 'File')
+            ?.submenu?.items.filter((item) => item.type !== 'separator')
+            .map((item) => item.label)
+        )
+        expect(fileMenuLabels).toContain('New Workspace')
+        expect(fileMenuLabels?.indexOf('New Workspace')).toBe(
+          (fileMenuLabels?.indexOf('Open Workspace from File…') ?? -2) - 1
+        )
+
+        await withApp(
+          async (secondApp, secondPage) => {
+            await expect(secondPage).toHaveTitle(/^[a-z]+-[a-z]+ — Hatfield 360$/)
+            const title = await secondPage.title()
+            generatedName = title.replace(/ — Hatfield 360$/, '')
+            expect(generatedName).not.toBe('Default Workspace')
+
+            await expect(secondPage.getByText(`${generatedName} has no folders yet.`)).toBeVisible()
+            await expect(
+              recentList(secondPage).getByRole('button', { name: generatedName, exact: true })
+            ).toBeDisabled()
+            await expect(
+              recentList(secondPage).getByRole('button', { name: 'Default Workspace', exact: true })
+            ).toBeEnabled()
+
+            const generatedFile = join(
+              userData,
+              'workspaces',
+              `${generatedName}.hatfield-workspace`
+            )
+            expect(await readJson(generatedFile)).toEqual({ version: 1, folders: [] })
+
+            const enabledActions = await secondApp.evaluate(({ Menu }) => {
+              const menu = Menu.getApplicationMenu()
+              return {
+                saveAs: menu?.getMenuItemById('save-workspace-as')?.enabled,
+                duplicate: menu?.getMenuItemById('duplicate-workspace')?.enabled,
+                close: menu?.getMenuItemById('close-workspace')?.enabled
+              }
+            })
+            expect(enabledActions).toEqual({ saveAs: true, duplicate: true, close: true })
+
+            // Closing back to Default Workspace is refused while the first instance still holds it.
+            await clickMenuItem(secondApp, 'close-workspace')
+            await expect(message(secondPage)).toContainText(
+              'Default Workspace is already open in another Hatfield 360 window.'
+            )
+            await expect(secondPage).toHaveTitle(`${generatedName} — Hatfield 360`)
+          },
+          { userDataDir: userData }
+        )
+
+        // Closing the untouched generated workspace removes its empty file and Recent entry.
+        const remaining = await readdir(join(userData, 'workspaces'))
+        expect(remaining).not.toContain(`${generatedName}.hatfield-workspace`)
+        expect(await readJson(join(userData, 'state.json'))).toEqual({
+          version: 1,
+          current: null,
+          recent: []
+        })
+      },
+      { userDataDir: userData }
+    )
+
+    // Once the first instance exits, the next launch opens the default workspace again.
+    await withApp(
+      async (_app, page) => {
+        await expect(page).toHaveTitle('Default Workspace — Hatfield 360')
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanUserData()
+  }
+})
+
+test('a stale default-workspace lock left by a crashed instance does not block opening the default workspace', async () => {
+  const [userData, cleanUserData] = await makeTempDir('user-data')
+  await mkdir(join(userData, 'workspaces'), { recursive: true })
+  await writeFile(
+    join(userData, 'workspaces', 'default.lock'),
+    JSON.stringify({ pid: 2147483647, token: 'crashed-instance' })
+  )
+  try {
+    await withApp(
+      async (_app, page) => {
+        await expect(page).toHaveTitle('Default Workspace — Hatfield 360')
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanUserData()
+  }
+})
+
+test('--new-workspace opens a generated workspace, keeps it once used, and Close Workspace returns to default', async () => {
+  const [userData, cleanUserData] = await makeTempDir('user-data')
+  const { repo: api, cleanup: cleanProjects } = await makeRepo({ name: 'api' })
+  await writeAppState(userData, { current: null, recent: [{ kind: 'folder', path: api }] })
+  try {
+    let generatedName = ''
+    await withApp(
+      async (app, page) => {
+        await expect(page).toHaveTitle(/^[a-z]+-[a-z]+ — Hatfield 360$/)
+        generatedName = (await page.title()).replace(/ — Hatfield 360$/, '')
+
+        await recentList(page).getByRole('button', { name: 'api', exact: true }).click()
+        await expect(folderList(page).getByRole('listitem')).toHaveText(['api'])
+
+        await clickMenuItem(app, 'close-workspace')
+        await expect(page).toHaveTitle('Default Workspace — Hatfield 360')
+        await expect(
+          recentList(page).getByRole('button', { name: generatedName, exact: true })
+        ).toBeEnabled()
+
+        const generatedFile = join(userData, 'workspaces', `${generatedName}.hatfield-workspace`)
+        expect(await readJson(generatedFile)).toEqual({
+          version: 1,
+          folders: [{ path: api, kind: 'project' }]
+        })
+      },
+      { userDataDir: userData, extraArgs: ['--new-workspace'] }
     )
   } finally {
     await cleanUserData()

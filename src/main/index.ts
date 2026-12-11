@@ -120,6 +120,9 @@ app.on('before-quit', (event) => {
         filesSessionStore
           .flush()
           .catch((error: unknown) => console.error('Saving Files sessions failed:', error)),
+        workspaceStore
+          .shutdown()
+          .catch((error: unknown) => console.error('Closing workspace store failed:', error)),
         chatEnded,
         terminalSessions.killAll(),
         languageServerSessions.stopAll()

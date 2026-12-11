@@ -94,7 +94,7 @@ export async function pickAndSaveWorkspaceAs(
     })
     if (response !== 0) return
   }
-  await workspaceStore.saveWorkspaceAs(target)
+  await workspaceStore.saveWorkspaceAs(target, mode)
 }
 
 /** Opens a Recent entry; when its file or folder is gone, offers to remove it from Recent. */

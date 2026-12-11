@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto'
 import type { PeerNamesStore, SavedPeerNames } from './peer-names-file'
 
-const ANIMALS = [
+export const ANIMALS = [
   'otter',
   'heron',
   'wren',
