@@ -11,7 +11,9 @@ adapter, so they need no network, no login and no `claude` binary.
 | `<name>.jsonl`            | One session: a header line `{cassette, adapter, claude}`, then `{from: "client" \| "agent", message}` per JSON-RPC message, in order.                                                                                                                            |
 | `red-square.png`          | The image the `image` cassette sends with its prompt, and `tests/e2e/chat.spec.ts` attaches.                                                                                                                                                                     |
 | `acp-replayer.mjs`        | Stands in for the adapter. Each client message must match the recording; one that doesn't makes it exit with a diff on stderr, which the chat shows. Agent messages are sent as soon as the client messages before them have arrived: nothing in a replay waits. |
-| `acp-tee.mjs`             | Used while recording: runs the adapter and copies both directions to a log.                                                                                                                                                                                      |
+| `acp-tee.mjs`             | Used while recording: runs the agent's command and copies both directions to a log.                                                                                                                                                                              |
+| `hatfield/chat.jsonl`     | The Hatfield chat (`hatfield acp --temporary`): answer, effort change, a SafeGuard approval denied then allowed, cancel. Its header's `adapter` is Hatfield's version. `tests/e2e/chat.spec.ts` replays it through the Hatfield launch profile.                  |
+| `hatfield/old.jsonl`      | Hand-made from `hatfield/chat.jsonl`: its `initialize` answer without `sessionCapabilities.systemPrompt`, as an older Hatfield answers.                                                                                                                          |
 | `cassette.mjs`            | Normalizing (paths, ids, times, the account's email) and matching, shared by both.                                                                                                                                                                               |
 | `commit-message-repo.mjs` | Makes the repository the `commit-message` cassette was recorded in (the Commit panel's Generate), for the recorder and `tests/e2e/git-commit-message.spec.ts`.                                                                                                   |
 
@@ -24,6 +26,10 @@ The app runs the replayer when `HATFIELD_CHAT_AGENT_SCRIPT` points at it, readin
 pnpm record:chat-cassettes            # every cassette
 pnpm record:chat-cassettes answer     # just one
 ```
+
+`pnpm record:chat-cassettes hatfield` records the Hatfield chat from `hatfield` on your shell's
+PATH, on your default model. The recorder writes project settings into its temp project so
+SafeGuard asks before `rm` whatever your own settings say; nothing in `~/.hatfield` is changed.
 
 This runs real Claude Code on Haiku and costs a few cents. It needs:
 

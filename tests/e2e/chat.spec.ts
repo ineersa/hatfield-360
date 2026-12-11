@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { cp, readFile, realpath } from 'node:fs/promises'
+import { cp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { editor, tab } from './editor-page'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
@@ -328,6 +328,76 @@ test('Generate Workspace Map writes the map file, which Edit Workspace Map opens
         await expect(editor(page).locator('.view-lines')).toContainText('Workspace map')
       },
       { userDataDir: userData, env: replaying('map') }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('with Hatfield chosen, the chat runs its profile, shows its model and effort, and asks its approvals', async () => {
+  const [, userData, cleanup] = await recordedProject()
+  try {
+    // The Hatfield profile runs the replayer, which answers with the recording of `hatfield acp`.
+    await writeFile(
+      join(userData, 'settings.json'),
+      JSON.stringify({
+        'chat.provider': 'hatfield',
+        'agents.hatfield': {
+          executable: process.execPath,
+          args: [join(fixtures, 'acp-replayer.mjs')],
+          env: { HATFIELD_CHAT_CASSETTE: join(fixtures, 'hatfield', 'chat.jsonl') }
+        }
+      })
+    )
+    await withApp(
+      async (_app, page) => {
+        await expect(page.getByRole('main')).toBeVisible()
+        await newChatKey(page)
+        const chat = panel(page)
+        await expect(picker(chat, 'Model')).toHaveText('openai-codex/gpt-6-astra')
+        await expect(picker(chat, 'Effort')).toHaveText('medium')
+        await expect(picker(chat, 'Mode')).toHaveCount(0)
+        await expect(chat.getByText('Ask Hatfield', { exact: true })).toBeVisible()
+        await picker(chat, 'Effort').click()
+        await page.getByRole('option', { name: 'low', exact: true }).click()
+        await expect(picker(chat, 'Effort')).toHaveText('low')
+
+        const message = chat.getByRole('textbox', { name: 'Message' })
+        await message.fill(
+          'Where is the greeting implemented? Reply in one sentence with a path:line reference.'
+        )
+        await message.press('Enter')
+        const reply = chat.getByLabel("Hatfield's reply")
+        await expect(reply.last()).toContainText('src/greeting.js:2')
+        await expect(chat.getByRole('button', { name: 'Send (Enter)' })).toBeVisible()
+
+        const remove = 'Use bash to run exactly this command once: rm -f notes.txt'
+        await message.fill(remove)
+        await message.press('Enter')
+        const request = chat.getByRole('region', { name: 'Permission request' })
+        await expect(request).toContainText('Allow destructive command?')
+        await expect(request.getByRole('button')).toHaveText(['✅ Allow', '❌ Deny'])
+        await saveScreenshot(page, 'chat-hatfield-permission')
+        await request.getByRole('button', { name: '❌ Deny' }).click()
+        await expect(reply.last()).toContainText('blocked by SafeGuard')
+        await expect(chat.getByRole('button', { name: 'Send (Enter)' })).toBeVisible()
+
+        await message.fill(`${remove} (I changed my mind: allow it this time.)`)
+        await message.press('Enter')
+        await expect(request.last().getByRole('button')).toHaveText(['✅ Allow', '❌ Deny'])
+        await request.last().getByRole('button', { name: '✅ Allow' }).click()
+        await expect(reply.last()).toContainText('successfully')
+        await expect(chat.getByRole('button', { name: 'Send (Enter)' })).toBeVisible()
+
+        await message.fill('Use bash to run exactly this command: sleep 20; echo finished')
+        await message.press('Enter')
+        await expect(chat.getByRole('group', { name: /sleep 20/ })).toBeVisible()
+        await chat.getByRole('button', { name: 'Stop (Esc)' }).click()
+        await expect(chat.getByText('Stopped.')).toBeVisible()
+        await expect(chat.getByRole('button', { name: 'Send (Enter)' })).toBeVisible()
+        await saveScreenshot(page, 'chat-hatfield')
+      },
+      { userDataDir: userData }
     )
   } finally {
     await cleanup()

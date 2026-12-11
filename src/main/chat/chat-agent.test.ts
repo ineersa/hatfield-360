@@ -27,13 +27,15 @@ afterEach(() => rm(work, { recursive: true, force: true }))
 function replay(
   cassette: string,
   drive: (chat: ChatAgentSession, event: ChatEvent) => void,
-  until: (event: ChatEvent) => boolean
+  until: (event: ChatEvent) => boolean,
+  provider: 'claude' | 'hatfield' = 'claude'
 ): { chat: ChatAgentSession; events: Promise<ChatEvent[]> } {
   const events: ChatEvent[] = []
   const settlers: ((events: ChatEvent[]) => void)[] = []
   const finished = new Promise<ChatEvent[]>((settle) => settlers.push(settle))
   const chat: ChatAgentSession = new ChatAgentSession(
     {
+      provider,
       command: () =>
         Promise.resolve({
           file: process.execPath,
@@ -131,6 +133,37 @@ describe('ChatAgentSession against recorded Claude Code', () => {
     await chat.exited()
   })
 
+  it('answers a permission request only with an option the agent offered', async () => {
+    const refused: unknown[] = []
+    const { chat, events } = replay(
+      'permission',
+      (session, event) => {
+        if (event.kind === 'ready')
+          void session
+            .setConfig('mode', 'default')
+            .then(() =>
+              session.prompt(
+                'Create the file notes.txt containing the word hello, with the Write tool.'
+              )
+            )
+        if (event.kind !== 'permission') return
+        try {
+          session.answerPermission(event.requestId, 'an-option-nobody-offered')
+        } catch (error) {
+          refused.push(error)
+        }
+        const allow = event.options.find((option) => option.kind === 'allow_once')
+        session.answerPermission(event.requestId, allow?.optionId ?? null)
+      },
+      (event) => event.kind === 'turn-end'
+    )
+    const seen = await events
+    expect(refused).toEqual([new Error("The agent didn't offer that answer.")])
+    expect(seen.at(-1)).toMatchObject({ kind: 'turn-end', stopReason: 'end_turn' })
+    chat.end()
+    await chat.exited()
+  })
+
   it('reports a client message the cassette does not expect as an error and ends the chat', async () => {
     const { events } = replay(
       'answer',
@@ -158,6 +191,37 @@ const piece = (text: string, sessionUpdate = 'agent_message_chunk') => ({
 /** The text of each streamed piece. */
 const texts = (entries: { message: unknown }[]) =>
   entries.map(({ message }) => JSON.stringify(message).match(/"text":"([^"]*)"/)?.[1])
+describe('ChatAgentSession against recorded Hatfield', () => {
+  it('ends the chat by closing its input, so Hatfield deletes its temporary session', async () => {
+    const { chat, events } = replay(
+      'hatfield/chat',
+      () => undefined,
+      (event) => event.kind === 'ready',
+      'hatfield'
+    )
+    expect(kinds(await events)).toEqual(['ready'])
+    chat.end()
+    await chat.exited()
+    // A kill would leave the session on disk until Hatfield's daily cleanup.
+    expect([chat['child']?.exitCode, chat['child']?.signalCode]).toEqual([0, null])
+  })
+
+  it("refuses to start on a Hatfield that doesn't take the chat's system prompt", async () => {
+    const { events } = replay(
+      'hatfield/old',
+      () => undefined,
+      () => false,
+      'hatfield'
+    )
+    const seen = await events
+    const error = seen.find((event) => event.kind === 'error')
+    expect(error?.kind === 'error' && error.message).toContain(
+      'Update Hatfield to v0.1.12 or later.'
+    )
+    expect(seen.at(-1)?.kind).toBe('ended')
+  })
+})
+
 describe('the recorded cassettes', () => {
   it('replace the project folder even when a reply streams it in pieces', () => {
     expect(

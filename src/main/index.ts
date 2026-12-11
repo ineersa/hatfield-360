@@ -98,7 +98,7 @@ app.on('before-quit', (event) => {
   // Unsaved edits are saved or discarded first; a cancelled quit leaves everything running.
   if (quitWaitsForUnsavedChanges()) return
   quitting = true
-  chatAgentHost.end()
+  const chatEnded = chatAgentHost.endAndWait()
   endCommitMessageAgents()
   // Teardown changes live agent mappings; finish accepted checkpoints before ending processes.
   void workspaceStore
@@ -120,6 +120,7 @@ app.on('before-quit', (event) => {
         filesSessionStore
           .flush()
           .catch((error: unknown) => console.error('Saving Files sessions failed:', error)),
+        chatEnded,
         terminalSessions.killAll(),
         languageServerSessions.stopAll()
       ])

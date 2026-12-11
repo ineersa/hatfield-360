@@ -139,3 +139,38 @@ export async function claudeAgentCommand(
       : await resolveClaude(profile, cwd)
   return chatAgentCommand(claude, appVersion, profile.env)
 }
+
+/**
+ * `hatfield acp --temporary` from the Hatfield launch profile, through the user's shell as an agent
+ * terminal runs it: Hatfield speaks ACP itself, and its sessions are deleted when the chat ends.
+ */
+export function hatfieldAgentCommand(
+  profile: AgentProfile,
+  cwd: string,
+  appVersion: string,
+  shell?: ShellCommand
+): ChatAgentCommand {
+  const command = agentShellCommand(
+    { executable: profile.executable, args: [...profile.args, 'acp', '--temporary'] },
+    cwd,
+    shell,
+    { quietStartup: true }
+  )
+  const env = {
+    ...terminalEnvironment(process.env, { platform: process.platform, appVersion }),
+    ...profile.env
+  }
+  if (process.platform === 'win32') return { ...command, env }
+  // Startup files must neither print to stdout nor read stdin: both carry the agent protocol.
+  return {
+    file: '/bin/sh',
+    args: [
+      '-c',
+      'exec 3>&1 4<&0 1>&2 0</dev/null; exec "$@"',
+      'hatfield-360',
+      command.file,
+      ...command.args
+    ],
+    env
+  }
+}
