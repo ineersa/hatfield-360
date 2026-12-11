@@ -6,8 +6,10 @@ import { registerAgentIpc } from './ipc/agent-ipc'
 import { registerChatAgentIpc } from './ipc/chat-agent-ipc'
 import { endCommitMessageAgents, registerCommitMessageIpc } from './ipc/commit-message-ipc'
 import { chatAgentHost } from './chat/chat-agent-host'
+import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
 import { agentMailServer } from './agent-mail/agent-mail-server'
+import { peerNamesFile } from './agent-mail/peer-names-file'
 import { workerPanes } from './agent-mail/worker-panes'
 import { agentStatusServer } from './agent-status/status-server'
 import { hunkOpenServer } from './terminal/hunk-terminal'
@@ -44,6 +46,7 @@ app.enableSandbox()
 
 void app.whenReady().then(async () => {
   if (quitting) return
+  agentMailServer.useNames(peerNamesFile(() => join(app.getPath('userData'), 'peer-names.json')))
   agentMailServer.useWorkers(workerPanes())
   void agentStatusServer.start().catch((error: unknown) => {
     console.error('Starting agent status server failed:', error)

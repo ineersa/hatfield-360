@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { TextDecoder } from 'node:util'
 import type { AgentPeer } from '../../shared/agent-api'
 import type { MailboxDelivery, MailboxEntry } from '../../shared/mailbox-api'
+import { conversationKey } from '../../shared/recent-conversation'
 import { agentStatusServer, type AgentStatusServer } from '../agent-status/status-server'
 import {
   MAIL_APP_SENDER,
@@ -23,6 +24,7 @@ import {
 import { MailboxHistory } from './mailbox-history'
 import { MailNames } from './mail-names'
 import { PairRateLimit } from './pair-rate-limit'
+import type { PeerNamesStore } from './peer-names-file'
 import type { WorkerHost } from './worker-host'
 import { COPY_NOTE } from './worker-notices'
 import { Workers, type LaunchStatus, type Result } from './workers'
@@ -61,12 +63,14 @@ export class AgentMailServer {
   readonly #pending = new Map<string, Pending[]>()
   readonly #delivered = new Map<string, { text: string; totalLength: number }[]>()
   readonly #history = new MailboxHistory()
+  readonly #namesErrorNotified = new Set<string>()
+  #namesLoadError: string | undefined
   #unsubscribe: (() => void) | undefined
   #peersChanged: (() => void) | undefined
 
   constructor(
     status: AgentStatusServer = agentStatusServer,
-    options: { workers?: WorkerHost; now?: () => number } = {}
+    options: { workers?: WorkerHost; names?: PeerNamesStore; now?: () => number } = {}
   ) {
     this.#status = status
     this.#now = options.now ?? Date.now
@@ -78,9 +82,17 @@ export class AgentMailServer {
       queued: (launchId) => (this.#pending.get(launchId)?.length ?? 0) > 0,
       rememberDelivery: (launchId, text) => this.#rememberDelivery(launchId, text),
       tell: (launchId, text) => this.#deliver(launchId, this.#appMail(text, null), null),
+      reopened: (launchId, conversation) => this.#reopened(launchId, conversation),
       changed: () => this.#peersChanged?.()
     })
+    this.#names.protect(() => this.#workers.protectedEntries())
+    if (options.names) this.useNames(options.names)
     if (options.workers) this.useWorkers(options.workers)
+  }
+
+  /** Persists peer names across restarts; call before `start`. */
+  useNames(store: PeerNamesStore): void {
+    this.#names.use(store)
   }
 
   /** Lets peers start workers through the app; until then workers are off. Call before `start`. */
@@ -99,7 +111,15 @@ export class AgentMailServer {
 
   async #listen(parent: string): Promise<string | undefined> {
     if (process.platform !== 'linux' && process.platform !== 'darwin') return undefined
+    try {
+      await this.#names.load()
+    } catch (error) {
+      console.error('Loading peer names failed:', error)
+      this.#namesLoadError =
+        'Peer names could not be read. No saved names were restored; the saved file is preserved.'
+    }
     await this.#workers.load()
+    for (const launch of this.#live()) this.#observeConversation(launch.launchId)
     const directory = await mkdtemp(join(await realpath(parent), 'h360-'))
     this.#directory = directory
     await chmod(directory, 0o700)
@@ -114,6 +134,7 @@ export class AgentMailServer {
       if (change.kind === 'exited') this.#closed(change.launchId, change.reason, change.error)
       else if (change.kind === 'revoked') this.#closed(change.launchId)
       else if (change.kind === 'event') {
+        this.#observeConversation(change.launchId)
         if (
           change.event.kind === 'prompt.submitted' &&
           this.#delivered
@@ -144,6 +165,7 @@ export class AgentMailServer {
     }
     if (this.#directory) await rm(this.#directory, { recursive: true, force: true })
     await this.#workers.shelve()
+    await this.#names.saved()
   }
 
   /** Returns mail nobody took within the hour to its senders. */
@@ -231,6 +253,7 @@ export class AgentMailServer {
 
   #closed(launchId: string, reason?: string, error?: string): void {
     this.#delivered.delete(launchId)
+    this.#namesErrorNotified.delete(launchId)
     const name = this.#names.known(launchId)
     for (const socket of this.#launchSockets.get(launchId) ?? []) socket.destroy()
     this.#launchSockets.delete(launchId)
@@ -241,6 +264,32 @@ export class AgentMailServer {
     for (const entry of queue)
       this.#return(entry, `${name ?? 'the agent'} closed before reading it`)
     this.#workers.closed(launchId, name, reason, error)
+  }
+
+  #reopened(launchId: string, conversation: string): void {
+    this.#names.reopen(launchId, conversation)
+    this.#notifyNamesLoadError(launchId)
+  }
+
+  #observeConversation(launchId: string): void {
+    const launch = this.#live().find((entry) => entry.launchId === launchId)
+    if (!launch?.session) return
+    if (launch.agent && launch.session.provider !== launch.agent.provider) return
+    const provider = launch.agent?.provider ?? launch.session.provider
+    const key = conversationKey({
+      provider,
+      providerSessionId: launch.session.id,
+      cwd: launch.cwd
+    })
+    if (!key) return
+    this.#names.observeConversation(launchId, key)
+    this.#notifyNamesLoadError(launchId)
+  }
+
+  #notifyNamesLoadError(launchId: string): void {
+    if (!this.#namesLoadError || this.#namesErrorNotified.has(launchId)) return
+    this.#namesErrorNotified.add(launchId)
+    this.#deliver(launchId, this.#appMail(this.#namesLoadError, null), null)
   }
 
   #appMail(text: string, replyTo: string | null): MailMessage {
