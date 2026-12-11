@@ -34,7 +34,7 @@ Two columns, JetBrains-style, not Orca's three columns (no right-hand file/proje
 ### 1. Agents (default view)
 
 - **Side panel: workspace tree.**
-  - A workspace holds projects (folders), added like VS Code's "Add Folder to Workspace".
+  - A workspace holds projects (folders), added like VS Code's "Add Folder to Workspace". See [workspaces](workspaces.md) for workspace files, **File → New Workspace**, and multi-instance behavior.
   - Under each project: its active git worktrees.
   - Under each project/worktree: agent sessions with live state (running, waiting for input, done, failed).
   - Context menu (right click) on a project or worktree: open a terminal there, start an agent session there.

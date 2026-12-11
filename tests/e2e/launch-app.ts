@@ -49,6 +49,7 @@ export async function withApp(
   options: {
     userDataDir?: string | null
     env?: Record<string, string>
+    extraArgs?: string[]
     recordVideo?: { dir: string; size: { width: number; height: number } }
   } = {}
 ): Promise<void> {
@@ -65,7 +66,8 @@ export async function withApp(
     args: [
       ...(launchTarget.args ?? []),
       '--mute-audio',
-      ...(ownDir === null ? [] : [`--user-data-dir=${ownDir}`])
+      ...(ownDir === null ? [] : [`--user-data-dir=${ownDir}`]),
+      ...(options.extraArgs ?? [])
     ],
     env: {
       ...process.env,

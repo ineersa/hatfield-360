@@ -25,6 +25,7 @@ import { keybindingsStore } from '../keybindings/keybindings-store'
 import { sendTerminalCommand } from '../ipc/terminal-ipc'
 import { openSettingsFile } from '../settings/open-settings-file'
 import { settingsStore } from '../settings/settings-store'
+import { launchNewWorkspaceInstance } from '../workspace/launch-instance'
 import { WORKSPACE_FILE_EXTENSION } from '../workspace/workspace-file'
 import { workspaceStore } from '../workspace/workspace-store'
 
@@ -103,6 +104,11 @@ function buildAppMenu(view: WorkspaceView | null, keymap: ShellKeymap): void {
         label: 'Open Folder…',
         ...accelerator('open-folder'),
         click: fromMenu(pickAndAddWorkspaceFolder)
+      },
+      {
+        id: 'new-workspace',
+        label: 'New Workspace',
+        click: fromMenu(launchNewWorkspaceInstance)
       },
       {
         id: 'open-workspace-file',
