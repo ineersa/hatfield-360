@@ -332,7 +332,7 @@ export class WorkspaceStore {
       const sourceInstructions = workspace.instructions ?? defaultInstructionsFile(workspace.file)
       const targetInstructions = defaultInstructionsFile(target)
       // The copy starts with the map's contents in a file of its own, beside the new workspace file.
-      await copyInstructionsFile(sourceInstructions, targetInstructions)
+      const copiedInstructions = await copyInstructionsFile(sourceInstructions, targetInstructions)
       await this.readLanguageServers(workspace)
       const { instructions: _source, generated: _generated, ...copy } = workspace
       await writeWorkspaceFile(target, copy)
@@ -345,9 +345,9 @@ export class WorkspaceStore {
       )
       if (
         renameGenerated &&
+        copiedInstructions &&
         workspace.instructions === undefined &&
-        sourceInstructions !== targetInstructions &&
-        (await isFile(targetInstructions))
+        sourceInstructions !== targetInstructions
       ) {
         await unlink(sourceInstructions).catch((error: unknown) => {
           if (!hasCode(error, 'ENOENT')) {
@@ -638,6 +638,15 @@ export class WorkspaceStore {
     }
   }
 
+  private async loadLockedDefaultWorkspace(): Promise<OpenWorkspace> {
+    try {
+      return await loadDefaultWorkspace(this.defaultFile())
+    } catch (error) {
+      await this.releaseDefaultLock().catch(() => undefined)
+      throw error
+    }
+  }
+
   /** Reopens the workspace that was open last; opens a generated workspace on `--new-workspace` or when default is held. */
   private async start(): Promise<Session> {
     const state = await readAppState(this.stateFile())
@@ -649,9 +658,10 @@ export class WorkspaceStore {
         return { workspace: await loadWorkspaceFile(state.current), state }
       } catch (error) {
         if (await this.acquireDefaultLock()) {
+          const workspace = await this.loadLockedDefaultWorkspace()
           this.setNotice(`${message(error)} Opened the default workspace instead.`)
           return {
-            workspace: await loadDefaultWorkspace(this.defaultFile()),
+            workspace,
             state: { ...state, current: null }
           }
         }
@@ -663,7 +673,7 @@ export class WorkspaceStore {
     }
     if (await this.acquireDefaultLock()) {
       return {
-        workspace: await loadDefaultWorkspace(this.defaultFile()),
+        workspace: await this.loadLockedDefaultWorkspace(),
         state: { ...state, current: null }
       }
     }

@@ -96,6 +96,7 @@ async function startLivenessServer(
   const socketDir = await mkdtemp(join(await realpath(parent), 'h360-dw-'))
   const socketPath = join(socketDir, 'lock')
   const server = createServer((socket) => {
+    socket.on('error', () => undefined)
     socket.end()
   })
   try {
@@ -106,6 +107,9 @@ async function startLivenessServer(
     const listening = once(server, 'listening')
     server.listen(socketPath)
     await listening
+    server.on('error', (error) => {
+      console.error('Default workspace lock server failed:', error)
+    })
     await chmod(socketPath, 0o600)
     server.unref()
     return { server, socketDir, socketPath }

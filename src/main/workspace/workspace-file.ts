@@ -64,12 +64,14 @@ const hasCode = (error: unknown, code: string): boolean =>
 
 const isMissingFileError = (error: unknown): boolean => hasCode(error, 'ENOENT')
 
-/** Copies a workspace's map file for a new workspace, unless there's none or the target has one. */
-export async function copyInstructionsFile(from: string, to: string): Promise<void> {
+/** Copies a workspace's map file for a new workspace, unless there's none or the target has one. Returns whether it copied. */
+export async function copyInstructionsFile(from: string, to: string): Promise<boolean> {
   try {
     await copyFile(from, to, constants.COPYFILE_EXCL)
+    return true
   } catch (error) {
     if (!isMissingFileError(error) && !hasCode(error, 'EEXIST')) throw error
+    return false
   }
 }
 

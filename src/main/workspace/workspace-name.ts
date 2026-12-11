@@ -68,7 +68,6 @@ const ADJECTIVES = [
   'still',
   'stony',
   'sunny',
-  'swift',
   'tawny',
   'teal',
   'timber',
