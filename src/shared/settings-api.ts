@@ -14,10 +14,16 @@ export type Settings = {
   'agents.workersPerLead': number
   /** Seconds between restored Hatfield sessions starting after a restart; 0 starts them back to back. */
   'agents.hatfieldRestoreDelaySeconds': number
-  /** The workspace chat's model for a new chat: the last one chosen in the panel. */
+  /** The agent a new workspace chat runs on. */
+  'chat.provider': ChatProvider
+  /** The workspace chat's model for a new Claude chat: the last one chosen in the panel. */
   'chat.model': string
-  /** The workspace chat's reasoning effort for a new chat: the last one chosen in the panel. */
+  /** The workspace chat's reasoning effort for a new Claude chat: the last one chosen in the panel. */
   'chat.effort': string
+  /** The model for a new Hatfield chat, as `provider/model`; empty for Hatfield's default. */
+  'chat.hatfield.model': string
+  /** The reasoning effort for a new Hatfield chat; empty for Hatfield's default. */
+  'chat.hatfield.effort': string
   /** The agent that writes commit messages; only Claude Code for now. */
   'git.commitMessage.provider': CommitMessageProvider
   /** The model the commit message agent runs on. */
@@ -61,6 +67,14 @@ export type Settings = {
 }
 
 export type SettingKey = keyof Settings
+
+/** The agent behind the workspace chat, launched from its profile in Settings. */
+export type ChatProvider = 'claude' | 'hatfield'
+
+export const CHAT_PROVIDERS: readonly { value: ChatProvider; name: string }[] = [
+  { value: 'claude', name: 'Claude Code' },
+  { value: 'hatfield', name: 'Hatfield' }
+]
 
 /** An ACP agent that can write commit messages, each launched from its own profile in Settings. */
 export type CommitMessageProvider = 'claude'
@@ -118,8 +132,11 @@ export const DEFAULT_SETTINGS: Settings = {
   'agents.agy': { executable: 'agy', args: [], env: {} },
   'agents.workersPerLead': 4,
   'agents.hatfieldRestoreDelaySeconds': 1.5,
+  'chat.provider': 'claude',
   'chat.model': 'haiku',
   'chat.effort': 'medium',
+  'chat.hatfield.model': '',
+  'chat.hatfield.effort': '',
   'git.commitMessage.provider': 'claude',
   'git.commitMessage.model': 'haiku',
   'git.commitMessage.effort': 'low',

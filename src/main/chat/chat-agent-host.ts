@@ -7,7 +7,7 @@ import { resolveInsideRoots } from '../files/path-containment'
 import { settingsStore } from '../settings/settings-store'
 import { workspaceStore } from '../workspace/workspace-store'
 import { ChatAgentSession } from './chat-agent'
-import { claudeAgentCommand } from './chat-agent-launch'
+import { claudeAgentCommand, hatfieldAgentCommand } from './chat-agent-launch'
 import { WorkspaceMapFile } from './workspace-map-file'
 
 const isFile = (path: string): Promise<boolean> =>
@@ -34,25 +34,38 @@ class ChatAgentHost {
     if (cwd === undefined) throw new Error('Add a folder to the workspace to chat about it.')
     const mapFile = new WorkspaceMapFile(await workspaceStore.instructionsFile())
     const { values } = await settingsStore.view()
+    const provider = values['chat.provider']
+    // Each provider remembers its own model and effort: neither takes the other's ids.
+    const keys =
+      provider === 'hatfield'
+        ? ({ model: 'chat.hatfield.model', effort: 'chat.hatfield.effort' } as const)
+        : ({ model: 'chat.model', effort: 'chat.effort' } as const)
     const session = new ChatAgentSession(
       {
+        provider,
         command: async () =>
-          claudeAgentCommand(
-            await settingsStore.agentProfile('claude'),
-            cwd,
-            app.getVersion(),
-            app.getPath('userData')
-          ),
+          provider === 'hatfield'
+            ? hatfieldAgentCommand(
+                await settingsStore.agentProfile('hatfield'),
+                cwd,
+                app.getVersion()
+              )
+            : claudeAgentCommand(
+                await settingsStore.agentProfile('claude'),
+                cwd,
+                app.getVersion(),
+                app.getPath('userData')
+              ),
         cwd,
         additionalDirectories: folders.filter((folder) => folder !== cwd),
         mapFile,
-        preferred: { model: values['chat.model'], effort: values['chat.effort'] }
+        preferred: { model: values[keys.model], effort: values[keys.effort] }
       },
       (event) => {
         if (!owner.isDestroyed()) owner.send(CHAT_AGENT_CHANNELS.event, event)
       },
       (configId, value) => {
-        const key = configId === 'model' ? 'chat.model' : 'chat.effort'
+        const key = configId === 'model' ? keys.model : keys.effort
         settingsStore.update(key, value).catch((error: unknown) => {
           console.error('Saving the chat default failed:', error)
         })

@@ -1,8 +1,8 @@
 // Re-records every workspace chat cassette from real Claude Code (`pnpm record:chat-cassettes`).
-// Needs a logged-in `claude` on your shell's PATH.
-// Each session runs through the app's own ACP client, with the adapter behind acp-tee.mjs.
+// Needs a logged-in `claude` on your shell's PATH; `hatfield` records the Hatfield chat (`hatfield acp`).
+// Each session runs through the app's own ACP client, with the agent behind acp-tee.mjs.
 import { execFileSync } from 'node:child_process'
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -13,6 +13,7 @@ import { runOneTurn } from '../src/main/chat/one-turn-agent'
 import {
   type ChatAgentCommand,
   chatAgentCommand,
+  hatfieldAgentCommand,
   resolveClaude
 } from '../src/main/chat/chat-agent-launch'
 import { WorkspaceMapFile } from '../src/main/chat/workspace-map-file'
@@ -67,11 +68,17 @@ const is =
 
 type Script = (chat: ChatAgentSession, driver: Driver, cwd: string) => Promise<void>
 
-/** A recording's agent command: the adapter behind acp-tee.mjs, which logs both directions. */
+/** The agent's command behind acp-tee.mjs, which logs both directions. */
+const teed = (command: ChatAgentCommand, log: string): ChatAgentCommand => ({
+  ...command,
+  file: process.execPath,
+  args: [join(fixtures, 'acp-tee.mjs'), log, command.file, ...command.args]
+})
+
+/** A recording's agent command: the adapter, logged. */
 function teedCommand(claude: string, log: string): ChatAgentCommand {
   process.env.HATFIELD_CHAT_AGENT_SCRIPT = join(dirname(adapterPackage), 'dist', 'index.js')
-  const command = chatAgentCommand(claude, 'cassette')
-  return { ...command, args: [join(fixtures, 'acp-tee.mjs'), log, ...command.args] }
+  return teed(chatAgentCommand(claude, 'cassette'), log)
 }
 
 const turn = (driver: Driver) => driver.next(is('turn-end'))
@@ -141,6 +148,39 @@ const SCRIPTS: Record<string, Script> = {
   }
 }
 
+/** The permission option of this kind, answered for the request. */
+async function answer(chat: ChatAgentSession, driver: Driver, kind: string): Promise<void> {
+  const request = await driver.next(is('permission'))
+  const option = request.options.find((each) => each.kind === kind)
+  if (!option) throw new Error(`The permission request has no ${kind} option`)
+  chat.answerPermission(request.requestId, option.optionId)
+}
+
+/** The Hatfield chat (tests/e2e/chat.spec.ts): answer, effort change, deny, allow, cancel. */
+const hatfieldChat: Script = async (chat, driver) => {
+  await chat.setConfig('effort', 'low')
+  chat.prompt(
+    'Where is the greeting implemented? Reply in one sentence with a path:line reference.'
+  )
+  await turn(driver)
+  // SafeGuard asks before a destructive command; the file doesn't exist, so allowing it is harmless.
+  const remove = 'Use bash to run exactly this command once: rm -f notes.txt'
+  chat.prompt(remove)
+  await answer(chat, driver, 'reject_once')
+  await turn(driver)
+  chat.prompt(`${remove} (I changed my mind: allow it this time.)`)
+  await answer(chat, driver, 'allow_once')
+  await turn(driver)
+  chat.prompt('Use bash to run exactly this command: sleep 20; echo finished')
+  await driver.next(
+    is('tool', (event) => event.kind === 'tool' && event.input?.includes('sleep 20') === true)
+  )
+  chat.stop()
+  const end = await turn(driver)
+  if (end.stopReason !== 'cancelled')
+    throw new Error(`The turn ended ${end.stopReason}, not cancelled`)
+}
+
 /** The commit-message agent as Generate runs it: started for one message, for the checked greeting change. */
 async function commitMessage(claude: string, cwd: string, log: string): Promise<void> {
   makeCommitMessageRepo(cwd)
@@ -165,6 +205,50 @@ async function commitMessage(claude: string, cwd: string, log: string): Promise<
   process.stdout.write(`  message: ${reply.text}\n`)
 }
 
+const HATFIELD_PROJECT_SETTINGS = [
+  'extensions:',
+  '  project_extensions: [Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardExtension]',
+  '  settings:',
+  '    safe_guard: { allow_command_patterns: [], allow_destructive_in_paths: [] }',
+  ''
+].join('\n')
+
+/** The Hatfield chat, from `hatfield` on your shell's PATH, into hatfield/chat.jsonl. */
+async function recordHatfield(): Promise<void> {
+  const work = await mkdtemp(join(tmpdir(), 'chat-cassette-hatfield-'))
+  try {
+    const cwd = join(work, 'repo')
+    await cp(join(fixtures, 'repo'), cwd, { recursive: true })
+    const log = join(work, 'log.jsonl')
+    // Project settings, whatever the user's: SafeGuard asks before `rm`, even under /tmp.
+    await mkdir(join(cwd, '.hatfield'))
+    await writeFile(join(cwd, '.hatfield', 'settings.yaml'), HATFIELD_PROJECT_SETTINGS)
+    const profile = { executable: 'hatfield', args: [], env: {} }
+    await chatSession(
+      () => teed(hatfieldAgentCommand(profile, cwd, 'cassette'), log),
+      'hatfield',
+      cwd,
+      work,
+      hatfieldChat
+    )
+    const entries = (await readFile(log, 'utf8'))
+      .split('\n')
+      .filter(Boolean)
+      .map((line): unknown => JSON.parse(line))
+    const version = execFileSync(profile.executable, ['--version'], { encoding: 'utf8' }).trim()
+    const cassette = serializeCassette(
+      { cassette: 'hatfield-chat', adapter: version },
+      normalize(entries, { cwd, home: homedir() })
+    )
+    for (const path of [work, homedir()])
+      if (cassette.includes(path)) throw new Error(`hatfield: the cassette still holds ${path}`)
+    await writeFile(join(fixtures, 'hatfield', 'chat.jsonl'), cassette)
+    process.stdout.write(`Recorded hatfield/chat.jsonl (${entries.length} messages)\n`)
+  } finally {
+    await rm(work, { recursive: true, force: true })
+  }
+}
+
 async function record(
   name: string,
   script: Script | 'commit-message',
@@ -176,7 +260,7 @@ async function record(
     await cp(join(fixtures, 'repo'), cwd, { recursive: true })
     const log = join(work, 'log.jsonl')
     if (script === 'commit-message') await commitMessage(claude, cwd, log)
-    else await chatSession(claude, cwd, log, work, script)
+    else await chatSession(() => teedCommand(claude, log), 'claude', cwd, work, script)
     const entries = (await readFile(log, 'utf8'))
       .split('\n')
       .filter(Boolean)
@@ -198,9 +282,9 @@ async function record(
 
 /** A chat session in the cassette project, driven by its script. */
 async function chatSession(
-  claude: string,
+  command: () => ChatAgentCommand,
+  provider: 'claude' | 'hatfield',
   cwd: string,
-  log: string,
   work: string,
   script: Script
 ): Promise<void> {
@@ -208,7 +292,8 @@ async function chatSession(
   const driver = new Driver()
   const chat = new ChatAgentSession(
     {
-      command: async () => teedCommand(claude, log),
+      provider,
+      command: async () => command(),
       cwd,
       additionalDirectories: [],
       mapFile,
@@ -225,13 +310,12 @@ async function chatSession(
   await chat.exited()
 }
 
-const claude = await resolveClaude({ executable: 'claude' }, root)
 const only = process.argv.slice(2)
-const sessions: [string, Script | 'commit-message'][] = [
+if (only.includes('hatfield')) await recordHatfield()
+const all: [string, Script | 'commit-message'][] = [
   ...Object.entries(SCRIPTS),
   ['commit-message', 'commit-message']
 ]
-for (const [name, script] of sessions) {
-  if (only.length > 0 && !only.includes(name)) continue
-  await record(name, script, claude)
-}
+const sessions = all.filter(([name]) => only.length === 0 || only.includes(name))
+const claude = sessions.length > 0 ? await resolveClaude({ executable: 'claude' }, root) : ''
+for (const [name, script] of sessions) await record(name, script, claude)

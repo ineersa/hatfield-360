@@ -14,12 +14,22 @@ export const PLAYBOOK_TOOL_DESCRIPTION = [
   'One short, self-contained sentence per entry.'
 ].join(' ')
 
-const CHAT_PROMPT = [
+/** The chat's prompt without the playbook, which only Claude is offered. */
+const CHAT_INTRO = [
   '# Hatfield 360 workspace chat',
   'You answer questions about the projects in this workspace ("where is X implemented", "how does Y work", "find me Z") and run small jobs for the user.',
-  'Keep answers short. Cite code in inline code as `path:line` or `path:start-end`, with paths relative to the working directory; the app turns these into links that open the editor.',
+  'Keep answers short. Cite code in inline code as `path:line` or `path:start-end`, with paths relative to the working directory; the app turns these into links that open the editor.'
+].join('\n')
+
+const CHAT_PROMPT = [
+  CHAT_INTRO,
   `Use the ${PLAYBOOK_TOOL} tool to keep reusable learnings, as its description says.`
 ].join('\n')
+
+const chatAppend = (prompt: string, instructions: string): string =>
+  [prompt, instructions ? `# Workspace instructions\n\n${instructions}` : '']
+    .filter(Boolean)
+    .join('\n\n')
 
 export const MAP_PROMPT = [
   'Write the workspace map for the folders you can read: the working directory and the additional directories.',
@@ -55,12 +65,7 @@ export function newSessionRequest({
   purpose
 }: SessionSetup): NewSessionRequest {
   const tools = purpose === 'map' || purpose === 'hunk-answers' ? [...READ_TOOLS] : []
-  const append =
-    purpose === 'chat'
-      ? [CHAT_PROMPT, instructions ? `# Workspace instructions\n\n${instructions}` : '']
-          .filter(Boolean)
-          .join('\n\n')
-      : ''
+  const append = purpose === 'chat' ? chatAppend(CHAT_PROMPT, instructions) : ''
   return {
     cwd,
     additionalDirectories,
@@ -82,5 +87,29 @@ export function newSessionRequest({
         }
       }
     }
+  }
+}
+
+/**
+ * A Hatfield session, temporary because the agent runs with `--temporary`. Hatfield has its own
+ * tools and settings; the chat's prompt and the workspace instructions end its system prompt. The
+ * map turn sends its prompt as the message, so it needs none.
+ */
+export function hatfieldSessionRequest({
+  cwd,
+  instructions,
+  purpose
+}: Pick<SessionSetup, 'cwd' | 'instructions'> & { purpose: 'chat' | 'map' }): NewSessionRequest {
+  return {
+    cwd,
+    mcpServers: [],
+    ...(purpose === 'chat'
+      ? {
+          systemPrompt: {
+            mode: 'append',
+            content: [{ type: 'text', text: chatAppend(CHAT_INTRO, instructions) }]
+          }
+        }
+      : {})
   }
 }

@@ -13,6 +13,13 @@ function id(value: unknown): string {
   return value
 }
 
+/** A permission option's id, as the agent wrote it (Hatfield's are its labels, such as "✅ Allow"). */
+function optionId(value: unknown): string {
+  if (typeof value !== 'string' || value === '' || value.length > 128)
+    throw new Error('Expected an option id')
+  return value
+}
+
 function configId(value: unknown): ChatConfigId {
   const found = CHAT_CONFIG_IDS.find((candidate) => candidate === value)
   if (!found) throw new Error('Unknown chat setting')
@@ -37,10 +44,10 @@ export function registerChatAgentIpc(): void {
     const { text, images } = chatPrompt(prompt)
     chatAgentHost.chat(id(chatId)).prompt(text, images)
   })
-  handleTrusted(CHAT_AGENT_CHANNELS.answerPermission, (_event, chatId, requestId, optionId) => {
+  handleTrusted(CHAT_AGENT_CHANNELS.answerPermission, (_event, chatId, requestId, option) => {
     chatAgentHost
       .chat(id(chatId))
-      .answerPermission(id(requestId), optionId === null ? null : id(optionId))
+      .answerPermission(id(requestId), option === null ? null : optionId(option))
   })
   handleTrusted(CHAT_AGENT_CHANNELS.setConfig, (_event, chatId, config, value) => {
     if (typeof value !== 'string' || value.length > 128) throw new Error('Expected a value')

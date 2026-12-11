@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, realpath, rm, stat, utimes, writeFile } from '
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { chatAgentCommand, writeClaudeShim } from './chat-agent-launch'
+import { chatAgentCommand, hatfieldAgentCommand, writeClaudeShim } from './chat-agent-launch'
 
 /** Bash with startup files, whatever the developer's own shell is. */
 const BASH = { file: '/bin/bash', args: [] }
@@ -107,4 +107,77 @@ it('gives the adapter the profile environment but never an API key, which would 
   expect(env.FOO).toBe('bar')
   expect(env.ANTHROPIC_API_KEY).toBeUndefined()
   expect(env.CLAUDE_CODE_EXECUTABLE).toBe('/opt/claude')
+})
+
+describe.skipIf(process.platform === 'win32')('hatfieldAgentCommand', () => {
+  /** A stand-in for Hatfield that prints what it was started with. */
+  const ECHO = `import { readFileSync } from 'node:fs'
+console.log(JSON.stringify({
+  args: process.argv.slice(2),
+  cwd: process.cwd(),
+  env: process.env.FROM_PROFILE ?? null,
+  stdin: readFileSync(0, 'utf8')
+}))\n`
+
+  async function started(
+    root: string,
+    profile: (script: string) => { executable: string; args: string[] },
+    path?: string
+  ): Promise<unknown> {
+    const home = join(root, 'home')
+    const cwd = join(root, 'project')
+    const script = join(root, 'hatfield.mjs')
+    await mkdir(home)
+    await mkdir(cwd)
+    await writeFile(join(home, '.bashrc'), 'echo startup-noise\ncd /\nread -r eaten || true\n')
+    await writeFile(script, ECHO)
+    const command = hatfieldAgentCommand(
+      { ...profile(script), env: { FROM_PROFILE: 'yes' } },
+      cwd,
+      '1.0.0',
+      BASH
+    )
+    const { stdout, stderr, code } = await run(command.file, command.args, {
+      cwd,
+      env: { ...command.env, HOME: home, ...(path === undefined ? {} : { PATH: path }) },
+      input: '{"protocol":"first message"}\n'
+    })
+    expect(code).toBe(0)
+    expect(stderr).toContain('startup-noise')
+    return JSON.parse(stdout)
+  }
+
+  it('runs a wrapped profile with its arguments, then acp --temporary, with only the protocol on stdio', async () => {
+    await withRoot(async (root) => {
+      expect(
+        await started(root, (script) => ({
+          executable: process.execPath,
+          args: [script, "it's wrapped"]
+        }))
+      ).toEqual({
+        args: ["it's wrapped", 'acp', '--temporary'],
+        cwd: join(root, 'project'),
+        env: 'yes',
+        stdin: '{"protocol":"first message"}\n'
+      })
+    })
+  })
+
+  it('runs a plain profile found on the shell PATH with acp --temporary', async () => {
+    await withRoot(async (root) => {
+      const bin = join(root, 'bin')
+      await mkdir(bin)
+      await writeFile(
+        join(bin, 'my-hatfield'),
+        `#!/bin/sh\nexec '${process.execPath}' '${join(root, 'hatfield.mjs')}' "$@"\n`,
+        { mode: 0o700 }
+      )
+      const path = `${bin}:${process.env.PATH ?? ''}`
+      expect(
+        await started(root, () => ({ executable: 'my-hatfield', args: [] }), path)
+      ).toMatchObject({
+        args: ['acp', '--temporary']
+      })
+    })
+  })
 })

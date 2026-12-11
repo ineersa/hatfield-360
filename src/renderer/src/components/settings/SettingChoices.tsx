@@ -12,7 +12,11 @@ export function SettingChoices({
   label,
   choices
 }: {
-  settingKey: 'git.commitMessage.provider' | 'git.commitMessage.model' | 'git.commitMessage.effort'
+  settingKey:
+    | 'chat.provider'
+    | 'git.commitMessage.provider'
+    | 'git.commitMessage.model'
+    | 'git.commitMessage.effort'
   label: string
   choices: readonly { value: string; name: string }[]
 }): React.JSX.Element {

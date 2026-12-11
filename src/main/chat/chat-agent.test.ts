@@ -131,6 +131,37 @@ describe('ChatAgentSession against recorded Claude Code', () => {
     await chat.exited()
   })
 
+  it('answers a permission request only with an option the agent offered', async () => {
+    const refused: unknown[] = []
+    const { chat, events } = replay(
+      'permission',
+      (session, event) => {
+        if (event.kind === 'ready')
+          void session
+            .setConfig('mode', 'default')
+            .then(() =>
+              session.prompt(
+                'Create the file notes.txt containing the word hello, with the Write tool.'
+              )
+            )
+        if (event.kind !== 'permission') return
+        try {
+          session.answerPermission(event.requestId, 'an-option-nobody-offered')
+        } catch (error) {
+          refused.push(error)
+        }
+        const allow = event.options.find((option) => option.kind === 'allow_once')
+        session.answerPermission(event.requestId, allow?.optionId ?? null)
+      },
+      (event) => event.kind === 'turn-end'
+    )
+    const seen = await events
+    expect(refused).toEqual([new Error("The agent didn't offer that answer.")])
+    expect(seen.at(-1)).toMatchObject({ kind: 'turn-end', stopReason: 'end_turn' })
+    chat.end()
+    await chat.exited()
+  })
+
   it('reports a client message the cassette does not expect as an error and ends the chat', async () => {
     const { events } = replay(
       'answer',
