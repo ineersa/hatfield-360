@@ -1,5 +1,5 @@
 import { access, realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { isPlainObject } from '../../shared/plain-object'
@@ -62,23 +62,23 @@ try {
 const QUERY_LIMIT_MS = 10_000
 
 function queryRows(file: string, sessionId: string | null): Promise<unknown> {
-  return new Promise((resolve, reject) => {
+  return new Promise((answer, fail) => {
     const thread = new Worker(QUERY_THREAD, { eval: true, workerData: { file, sessionId } })
     const timer = setTimeout(() => {
       void thread.terminate()
-      reject(new Error("AGY's conversation index didn't answer."))
+      fail(new Error("AGY's conversation index didn't answer."))
     }, QUERY_LIMIT_MS)
     thread.once('message', (rows: unknown) => {
       clearTimeout(timer)
-      resolve(rows)
+      answer(rows)
     })
     thread.once('error', (error) => {
       clearTimeout(timer)
-      reject(error)
+      fail(error)
     })
     thread.once('exit', () => {
       clearTimeout(timer)
-      reject(new Error("AGY's conversation index couldn't be read."))
+      fail(new Error("AGY's conversation index couldn't be read."))
     })
   })
 }
@@ -119,7 +119,16 @@ async function scopeAliases(scopes: Map<string, string>): Promise<Map<string, st
   return paths
 }
 
-/** AGY conversations started in the workspace's folders, newest first. */
+const exists = (file: string): Promise<boolean> =>
+  access(file).then(
+    () => true,
+    () => false
+  )
+
+/**
+ * AGY conversations started in the workspace's folders, newest first. `dataDir` is the profile's,
+ * as `agyDataDir` gives it: relative to each folder an agent launches in when the profile's HOME is.
+ */
 export async function listAgyCatalog(
   folders: WorkspaceView['folders'],
   projects: ProjectWorktrees[],
@@ -129,32 +138,38 @@ export async function listAgyCatalog(
   /** Resuming by ID: Recent's age limit is for the list, not for what can be resumed. */
   anyAge = false
 ): Promise<RecentConversation[]> {
-  const scopes = await scopeAliases(catalogScopes(folders, projects))
+  const folderScopes = catalogScopes(folders, projects)
+  const scopes = await scopeAliases(folderScopes)
   if (scopes.size === 0) return []
   const id = sessionId?.toLowerCase()
   if (id !== undefined && !AGY_ID.test(id)) return []
-  // AGY hasn't saved a conversation yet.
-  if (
-    !(await access(join(dataDir, 'conversation_summaries.db')).then(
-      () => true,
-      () => false
-    ))
-  )
-    return []
-  const entries: RecentConversation[] = []
-  for (const summary of await readSummaries(dataDir, id)) {
-    const project = scopes.get(summary.cwd)
-    if (project === undefined || (!anyAge && summary.lastModified <= now - RECENT_CONVERSATION_MS))
-      continue
-    entries.push({
-      provider: 'agy',
-      providerSessionId: summary.id,
-      project,
-      cwd: summary.cwd,
-      title: (summary.title || summary.preview.split('\n')[0] || '').trim() || null,
-      branch: null,
-      lastModified: summary.lastModified
-    })
+  const dataDirs = isAbsolute(dataDir)
+    ? [dataDir]
+    : [...new Set([...folderScopes.keys()].map((dir) => resolve(dir, dataDir)))]
+  const entries = new Map<string, RecentConversation>()
+  for (const dir of dataDirs) {
+    const file = join(dir, 'conversation_summaries.db')
+    // AGY hasn't saved a conversation there yet.
+    if (!(await exists(file))) continue
+    for (const summary of await readSummaries(dir, id)) {
+      const project = scopes.get(summary.cwd)
+      const known = entries.get(summary.id)
+      if (
+        project === undefined ||
+        (!anyAge && summary.lastModified <= now - RECENT_CONVERSATION_MS) ||
+        (known && known.lastModified >= summary.lastModified)
+      )
+        continue
+      entries.set(summary.id, {
+        provider: 'agy',
+        providerSessionId: summary.id,
+        project,
+        cwd: summary.cwd,
+        title: (summary.title || summary.preview.split('\n')[0] || '').trim() || null,
+        branch: null,
+        lastModified: summary.lastModified
+      })
+    }
   }
-  return entries.toSorted((a, b) => b.lastModified - a.lastModified)
+  return [...entries.values()].toSorted((a, b) => b.lastModified - a.lastModified)
 }

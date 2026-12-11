@@ -132,3 +132,39 @@ test('lists nothing before AGY has saved a conversation', async () => {
   roots.push(root)
   expect(await listAgyCatalog([folder(root)], [], join(root, 'antigravity-cli'))).toEqual([])
 })
+
+test("reads each folder's own AGY data when the profile's HOME is relative", async () => {
+  const root = await mkdtemp(join(tmpdir(), 'agy-catalog-'))
+  roots.push(root)
+  const first = join(root, 'first')
+  const second = join(root, 'second')
+  for (const project of [first, second]) {
+    await mkdir(join(project, '.agent-home', '.gemini', 'antigravity-cli'), { recursive: true })
+  }
+  writeSummaries(join(first, '.agent-home', '.gemini', 'antigravity-cli'), [
+    {
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      title: 'First folder',
+      workspaces: [first],
+      modified: '2025-02-06 10:00:00+00:00'
+    }
+  ])
+  writeSummaries(join(second, '.agent-home', '.gemini', 'antigravity-cli'), [
+    {
+      id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      title: 'Second folder',
+      workspaces: [second],
+      modified: '2025-02-07 10:00:00+00:00'
+    }
+  ])
+  const listed = await listAgyCatalog(
+    [folder(first), folder(second)],
+    [],
+    join('.agent-home', '.gemini', 'antigravity-cli'),
+    Date.parse('2025-02-08T00:00:00Z')
+  )
+  expect(listed.map((entry) => [entry.title, entry.project])).toEqual([
+    ['Second folder', second],
+    ['First folder', first]
+  ])
+})

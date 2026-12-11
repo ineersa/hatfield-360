@@ -1,6 +1,5 @@
 import { conversationKey, type RecentCatalog } from '../../shared/recent-conversation'
 import { findSavedConversation, listRecentCatalog } from '../workspace/recent-catalog'
-import { basename } from 'node:path'
 import { BrowserWindow } from 'electron'
 import {
   AGENT_CHANNELS,
@@ -9,7 +8,7 @@ import {
   type AgentProvider,
   isAgentProvider
 } from '../../shared/agent-api'
-import { workerLaunchArgs } from '../agent-mail/worker-launch-args'
+import { overridesConversation, workerLaunchArgs } from '../agent-mail/worker-launch-args'
 import {
   answerWorkerClose,
   takeWorkerTicket,
@@ -48,19 +47,7 @@ const isConversationId = (provider: AgentProvider, id: string): boolean =>
 /** The provider's profile, for a launch that chooses the conversation, prompt and folder itself. */
 async function conversationProfile(provider: AgentProvider): Promise<AgentProfile> {
   const profile = await settingsStore.agentProfile(provider)
-  const directClaudePrompt =
-    provider === 'claude' &&
-    basename(profile.executable) === 'claude' &&
-    !!profile.args[0] &&
-    !profile.args[0].startsWith('-')
-  if (
-    directClaudePrompt ||
-    profile.args.some((arg) =>
-      /^(?:--(?:resume|continue|conversation|fork-session|from-pr|session-id|prompt|prompt-interactive|print|cwd|storage)(?:=|$)|-[rcp]|--)$/u.test(
-        arg.split('=')[0] ?? ''
-      )
-    )
-  )
+  if (overridesConversation(provider, profile))
     throw new Error(
       'Remove conversation, prompt or folder overrides from the agent profile in Settings.'
     )

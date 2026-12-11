@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { expandHome } from '../terminal/agent-shell-command'
-import { interruptKey, workerLaunchArgs } from './worker-launch-args'
+import { interruptKey, overridesConversation, workerLaunchArgs } from './worker-launch-args'
 
 describe('workerLaunchArgs', () => {
   it('passes an AGY worker each option joined to its value, so a tilde or dash prompt stays as typed', () => {
@@ -75,5 +75,31 @@ describe('workerLaunchArgs', () => {
       options: ['--resume=42'],
       last: []
     })
+  })
+})
+
+describe('overridesConversation', () => {
+  it("refuses an AGY profile's own initial prompt, which a resume would submit again", () => {
+    expect(overridesConversation('agy', { executable: 'agy', args: ['-i', 'Inspect this'] })).toBe(
+      true
+    )
+    expect(overridesConversation('agy', { executable: 'agy', args: ['-i=Inspect this'] })).toBe(
+      true
+    )
+    expect(
+      overridesConversation('agy', { executable: 'agy', args: ['--prompt-interactive=Inspect'] })
+    ).toBe(true)
+    expect(overridesConversation('agy', { executable: 'agy', args: ['--conversation', 'x'] })).toBe(
+      true
+    )
+    expect(overridesConversation('agy', { executable: 'agy', args: ['--mode', 'auto'] })).toBe(
+      false
+    )
+  })
+
+  it("keeps a wrapper's own -i for the other providers", () => {
+    expect(
+      overridesConversation('claude', { executable: 'caffeinate', args: ['-i', 'claude'] })
+    ).toBe(false)
   })
 })

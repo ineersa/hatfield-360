@@ -20,7 +20,7 @@ Agent notification sounds are enabled by default. In Settings, choose a preset i
 
 Claude agents launched this way can list and message each other: see [Agent messaging](agent-messaging.md).
 
-AGY gets the same environment, but reports status and reads mail only through its own `hatfield-360` plugin, which doesn't exist yet. Until it does, an AGY row shows a running process with no activity, and AGY raises no notifications. Resume opens a saved AGY conversation with `--conversation=<id>`. Recent lists the AGY conversations whose first workspace is one of the workspace's project folders or their repositories, read from `~/.gemini/antigravity-cli/conversation_summaries.db` under the profile's `HOME`. Subagent conversations aren't listed. AGY records no branch.
+AGY gets the same environment, but reports status and reads mail only through its own `hatfield-360` plugin, which doesn't exist yet. Until it does, an AGY row shows a running process with no activity, and AGY raises no notifications. Resume opens a saved AGY conversation with `--conversation=<id>`. Recent lists the AGY conversations whose first workspace is one of the workspace's project folders or their repositories, read from `.gemini/antigravity-cli/conversation_summaries.db` under the profile's `HOME` (by default the home folder; a relative `HOME` is read under each project folder, as AGY launched there uses it). An AGY profile can't set its own `-i` or `--prompt-interactive` prompt, which a resume would submit again. Subagent conversations aren't listed. AGY records no branch.
 
 ## Memory search
 
