@@ -6,8 +6,12 @@ import { fileRoots } from '../files/file-roots'
 import { followExcludedFolders } from '../files/project-watch'
 import { resolveInsideRoots, rootRelativePath } from '../files/path-containment'
 import {
+  copyEntry,
+  copyInEntry,
   createEntry,
   moveEntry,
+  moveInto,
+  transferEach,
   outermostPaths,
   renameEntry,
   resolveChangeableEntry
@@ -25,6 +29,23 @@ async function workspacePath(path: unknown, roots: string[]): Promise<string> {
   if (typeof path !== 'string' || path === '') throw new Error('Expected a path')
   if ((await resolveInsideRoots(path, roots)) === null) throw new Error('Not inside the workspace')
   return path
+}
+
+/** More entries than one drop or paste carries; a longer list is a bug or abuse. */
+const MAX_TRANSFERRED = 10_000
+
+/** The paths and target folder of a move or copy, checked for shape; each operation checks the paths themselves. */
+function transferRequest(paths: unknown, folder: unknown): { paths: string[]; folder: string } {
+  if (
+    !Array.isArray(paths) ||
+    paths.length > MAX_TRANSFERRED ||
+    !paths.every((path): path is string => typeof path === 'string' && path !== '') ||
+    typeof folder !== 'string' ||
+    folder === ''
+  ) {
+    throw new Error('Expected a list of paths and a folder')
+  }
+  return { paths, folder }
 }
 
 const isLine = (value: unknown): value is number =>
@@ -120,6 +141,24 @@ export function registerFileTreeIpc(): void {
       throw new Error('movePath expects a path and a target path')
     }
     return moveEntry(path, target, await rootPaths())
+  })
+
+  handleTrusted(FILE_TREE_CHANNELS.moveInto, async (_event, paths, folder) => {
+    const request = transferRequest(paths, folder)
+    const roots = await rootPaths()
+    return transferEach(request.paths, (path) => moveInto(path, request.folder, roots))
+  })
+
+  handleTrusted(FILE_TREE_CHANNELS.copyInto, async (_event, paths, folder) => {
+    const request = transferRequest(paths, folder)
+    const roots = await rootPaths()
+    return transferEach(request.paths, (path) => copyEntry(path, request.folder, roots))
+  })
+
+  handleTrusted(FILE_TREE_CHANNELS.copyIn, async (_event, paths, folder) => {
+    const request = transferRequest(paths, folder)
+    const roots = await rootPaths()
+    return transferEach(request.paths, (path) => copyInEntry(path, request.folder, roots))
   })
 
   handleTrusted(FILE_TREE_CHANNELS.create, async (_event, folder, name, kind) => {

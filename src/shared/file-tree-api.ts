@@ -23,8 +23,17 @@ export const FILE_TREE_CHANNELS = {
   trash: 'file-tree:trash',
   rename: 'file-tree:rename',
   move: 'file-tree:move',
+  moveInto: 'file-tree:move-into',
+  copyInto: 'file-tree:copy-into',
+  copyIn: 'file-tree:copy-in',
   create: 'file-tree:create'
 } as const
+
+/** What a move or copy of several entries did: the paths they now have, and each one that failed with why. */
+export type TransferResult = {
+  paths: string[]
+  failures: { path: string; message: string }[]
+}
 
 /** How Copy Path writes a path: as is, or from the root folder it is under. */
 export type PathForm = 'absolute' | 'relative'
@@ -55,6 +64,12 @@ export type FileTreeApi = {
    * it, never over an existing entry; resolves with `target`.
    */
   movePath: (path: string, target: string) => Promise<string>
+  /** Moves entries inside the workspace into `folder` under their own names, never over an existing entry. */
+  movePathsInto: (paths: string[], folder: string) => Promise<TransferResult>
+  /** Copies entries inside the workspace into `folder`; a copy whose name is taken gets `name (1)`, `name (2)`… */
+  copyPathsInto: (paths: string[], folder: string) => Promise<TransferResult>
+  /** Copies files and folders the user dropped from outside the app into `folder` inside the workspace, named as copies are. */
+  copyDroppedFiles: (files: File[], folder: string) => Promise<TransferResult>
   /**
    * Creates an empty file or a folder in a workspace folder, never over an existing name; `name` may
    * hold `/`-separated folders, created as needed. Resolves with the new path.

@@ -8,7 +8,8 @@ import type {
   DirectoryEntry,
   DirectoryListing,
   LineRange,
-  PathForm
+  PathForm,
+  TransferResult
 } from '../../../shared/file-tree-api'
 import type { WorkspaceFolderKind } from '../../../shared/workspace-api'
 
@@ -55,6 +56,15 @@ type FileTreeState = {
     name: string,
     kind: DirectoryEntry['kind']
   ) => Promise<{ ok: true; path: string } | { ok: false; message: string }>
+  /** Entries Cut or Copy put aside for Paste; the app's own, not the system clipboard. */
+  clipboard: { paths: string[]; cut: boolean } | null
+  setClipboard: (paths: string[], cut: boolean) => void
+  /** Moves or copies the clipboard's entries into `folder`; a cut is used up once pasted. */
+  paste: (folder: string) => Promise<void>
+  /** Moves, or copies, entries of the tree into `folder`, as a drag does. */
+  transfer: (paths: string[], folder: string, copy: boolean) => Promise<void>
+  /** Copies files dropped from outside the app into `folder`. */
+  copyDropped: (files: File[], folder: string) => Promise<void>
   /** The entry the tree is revealing, until it shows its row (by `key`); `focus` moves focus to it. */
   locating: { path: string; key: string; focus: boolean } | null
   /** Expands the tree down to the entry at `path`, which the Files panel then selects. */
@@ -98,6 +108,21 @@ const failed = (error: unknown): void => {
   notify({ severity: 'error', title: 'Files', body: mainErrorMessage(error) })
 }
 
+/** One notice for the entries a move or copy couldn't take, each with why. */
+function reportFailures(result: TransferResult, copy: boolean): void {
+  if (result.failures.length === 0) return
+  const count = result.failures.length
+  notify({
+    severity: 'error',
+    title: `Couldn't ${copy ? 'copy' : 'move'} ${count === 1 ? 'an entry' : `${count} entries`}`,
+    body: result.failures
+      .map(
+        ({ path, message }) => `${path.slice(path.lastIndexOf(separatorOf(path)) + 1)}: ${message}`
+      )
+      .join('\n')
+  })
+}
+
 export const useFileTreeStore = create<FileTreeState>((set, get) => {
   let watched = ''
   /** Latest request per folder, so a slow older listing can't overwrite a newer one. */
@@ -133,6 +158,23 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => {
       .catch((error: unknown) => console.error('Watching folders failed:', error))
   }
 
+  /** Once a move or copy is done: its folders listed again at once, the first new entry selected, failures told. */
+  const settle = async (
+    request: Promise<TransferResult>,
+    folders: string[],
+    copy: boolean
+  ): Promise<void> => {
+    const result = await request.catch((error: unknown) => {
+      failed(error)
+      return null
+    })
+    // Listed before selecting, so the new row isn't shown while its old place still is.
+    for (const folder of new Set(folders)) if (get().listings[folder]) load(folder)
+    if (result === null) return
+    reportFailures(result, copy)
+    const first = result.paths[0]
+    if (first !== undefined) get().select(first, true)
+  }
   const load = (path: string): void => {
     const request = ++requestCount
     requests.set(path, request)
@@ -254,6 +296,25 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => {
         if (get().listings[folder]) load(folder)
       }
     },
+    clipboard: null,
+    setClipboard: (paths, cut) => set({ clipboard: paths.length > 0 ? { paths, cut } : null }),
+    paste: async (folder) => {
+      const clipboard = get().clipboard
+      if (!clipboard) return
+      // A cut moves once: pasting again would find the entries gone.
+      if (clipboard.cut) set({ clipboard: null })
+      await get().transfer(clipboard.paths, folder, !clipboard.cut)
+    },
+    transfer: (paths, folder, copy) =>
+      settle(
+        copy
+          ? window.desktop.copyPathsInto(paths, folder)
+          : window.desktop.movePathsInto(paths, folder),
+        [folder, ...(copy ? [] : paths.map(parentOf))],
+        copy
+      ),
+    copyDropped: (files, folder) =>
+      settle(window.desktop.copyDroppedFiles(files, folder), [folder], true),
     locating: null,
     select: (path, focus) => {
       const located = locateInTree(get().roots, path)

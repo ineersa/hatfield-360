@@ -36,12 +36,12 @@ tests/e2e/     Playwright tests against the built Electron app.
 
 Process boundary rules, enforced by lint (`.oxlintrc.json` overrides plus `config/oxlint/ipc-boundary-plugin.mjs`):
 
-| Layer      | May import                                                                            |
-| ---------- | ------------------------------------------------------------------------------------- |
-| `main`     | main modules, `src/shared`, Node and Electron (named imports only)                    |
-| `preload`  | `src/shared` and `contextBridge` / `ipcRenderer` from `electron`; no Node modules     |
-| `renderer` | renderer modules (`@/`), `src/shared`, browser libraries; no Electron or Node modules |
-| `shared`   | other `src/shared` code only; no Electron, Node, React or any process layer           |
+| Layer      | May import                                                                                     |
+| ---------- | ---------------------------------------------------------------------------------------------- |
+| `main`     | main modules, `src/shared`, Node and Electron (named imports only)                             |
+| `preload`  | `src/shared` and `contextBridge` / `ipcRenderer` / `webUtils` from `electron`; no Node modules |
+| `renderer` | renderer modules (`@/`), `src/shared`, browser libraries; no Electron or Node modules          |
+| `shared`   | other `src/shared` code only; no Electron, Node, React or any process layer                    |
 
 - Windows keep `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`. Don't loosen them.
 - The renderer talks to main only through `window.desktop`.
