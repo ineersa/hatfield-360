@@ -1,5 +1,10 @@
 import type { BoundedText, SessionContext, StatusEvent } from '../agent-status/status-protocol'
-import { MAIL_APP_SENDER, type MailAgent, type MailMessage } from './agent-mail-protocol'
+import {
+  MAIL_APP_SENDER,
+  type MailAgent,
+  type MailMessage,
+  type MailProvider
+} from './agent-mail-protocol'
 import { turnCompletedNotice } from './worker-notices'
 import { scalarLength, scalarSlice } from './worker-reading'
 
@@ -157,12 +162,13 @@ export function matchesDeliveredText(report: BoundedText, delivered: DeliveredPr
   )
 }
 
-/** Provider harness notifications delivered via the prompt hook with unknown origin, never typed by a person. */
+/** Claude harness notifications delivered via the prompt hook with unknown origin, never typed by a person. */
 export function isHarnessPrompt(
+  provider: MailProvider | null,
   origin: Extract<StatusEvent, { kind: 'prompt.submitted' }>['origin'],
   report: BoundedText
 ): boolean {
-  if (origin !== 'unknown') return false
+  if (provider !== 'claude' || origin !== 'unknown') return false
   if (TASK_NOTIFICATION_PREFIX.test(report.text))
     return report.truncated || report.text.includes('</task-notification>')
   if (AGENT_MESSAGE_PREFIX.test(report.text))

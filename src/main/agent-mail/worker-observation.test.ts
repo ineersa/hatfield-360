@@ -456,32 +456,58 @@ describe('worker state-change notices', () => {
     ).toBe(true)
   })
 
-  it('identifies unknown-origin Claude harness notifications without dropping user prompts', () => {
+  it('identifies unknown-origin Claude harness notifications without dropping other providers or user prompts', () => {
     const taskNotification =
       '<task-notification>\n<task-id>b6hhzm0de</task-id>\n<status>completed</status>\n</task-notification>'
     expect(
-      isHarnessPrompt('unknown', {
+      isHarnessPrompt('claude', 'unknown', {
         text: taskNotification,
         totalLength: taskNotification.length,
         truncated: false
       })
     ).toBe(true)
     expect(
-      isHarnessPrompt('unknown', {
+      isHarnessPrompt('claude', 'unknown', {
         text: '<task-notification>\n<task-id>b6hhzm0de</task-id>\n<result>long output',
         totalLength: 6000,
         truncated: true
       })
     ).toBe(true)
+    const taskWithFollowup = `${taskNotification}\nThe cloud review produced findings.`
     expect(
-      isHarnessPrompt('unknown', {
-        text: `${taskNotification}\nThe cloud review produced findings.`,
-        totalLength: taskNotification.length + 36,
+      isHarnessPrompt('claude', 'unknown', {
+        text: taskWithFollowup,
+        totalLength: taskWithFollowup.length,
         truncated: false
       })
     ).toBe(true)
     expect(
-      isHarnessPrompt('user', {
+      isHarnessPrompt('claude', 'user', {
+        text: taskNotification,
+        totalLength: taskNotification.length,
+        truncated: false
+      })
+    ).toBe(false)
+
+    // Non-Claude providers (e.g. AGY, which reports user prompts with origin 'unknown') are never filtered.
+    const pastedInAgy =
+      '<task-notification>\n<task-id>b6hhzm0de</task-id>\n<status>failed</status>\n</task-notification>\nWhy did this fail?'
+    expect(
+      isHarnessPrompt('agy', 'unknown', {
+        text: pastedInAgy,
+        totalLength: pastedInAgy.length,
+        truncated: false
+      })
+    ).toBe(false)
+    expect(
+      isHarnessPrompt('hatfield', 'unknown', {
+        text: taskNotification,
+        totalLength: taskNotification.length,
+        truncated: false
+      })
+    ).toBe(false)
+    expect(
+      isHarnessPrompt(null, 'unknown', {
         text: taskNotification,
         totalLength: taskNotification.length,
         truncated: false
@@ -491,21 +517,28 @@ describe('worker state-change notices', () => {
     const agentMessage =
       '<agent-message from="aee7c84e8148ef198">\n[Subagent hand-back] Finished check.\n</agent-message>'
     expect(
-      isHarnessPrompt('unknown', {
+      isHarnessPrompt('claude', 'unknown', {
         text: agentMessage,
         totalLength: agentMessage.length,
         truncated: false
       })
     ).toBe(true)
     expect(
-      isHarnessPrompt('unknown', {
+      isHarnessPrompt('claude', 'unknown', {
         text: '<agent-message from="aee7c84e8148ef198">\n[Subagent hand-back] Long report...',
         totalLength: 5200,
         truncated: true
       })
     ).toBe(true)
     expect(
-      isHarnessPrompt('user', {
+      isHarnessPrompt('claude', 'user', {
+        text: agentMessage,
+        totalLength: agentMessage.length,
+        truncated: false
+      })
+    ).toBe(false)
+    expect(
+      isHarnessPrompt('agy', 'unknown', {
         text: agentMessage,
         totalLength: agentMessage.length,
         truncated: false
@@ -514,14 +547,14 @@ describe('worker state-change notices', () => {
 
     // User prose or pasted content must never be dropped.
     expect(
-      isHarnessPrompt('unknown', {
+      isHarnessPrompt('claude', 'unknown', {
         text: 'Why did <task-notification> show up?',
         totalLength: 36,
         truncated: false
       })
     ).toBe(false)
     expect(
-      isHarnessPrompt('unknown', {
+      isHarnessPrompt('claude', 'unknown', {
         text: '<pasted_content id="e900">\nUser pasted text\n</pasted_content>',
         totalLength: 62,
         truncated: false

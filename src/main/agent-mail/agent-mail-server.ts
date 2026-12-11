@@ -17,6 +17,7 @@ import {
   type MailAgent,
   type MailError,
   type MailMessage,
+  type MailProvider,
   type MailRecentSession,
   type MailReply,
   type MailRequest
@@ -141,7 +142,11 @@ export class AgentMailServer {
         this.#observeConversation(change.launchId)
         if (
           change.event.kind === 'prompt.submitted' &&
-          (isHarnessPrompt(change.event.origin, change.event.text) ||
+          (isHarnessPrompt(
+            this.#provider(change.launchId),
+            change.event.origin,
+            change.event.text
+          ) ||
             this.#delivered
               .get(change.launchId)
               ?.some(
@@ -223,6 +228,11 @@ export class AgentMailServer {
     return live
       .filter((launch) => caller === undefined || this.#workers.sees(caller, launch, live))
       .map((launch) => this.#describe(launch, caller, live))
+  }
+
+  #provider(launchId: string): MailProvider | null {
+    const launch = this.#status.snapshot().find((entry) => entry.launchId === launchId)
+    return launch?.agent?.provider ?? launch?.session?.provider ?? null
   }
 
   #live(): LaunchStatus[] {

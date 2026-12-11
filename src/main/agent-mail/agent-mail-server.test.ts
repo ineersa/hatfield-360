@@ -1871,5 +1871,18 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       from: MAIL_APP_SENDER,
       text: `A prompt was submitted in worker ${claudeWorker.name}'s pane (origin unknown):\nPlease also check the README.`
     })
+
+    // 6. User pasting Claude-notification-shaped text into an AGY worker is NOT filtered.
+    const pastedInAgy =
+      '<task-notification>\n<task-id>b6hhzm0de</task-id>\n<status>failed</status>\n</task-notification>\nWhy did this fail?'
+    await context.emit(agyWorker.credential, 'agy-worker-session', {
+      kind: 'prompt.submitted',
+      origin: 'unknown',
+      text: { text: pastedInAgy, totalLength: pastedInAgy.length, truncated: false }
+    })
+    expect(await mailFrom(lead)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: `A prompt was submitted in worker ${agyWorker.name}'s pane (origin unknown):\n${pastedInAgy}`
+    })
   })
 })
