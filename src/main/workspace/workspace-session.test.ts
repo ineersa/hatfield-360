@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -96,6 +96,101 @@ describe('WorkspaceStore generated workspace Save As and Duplicate', () => {
 
       const files = await readdir(store.workspacesFolder())
       expect(files).toContain(`${initial.name}.hatfield-workspace`)
+    })
+  })
+
+  it('does not delete a generated workspace when Save As targets the same file through a symlink', async () => {
+    await withTempDir(async (dir) => {
+      const userData = join(dir, 'user-data')
+      const project = join(dir, 'project')
+      const symlinkDir = join(dir, 'workspaces-link')
+      await mkdir(project)
+      const store = new WorkspaceStore(
+        () => userData,
+        () => true
+      )
+      try {
+        const initial = await store.view()
+        await store.addFolder(project)
+        await symlink(store.workspacesFolder(), symlinkDir)
+
+        const viaSymlink = join(symlinkDir, `${initial.name}.hatfield-workspace`)
+        await store.saveWorkspaceAs(viaSymlink, 'save-as')
+
+        const files = await readdir(store.workspacesFolder())
+        expect(files).toContain(`${initial.name}.hatfield-workspace`)
+        expect(JSON.parse(await readFile(viaSymlink, 'utf8'))).toEqual({
+          version: 1,
+          folders: [{ path: project, kind: 'folder' }]
+        })
+        await expect(
+          store.saveWorkspaceAs(join(symlinkDir, 'default.hatfield-workspace'), 'save-as')
+        ).rejects.toThrow('Choose another place for the workspace.')
+      } finally {
+        await store.shutdown()
+      }
+    })
+  })
+})
+
+describe('WorkspaceStore default workspace lock across all open paths', () => {
+  it('recognizes default.hatfield-workspace when opened via file picker, symlink, or state.current', async () => {
+    await withTempDir(async (dir) => {
+      const userData = join(dir, 'user-data')
+      const symlinkDir = join(dir, 'workspaces-link')
+      const first = new WorkspaceStore(() => userData)
+      const second = new WorkspaceStore(
+        () => userData,
+        () => true
+      )
+      const defaultFile = join(userData, 'workspaces', 'default.hatfield-workspace')
+      try {
+        const firstView = await first.view()
+        expect(firstView.name).toBe('Default Workspace')
+        expect(firstView.file).toBeNull()
+        await symlink(first.workspacesFolder(), symlinkDir)
+
+        // Opening the default workspace file on the holding store keeps it as Default Workspace and retains the lock.
+        await first.openWorkspaceFile(defaultFile)
+        await first.openWorkspaceFile(join(symlinkDir, 'default.hatfield-workspace'))
+        expect((await first.view()).file).toBeNull()
+
+        // Another instance cannot bypass the lock via openWorkspaceFile (direct or symlinked).
+        await second.view()
+        await expect(second.openWorkspaceFile(defaultFile)).rejects.toThrow(
+          'Default Workspace is already open in another Hatfield 360 window.'
+        )
+        await expect(
+          second.openWorkspaceFile(join(symlinkDir, 'default.hatfield-workspace'))
+        ).rejects.toThrow('Default Workspace is already open in another Hatfield 360 window.')
+
+        // A store starting with state.current pointing at default.hatfield-workspace still obeys the lock.
+        await writeFile(
+          join(userData, 'state.json'),
+          JSON.stringify({ version: 1, current: defaultFile, recent: [] })
+        )
+        const third = new WorkspaceStore(() => userData)
+        try {
+          const thirdView = await third.view()
+          expect(thirdView.name).toMatch(/^[a-z]+-[a-z]+$/)
+          expect(thirdView.file).not.toBeNull()
+        } finally {
+          await third.shutdown()
+        }
+      } finally {
+        await second.shutdown()
+        await first.shutdown()
+      }
+
+      // Once the holder shuts down, a store with state.current pointing at default.hatfield-workspace acquires it as Default Workspace.
+      const fourth = new WorkspaceStore(() => userData)
+      try {
+        const fourthView = await fourth.view()
+        expect(fourthView.name).toBe('Default Workspace')
+        expect(fourthView.file).toBeNull()
+      } finally {
+        await fourth.shutdown()
+      }
     })
   })
 })

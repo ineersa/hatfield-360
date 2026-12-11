@@ -1,6 +1,6 @@
 import type { PaneLeaf, PaneLayout, TerminalLayout } from '../../shared/terminal-workspace-api'
 import { pinKey } from '../../shared/pinned-session'
-import { readdir, rename, stat, unlink } from 'node:fs/promises'
+import { readdir, realpath, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { isPathInside } from '../files/path-containment'
 import { acquireDefaultWorkspaceLock, type DefaultWorkspaceLock } from './default-workspace-lock'
@@ -69,6 +69,33 @@ async function isFile(path: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+async function canonicalPath(path: string): Promise<string> {
+  const absolute = resolve(path)
+  try {
+    return await realpath(absolute)
+  } catch {
+    const parent = dirname(absolute)
+    if (parent === absolute) return absolute
+    return join(await canonicalPath(parent), basename(absolute))
+  }
+}
+
+async function isSameExistingFile(a: string, b: string): Promise<boolean> {
+  try {
+    const [statA, statB] = await Promise.all([stat(a, { bigint: true }), stat(b, { bigint: true })])
+    return statA.dev === statB.dev && statA.ino === statB.ino
+  } catch {
+    return false
+  }
+}
+
+async function isSamePath(a: string, b: string): Promise<boolean> {
+  if (resolve(a) === resolve(b)) return true
+  if (await isSameExistingFile(a, b)) return true
+  const [canonA, canonB] = await Promise.all([canonicalPath(a), canonicalPath(b)])
+  return canonA === canonB
 }
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error))
@@ -311,7 +338,12 @@ export class WorkspaceStore {
 
   openWorkspaceFile(file: string): Promise<void> {
     return this.change(async (session) => {
-      const workspace = await loadWorkspaceFile(resolve(file))
+      const resolved = resolve(file)
+      if (await isSamePath(resolved, this.defaultFile())) {
+        await this.openDefault(session)
+        return
+      }
+      const workspace = await loadWorkspaceFile(resolved)
       await this.switchTo(session, workspace, remembered(session.state, workspace.file))
     })
   }
@@ -326,9 +358,11 @@ export class WorkspaceStore {
       const { workspace } = session
       if (workspace.problem) throw new Error(workspace.problem)
       const target = withWorkspaceExtension(file)
-      if (target === this.defaultFile()) throw new Error('Choose another place for the workspace.')
-      const renameGenerated =
-        mode === 'save-as' && workspace.generated === true && target !== workspace.file
+      if (await isSamePath(target, this.defaultFile())) {
+        throw new Error('Choose another place for the workspace.')
+      }
+      const sameDestination = await isSamePath(target, workspace.file)
+      const renameGenerated = mode === 'save-as' && workspace.generated === true && !sameDestination
       const sourceInstructions = workspace.instructions ?? defaultInstructionsFile(workspace.file)
       const targetInstructions = defaultInstructionsFile(target)
       // The copy starts with the map's contents in a file of its own, beside the new workspace file.
@@ -347,7 +381,7 @@ export class WorkspaceStore {
         renameGenerated &&
         copiedInstructions &&
         workspace.instructions === undefined &&
-        sourceInstructions !== targetInstructions
+        !(await isSamePath(sourceInstructions, targetInstructions))
       ) {
         await unlink(sourceInstructions).catch((error: unknown) => {
           if (!hasCode(error, 'ENOENT')) {
@@ -379,6 +413,10 @@ export class WorkspaceStore {
       if (target.kind === 'folder') {
         if (!(await isDirectory(target.path))) return 'missing'
         await this.addFolderTo(session, target.path)
+        return 'opened'
+      }
+      if (await isSamePath(target.path, this.defaultFile())) {
+        await this.openDefault(session)
         return 'opened'
       }
       if (!(await isFile(target.path))) return 'missing'
@@ -552,8 +590,9 @@ export class WorkspaceStore {
     cleanupGenerated: PreviousGeneratedCleanup = 'auto'
   ): Promise<void> {
     const previous = session.workspace
+    const sameFile = await isSamePath(previous.file, workspace.file)
     const removePrevious =
-      previous.file !== workspace.file &&
+      !sameFile &&
       (cleanupGenerated === 'always'
         ? previous.generated === true && !previous.isDefault
         : cleanupGenerated === 'auto' && (await this.isUnusedGeneratedWorkspace(previous)))
@@ -653,7 +692,7 @@ export class WorkspaceStore {
     if (this.startWithNewWorkspace()) {
       return this.createGeneratedWorkspace()
     }
-    if (state.current) {
+    if (state.current && !(await isSamePath(state.current, this.defaultFile()))) {
       try {
         return { workspace: await loadWorkspaceFile(state.current), state }
       } catch (error) {

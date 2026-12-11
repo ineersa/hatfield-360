@@ -6,7 +6,7 @@ A Hatfield 360 workspace stores its folders (projects and plain folders), saved 
 
 - **Default Workspace** is app-owned and stored at `<userData>/workspaces/default.hatfield-workspace`.
 - On a normal launch, Hatfield 360 reopens the last open workspace recorded in `<userData>/state.json`, or opens Default Workspace when none was open.
-- Only one running instance may hold Default Workspace at a time (tracked via `<userData>/workspaces/default.lock`, backed by a per-instance Unix socket and PID check). When the holding instance switches to another workspace or exits, the lock is released. A lock left behind by a crashed instance is detected immediately as stale and replaced on the next launch.
+- Only one running instance may hold Default Workspace at a time (enforced by an OS-level exclusive file lock on `<userData>/workspaces/default.lock`). When the holding instance switches to another workspace, exits, or crashes, the kernel releases the lock immediately so the next launch can open Default Workspace again.
 
 ## Opening a new workspace
 
