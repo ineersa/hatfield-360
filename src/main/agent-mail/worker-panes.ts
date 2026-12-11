@@ -10,6 +10,7 @@ import { terminalSessions } from '../terminal/terminal-sessions'
 import { listRecentCatalog } from '../workspace/recent-catalog'
 import { workspaceStore } from '../workspace/workspace-store'
 import type { SavedConversation, WorkerHost, WorkerLaunch } from './worker-host'
+import { interruptKey } from './worker-launch-args'
 import { workerRecordsFile } from './worker-records-file'
 
 /** How long the window has to open or close a worker's pane before its lead is told it failed. */
@@ -105,8 +106,7 @@ export function workerPanes(): WorkerHost {
     stopTurn: (launchId) => {
       const pane = launchPane(launchId)
       if (!pane) return Promise.reject(new Error("The worker's pane is gone."))
-      // Escape interrupts a turn in Claude Code and Hatfield.
-      terminalSessions.write(pane.owner, pane.terminalId, '\x1b')
+      terminalSessions.write(pane.owner, pane.terminalId, interruptKey(pane.provider))
       return Promise.resolve()
     },
     closePane: (launchId) => {

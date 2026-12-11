@@ -1,5 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { AGENT_PROVIDERS, type AgentProvider } from '../../../../shared/agent-api'
+import {
+  AGENT_PROVIDER_LIST,
+  AGENT_PROVIDERS,
+  type AgentProvider
+} from '../../../../shared/agent-api'
 import { checkAgentProfile } from '../../../../shared/agent-profile'
 import { isPlainObject } from '../../../../shared/plain-object'
 import { useSettingsStore } from '@/state/settings-store'
@@ -131,8 +135,9 @@ export function AgentLaunchSettings(): React.JSX.Element {
         accepted: it would replace each resumed conversation&apos;s own choice. On Windows, use a
         native .exe, not a command or PowerShell shim.
       </p>
-      <ProfileFields provider="hatfield" />
-      <ProfileFields provider="claude" />
+      {AGENT_PROVIDER_LIST.map((provider) => (
+        <ProfileFields key={provider} provider={provider} />
+      ))}
       <p className="type-hint">
         The workspace chat (New Chat) and commit messages run Claude Code from this profile, with
         its arguments and environment, and its own login: API keys in the environment are not used.

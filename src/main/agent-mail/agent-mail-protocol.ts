@@ -9,7 +9,7 @@ export const MAIL_APP_SENDER = 'hatfield-360'
 /** How a worker addresses its lead, whatever the lead's current name. */
 export const MAIL_LEAD_ADDRESS = 'lead'
 
-export type MailProvider = 'hatfield' | 'claude'
+export type MailProvider = 'hatfield' | 'claude' | 'agy'
 
 export type MailAgent = {
   name: string
@@ -322,8 +322,9 @@ export function parseMailRequest(input: unknown): MailRequest | null {
   }
 }
 
-const isProvider = (value: unknown): value is MailProvider =>
-  value === 'hatfield' || value === 'claude'
+export const MAIL_PROVIDERS: readonly MailProvider[] = ['claude', 'hatfield', 'agy']
+export const isProvider = (value: unknown): value is MailProvider =>
+  MAIL_PROVIDERS.some((provider) => provider === value)
 
 const isMessage = (value: unknown): value is MailMessage =>
   isRecord(value) &&

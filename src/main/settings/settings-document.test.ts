@@ -191,14 +191,14 @@ describe('parseSettings', () => {
       problems: [
         'settings.json is not valid JSON (line 3: comma expected); keeping the previous settings.'
       ],
-      unusableProfiles: ['agents.hatfield', 'agents.claude']
+      unusableProfiles: ['agents.hatfield', 'agents.claude', 'agents.agy']
     })
     expect(parseSettings('[1, 2]', lastGood)).toEqual({
       values: lastGood,
       customized: [],
       editable: false,
       problems: ['settings.json must be a JSON object; keeping the previous settings.'],
-      unusableProfiles: ['agents.hatfield', 'agents.claude']
+      unusableProfiles: ['agents.hatfield', 'agents.claude', 'agents.agy']
     })
   })
 

@@ -1,7 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
 import { isPathInside } from '../files/path-containment'
 import type { WebContents } from 'electron'
 import type {
@@ -20,6 +18,7 @@ import { AgentNotificationPolicy } from './agent-notifications'
 import { agentStatusServer } from './status-server'
 import { agentMailServer } from '../agent-mail/agent-mail-server'
 import { CHANNEL_WARNING_OPTION, claudeChannelArgs } from '../agent-mail/agent-channel-launch'
+import { providerDataDir } from './provider-data-dir'
 
 const records = new Map<
   string,
@@ -67,9 +66,15 @@ export function agentSnapshot(owner: WebContents): AgentSnapshot {
 /** The window and terminal a launch runs in. */
 export function launchPane(
   launchId: string
-): { owner: WebContents; terminalId: string } | undefined {
+): { owner: WebContents; terminalId: string; provider: AgentProvider } | undefined {
   const launch = launches.get(launchId)
-  return launch && { owner: launch.owner, terminalId: launch.session.terminalId }
+  return (
+    launch && {
+      owner: launch.owner,
+      terminalId: launch.session.terminalId,
+      provider: launch.session.provider
+    }
+  )
 }
 
 export function resumeDirectory(session: AgentSession): string | null {
@@ -360,20 +365,12 @@ export function trackAgentSessions(
     }
     const terminalId = randomUUID()
     const endpoint = await agentStatusServer.start().catch(() => undefined)
+    const dataDir = providerDataDir(provider, profile, request.cwd)
     const credential = endpoint
       ? agentStatusServer.registerLaunch({
           terminalId,
           cwd: request.cwd,
-          ...(provider === 'claude'
-            ? {
-                claudeConfigDir: resolve(
-                  request.cwd,
-                  profile.env.CLAUDE_CONFIG_DIR ??
-                    process.env.CLAUDE_CONFIG_DIR ??
-                    join(profile.env.HOME ?? homedir(), '.claude')
-                )
-              }
-            : {}),
+          ...(dataDir === undefined ? {} : { dataDir }),
           agent: { provider, project }
         })
       : undefined

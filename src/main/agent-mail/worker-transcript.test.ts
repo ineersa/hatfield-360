@@ -172,3 +172,62 @@ it('pages replies by Unicode scalars without splitting a surrogate pair', () => 
     nextCursor: null
   })
 })
+
+const agySession = '7346ae7c-f1d4-49ff-87a4-882e09609712'
+const agyText =
+  '{"step_index":0,"type":"USER_INPUT","content":"<USER_REQUEST>\\nFix it\\n</USER_REQUEST>\\n<ADDITIONAL_METADATA>now</ADDITIONAL_METADATA>"}\n{"step_index":1,"type":"PLANNER_RESPONSE","thinking":"hidden","tool_calls":[{"name":"read_file","args":{"Path":"a.ts"}}]}\n{"step_index":2,"type":"GENERIC","content":"secret output"}\n{"step_index":3,"type":"PLANNER_RESPONSE","content":"Fixed it"}\n'
+
+async function agyTranscript(files: Record<string, string>) {
+  const root = await mkdtemp(join(tmpdir(), 'h360-transcript-'))
+  directories.push(root)
+  const cwd = join(root, 'project')
+  const data = join(root, 'antigravity-cli')
+  const logs = join(data, 'brain', agySession, '.system_generated', 'logs')
+  await mkdir(cwd, { recursive: true })
+  await mkdir(logs, { recursive: true })
+  for (const [name, text] of Object.entries(files)) await writeFile(join(logs, name), text)
+  return { cwd, data, logs }
+}
+
+it('reads AGY user requests and replies newest first, with tool records only when asked', async () => {
+  const { cwd, data, logs } = await agyTranscript({ 'transcript.jsonl': agyText })
+  const path = join(logs, 'transcript.jsonl')
+  const read = (tools: boolean) =>
+    readWorkerTranscript(path, 'agy', agySession, cwd, tools, undefined, 4000, data)
+  expect((await read(false))?.content).toBe(
+    '{"role":"assistant","text":"Fixed it","turn":null}\n{"role":"user","text":"Fix it","turn":null}\n'
+  )
+  expect((await read(true))?.content).toBe(
+    '{"role":"assistant","text":"Fixed it","turn":null}\n{"role":"tool","text":"secret output","turn":null}\n{"role":"tool","text":"{\\"name\\":\\"read_file\\",\\"args\\":{\\"Path\\":\\"a.ts\\"}}","turn":null}\n{"role":"user","text":"Fix it","turn":null}\n'
+  )
+})
+
+it('reads the untruncated AGY transcript when one sits beside the reported one', async () => {
+  const { cwd, data, logs } = await agyTranscript({
+    'transcript.jsonl': '{"type":"PLANNER_RESPONSE","content":"Fixed…"}\n',
+    'transcript_full.jsonl': '{"type":"PLANNER_RESPONSE","content":"Fixed it all"}\n'
+  })
+  const result = await readWorkerTranscript(
+    join(logs, 'transcript.jsonl'),
+    'agy',
+    agySession,
+    cwd,
+    false,
+    undefined,
+    4000,
+    data
+  )
+  expect(result?.content).toBe('{"role":"assistant","text":"Fixed it all","turn":null}\n')
+})
+
+it('refuses AGY transcripts of another conversation or outside its data folder', async () => {
+  const { cwd, data, logs } = await agyTranscript({ 'transcript.jsonl': agyText })
+  const path = join(logs, 'transcript.jsonl')
+  const other = 'a0000000-0000-4000-8000-000000000000'
+  expect(
+    (await readWorkerTranscript(path, 'agy', other, cwd, false, undefined, 4000, data))?.content
+  ).toBe('Transcript location does not match the worker session.')
+  expect(
+    (await readWorkerTranscript(path, 'agy', agySession, cwd, false, undefined, 4000, cwd))?.content
+  ).toBe('Transcript location does not match the worker session.')
+})

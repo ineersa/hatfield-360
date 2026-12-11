@@ -145,6 +145,13 @@ describe.skipIf(process.platform === 'win32')('agent status socket', () => {
     ).toEqual([accepted])
   })
 
+  it('accepts an AGY launch reporting itself as AGY', async () => {
+    await server.start()
+    const { event, start, send } = session(server)
+    expect(await send(event(4, { ...start, provider: 'agy' }))).toEqual([accepted])
+    expect(server.snapshot()[0]?.session).toMatchObject({ provider: 'agy', id: 'provider-session' })
+  })
+
   it('validates schedules, turn triggers and responses, and replaces schedules with each snapshot', async () => {
     await server.start()
     const { event, start, send } = session(server)

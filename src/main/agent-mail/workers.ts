@@ -1,14 +1,15 @@
 import type { AgentStatusServer } from '../agent-status/status-server'
 import type { StatusEvent } from '../agent-status/status-protocol'
-import type {
-  MailAgent,
-  MailClosedWorker,
-  MailError,
-  MailProvider,
-  MailRecentSession,
-  MailReply,
-  MailRequest,
-  WorkerRead
+import {
+  isProvider,
+  type MailAgent,
+  type MailClosedWorker,
+  type MailError,
+  type MailProvider,
+  type MailRecentSession,
+  type MailReply,
+  type MailRequest,
+  type WorkerRead
 } from './agent-mail-protocol'
 import { PEER_GROUP_COUNT } from '../../shared/agent-api'
 import { conversationKey } from '../../shared/recent-conversation'
@@ -78,8 +79,6 @@ function conversationOf(launch: LaunchStatus): string | undefined {
 }
 
 const refused = (id: number, error: MailError): Result => ({ type: 'result', id, ok: false, error })
-const isProvider = (value: string): value is MailProvider =>
-  value === 'claude' || value === 'hatfield'
 
 /** Which launches are workers, whose they are, and the lead's requests that start, resume, stop and close them. */
 export class Workers {
@@ -537,7 +536,7 @@ export class Workers {
             request.includeToolOutput ?? false,
             request.cursor,
             request.limit ?? 4000,
-            target.claudeConfigDir
+            target.dataDir
           )
         )
       return result({

@@ -31,7 +31,7 @@ export function conversationKey(
   const scope = resumeCwd ?? cwd
   return JSON.stringify([
     provider,
-    provider === 'claude' ? providerSessionId.toLowerCase() : providerSessionId,
+    provider === 'hatfield' ? providerSessionId : providerSessionId.toLowerCase(),
     provider === 'hatfield' && scope !== null ? (scopeAliases?.get(scope) ?? scope) : null
   ])
 }

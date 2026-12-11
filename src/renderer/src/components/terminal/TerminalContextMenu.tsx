@@ -1,5 +1,9 @@
 import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
-import type { AgentProvider } from '../../../../shared/agent-api'
+import {
+  AGENT_PROVIDER_LIST,
+  AGENT_PROVIDERS,
+  type AgentProvider
+} from '../../../../shared/agent-api'
 import type { Terminal } from '@xterm/xterm'
 import { Clipboard, Columns2, Copy, Eraser, Move, Rows2, X } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
@@ -98,14 +102,16 @@ export function TerminalContextMenu({
           Rearrange Panes
         </ContextMenuItem>
         <ContextMenuSeparator />
-        <ContextMenuItem disabled={!launchable} onSelect={() => launchSplit('hatfield')}>
-          <AgentProviderIcon provider="hatfield" />
-          Launch Hatfield in New Split
-        </ContextMenuItem>
-        <ContextMenuItem disabled={!launchable} onSelect={() => launchSplit('claude')}>
-          <AgentProviderIcon provider="claude" />
-          Launch Claude in New Split
-        </ContextMenuItem>
+        {AGENT_PROVIDER_LIST.map((provider) => (
+          <ContextMenuItem
+            key={provider}
+            disabled={!launchable}
+            onSelect={() => launchSplit(provider)}
+          >
+            <AgentProviderIcon provider={provider} />
+            Launch {AGENT_PROVIDERS[provider]} in New Split
+          </ContextMenuItem>
+        ))}
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={withTerminal((terminal) => terminal.clear())}>
           <Eraser aria-hidden />

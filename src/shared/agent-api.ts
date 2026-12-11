@@ -1,8 +1,12 @@
 import type { RecentCatalog } from './recent-conversation'
 import type { TerminalSession } from './terminal-api'
 
-export const AGENT_PROVIDERS = { hatfield: 'Hatfield', claude: 'Claude' } as const
+export const AGENT_PROVIDERS = { hatfield: 'Hatfield', claude: 'Claude', agy: 'AGY' } as const
 export type AgentProvider = keyof typeof AGENT_PROVIDERS
+/** Every provider, in the order menus and Settings list them. */
+export const AGENT_PROVIDER_LIST: readonly AgentProvider[] = ['hatfield', 'claude', 'agy']
+export const isAgentProvider = (value: unknown): value is AgentProvider =>
+  AGENT_PROVIDER_LIST.some((provider) => provider === value)
 export type AgentProfile = {
   executable: string
   args: string[]

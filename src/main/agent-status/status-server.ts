@@ -25,7 +25,8 @@ const maxRequestsPerSecond = 128
 type Placement = {
   terminalId: string
   cwd: string
-  claudeConfigDir?: string
+  /** Where the provider keeps transcripts; a transcript it reports outside it isn't read. */
+  dataDir?: string
   /** Set for agents the app launched itself; other agents' messages show them by it. */
   agent?: { provider: Registration['provider']; project: string | null }
 }
