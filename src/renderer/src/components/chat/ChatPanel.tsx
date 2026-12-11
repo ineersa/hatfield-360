@@ -1,5 +1,5 @@
 import { FilePen, ImagePlus, Map as MapIcon, Plus, X } from 'lucide-react'
-import { useLayoutEffect, useRef } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   Confirmation,
   ConfirmationAccepted,
@@ -26,7 +26,8 @@ import {
   PromptInputSubmit,
   PromptInputTextarea,
   PromptInputTools,
-  usePromptInputAttachments
+  usePromptInputAttachments,
+  usePromptInputController
 } from '@/components/ai-elements/prompt-input'
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning'
 import { Shimmer } from '@/components/ai-elements/shimmer'
@@ -278,7 +279,99 @@ function promptImages(files: PromptInputMessage['files']): ChatImage[] {
   return images
 }
 
+/** The '/' menu: the agent's commands whose names start with what follows a leading `/`. */
+function useCommandMenu() {
+  const commands = useChatStore((state) => state.commands)
+  const { textInput } = usePromptInputController()
+  // The text Escape closed the menu on; typing on opens it again.
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const listId = useId()
+  const query = /^\/(\S*)$/.exec(textInput.value)?.[1]?.toLowerCase()
+  const matches =
+    query === undefined || textInput.value === dismissed
+      ? []
+      : commands.filter((command) => command.name.toLowerCase().startsWith(query))
+  const active = matches.find((command) => command.name === selected) ?? matches[0]
+  const choose = (name: string): void => {
+    textInput.setInput(`/${name} `)
+    setSelected(null)
+  }
+  // Only while the menu is open: otherwise the keys do what the prompt box does with them.
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (active === undefined || event.nativeEvent.isComposing) return
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      const next = matches[(matches.indexOf(active) + step + matches.length) % matches.length]
+      setSelected(next?.name ?? null)
+    } else if (event.key === 'Enter' || event.key === 'Tab') choose(active.name)
+    else if (event.key === 'Escape') setDismissed(textInput.value)
+    else return
+    event.preventDefault()
+    // Escape here closes the menu, not the turn.
+    event.stopPropagation()
+  }
+  const optionId = (index: number): string => `${listId}-${index}`
+  const activeIndex = active === undefined ? -1 : matches.indexOf(active)
+  const textarea =
+    active === undefined
+      ? { onKeyDown }
+      : {
+          onKeyDown,
+          'aria-autocomplete': 'list' as const,
+          'aria-controls': listId,
+          'aria-activedescendant': optionId(activeIndex)
+        }
+  const menu =
+    active === undefined ? null : (
+      <div
+        id={listId}
+        role="listbox"
+        aria-label="Commands"
+        className="absolute inset-x-2 bottom-full z-10 max-h-64 overflow-y-auto rounded-popup border border-popover-border bg-popover p-1 shadow-lg"
+        // Keeps the focus in the prompt box when a row is clicked.
+        onMouseDown={(event) => event.preventDefault()}
+      >
+        {matches.map((command, index) => (
+          <div
+            key={command.name}
+            id={optionId(index)}
+            role="option"
+            aria-selected={index === activeIndex}
+            ref={index === activeIndex ? (row) => row?.scrollIntoView({ block: 'nearest' }) : null}
+            onClick={() => choose(command.name)}
+            onPointerMove={() => setSelected(command.name)}
+            className="flex cursor-default flex-col rounded-component px-2 py-1 aria-selected:bg-hover"
+          >
+            <span className="type-body">
+              /{command.name}
+              {command.hint === null ? null : (
+                <span className="text-muted-foreground"> {command.hint}</span>
+              )}
+            </span>
+            {command.description === '' ? null : (
+              <span className="type-hint line-clamp-2 text-muted-foreground">
+                {command.description}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+    )
+  return { menu, textarea }
+}
+
 function Composer(): React.JSX.Element {
+  return (
+    <PromptInputProvider>
+      <ComposerForm />
+    </PromptInputProvider>
+  )
+}
+
+function ComposerForm(): React.JSX.Element {
+  const commandMenu = useCommandMenu()
   const status = useChatStore((state) => state.status)
   const send = useChatStore((state) => state.send)
   const stop = useChatStore((state) => state.stop)
@@ -286,9 +379,10 @@ function Composer(): React.JSX.Element {
   const reportComposer = useChatStore((state) => state.reportComposer)
   const busy = status === 'busy'
   return (
-    <PromptInputProvider>
+    <div className="relative shrink-0">
+      {commandMenu.menu}
       <PromptInput
-        className="shrink-0 p-2"
+        className="p-2"
         accept={CHAT_IMAGE_TYPES.join(',')}
         multiple
         maxFiles={images ? CHAT_IMAGE_CAP : 0}
@@ -327,6 +421,7 @@ function Composer(): React.JSX.Element {
             autoFocus
             placeholder="Ask about the workspace. @selection and @file refer to the editor."
             disabled={status === 'ended' || status === 'none'}
+            {...commandMenu.textarea}
           />
         </PromptInputBody>
         <PromptInputFooter>
@@ -341,7 +436,7 @@ function Composer(): React.JSX.Element {
           />
         </PromptInputFooter>
       </PromptInput>
-    </PromptInputProvider>
+    </div>
   )
 }
 

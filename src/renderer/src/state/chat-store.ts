@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type {
+  ChatCommand,
   ChatConfigId,
   ChatConfigOption,
   ChatEvent,
@@ -31,6 +32,8 @@ type ChatState = {
   status: ChatStatus
   items: ChatItem[]
   configOptions: ChatConfigOption[]
+  /** The commands the chat's agent advertises, offered when the prompt starts with `/`. */
+  commands: ChatCommand[]
   /** Whether the chat's agent takes images in a prompt. */
   images: boolean
   /** A problem with the last action (a prompt that couldn't expand, a failed start). */
@@ -86,6 +89,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   status: 'none',
   items: [],
   configOptions: [],
+  commands: [],
   images: false,
   error: null,
   connect: () =>
@@ -99,11 +103,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
             items,
             status: 'ready',
             configOptions: event.configOptions,
-            images: event.images
+            images: event.images,
+            commands: event.commands
           })
           return
         case 'config':
           set({ items, configOptions: event.configOptions })
+          return
+        case 'commands':
+          set({ items, commands: event.commands })
           return
         case 'turn-end':
           set({ items, status: 'ready' })
@@ -129,6 +137,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       status: 'none',
       items: [],
       configOptions: [],
+      commands: [],
       images: false,
       error: null
     })
@@ -143,6 +152,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       status: 'starting',
       items: [],
       configOptions: [],
+      commands: [],
       images: false,
       error: null
     })

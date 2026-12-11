@@ -14,6 +14,7 @@ import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as z from 'zod'
 import {
+  type ChatCommand,
   type ChatConfigId,
   type ChatConfigOption,
   type ChatEvent,
@@ -73,6 +74,9 @@ export class ChatAgentSession {
   private mapSessionId: string | null = null
   private mapReply = ''
   private configOptions: ChatConfigOption[] = []
+  /** The chat session's commands, kept until `ready` carries them, then sent as they change. */
+  private commands: ChatCommand[] = []
+  private announced = false
   /** Whether the agent said it takes images in a prompt. */
   private images = false
   private readonly permissions = new Map<string, PendingPermission>()
@@ -127,7 +131,13 @@ export class ChatAgentSession {
       this.sessionId = session.sessionId
       this.configOptions = chatConfigOptions(session.configOptions)
       await this.applyDefaults()
-      this.send({ kind: 'ready', configOptions: this.configOptions, images: this.images })
+      this.announced = true
+      this.send({
+        kind: 'ready',
+        configOptions: this.configOptions,
+        images: this.images,
+        commands: this.commands
+      })
     } catch (error) {
       if (this.connectionLost?.aborted) await this.exited()
       this.fail(error)
@@ -271,12 +281,24 @@ export class ChatAgentSession {
             params.update.content.type === 'text'
           )
             this.mapReply += params.update.content.text
-          if (params.sessionId !== this.sessionId && params.sessionId !== this.mapSessionId) return
+          // Agents advertise commands right after session/new, maybe before its answer is read:
+          // the chat's session is then the only one.
+          const chatSession = params.sessionId === (this.sessionId ?? params.sessionId)
+          const early =
+            this.sessionId === null && params.update.sessionUpdate === 'available_commands_update'
+          if (
+            params.sessionId !== this.sessionId &&
+            params.sessionId !== this.mapSessionId &&
+            !early
+          )
+            return
           for (const body of chatEventsFor(params.update)) {
-            if (body.kind === 'config') {
-              // The map session's settings aren't the chat's.
-              if (params.sessionId !== this.sessionId) continue
-              this.configOptions = body.configOptions
+            // The map session's settings and commands aren't the chat's.
+            if ((body.kind === 'config' || body.kind === 'commands') && !chatSession) continue
+            if (body.kind === 'config') this.configOptions = body.configOptions
+            if (body.kind === 'commands') {
+              this.commands = body.commands
+              if (!this.announced) continue
             }
             this.send(body)
           }

@@ -6,7 +6,9 @@ import type {
   ToolCallContent
 } from '@agentclientprotocol/sdk/unstable'
 import {
+  CHAT_COMMAND_CAP,
   CHAT_CONFIG_IDS,
+  type ChatCommand,
   type ChatConfigId,
   type ChatConfigOption,
   type ChatEventBody,
@@ -43,6 +45,34 @@ export function chatConfigOptions(
     })
   }
   return shown
+}
+
+const COMMAND_NAME_MAX = 64
+const COMMAND_TEXT_MAX = 500
+
+const cut = (text: string): string =>
+  text.length > COMMAND_TEXT_MAX ? `${text.slice(0, COMMAND_TEXT_MAX)}…` : text
+
+/**
+ * The commands an agent advertises, as the menu shows them. The list comes from the agent's
+ * process: an entry without a usable name or description is left out, and so is a repeated name.
+ */
+export function chatCommands(advertised: unknown): ChatCommand[] {
+  if (!Array.isArray(advertised)) return []
+  const commands: ChatCommand[] = []
+  const names = new Set<string>()
+  for (const entry of advertised as unknown[]) {
+    if (commands.length === CHAT_COMMAND_CAP) break
+    if (!isPlainObject(entry)) continue
+    const { name, description, input } = entry
+    if (typeof name !== 'string' || name === '' || name.length > COMMAND_NAME_MAX) continue
+    // `/<name>` must survive being typed: no whitespace inside it.
+    if (/\s/.test(name) || names.has(name) || typeof description !== 'string') continue
+    const hint = isPlainObject(input) && typeof input.hint === 'string' ? input.hint : ''
+    names.add(name)
+    commands.push({ name, description: cut(description), hint: hint === '' ? null : cut(hint) })
+  }
+  return commands
 }
 
 /** What a tool was asked to do: a command as typed, a path, else its arguments as JSON. */
@@ -96,6 +126,8 @@ export function chatEventsFor(update: SessionUpdate): ChatEventBody[] {
     }
     case 'config_option_update':
       return [{ kind: 'config', configOptions: chatConfigOptions(update.configOptions) }]
+    case 'available_commands_update':
+      return [{ kind: 'commands', commands: chatCommands(update.availableCommands) }]
     default:
       return []
   }
