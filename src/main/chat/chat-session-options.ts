@@ -90,26 +90,37 @@ export function newSessionRequest({
   }
 }
 
+/** The workspace's other folders, which Hatfield's ACP mode has no field for. */
+const otherFolders = (directories: string[]): string =>
+  directories.length > 0
+    ? [
+        '# Other workspace folders',
+        'The workspace also holds these folders; you may read them as well as the working directory:',
+        ...directories.map((directory) => `- ${directory}`)
+      ].join('\n')
+    : ''
+
 /**
  * A Hatfield session, temporary because the agent runs with `--temporary`. Hatfield has its own
- * tools and settings; the chat's prompt and the workspace instructions end its system prompt. The
- * map turn sends its prompt as the message, so it needs none.
+ * tools and settings; the chat's prompt, the workspace's other folders and its instructions end its
+ * system prompt. The map turn sends its prompt as the message, so it gets only the folders.
  */
 export function hatfieldSessionRequest({
   cwd,
+  additionalDirectories,
   instructions,
   purpose
-}: Pick<SessionSetup, 'cwd' | 'instructions'> & { purpose: 'chat' | 'map' }): NewSessionRequest {
+}: Pick<SessionSetup, 'cwd' | 'additionalDirectories' | 'instructions'> & {
+  purpose: 'chat' | 'map'
+}): NewSessionRequest {
+  const folders = otherFolders(additionalDirectories)
+  const text =
+    purpose === 'chat'
+      ? chatAppend([CHAT_INTRO, folders].filter(Boolean).join('\n\n'), instructions)
+      : folders
   return {
     cwd,
     mcpServers: [],
-    ...(purpose === 'chat'
-      ? {
-          systemPrompt: {
-            mode: 'append',
-            content: [{ type: 'text', text: chatAppend(CHAT_INTRO, instructions) }]
-          }
-        }
-      : {})
+    ...(text ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text }] } } : {})
   }
 }

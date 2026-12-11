@@ -101,12 +101,24 @@ export class ChatAgentSession {
         clientInfo: { name: 'hatfield-360', version: '1' }
       })
       this.images = initialized.agentCapabilities?.promptCapabilities?.image === true
+      if (
+        this.setup.provider === 'hatfield' &&
+        !initialized.agentCapabilities?.sessionCapabilities?.systemPrompt
+      )
+        throw new Error(
+          "This Hatfield is too old for the workspace chat: it doesn't take the chat's system prompt. Update Hatfield to v0.1.12 or later."
+        )
       const instructions = await this.setup.mapFile.instructions()
       const session = await agent.request(
         'session/new',
         this.setup.provider === 'hatfield'
           ? // Hatfield refuses MCP over ACP, which serves the playbook.
-            hatfieldSessionRequest({ cwd: this.setup.cwd, instructions, purpose: 'chat' })
+            hatfieldSessionRequest({
+              cwd: this.setup.cwd,
+              additionalDirectories: this.setup.additionalDirectories,
+              instructions,
+              purpose: 'chat'
+            })
           : newSessionRequest({
               cwd: this.setup.cwd,
               additionalDirectories: this.setup.additionalDirectories,
@@ -190,7 +202,12 @@ export class ChatAgentSession {
         'session/new',
         // Hatfield has no read-only tool set: only the prompt keeps its map turn from editing.
         this.setup.provider === 'hatfield'
-          ? hatfieldSessionRequest({ cwd: this.setup.cwd, instructions: '', purpose: 'map' })
+          ? hatfieldSessionRequest({
+              cwd: this.setup.cwd,
+              additionalDirectories: this.setup.additionalDirectories,
+              instructions: '',
+              purpose: 'map'
+            })
           : newSessionRequest({
               cwd: this.setup.cwd,
               additionalDirectories: this.setup.additionalDirectories,

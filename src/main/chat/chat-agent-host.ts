@@ -99,6 +99,13 @@ class ChatAgentHost {
     this.current = null
   }
 
+  /** Ends the chat and settles once its agent has exited, so quitting doesn't leave it running. */
+  endAndWait(): Promise<void> {
+    const session = this.current?.session
+    this.end()
+    return session ? session.exited() : Promise.resolve()
+  }
+
   setConfig(chatId: string, configId: ChatConfigId, value: string): Promise<void> {
     return this.chat(chatId).setConfig(configId, value)
   }
