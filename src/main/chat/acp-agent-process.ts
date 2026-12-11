@@ -1,10 +1,19 @@
-import { client, type ClientContext, ndJsonStream } from '@agentclientprotocol/sdk/unstable'
+import {
+  client,
+  type ClientContext,
+  type InitializeResponse,
+  ndJsonStream
+} from '@agentclientprotocol/sdk/unstable'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { Readable, Writable } from 'node:stream'
+import type { ChatProvider } from '../../shared/settings-api'
 import type { ChatAgentCommand } from './chat-agent-launch'
 
 /** Lines of the agent's stderr kept to explain a failed start or crash. */
 const STDERR_LINES = 20
+
+/** How long a Hatfield agent gets to delete its temporary sessions once its input is closed. */
+const HATFIELD_EXIT_GRACE_MS = 5000
 
 type ClientBuilder = ReturnType<typeof client>
 
@@ -43,4 +52,23 @@ export function startAcpAgent(
   )
   const connection = handle(client({ name: 'hatfield-360' })).connect(stream)
   return { child, agent: connection.agent, connectionLost: connection.signal, stderr }
+}
+
+/** Ends the agent's process; Hatfield first gets its input closed, its own way to end. */
+export function stopAcpAgent(child: ChildProcess, provider: ChatProvider): void {
+  if (provider !== 'hatfield') {
+    child.kill()
+    return
+  }
+  // Only a client disconnect deletes a temporary Hatfield session; a kill leaves it on disk for a day.
+  child.stdin?.end()
+  setTimeout(() => child.kill(), HATFIELD_EXIT_GRACE_MS).unref()
+}
+
+/** Refuses a Hatfield too old to take the client's system prompt, which the app's sessions need. */
+export function requireHatfieldSystemPrompt(initialized: InitializeResponse): void {
+  if (!initialized.agentCapabilities?.sessionCapabilities?.systemPrompt)
+    throw new Error(
+      "This Hatfield is too old for Hatfield 360: it doesn't take the app's system prompt. Update Hatfield to v0.1.12 or later."
+    )
 }

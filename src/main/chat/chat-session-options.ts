@@ -1,5 +1,8 @@
 import type { McpServer, NewSessionRequest } from '@agentclientprotocol/sdk/unstable'
-import { COMMIT_MESSAGE_SYSTEM_PROMPT } from '../git/commit-message-context'
+import {
+  COMMIT_MESSAGE_SYSTEM_PROMPT,
+  HATFIELD_COMMIT_MESSAGE_SYSTEM_PROMPT
+} from '../git/commit-message-context'
 
 /** The workspace map and hunk answers only read. */
 export const READ_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob']
@@ -103,7 +106,8 @@ const otherFolders = (directories: string[]): string =>
 /**
  * A Hatfield session, temporary because the agent runs with `--temporary`. Hatfield has its own
  * tools and settings; the chat's prompt, the workspace's other folders and its instructions end its
- * system prompt. The map turn sends its prompt as the message, so it gets only the folders.
+ * system prompt. The map turn sends its prompt as the message, so it gets only the folders; a
+ * commit message gets its own short prompt.
  */
 export function hatfieldSessionRequest({
   cwd,
@@ -111,13 +115,15 @@ export function hatfieldSessionRequest({
   instructions,
   purpose
 }: Pick<SessionSetup, 'cwd' | 'additionalDirectories' | 'instructions'> & {
-  purpose: 'chat' | 'map'
+  purpose: 'chat' | 'map' | 'commit-message'
 }): NewSessionRequest {
   const folders = otherFolders(additionalDirectories)
   const text =
-    purpose === 'chat'
-      ? chatAppend([CHAT_INTRO, folders].filter(Boolean).join('\n\n'), instructions)
-      : folders
+    purpose === 'commit-message'
+      ? HATFIELD_COMMIT_MESSAGE_SYSTEM_PROMPT
+      : purpose === 'chat'
+        ? chatAppend([CHAT_INTRO, folders].filter(Boolean).join('\n\n'), instructions)
+        : folders
   return {
     cwd,
     mcpServers: [],

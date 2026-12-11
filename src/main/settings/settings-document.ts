@@ -159,6 +159,8 @@ const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = 
   'git.commitMessage.provider': oneOf(COMMIT_MESSAGE_PROVIDERS.map(({ value }) => value)),
   'git.commitMessage.model': agentOptionId,
   'git.commitMessage.effort': agentOptionId,
+  'git.commitMessage.hatfield.model': hatfieldOptionId,
+  'git.commitMessage.hatfield.effort': hatfieldOptionId,
   'git.commitMessage.instructions': (value) =>
     typeof value === 'string' && value.length <= COMMIT_MESSAGE_INSTRUCTIONS_LIMIT
       ? { value }

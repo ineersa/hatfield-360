@@ -144,9 +144,9 @@ export function AgentLaunchSettings(): React.JSX.Element {
         <ProfileFields key={provider} provider={provider} />
       ))}
       <p className="type-hint">
-        Commit messages, and the workspace chat on Claude Code, run Claude Code from its profile,
-        with its arguments and environment, and its own login: API keys in the environment are not
-        used.
+        Commit messages and the workspace chat on Claude Code run Claude Code from its profile, with
+        its arguments and environment, and its own login: API keys in the environment are not used.
+        On Hatfield they run its profile with acp --temporary.
       </p>
       <div className="pt-3">
         <SettingChoices

@@ -5,11 +5,17 @@ import {
 import { fromMcpServer } from '@agentclientprotocol/sdk/experimental/mcp-server'
 import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
-import type { ChatConfigId } from '../../shared/chat-agent-api'
+import type { ChatConfigId, ChatConfigOption } from '../../shared/chat-agent-api'
 import { isPlainObject } from '../../shared/plain-object'
-import { type AcpAgentProcess, startAcpAgent } from './acp-agent-process'
+import type { ChatProvider } from '../../shared/settings-api'
+import {
+  type AcpAgentProcess,
+  requireHatfieldSystemPrompt,
+  startAcpAgent,
+  stopAcpAgent
+} from './acp-agent-process'
 import type { ChatAgentCommand } from './chat-agent-launch'
-import { newSessionRequest, READ_TOOLS } from './chat-session-options'
+import { hatfieldSessionRequest, newSessionRequest, READ_TOOLS } from './chat-session-options'
 import { chatConfigOptions } from './chat-session-updates'
 
 const FILE_DIFF_TOOL = 'file_diff'
@@ -100,12 +106,16 @@ const allowed = (turn: AgentTurn, tool: unknown): boolean =>
     ? tool === FILE_DIFF_CALL
     : typeof tool === 'string' && READ_TOOLS.includes(tool)
 
+/** The agent to start: its command, its folder and which agent it is (Claude Code when not given). */
+type OneTurnAgent = { command: ChatAgentCommand; cwd: string; provider?: ChatProvider }
+
 /**
  * Starts the agent, has it answer one prompt and stops it: nothing runs between turns.
- * Cancelling `signal` returns at once, `cancelled`, without waiting for the agent.
+ * Cancelling `signal` returns at once, `cancelled`, without waiting for the agent. Hatfield gets
+ * the diffs in its prompt instead of the file_diff tool, which it can't be offered.
  */
 export async function runOneTurn(
-  { command, cwd }: { command: ChatAgentCommand; cwd: string },
+  { command, cwd, provider: agentProvider = 'claude' }: OneTurnAgent,
   turn: AgentTurn,
   signal: AbortSignal
 ): Promise<AgentReply> {
@@ -156,8 +166,9 @@ export async function runOneTurn(
       })
     )
     if (initialized === STOP) return STOPPED
+    if (agentProvider === 'hatfield') requireHatfieldSystemPrompt(initialized)
     const mcpServers =
-      turn.purpose === 'commit-message'
+      turn.purpose === 'commit-message' && agentProvider !== 'hatfield'
         ? [
             provider.registerServer(agent, {
               name: MCP_SERVER,
@@ -168,13 +179,20 @@ export async function runOneTurn(
     const session = await step(
       agent.request(
         'session/new',
-        newSessionRequest({
-          cwd,
-          additionalDirectories: [],
-          instructions: '',
-          mcpServers,
-          purpose: turn.purpose
-        })
+        agentProvider === 'hatfield'
+          ? hatfieldSessionRequest({
+              cwd,
+              additionalDirectories: [],
+              instructions: '',
+              purpose: 'commit-message'
+            })
+          : newSessionRequest({
+              cwd,
+              additionalDirectories: [],
+              instructions: '',
+              mcpServers,
+              purpose: turn.purpose
+            })
       )
     )
     if (session === STOP) return STOPPED
@@ -207,6 +225,62 @@ export async function runOneTurn(
     )
     return response === STOP ? STOPPED : { stopReason: response.stopReason, text }
   } finally {
-    process.child.kill()
+    stopAcpAgent(process.child, agentProvider)
+  }
+}
+
+/**
+ * The model and effort options a new Hatfield session offers, with `model` chosen first when it
+ * is one of them, since the efforts depend on the model. The session is never prompted, so
+ * Hatfield deletes it when its input closes.
+ */
+export async function hatfieldConfigOptions(
+  { command, cwd }: Omit<OneTurnAgent, 'provider'>,
+  model: string
+): Promise<ChatConfigOption[]> {
+  const process = startAcpAgent(command, cwd, (app) =>
+    app.onRequest('session/request_permission', () => CANCELLED)
+  )
+  const { agent } = process
+  const exited = exitOf(process)
+  /** The request's outcome, or the agent's exit, with what it printed, when it went away under it. */
+  const step = async <T>(request: Promise<T>): Promise<T> => {
+    try {
+      return await Promise.race([request, exited])
+    } catch (error) {
+      if (process.connectionLost.aborted) await exited
+      throw error
+    }
+  }
+  try {
+    requireHatfieldSystemPrompt(
+      await step(
+        agent.request('initialize', {
+          protocolVersion: 1,
+          clientCapabilities: {},
+          clientInfo: { name: 'hatfield-360', version: '1' }
+        })
+      )
+    )
+    const session = await step(agent.request('session/new', { cwd, mcpServers: [] }))
+    let options = chatConfigOptions(session.configOptions)
+    const models = options.find((option) => option.id === 'model')
+    if (
+      models &&
+      models.currentValue !== model &&
+      models.options.some((choice) => choice.value === model)
+    ) {
+      const response = await step(
+        agent.request('session/set_config_option', {
+          sessionId: session.sessionId,
+          configId: 'model',
+          value: model
+        })
+      )
+      options = chatConfigOptions(response.configOptions)
+    }
+    return options.filter((option) => option.id === 'model' || option.id === 'effort')
+  } finally {
+    stopAcpAgent(process.child, 'hatfield')
   }
 }

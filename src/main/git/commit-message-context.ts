@@ -145,14 +145,25 @@ function fileList(files: ChangeSummary[]): string {
   return [...listed, ...(rest > 0 ? [`- and ${rest} more files`] : [])].join('\n')
 }
 
-/** Kept short and fixed: it replaces Claude Code's own system prompt, so a turn starts fast. */
-export const COMMIT_MESSAGE_SYSTEM_PROMPT = [
+/** What both agents are told, before how each sees the diffs. */
+const COMMIT_MESSAGE_RULES = [
   'You write git commit messages.',
   'Answer with the commit message only: no preamble, quotes or code fences.',
   'A subject line in the imperative mood, under 72 characters, saying what the change does; then, only when the change needs explaining, a blank line and a short body wrapped at 72 characters saying why.',
   "Follow the user's rules for commit messages when there are any, else the style of the recent subjects.",
-  'Say what changed, not which files: a subject like "Update a.txt" or "Modify config" is wrong.',
+  'Say what changed, not which files: a subject like "Update a.txt" or "Modify config" is wrong.'
+]
+
+/** Kept short and fixed: it replaces Claude Code's own system prompt, so a turn starts fast. */
+export const COMMIT_MESSAGE_SYSTEM_PROMPT = [
+  ...COMMIT_MESSAGE_RULES,
   "Work from the file names and line counts when they show what changed. When they don't, call the file_diff tool first, for the few files that matter most."
+].join('\n')
+
+/** Appended to Hatfield's own system prompt: it has no file_diff tool, so the diffs come in the prompt. */
+export const HATFIELD_COMMIT_MESSAGE_SYSTEM_PROMPT = [
+  ...COMMIT_MESSAGE_RULES,
+  'The diffs of the changes follow their list in the prompt, cut when long. Answer from them: do not run tools.'
 ].join('\n')
 
 /** The turn's prompt: names and counts of what will be committed, the style to follow, the user's rules. */
@@ -243,4 +254,26 @@ export async function contextFileDiff(
   return diff.length > DIFF_LIMIT
     ? `${diff.slice(0, DIFF_LIMIT)}\n[The diff is cut here: ${diff.length - DIFF_LIMIT} more characters.]`
     : diff
+}
+
+/** All the diffs a prompt carries; past this, the remaining files are only named. */
+const DIFFS_LIMIT = 48_000
+
+/** The checked changes' diffs, each cut as `contextFileDiff` cuts it, for an agent with no diff tool. */
+export async function contextDiffs(root: string, context: CommitMessageContext): Promise<string> {
+  const paths = [
+    ...new Set([...(context.amended?.files ?? []), ...context.files].map((file) => file.path))
+  ]
+  const diffs: string[] = []
+  let size = 0
+  for (const [index, path] of paths.entries()) {
+    if (size >= DIFFS_LIMIT) {
+      diffs.push(`[${paths.length - index} more files' diffs are left out.]`)
+      break
+    }
+    const diff = await contextFileDiff(root, context, path)
+    diffs.push(diff)
+    size += diff.length
+  }
+  return `Diffs:\n${diffs.join('\n')}`
 }

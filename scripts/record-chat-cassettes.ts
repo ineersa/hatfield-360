@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path'
 import type { ChatEvent } from '../src/shared/chat-agent-api'
 import { isPlainObject } from '../src/shared/plain-object'
 import { ChatAgentSession } from '../src/main/chat/chat-agent'
-import { runOneTurn } from '../src/main/chat/one-turn-agent'
+import { hatfieldConfigOptions, runOneTurn } from '../src/main/chat/one-turn-agent'
 import {
   type ChatAgentCommand,
   chatAgentCommand,
@@ -20,6 +20,7 @@ import { WorkspaceMapFile } from '../src/main/chat/workspace-map-file'
 import {
   commitMessageContext,
   commitMessagePrompt,
+  contextDiffs,
   contextFileDiff
 } from '../src/main/git/commit-message-context'
 import { normalize, serializeCassette } from '../tests/fixtures/acp/cassette.mjs'
@@ -213,9 +214,63 @@ const HATFIELD_PROJECT_SETTINGS = [
   ''
 ].join('\n')
 
-/** The Hatfield chat, from `hatfield` on your shell's PATH, into hatfield/chat.jsonl. */
-async function recordHatfield(): Promise<void> {
-  const work = await mkdtemp(join(tmpdir(), 'chat-cassette-hatfield-'))
+const HATFIELD = { executable: 'hatfield', args: [], env: {} }
+/** The model the commit-message recordings choose, so the options show its own efforts. */
+const HATFIELD_COMMIT_MODEL = 'zai/glm-5.3-flash'
+
+/** Hatfield's commit message as Generate runs it: read-only, the diffs in the prompt. */
+async function hatfieldCommitMessage(cwd: string, log: string): Promise<void> {
+  makeCommitMessageRepo(cwd)
+  const context = await commitMessageContext(cwd, { paths: [COMMIT_MESSAGE_PATH], amend: false })
+  const reply = await runOneTurn(
+    {
+      command: teed(
+        hatfieldAgentCommand(HATFIELD, cwd, 'cassette', undefined, ['--tools=read']),
+        log
+      ),
+      cwd,
+      provider: 'hatfield'
+    },
+    {
+      purpose: 'commit-message',
+      prompt: `${commitMessagePrompt(context, COMMIT_MESSAGE_INSTRUCTIONS)}\n\n${await contextDiffs(cwd, context)}`,
+      model: HATFIELD_COMMIT_MODEL,
+      effort: 'low',
+      diff: () => Promise.reject(new Error('Hatfield has no file_diff tool'))
+    },
+    new AbortController().signal
+  )
+  if (reply.stopReason !== 'end_turn')
+    throw new Error(`hatfield commit-message: ended ${reply.stopReason}: ${reply.text}`)
+  process.stdout.write(`  message: ${reply.text}\n`)
+}
+
+/** The Settings probe: the options of a session on the chosen model, never prompted. */
+async function hatfieldCommitOptions(cwd: string, log: string): Promise<void> {
+  const options = await hatfieldConfigOptions(
+    {
+      command: teed(
+        hatfieldAgentCommand(HATFIELD, cwd, 'cassette', undefined, ['--tools=read']),
+        log
+      ),
+      cwd
+    },
+    HATFIELD_COMMIT_MODEL
+  )
+  process.stdout.write(
+    `  efforts: ${options
+      .find((option) => option.id === 'effort')
+      ?.options.map((each) => each.value)
+      .join(' ')}\n`
+  )
+}
+
+/** A Hatfield recording, from `hatfield` on your shell's PATH, into hatfield/<name>.jsonl. */
+async function recordHatfield(
+  name: string,
+  run: (cwd: string, log: string, work: string) => Promise<void>
+): Promise<void> {
+  const work = await mkdtemp(join(tmpdir(), `chat-cassette-hatfield-${name}-`))
   try {
     const cwd = join(work, 'repo')
     await cp(join(fixtures, 'repo'), cwd, { recursive: true })
@@ -223,27 +278,20 @@ async function recordHatfield(): Promise<void> {
     // Project settings, whatever the user's: SafeGuard asks before `rm`, even under /tmp.
     await mkdir(join(cwd, '.hatfield'))
     await writeFile(join(cwd, '.hatfield', 'settings.yaml'), HATFIELD_PROJECT_SETTINGS)
-    const profile = { executable: 'hatfield', args: [], env: {} }
-    await chatSession(
-      () => teed(hatfieldAgentCommand(profile, cwd, 'cassette'), log),
-      'hatfield',
-      cwd,
-      work,
-      hatfieldChat
-    )
+    await run(cwd, log, work)
     const entries = (await readFile(log, 'utf8'))
       .split('\n')
       .filter(Boolean)
       .map((line): unknown => JSON.parse(line))
-    const version = execFileSync(profile.executable, ['--version'], { encoding: 'utf8' }).trim()
+    const version = execFileSync(HATFIELD.executable, ['--version'], { encoding: 'utf8' }).trim()
     const cassette = serializeCassette(
-      { cassette: 'hatfield-chat', adapter: version },
+      { cassette: `hatfield-${name}`, adapter: version },
       normalize(entries, { cwd, home: homedir() })
     )
     for (const path of [work, homedir()])
       if (cassette.includes(path)) throw new Error(`hatfield: the cassette still holds ${path}`)
-    await writeFile(join(fixtures, 'hatfield', 'chat.jsonl'), cassette)
-    process.stdout.write(`Recorded hatfield/chat.jsonl (${entries.length} messages)\n`)
+    await writeFile(join(fixtures, 'hatfield', `${name}.jsonl`), cassette)
+    process.stdout.write(`Recorded hatfield/${name}.jsonl (${entries.length} messages)\n`)
   } finally {
     await rm(work, { recursive: true, force: true })
   }
@@ -311,7 +359,25 @@ async function chatSession(
 }
 
 const only = process.argv.slice(2)
-if (only.includes('hatfield')) await recordHatfield()
+const HATFIELD_RECORDINGS: Record<
+  string,
+  (cwd: string, log: string, work: string) => Promise<void>
+> = {
+  chat: (cwd, log, work) =>
+    chatSession(
+      () => teed(hatfieldAgentCommand(HATFIELD, cwd, 'cassette'), log),
+      'hatfield',
+      cwd,
+      work,
+      hatfieldChat
+    ),
+  'commit-message': (cwd, log) => hatfieldCommitMessage(cwd, log),
+  'commit-message-options': (cwd, log) => hatfieldCommitOptions(cwd, log)
+}
+// `hatfield` records them all; `hatfield/<name>` one of them.
+for (const [name, run] of Object.entries(HATFIELD_RECORDINGS))
+  if (only.includes('hatfield') || only.includes(`hatfield/${name}`))
+    await recordHatfield(name, run)
 const all: [string, Script | 'commit-message'][] = [
   ...Object.entries(SCRIPTS),
   ['commit-message', 'commit-message']

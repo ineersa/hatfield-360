@@ -148,10 +148,15 @@ export function hatfieldAgentCommand(
   profile: AgentProfile,
   cwd: string,
   appVersion: string,
-  shell?: ShellCommand
+  shell?: ShellCommand,
+  /** More `hatfield acp` options, such as `--tools=read`. */
+  acpOptions: string[] = []
 ): ChatAgentCommand {
   const command = agentShellCommand(
-    { executable: profile.executable, args: [...profile.args, 'acp', '--temporary'] },
+    {
+      executable: profile.executable,
+      args: [...profile.args, 'acp', '--temporary', ...acpOptions]
+    },
     cwd,
     shell,
     { quietStartup: true }

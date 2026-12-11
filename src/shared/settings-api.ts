@@ -30,6 +30,10 @@ export type Settings = {
   'git.commitMessage.model': string
   /** The commit message agent's reasoning effort. */
   'git.commitMessage.effort': string
+  /** The model Hatfield writes commit messages on, as `provider/model`; empty for Hatfield's default. */
+  'git.commitMessage.hatfield.model': string
+  /** Hatfield's reasoning effort for commit messages; empty for Hatfield's default. */
+  'git.commitMessage.hatfield.effort': string
   /** The user's own rules for commit messages, added to the agent's prompt. */
   'git.commitMessage.instructions': string
   /** Librarian's full HTTP(S) MCP endpoint for memory search; empty turns memory search off. */
@@ -77,10 +81,11 @@ export const CHAT_PROVIDERS: readonly { value: ChatProvider; name: string }[] = 
 ]
 
 /** An ACP agent that can write commit messages, each launched from its own profile in Settings. */
-export type CommitMessageProvider = 'claude'
+export type CommitMessageProvider = 'claude' | 'hatfield'
 
 export const COMMIT_MESSAGE_PROVIDERS: readonly { value: CommitMessageProvider; name: string }[] = [
-  { value: 'claude', name: 'Claude Code' }
+  { value: 'claude', name: 'Claude Code' },
+  { value: 'hatfield', name: 'Hatfield' }
 ]
 
 /** Claude Code's model aliases, which follow its newest models. */
@@ -140,6 +145,8 @@ export const DEFAULT_SETTINGS: Settings = {
   'git.commitMessage.provider': 'claude',
   'git.commitMessage.model': 'haiku',
   'git.commitMessage.effort': 'low',
+  'git.commitMessage.hatfield.model': '',
+  'git.commitMessage.hatfield.effort': '',
   'git.commitMessage.instructions': '',
   // Librarian's standard local endpoint; empty turns memory search off.
   'memory.librarianUrl': 'http://127.0.0.1:8093/_mcp',

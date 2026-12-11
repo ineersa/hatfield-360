@@ -29,7 +29,8 @@ const commitButton = (page: Page) => page.getByRole('button', { name: 'Commit', 
  */
 async function withCommitMessageApp(
   cassette: string,
-  body: (page: Page) => Promise<void>
+  body: (page: Page) => Promise<void>,
+  settings: Record<string, unknown> = {}
 ): Promise<void> {
   const [dir, cleanProject] = await makeTempDir('commit-message')
   const repo = join(await realpath(dir), 'repo')
@@ -40,7 +41,8 @@ async function withCommitMessageApp(
     join(userData, 'settings.json'),
     JSON.stringify({
       'terminal.gpuAcceleration': false,
-      'git.commitMessage.instructions': COMMIT_MESSAGE_INSTRUCTIONS
+      'git.commitMessage.instructions': COMMIT_MESSAGE_INSTRUCTIONS,
+      ...settings
     })
   )
   try {
@@ -77,6 +79,34 @@ test('Generate writes the checked files’ commit message with the agent, which 
     await expect(message(page)).toHaveValue('wip')
     await expect(page.getByRole('button', { name: 'Restore Previous Message' })).toHaveCount(0)
   })
+})
+
+test('with Hatfield chosen, Generate runs its profile on the model and effort from Settings, the diffs in its prompt', async () => {
+  const cassette = join(fixtures, 'hatfield', 'commit-message.jsonl')
+  // The Hatfield profile runs the replayer, which answers only the requests the recording got:
+  // the appended system prompt, the chosen model and effort, then the prompt with the diffs.
+  await withCommitMessageApp(
+    cassette,
+    async (page) => {
+      await showGit(page)
+      await include(page).click()
+      await generate(page).click()
+      await expect(message(page)).toHaveValue(
+        'greeting: Say "Welcome back" instead of "Hello" in the greeting'
+      )
+      await expect(page.getByRole('alert')).toHaveCount(0)
+    },
+    {
+      'git.commitMessage.provider': 'hatfield',
+      'git.commitMessage.hatfield.model': 'zai/glm-5.3-flash',
+      'git.commitMessage.hatfield.effort': 'low',
+      'agents.hatfield': {
+        executable: process.execPath,
+        args: [join(fixtures, 'acp-replayer.mjs')],
+        env: { HATFIELD_CHAT_CASSETTE: cassette }
+      }
+    }
+  )
 })
 
 test('Stop Generating ends the wait and leaves the message box as it was', async () => {

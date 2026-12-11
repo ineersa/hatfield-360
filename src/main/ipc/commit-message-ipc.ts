@@ -1,15 +1,27 @@
 import { app } from 'electron'
-import { COMMIT_MESSAGE_CHANNELS, type CommitMessageOutcome } from '../../shared/commit-message-api'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import {
+  COMMIT_MESSAGE_CHANNELS,
+  type CommitMessageOutcome,
+  type HatfieldOptionsOutcome
+} from '../../shared/commit-message-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type { CommitMessageProvider, Settings } from '../../shared/settings-api'
-import { runOneTurn } from '../chat/one-turn-agent'
-import { type ChatAgentCommand, claudeAgentCommand } from '../chat/chat-agent-launch'
+import { hatfieldConfigOptions, runOneTurn } from '../chat/one-turn-agent'
+import {
+  type ChatAgentCommand,
+  claudeAgentCommand,
+  hatfieldAgentCommand
+} from '../chat/chat-agent-launch'
 import {
   commitMessageContext,
   commitMessagePrompt,
+  contextDiffs,
   contextFileDiff,
   replyMessage
 } from '../git/commit-message-context'
+import { checkSettingValue } from '../settings/settings-document'
 import { settingsStore } from '../settings/settings-store'
 import { workingTree } from './source-control-ipc'
 import { handleTrusted } from './trusted-ipc'
@@ -27,8 +39,29 @@ const LAUNCHES: Record<CommitMessageProvider, (cwd: string) => Promise<ChatAgent
       cwd,
       app.getVersion(),
       app.getPath('userData')
+    ),
+  // Hatfield can't be offered the file_diff tool and has no "no tools": read alone changes nothing.
+  hatfield: async (cwd) =>
+    hatfieldAgentCommand(
+      await settingsStore.agentProfile('hatfield'),
+      cwd,
+      app.getVersion(),
+      undefined,
+      ['--tools=read']
     )
 }
+
+/** Each provider's own model and effort settings: neither is ever sent the other's ids. */
+const CHOICES = {
+  claude: { model: 'git.commitMessage.model', effort: 'git.commitMessage.effort' },
+  hatfield: {
+    model: 'git.commitMessage.hatfield.model',
+    effort: 'git.commitMessage.hatfield.effort'
+  }
+} as const satisfies Record<
+  CommitMessageProvider,
+  { model: keyof Settings; effort: keyof Settings }
+>
 
 /** The chosen provider's agent command, started in the repository it writes for. */
 async function agentCommand(
@@ -38,10 +71,11 @@ async function agentCommand(
   return { command: await LAUNCHES[values['git.commitMessage.provider']](cwd), cwd }
 }
 
-/** What went wrong, with how to fix a missing login. */
-function failure(error: unknown): CommitMessageOutcome {
+/** What went wrong, with how to fix a missing Claude Code login. */
+function failure(error: unknown, provider: CommitMessageProvider): CommitMessageOutcome {
   const text = message(error)
   const hint =
+    provider === 'claude' &&
     /\b(authenticat\w*|unauthori[sz]ed|not logged in|log ?in|\/login|credentials?|401)\b/i.test(
       text
     )
@@ -61,6 +95,7 @@ async function generate(
   running.get(sender.id)?.abort()
   running.set(sender.id, controller)
   const cancelled: CommitMessageOutcome = { ok: false, output: '', cancelled: true }
+  let provider: CommitMessageProvider = 'claude'
   try {
     const { root } = await workingTree(request.root)
     const context = await commitMessageContext(root, {
@@ -71,15 +106,19 @@ async function generate(
     if (context.files.length === 0 && context.amended === null)
       return { ok: false, output: 'The checked files have no changes to describe.' }
     const { values } = await settingsStore.view()
+    provider = values['git.commitMessage.provider']
     const command = await agentCommand(values, root)
+    const prompt = commitMessagePrompt(context, values['git.commitMessage.instructions'])
+    const withDiffs =
+      provider === 'hatfield' ? `${prompt}\n\n${await contextDiffs(root, context)}` : prompt
     if (controller.signal.aborted) return cancelled
     const reply = await runOneTurn(
-      command,
+      { ...command, provider },
       {
         purpose: 'commit-message',
-        prompt: commitMessagePrompt(context, values['git.commitMessage.instructions']),
-        model: values['git.commitMessage.model'],
-        effort: values['git.commitMessage.effort'],
+        prompt: withDiffs,
+        model: values[CHOICES[provider].model],
+        effort: values[CHOICES[provider].effort],
         diff: (path) => contextFileDiff(root, context, path)
       },
       controller.signal
@@ -92,9 +131,22 @@ async function generate(
       ? { ok: false, output: 'The agent answered without a message. Try again.' }
       : { ok: true, message: text }
   } catch (error) {
-    return controller.signal.aborted ? cancelled : failure(error)
+    return controller.signal.aborted ? cancelled : failure(error, provider)
   } finally {
     if (running.get(sender.id) === controller) running.delete(sender.id)
+  }
+}
+
+/** Hatfield's choices, from a session in a private folder: Hatfield keeps its project files there. */
+async function hatfieldOptions(requested: unknown): Promise<HatfieldOptionsOutcome> {
+  const model = checkSettingValue('git.commitMessage.hatfield.model', requested)
+  try {
+    const cwd = join(app.getPath('userData'), 'hatfield-options')
+    await mkdir(cwd, { recursive: true })
+    const command = await LAUNCHES.hatfield(cwd)
+    return { ok: true, options: await hatfieldConfigOptions({ command, cwd }, model) }
+  } catch (error) {
+    return { ok: false, error: message(error) }
   }
 }
 
@@ -105,6 +157,7 @@ export function registerCommitMessageIpc(): void {
   handleTrusted(COMMIT_MESSAGE_CHANNELS.cancel, (event) => {
     running.get(event.sender.id)?.abort()
   })
+  handleTrusted(COMMIT_MESSAGE_CHANNELS.hatfieldOptions, (_event, model) => hatfieldOptions(model))
 }
 
 /** Stops every running generation, and so its agent, with the app. */
