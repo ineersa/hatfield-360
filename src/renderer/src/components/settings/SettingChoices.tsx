@@ -10,23 +10,17 @@ const CHOICE =
 export function SettingChoices({
   settingKey,
   label,
-  choices,
-  checked
+  choices
 }: {
   settingKey:
     | 'chat.provider'
     | 'git.commitMessage.provider'
     | 'git.commitMessage.model'
     | 'git.commitMessage.effort'
-    | 'git.commitMessage.hatfield.model'
-    | 'git.commitMessage.hatfield.effort'
   label: string
   choices: readonly { value: string; name: string }[]
-  /** The choice shown as taken when it isn't the saved value, such as the default a saved value falls back to. */
-  checked?: string
 }): React.JSX.Element {
-  const saved = useSettingsStore((state) => state.values[settingKey])
-  const current = checked ?? saved
+  const current = useSettingsStore((state) => state.values[settingKey])
   const editable = useSettingsStore((state) => state.editable)
   const update = useSettingsStore((state) => state.update)
   const labelId = useId()

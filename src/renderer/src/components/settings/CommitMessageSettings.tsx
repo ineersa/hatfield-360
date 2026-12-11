@@ -7,10 +7,51 @@ import {
   COMMIT_MESSAGE_PROVIDERS
 } from '../../../../shared/settings-api'
 import type { HatfieldOptionsOutcome } from '../../../../shared/commit-message-api'
+import { ConfigPicker } from '@/components/chat/ConfigPicker'
 import { ResetButton } from './ResetButton'
 import { SettingChoices as Choices } from './SettingChoices'
 
-const HATFIELD_DEFAULT = { value: '', name: 'Hatfield default' }
+// The dropdown can't hold an empty value; the setting's empty value is Hatfield's default.
+const HATFIELD_DEFAULT = '(hatfield-default)'
+
+/** One of Hatfield's settings as the chat's dropdown, with Hatfield's default first. */
+function HatfieldPicker({
+  settingKey,
+  label,
+  choices,
+  shown
+}: {
+  settingKey: 'git.commitMessage.hatfield.model' | 'git.commitMessage.hatfield.effort'
+  label: string
+  choices: readonly { value: string; name: string }[]
+  /** The value shown when it isn't the saved one, such as the default a saved value falls back to. */
+  shown?: string
+}): React.JSX.Element {
+  const saved = useSettingsStore((state) => state.values[settingKey])
+  const editable = useSettingsStore((state) => state.editable)
+  const update = useSettingsStore((state) => state.update)
+  const current = shown ?? saved
+  // A saved value missing from the list, such as while it is read, still shows as itself.
+  const listed =
+    current === '' || choices.some((choice) => choice.value === current)
+      ? choices
+      : [...choices, { value: current, name: current }]
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="type-description">{label}</span>
+      <div className="flex items-center gap-2">
+        <ConfigPicker
+          label={label}
+          value={current === '' ? HATFIELD_DEFAULT : current}
+          choices={[{ value: HATFIELD_DEFAULT, name: 'Hatfield default' }, ...listed]}
+          disabled={!editable}
+          onChange={(value) => void update(settingKey, value === HATFIELD_DEFAULT ? '' : value)}
+        />
+        <ResetButton settingKey={settingKey} label={label} />
+      </div>
+    </div>
+  )
+}
 
 /** Hatfield's own models and efforts, read from a short Hatfield session, again when the model changes. */
 function HatfieldChoices(): React.JSX.Element {
@@ -40,16 +81,16 @@ function HatfieldChoices(): React.JSX.Element {
     !efforts.some((each) => each.value === effort)
   return (
     <>
-      <Choices
+      <HatfieldPicker
         settingKey="git.commitMessage.hatfield.model"
         label="Model"
-        choices={[HATFIELD_DEFAULT, ...offered('model')]}
+        choices={offered('model')}
       />
-      <Choices
+      <HatfieldPicker
         settingKey="git.commitMessage.hatfield.effort"
         label="Effort"
-        choices={[HATFIELD_DEFAULT, ...efforts]}
-        {...(effortGone ? { checked: '' } : {})}
+        choices={efforts}
+        {...(effortGone ? { shown: '' } : {})}
       />
       {outcome === null || reading ? (
         <p className="type-hint">Reading Hatfield's models…</p>

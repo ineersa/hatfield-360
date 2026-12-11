@@ -1,6 +1,4 @@
 import { app } from 'electron'
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
 import {
   COMMIT_MESSAGE_CHANNELS,
   type CommitMessageOutcome,
@@ -22,6 +20,7 @@ import {
   contextFileDiff,
   replyMessage
 } from '../git/commit-message-context'
+import { fileRoots } from '../files/file-roots'
 import { checkSettingValue } from '../settings/settings-document'
 import { settingsStore } from '../settings/settings-store'
 import { workingTree } from './source-control-ipc'
@@ -154,7 +153,7 @@ async function generate(
   }
 }
 
-/** Hatfield's choices, from a session in a private folder: Hatfield keeps its project files there. */
+/** Hatfield's choices, from a session in the folder the workspace chat starts in: a sandboxed profile may run nowhere else. */
 async function hatfieldOptions(
   sender: Electron.WebContents,
   requested: unknown
@@ -165,8 +164,9 @@ async function hatfieldOptions(
   probes.set(sender.id, controller)
   try {
     const model = checkSettingValue('git.commitMessage.hatfield.model', requested)
-    const cwd = join(app.getPath('userData'), 'hatfield-options')
-    await mkdir(cwd, { recursive: true })
+    const cwd = (await fileRoots.current())[0]?.path
+    if (cwd === undefined)
+      throw new Error("Add a folder to the workspace to read Hatfield's models.")
     const command = await LAUNCHES.hatfield(cwd)
     return {
       ok: true,

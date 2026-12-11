@@ -23,11 +23,6 @@ import {
   PromptInputHeader,
   type PromptInputMessage,
   PromptInputProvider,
-  PromptInputSelect,
-  PromptInputSelectContent,
-  PromptInputSelectItem,
-  PromptInputSelectTrigger,
-  PromptInputSelectValue,
   PromptInputSubmit,
   PromptInputTextarea,
   PromptInputTools,
@@ -39,6 +34,7 @@ import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from '@/componen
 import type { ToolState } from '@/components/ai-elements/ui-parts'
 import { SIDE_PANEL_HANDLE_WIDTH, PanelResizeHandle } from '@/components/shell/PanelResizeHandle'
 import { Button } from '@/components/ui/button'
+import { ConfigPicker } from '@/components/chat/ConfigPicker'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
 import { cssFontFamily } from '@/lib/css-font-family'
@@ -217,22 +213,13 @@ function ConfigPickers(): React.JSX.Element {
         const option = options.find((each) => each.id === id)
         if (!option) return null
         return (
-          <PromptInputSelect
+          <ConfigPicker
             key={id}
+            label={label}
             value={option.currentValue}
-            onValueChange={(value) => setConfig(id, value)}
-          >
-            <PromptInputSelectTrigger aria-label={label} title={label} className="min-w-0">
-              <PromptInputSelectValue />
-            </PromptInputSelectTrigger>
-            <PromptInputSelectContent>
-              {option.options.map((choice) => (
-                <PromptInputSelectItem key={choice.value} value={choice.value}>
-                  {choice.name}
-                </PromptInputSelectItem>
-              ))}
-            </PromptInputSelectContent>
-          </PromptInputSelect>
+            choices={option.options}
+            onChange={(value) => setConfig(id, value)}
+          />
         )
       })}
     </PromptInputTools>

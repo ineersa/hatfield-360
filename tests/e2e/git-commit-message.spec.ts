@@ -29,7 +29,7 @@ const commitButton = (page: Page) => page.getByRole('button', { name: 'Commit', 
  */
 async function withCommitMessageApp(
   cassette: string,
-  body: (page: Page) => Promise<void>,
+  body: (page: Page, repo: string) => Promise<void>,
   settings: Record<string, unknown> = {}
 ): Promise<void> {
   const [dir, cleanProject] = await makeTempDir('commit-message')
@@ -46,7 +46,7 @@ async function withCommitMessageApp(
     })
   )
   try {
-    await withApp(async (_app, page) => body(page), {
+    await withApp(async (_app, page) => body(page, repo), {
       userDataDir: userData,
       env: {
         HATFIELD_CHAT_AGENT_SCRIPT: join(fixtures, 'acp-replayer.mjs'),
@@ -117,6 +117,57 @@ test("a model id main refuses gets Hatfield's options read answered with the ref
       error: expect.stringContaining('"git.commitMessage.hatfield.model"') as unknown
     })
   })
+})
+
+test("Settings reads Hatfield's models and efforts in the workspace's folder and offers them as the chat's dropdowns", async () => {
+  // Hatfield refuses a session outside the folder it runs in, and a sandboxed profile runs only
+  // in the user's folders: the replay takes only the workspace's project as the session's folder.
+  const [dir, clean] = await makeTempDir('options-cassette')
+  const recorded = await readFile(
+    join(fixtures, 'hatfield', 'commit-message-options.jsonl'),
+    'utf8'
+  )
+  const cassette = join(dir, 'options.jsonl')
+  try {
+    await withCommitMessageApp(
+      cassette,
+      async (page, repo) => {
+        await writeFile(cassette, recorded.replaceAll('"<cwd>"', JSON.stringify(repo)))
+        await page
+          .getByRole('navigation', { name: 'Views' })
+          .getByRole('button', { name: 'Settings' })
+          .click()
+        const settings = page.getByRole('main', { name: 'Settings' })
+        const model = settings.getByRole('combobox', { name: 'Model' })
+        const effort = settings.getByRole('combobox', { name: 'Effort' })
+        await expect(model).toHaveText('zai/glm-5.3-flash')
+        await expect(effort).toHaveText('Hatfield default')
+        await expect(settings.getByRole('alert')).toHaveCount(0)
+        // This model's efforts, after Hatfield's default.
+        await effort.click()
+        await expect(page.getByRole('option')).toHaveText([
+          'Hatfield default',
+          'low',
+          'high',
+          'max'
+        ])
+        await page.getByRole('option', { name: 'high' }).click()
+        await expect(effort).toHaveText('high')
+        await saveScreenshot(page, 'settings-hatfield-commit-message')
+      },
+      {
+        'git.commitMessage.provider': 'hatfield',
+        'git.commitMessage.hatfield.model': 'zai/glm-5.3-flash',
+        'agents.hatfield': {
+          executable: process.execPath,
+          args: [join(fixtures, 'acp-replayer.mjs')],
+          env: { HATFIELD_CHAT_CASSETTE: cassette }
+        }
+      }
+    )
+  } finally {
+    await clean()
+  }
 })
 
 test('Stop Generating ends the wait and leaves the message box as it was', async () => {
