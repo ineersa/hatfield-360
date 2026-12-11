@@ -22,6 +22,8 @@ class ChatAgentHost {
   /** Bumped by every start, so a start overtaken by a newer one ends its own session. */
   private generation = 0
   private readonly watched = new WeakSet<WebContents>()
+  /** Ended chats whose agent is still on its way out; quitting waits for them. */
+  private readonly ending = new Set<ChatAgentSession>()
 
   async start(owner: WebContents, requested: string | null): Promise<{ chatId: string }> {
     this.end()
@@ -95,15 +97,17 @@ class ChatAgentHost {
     // An end without an id also cancels a start still on its way.
     if (chatId === undefined) this.generation++
     if (!this.current || (chatId !== undefined && this.current.session.id !== chatId)) return
-    this.current.session.end()
+    const { session } = this.current
+    session.end()
     this.current = null
+    this.ending.add(session)
+    void session.exited().then(() => this.ending.delete(session))
   }
 
-  /** Ends the chat and settles once its agent has exited, so quitting doesn't leave it running. */
-  endAndWait(): Promise<void> {
-    const session = this.current?.session
+  /** Ends the chat and settles once every ended chat's agent has exited, so quitting leaves none running. */
+  async endAndWait(): Promise<void> {
     this.end()
-    return session ? session.exited() : Promise.resolve()
+    await Promise.all(Array.from(this.ending, (session) => session.exited()))
   }
 
   setConfig(chatId: string, configId: ChatConfigId, value: string): Promise<void> {

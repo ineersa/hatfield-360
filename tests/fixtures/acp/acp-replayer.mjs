@@ -2,7 +2,7 @@
 // The app runs it in place of the adapter when HATFIELD_CHAT_AGENT_SCRIPT points here; the cassette
 // is HATFIELD_CHAT_CASSETTE. Each client message must match the recording; one that doesn't stops
 // the replay with a diff on stderr, which the chat shows as the agent's error.
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { Bindings, parseCassette } from './cassette.mjs'
@@ -47,5 +47,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   expected.splice(index, 1)
   advance()
 })
-process.stdin.on('end', () => process.exit(0))
+// An agent that stalls once the client disconnects: it stays until it is killed.
+if (process.env.HATFIELD_CHAT_IGNORE_EOF) setInterval(() => undefined, 60_000)
+else process.stdin.on('end', () => process.exit(0))
+if (process.env.HATFIELD_CHAT_PID_FILE)
+  appendFileSync(process.env.HATFIELD_CHAT_PID_FILE, `${process.pid}\n`)
 advance()

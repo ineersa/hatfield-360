@@ -402,3 +402,60 @@ test('with Hatfield chosen, the chat runs its profile, shows its model and effor
     await cleanup()
   }
 })
+
+/** Whether a process is still running. */
+const running = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+test('quitting waits for Hatfield chats that were replaced or closed, even when one stalls on its way out', async () => {
+  const [, userData, cleanup] = await recordedProject()
+  const pidFile = join(userData, 'agent-pids')
+  try {
+    // Each agent ignores the closed input, so only the fallback kill ends it.
+    await writeFile(
+      join(userData, 'settings.json'),
+      JSON.stringify({
+        'chat.provider': 'hatfield',
+        'agents.hatfield': {
+          executable: process.execPath,
+          args: [join(fixtures, 'acp-replayer.mjs')],
+          env: {
+            HATFIELD_CHAT_CASSETTE: join(fixtures, 'hatfield', 'chat.jsonl'),
+            HATFIELD_CHAT_IGNORE_EOF: '1',
+            HATFIELD_CHAT_PID_FILE: pidFile
+          }
+        }
+      })
+    )
+    await withApp(
+      async (_app, page) => {
+        await expect(page.getByRole('main')).toBeVisible()
+        const chat = panel(page)
+        await newChatKey(page)
+        await expect(picker(chat, 'Effort')).toHaveText('medium')
+        // A new chat replaces the first; closing the panel ends the second.
+        await chat.getByRole('textbox', { name: 'Message' }).fill('replaced')
+        await newChatKey(page)
+        await expect(chat.getByRole('textbox', { name: 'Message' })).toHaveValue('')
+        await expect(picker(chat, 'Effort')).toHaveText('medium')
+        await page
+          .getByRole('navigation', { name: 'Tool windows' })
+          .getByRole('button', { name: 'Chat' })
+          .click()
+        await expect(chat).toBeHidden()
+      },
+      { userDataDir: userData }
+    )
+    const pids = (await readFile(pidFile, 'utf8')).split('\n').filter(Boolean).map(Number)
+    expect(pids).toHaveLength(2)
+    expect(pids.filter(running)).toEqual([])
+  } finally {
+    await cleanup()
+  }
+})
