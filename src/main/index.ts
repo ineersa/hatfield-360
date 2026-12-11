@@ -99,7 +99,7 @@ app.on('before-quit', (event) => {
   if (quitWaitsForUnsavedChanges()) return
   quitting = true
   const chatEnded = chatAgentHost.endAndWait()
-  endCommitMessageAgents()
+  const commitMessagesEnded = endCommitMessageAgents()
   // Teardown changes live agent mappings; finish accepted checkpoints before ending processes.
   void workspaceStore
     .freezeTerminals()
@@ -124,6 +124,7 @@ app.on('before-quit', (event) => {
           .shutdown()
           .catch((error: unknown) => console.error('Closing workspace store failed:', error)),
         chatEnded,
+        commitMessagesEnded,
         terminalSessions.killAll(),
         languageServerSessions.stopAll()
       ])

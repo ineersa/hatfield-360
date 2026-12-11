@@ -1,10 +1,19 @@
-import { client, type ClientContext, ndJsonStream } from '@agentclientprotocol/sdk/unstable'
+import {
+  client,
+  type ClientContext,
+  type InitializeResponse,
+  ndJsonStream
+} from '@agentclientprotocol/sdk/unstable'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { Readable, Writable } from 'node:stream'
+import type { ChatProvider } from '../../shared/settings-api'
 import type { ChatAgentCommand } from './chat-agent-launch'
 
 /** Lines of the agent's stderr kept to explain a failed start or crash. */
 const STDERR_LINES = 20
+
+/** How long a stopped agent gets to exit: Hatfield deletes its temporary sessions in it. */
+const EXIT_GRACE_MS = 5000
 
 type ClientBuilder = ReturnType<typeof client>
 
@@ -43,4 +52,42 @@ export function startAcpAgent(
   )
   const connection = handle(client({ name: 'hatfield-360' })).connect(stream)
   return { child, agent: connection.agent, connectionLost: connection.signal, stderr }
+}
+
+/** The exits of agents stopped with `stopAcpAgent` that haven't exited yet. */
+const stopping = new Set<Promise<void>>()
+
+/**
+ * Ends the agent's process; Hatfield first gets its input closed, its own way to end. Quitting
+ * waits for it in `agentsStopped`, so the fallback kill isn't lost with the app.
+ */
+export function stopAcpAgent(child: ChildProcess, provider: ChatProvider): void {
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = new Promise<void>((resolve) => {
+      child.once('exit', () => resolve())
+      child.once('error', () => resolve())
+    })
+    stopping.add(exited)
+    void exited.then(() => stopping.delete(exited))
+  }
+  // Only a client disconnect deletes a temporary Hatfield session; a kill leaves it on disk for a day.
+  if (provider === 'hatfield') child.stdin?.end()
+  else child.kill()
+  // One that hasn't exited by then is killed outright, so quitting never waits on it forever.
+  setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  }, EXIT_GRACE_MS).unref()
+}
+
+/** Resolves once every agent stopped so far has exited. */
+export async function agentsStopped(): Promise<void> {
+  await Promise.all(stopping)
+}
+
+/** Refuses a Hatfield too old to take the client's system prompt, which the app's sessions need. */
+export function requireHatfieldSystemPrompt(initialized: InitializeResponse): void {
+  if (!initialized.agentCapabilities?.sessionCapabilities?.systemPrompt)
+    throw new Error(
+      "This Hatfield is too old for Hatfield 360: it doesn't take the app's system prompt. Update Hatfield to v0.1.12 or later."
+    )
 }

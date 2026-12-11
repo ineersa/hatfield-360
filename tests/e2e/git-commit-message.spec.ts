@@ -29,7 +29,8 @@ const commitButton = (page: Page) => page.getByRole('button', { name: 'Commit', 
  */
 async function withCommitMessageApp(
   cassette: string,
-  body: (page: Page) => Promise<void>
+  body: (page: Page, repo: string) => Promise<void>,
+  settings: Record<string, unknown> = {}
 ): Promise<void> {
   const [dir, cleanProject] = await makeTempDir('commit-message')
   const repo = join(await realpath(dir), 'repo')
@@ -40,11 +41,12 @@ async function withCommitMessageApp(
     join(userData, 'settings.json'),
     JSON.stringify({
       'terminal.gpuAcceleration': false,
-      'git.commitMessage.instructions': COMMIT_MESSAGE_INSTRUCTIONS
+      'git.commitMessage.instructions': COMMIT_MESSAGE_INSTRUCTIONS,
+      ...settings
     })
   )
   try {
-    await withApp(async (_app, page) => body(page), {
+    await withApp(async (_app, page) => body(page, repo), {
       userDataDir: userData,
       env: {
         HATFIELD_CHAT_AGENT_SCRIPT: join(fixtures, 'acp-replayer.mjs'),
@@ -77,6 +79,112 @@ test('Generate writes the checked files’ commit message with the agent, which 
     await expect(message(page)).toHaveValue('wip')
     await expect(page.getByRole('button', { name: 'Restore Previous Message' })).toHaveCount(0)
   })
+})
+
+test('with Hatfield chosen, Generate runs its profile on the model and effort from Settings, the diffs in its prompt', async () => {
+  const cassette = join(fixtures, 'hatfield', 'commit-message.jsonl')
+  // The Hatfield profile runs the replayer, which answers only the requests the recording got:
+  // the appended system prompt, the chosen model and effort, then the prompt with the diffs.
+  await withCommitMessageApp(
+    cassette,
+    async (page) => {
+      await showGit(page)
+      await include(page).click()
+      await generate(page).click()
+      await expect(message(page)).toHaveValue('greeting: Change greeting message to "Welcome back"')
+      await expect(page.getByRole('alert')).toHaveCount(0)
+    },
+    {
+      'git.commitMessage.provider': 'hatfield',
+      'git.commitMessage.hatfield.model': 'zai/glm-5.3-flash',
+      'git.commitMessage.hatfield.effort': 'low',
+      'agents.hatfield': {
+        executable: process.execPath,
+        args: [join(fixtures, 'acp-replayer.mjs')],
+        env: { HATFIELD_CHAT_CASSETTE: cassette }
+      }
+    }
+  )
+})
+
+test("a model id main refuses gets Hatfield's options read answered with the refusal, not a rejection", async () => {
+  await withCommitMessageApp(join(fixtures, 'no-such-cassette.jsonl'), async (page) => {
+    const outcome = await page.evaluate<unknown>(
+      'window.desktop.hatfieldCommitMessageOptions("not a model id; rm -rf /")'
+    )
+    expect(outcome).toEqual({
+      ok: false,
+      error: expect.stringContaining('"git.commitMessage.hatfield.model"') as unknown
+    })
+  })
+})
+
+test("Settings reads Hatfield's models and efforts in the workspace's folder and offers them, like Claude Code's, as the chat's dropdowns", async () => {
+  // Hatfield refuses a session outside the folder it runs in, and a sandboxed profile runs only
+  // in the user's folders: the replay takes only the workspace's project as the session's folder.
+  const [dir, clean] = await makeTempDir('options-cassette')
+  const recorded = await readFile(
+    join(fixtures, 'hatfield', 'commit-message-options.jsonl'),
+    'utf8'
+  )
+  const cassette = join(dir, 'options.jsonl')
+  try {
+    await withCommitMessageApp(
+      cassette,
+      async (page, repo) => {
+        await writeFile(cassette, recorded.replaceAll('"<cwd>"', JSON.stringify(repo)))
+        await page
+          .getByRole('navigation', { name: 'Views' })
+          .getByRole('button', { name: 'Settings' })
+          .click()
+        const settings = page.getByRole('main', { name: 'Settings' })
+        const model = settings.getByRole('combobox', { name: 'Model' })
+        const effort = settings.getByRole('combobox', { name: 'Effort' })
+        await expect(model).toHaveText('zai/glm-5.3-flash')
+        await expect(effort).toHaveText('Hatfield default')
+        await expect(settings.getByRole('alert')).toHaveCount(0)
+        // This model's efforts, after Hatfield's default.
+        await effort.click()
+        await expect(page.getByRole('option')).toHaveText([
+          'Hatfield default',
+          'low',
+          'high',
+          'max'
+        ])
+        await page.getByRole('option', { name: 'high' }).click()
+        await expect(effort).toHaveText('high')
+        await saveScreenshot(page, 'settings-hatfield-commit-message')
+        // Claude Code's choices are the same dropdowns, with its own saved values.
+        await settings
+          .getByRole('radiogroup', { name: 'Agent', exact: true })
+          .getByText('Claude Code')
+          .click()
+        await expect(model).toHaveText('Haiku (fastest)')
+        await expect(effort).toHaveText('Low (fastest)')
+        await model.click()
+        await expect(page.getByRole('option')).toHaveText([
+          'Haiku (fastest)',
+          'Sonnet',
+          'Opus',
+          'Claude Code default'
+        ])
+        await page.getByRole('option', { name: 'Opus' }).click()
+        await expect(model).toHaveText('Opus')
+        await saveScreenshot(page, 'settings-claude-commit-message')
+      },
+      {
+        'git.commitMessage.provider': 'hatfield',
+        'git.commitMessage.hatfield.model': 'zai/glm-5.3-flash',
+        'agents.hatfield': {
+          executable: process.execPath,
+          args: [join(fixtures, 'acp-replayer.mjs')],
+          env: { HATFIELD_CHAT_CASSETTE: cassette }
+        }
+      }
+    )
+  } finally {
+    await clean()
+  }
 })
 
 test('Stop Generating ends the wait and leaves the message box as it was', async () => {

@@ -122,7 +122,8 @@ console.log(JSON.stringify({
   async function started(
     root: string,
     profile: (script: string) => { executable: string; args: string[] },
-    path?: string
+    path?: string,
+    acpOptions?: string[]
   ): Promise<unknown> {
     const home = join(root, 'home')
     const cwd = join(root, 'project')
@@ -135,7 +136,8 @@ console.log(JSON.stringify({
       { ...profile(script), env: { FROM_PROFILE: 'yes' } },
       cwd,
       '1.0.0',
-      BASH
+      BASH,
+      acpOptions
     )
     const { stdout, stderr, code } = await run(command.file, command.args, {
       cwd,
@@ -178,6 +180,19 @@ console.log(JSON.stringify({
       ).toMatchObject({
         args: ['acp', '--temporary']
       })
+    })
+  })
+
+  it("adds a one-turn agent's options after acp --temporary", async () => {
+    await withRoot(async (root) => {
+      expect(
+        await started(
+          root,
+          (script) => ({ executable: process.execPath, args: [script] }),
+          undefined,
+          ['--tools=read']
+        )
+      ).toMatchObject({ args: ['acp', '--temporary', '--tools=read'] })
     })
   })
 })

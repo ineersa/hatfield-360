@@ -22,7 +22,7 @@ import {
   type ChatStopReason
 } from '../../shared/chat-agent-api'
 import type { ChatProvider } from '../../shared/settings-api'
-import { startAcpAgent } from './acp-agent-process'
+import { requireHatfieldSystemPrompt, startAcpAgent, stopAcpAgent } from './acp-agent-process'
 import type { ChatAgentCommand } from './chat-agent-launch'
 import { chatConfigOptions, chatEventsFor, permissionOptions } from './chat-session-updates'
 import {
@@ -52,9 +52,6 @@ type PendingPermission = {
   /** The options the agent offered; the untrusted renderer may answer only with one of these. */
   optionIds: string[]
 }
-
-/** How long a Hatfield agent gets to delete its temporary sessions once its input is closed. */
-const HATFIELD_EXIT_GRACE_MS = 5000
 
 const CANCELLED: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } }
 
@@ -101,13 +98,7 @@ export class ChatAgentSession {
         clientInfo: { name: 'hatfield-360', version: '1' }
       })
       this.images = initialized.agentCapabilities?.promptCapabilities?.image === true
-      if (
-        this.setup.provider === 'hatfield' &&
-        !initialized.agentCapabilities?.sessionCapabilities?.systemPrompt
-      )
-        throw new Error(
-          "This Hatfield is too old for the workspace chat: it doesn't take the chat's system prompt. Update Hatfield to v0.1.12 or later."
-        )
+      if (this.setup.provider === 'hatfield') requireHatfieldSystemPrompt(initialized)
       const instructions = await this.setup.mapFile.instructions()
       const session = await agent.request(
         'session/new',
@@ -256,12 +247,7 @@ export class ChatAgentSession {
     for (const pending of this.permissions.values()) pending.resolve(CANCELLED)
     this.permissions.clear()
     void this.playbook?.close()
-    const child = this.child
-    if (this.setup.provider === 'hatfield' && child) {
-      // Only a client disconnect deletes a temporary Hatfield session; a kill leaves it on disk for a day.
-      child.stdin?.end()
-      setTimeout(() => child.kill(), HATFIELD_EXIT_GRACE_MS).unref()
-    } else child?.kill()
+    if (this.child) stopAcpAgent(this.child, this.setup.provider ?? 'claude')
     this.emit({ chatId: this.id, kind: 'ended' })
   }
 

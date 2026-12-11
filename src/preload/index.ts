@@ -147,6 +147,8 @@ const desktopApi: DesktopApi = {
   cancelSourceControlAction: () => ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.cancel),
   generateCommitMessage: (request) => ipcRenderer.invoke(COMMIT_MESSAGE_CHANNELS.generate, request),
   cancelCommitMessage: () => ipcRenderer.invoke(COMMIT_MESSAGE_CHANNELS.cancel),
+  hatfieldCommitMessageOptions: (model) =>
+    ipcRenderer.invoke(COMMIT_MESSAGE_CHANNELS.hatfieldOptions, model),
   listStashes: (root) => ipcRenderer.invoke(STASH_CHANNELS.list, root),
   listStashFiles: (root, id) => ipcRenderer.invoke(STASH_CHANNELS.files, root, id),
   stashChanges: (request) => ipcRenderer.invoke(STASH_CHANNELS.push, request),

@@ -1,21 +1,46 @@
 import { app } from 'electron'
-import { COMMIT_MESSAGE_CHANNELS, type CommitMessageOutcome } from '../../shared/commit-message-api'
+import {
+  COMMIT_MESSAGE_CHANNELS,
+  type CommitMessageOutcome,
+  type HatfieldOptionsOutcome
+} from '../../shared/commit-message-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type { CommitMessageProvider, Settings } from '../../shared/settings-api'
-import { runOneTurn } from '../chat/one-turn-agent'
-import { type ChatAgentCommand, claudeAgentCommand } from '../chat/chat-agent-launch'
+import { agentsStopped } from '../chat/acp-agent-process'
+import { hatfieldConfigOptions, runOneTurn } from '../chat/one-turn-agent'
+import {
+  type ChatAgentCommand,
+  claudeAgentCommand,
+  hatfieldAgentCommand
+} from '../chat/chat-agent-launch'
 import {
   commitMessageContext,
   commitMessagePrompt,
+  contextDiffs,
   contextFileDiff,
   replyMessage
 } from '../git/commit-message-context'
+import { fileRoots } from '../files/file-roots'
+import { checkSettingValue } from '../settings/settings-document'
 import { settingsStore } from '../settings/settings-store'
 import { workingTree } from './source-control-ipc'
 import { handleTrusted } from './trusted-ipc'
 
 /** The generation each window is running, by its webContents id: only that window may stop it. */
 const running = new Map<number, AbortController>()
+/** Each window's read of Hatfield's options, by its webContents id. */
+const probes = new Map<number, AbortController>()
+/** Generations and reads not yet answered: a stopped one stops its agent before it answers. */
+const answering = new Set<Promise<unknown>>()
+
+function answered<T>(answer: Promise<T>): Promise<T> {
+  answering.add(answer)
+  const drop = (): void => {
+    answering.delete(answer)
+  }
+  answer.then(drop, drop)
+  return answer
+}
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
@@ -27,8 +52,29 @@ const LAUNCHES: Record<CommitMessageProvider, (cwd: string) => Promise<ChatAgent
       cwd,
       app.getVersion(),
       app.getPath('userData')
+    ),
+  // Hatfield can't be offered the file_diff tool and has no "no tools": read alone changes nothing.
+  hatfield: async (cwd) =>
+    hatfieldAgentCommand(
+      await settingsStore.agentProfile('hatfield'),
+      cwd,
+      app.getVersion(),
+      undefined,
+      ['--tools=read']
     )
 }
+
+/** Each provider's own model and effort settings: neither is ever sent the other's ids. */
+const CHOICES = {
+  claude: { model: 'git.commitMessage.model', effort: 'git.commitMessage.effort' },
+  hatfield: {
+    model: 'git.commitMessage.hatfield.model',
+    effort: 'git.commitMessage.hatfield.effort'
+  }
+} as const satisfies Record<
+  CommitMessageProvider,
+  { model: keyof Settings; effort: keyof Settings }
+>
 
 /** The chosen provider's agent command, started in the repository it writes for. */
 async function agentCommand(
@@ -38,10 +84,11 @@ async function agentCommand(
   return { command: await LAUNCHES[values['git.commitMessage.provider']](cwd), cwd }
 }
 
-/** What went wrong, with how to fix a missing login. */
-function failure(error: unknown): CommitMessageOutcome {
+/** What went wrong, with how to fix a missing Claude Code login. */
+function failure(error: unknown, provider: CommitMessageProvider): CommitMessageOutcome {
   const text = message(error)
   const hint =
+    provider === 'claude' &&
     /\b(authenticat\w*|unauthori[sz]ed|not logged in|log ?in|\/login|credentials?|401)\b/i.test(
       text
     )
@@ -61,6 +108,7 @@ async function generate(
   running.get(sender.id)?.abort()
   running.set(sender.id, controller)
   const cancelled: CommitMessageOutcome = { ok: false, output: '', cancelled: true }
+  let provider: CommitMessageProvider = 'claude'
   try {
     const { root } = await workingTree(request.root)
     const context = await commitMessageContext(root, {
@@ -71,15 +119,22 @@ async function generate(
     if (context.files.length === 0 && context.amended === null)
       return { ok: false, output: 'The checked files have no changes to describe.' }
     const { values } = await settingsStore.view()
+    provider = values['git.commitMessage.provider']
     const command = await agentCommand(values, root)
+    const prompt = commitMessagePrompt(context, values['git.commitMessage.instructions'])
+    const withDiffs =
+      provider === 'hatfield'
+        ? `${prompt}\n\n${await contextDiffs(root, context, controller.signal)}`
+        : prompt
     if (controller.signal.aborted) return cancelled
     const reply = await runOneTurn(
       command,
       {
         purpose: 'commit-message',
-        prompt: commitMessagePrompt(context, values['git.commitMessage.instructions']),
-        model: values['git.commitMessage.model'],
-        effort: values['git.commitMessage.effort'],
+        provider,
+        prompt: withDiffs,
+        model: values[CHOICES[provider].model],
+        effort: values[CHOICES[provider].effort],
         diff: (path) => contextFileDiff(root, context, path)
       },
       controller.signal
@@ -92,22 +147,54 @@ async function generate(
       ? { ok: false, output: 'The agent answered without a message. Try again.' }
       : { ok: true, message: text }
   } catch (error) {
-    return controller.signal.aborted ? cancelled : failure(error)
+    return controller.signal.aborted ? cancelled : failure(error, provider)
   } finally {
     if (running.get(sender.id) === controller) running.delete(sender.id)
   }
 }
 
+/** Hatfield's choices, from a session in the folder the workspace chat starts in: a sandboxed profile may run nowhere else. */
+async function hatfieldOptions(
+  sender: Electron.WebContents,
+  requested: unknown
+): Promise<HatfieldOptionsOutcome> {
+  // A newer read, for another model, replaces this window's last one.
+  const controller = new AbortController()
+  probes.get(sender.id)?.abort()
+  probes.set(sender.id, controller)
+  try {
+    const model = checkSettingValue('git.commitMessage.hatfield.model', requested)
+    const cwd = (await fileRoots.current())[0]?.path
+    if (cwd === undefined)
+      throw new Error("Add a folder to the workspace to read Hatfield's models.")
+    const command = await LAUNCHES.hatfield(cwd)
+    return {
+      ok: true,
+      options: await hatfieldConfigOptions({ command, cwd }, model, controller.signal)
+    }
+  } catch (error) {
+    return { ok: false, error: message(error) }
+  } finally {
+    if (probes.get(sender.id) === controller) probes.delete(sender.id)
+  }
+}
+
 export function registerCommitMessageIpc(): void {
   handleTrusted(COMMIT_MESSAGE_CHANNELS.generate, (event, request) =>
-    generate(event.sender, request)
+    answered(generate(event.sender, request))
   )
   handleTrusted(COMMIT_MESSAGE_CHANNELS.cancel, (event) => {
     running.get(event.sender.id)?.abort()
   })
+  handleTrusted(COMMIT_MESSAGE_CHANNELS.hatfieldOptions, (event, model) =>
+    answered(hatfieldOptions(event.sender, model))
+  )
 }
 
 /** Stops every running generation, and so its agent, with the app. */
-export function endCommitMessageAgents(): void {
-  for (const controller of running.values()) controller.abort()
+/** Stops every generation and options read, and resolves once their agents have exited. */
+export async function endCommitMessageAgents(): Promise<void> {
+  for (const controller of [...running.values(), ...probes.values()]) controller.abort()
+  await Promise.allSettled(answering)
+  await agentsStopped()
 }

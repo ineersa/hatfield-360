@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import { useSettingsStore } from '@/state/settings-store'
 import {
   COMMIT_MESSAGE_EFFORTS,
@@ -6,12 +6,120 @@ import {
   COMMIT_MESSAGE_MODELS,
   COMMIT_MESSAGE_PROVIDERS
 } from '../../../../shared/settings-api'
+import type { HatfieldOptionsOutcome } from '../../../../shared/commit-message-api'
+import { ConfigPicker } from '@/components/chat/ConfigPicker'
 import { ResetButton } from './ResetButton'
 import { SettingChoices as Choices } from './SettingChoices'
+
+// The dropdown can't hold an empty value, which stands for the agent's own default.
+const EMPTY = '(default)'
+
+const HATFIELD_DEFAULT = { value: '', name: 'Hatfield default' }
+
+/** A commit-message model or effort setting as the chat's dropdown. */
+function SettingPicker({
+  settingKey,
+  label,
+  choices,
+  shown
+}: {
+  settingKey:
+    | 'git.commitMessage.model'
+    | 'git.commitMessage.effort'
+    | 'git.commitMessage.hatfield.model'
+    | 'git.commitMessage.hatfield.effort'
+  label: string
+  choices: readonly { value: string; name: string }[]
+  /** The value shown when it isn't the saved one, such as the default a saved value falls back to. */
+  shown?: string
+}): React.JSX.Element {
+  const saved = useSettingsStore((state) => state.values[settingKey])
+  const editable = useSettingsStore((state) => state.editable)
+  const update = useSettingsStore((state) => state.update)
+  const current = shown ?? saved
+  // A saved value missing from the list, such as while Hatfield's are read, still shows as itself.
+  const listed = choices.some((choice) => choice.value === current)
+    ? choices
+    : [...choices, { value: current, name: current }]
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="type-description">{label}</span>
+      <div className="flex items-center gap-2">
+        <ConfigPicker
+          label={label}
+          value={current === '' ? EMPTY : current}
+          choices={listed.map((choice) =>
+            choice.value === '' ? { ...choice, value: EMPTY } : choice
+          )}
+          disabled={!editable}
+          onChange={(value) => void update(settingKey, value === EMPTY ? '' : value)}
+        />
+        <ResetButton settingKey={settingKey} label={label} />
+      </div>
+    </div>
+  )
+}
+
+/** Hatfield's own models and efforts, read from a short Hatfield session, again when the model changes. */
+function HatfieldChoices(): React.JSX.Element {
+  const model = useSettingsStore((state) => state.values['git.commitMessage.hatfield.model'])
+  const effort = useSettingsStore((state) => state.values['git.commitMessage.hatfield.effort'])
+  const [read, setRead] = useState<{ model: string; outcome: HatfieldOptionsOutcome } | null>(null)
+  useEffect(() => {
+    let current = true
+    void window.desktop.hatfieldCommitMessageOptions(model).then((outcome) => {
+      if (current) setRead({ model, outcome })
+    })
+    return () => {
+      current = false
+    }
+  }, [model])
+  const outcome = read?.outcome ?? null
+  // Still reading for the model now chosen: the last list stays up, its efforts aren't this model's.
+  const reading = read?.model !== model
+  const offered = (id: 'model' | 'effort') =>
+    outcome?.ok === true ? (outcome.options.find((option) => option.id === id)?.options ?? []) : []
+  const efforts = offered('effort')
+  // A saved effort this model doesn't offer is not sent: Hatfield's default is used.
+  const effortGone =
+    !reading &&
+    outcome?.ok === true &&
+    effort !== '' &&
+    !efforts.some((each) => each.value === effort)
+  return (
+    <>
+      <SettingPicker
+        settingKey="git.commitMessage.hatfield.model"
+        label="Model"
+        choices={[HATFIELD_DEFAULT, ...offered('model')]}
+      />
+      <SettingPicker
+        settingKey="git.commitMessage.hatfield.effort"
+        label="Effort"
+        choices={[HATFIELD_DEFAULT, ...efforts]}
+        {...(effortGone ? { shown: '' } : {})}
+      />
+      {outcome === null || reading ? (
+        <p className="type-hint">Reading Hatfield's models…</p>
+      ) : outcome.ok ? (
+        effortGone ? (
+          <p className="type-hint">
+            This model doesn't offer the effort “{effort}”, so Hatfield's default is used.
+          </p>
+        ) : null
+      ) : (
+        <p role="alert" className="type-hint text-error">
+          Hatfield's models couldn't be read: {outcome.error}
+        </p>
+      )}
+    </>
+  )
+}
 
 /** How Generate in the Commit panel writes a message: Claude Code's model and effort, and the user's rules. */
 export function CommitMessageSettings(): React.JSX.Element {
   const instructions = useSettingsStore((state) => state.values['git.commitMessage.instructions'])
+  const provider = useSettingsStore((state) => state.values['git.commitMessage.provider'])
   const editable = useSettingsStore((state) => state.editable)
   const update = useSettingsStore((state) => state.update)
   const [error, setError] = useState<string | null>(null)
@@ -34,8 +142,8 @@ export function CommitMessageSettings(): React.JSX.Element {
         <p className="type-description">
           Generate in the Commit panel starts the agent, run from its profile in Agent launch
           profiles, asks it for a message and stops it. It sees the checked files’ names and line
-          counts, reads a file’s diff only when it needs to, and follows the style of recent
-          commits.
+          counts and follows the style of recent commits. Claude Code reads a file’s diff only when
+          it needs to; Hatfield gets the diffs in its prompt and may only read files.
         </p>
       </div>
       <Choices
@@ -43,12 +151,22 @@ export function CommitMessageSettings(): React.JSX.Element {
         label="Agent"
         choices={COMMIT_MESSAGE_PROVIDERS}
       />
-      <Choices settingKey="git.commitMessage.model" label="Model" choices={COMMIT_MESSAGE_MODELS} />
-      <Choices
-        settingKey="git.commitMessage.effort"
-        label="Effort"
-        choices={COMMIT_MESSAGE_EFFORTS}
-      />
+      {provider === 'hatfield' ? (
+        <HatfieldChoices />
+      ) : (
+        <>
+          <SettingPicker
+            settingKey="git.commitMessage.model"
+            label="Model"
+            choices={COMMIT_MESSAGE_MODELS}
+          />
+          <SettingPicker
+            settingKey="git.commitMessage.effort"
+            label="Effort"
+            choices={COMMIT_MESSAGE_EFFORTS}
+          />
+        </>
+      )}
       <form
         key={instructions}
         onSubmit={(event) => void save(event)}
