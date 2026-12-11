@@ -45,12 +45,11 @@ function appendText(items: ChatItem[], kind: 'assistant' | 'thought', text: stri
 const STOP_NOTICES: Partial<Record<string, string>> = {
   cancelled: 'Stopped.',
   max_tokens: 'The reply hit the length limit.',
-  max_turn_requests: 'The turn hit its request limit.',
-  refusal: 'Claude declined to answer.'
+  max_turn_requests: 'The turn hit its request limit.'
 }
 
-/** The conversation after one event from the chat's agent. */
-export function applyChatEvent(items: ChatItem[], event: ChatEventBody): ChatItem[] {
+/** The conversation after one event from the chat's agent, named `agent` in its notices. */
+export function applyChatEvent(items: ChatItem[], event: ChatEventBody, agent: string): ChatItem[] {
   switch (event.kind) {
     case 'text':
       return appendText(items, 'assistant', event.text)
@@ -94,7 +93,10 @@ export function applyChatEvent(items: ChatItem[], event: ChatEventBody): ChatIte
           : item
       )
     case 'turn-end': {
-      const notice = STOP_NOTICES[event.stopReason]
+      const notice =
+        event.stopReason === 'refusal'
+          ? `${agent} declined to answer.`
+          : STOP_NOTICES[event.stopReason]
       return notice
         ? append(items, { kind: 'notice', id: nextId(), text: notice, tone: 'info' })
         : items

@@ -357,6 +357,7 @@ test('with Hatfield chosen, the chat runs its profile, shows its model and effor
         await expect(picker(chat, 'Model')).toHaveText('openai-codex/gpt-6-astra')
         await expect(picker(chat, 'Effort')).toHaveText('medium')
         await expect(picker(chat, 'Mode')).toHaveCount(0)
+        await expect(chat.getByText('Ask Hatfield', { exact: true })).toBeVisible()
         await picker(chat, 'Effort').click()
         await page.getByRole('option', { name: 'low', exact: true }).click()
         await expect(picker(chat, 'Effort')).toHaveText('low')
@@ -366,7 +367,7 @@ test('with Hatfield chosen, the chat runs its profile, shows its model and effor
           'Where is the greeting implemented? Reply in one sentence with a path:line reference.'
         )
         await message.press('Enter')
-        const reply = chat.getByLabel("Claude's reply")
+        const reply = chat.getByLabel("Hatfield's reply")
         await expect(reply.last()).toContainText('src/greeting.js:2')
         await expect(chat.getByRole('button', { name: 'Send (Enter)' })).toBeVisible()
 

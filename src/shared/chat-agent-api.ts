@@ -1,3 +1,4 @@
+import type { ChatProvider } from './settings-api'
 /** A session setting the agent offers (permission mode, model, effort) and its choices. */
 export type ChatConfigOption = {
   id: ChatConfigId
@@ -105,8 +106,8 @@ export const CHAT_AGENT_CHANNELS = {
 } as const
 
 export type ChatAgentApi = {
-  /** Ends any running chat and starts a new session in `cwd` (a workspace folder or worktree). */
-  startChat: (cwd: string | null) => Promise<{ chatId: string }>
+  /** Ends any running chat and starts a new session in `cwd` (a workspace folder or worktree), on the agent Settings chose. */
+  startChat: (cwd: string | null) => Promise<{ chatId: string; provider: ChatProvider }>
   /** Text, images or both. */
   sendChatPrompt: (chatId: string, prompt: ChatPrompt) => Promise<void>
   /** `optionId` null cancels the request. */

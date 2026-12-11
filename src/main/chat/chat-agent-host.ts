@@ -4,6 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import { CHAT_AGENT_CHANNELS, type ChatConfigId } from '../../shared/chat-agent-api'
 import { fileRoots } from '../files/file-roots'
 import { resolveInsideRoots } from '../files/path-containment'
+import type { ChatProvider } from '../../shared/settings-api'
 import { settingsStore } from '../settings/settings-store'
 import { workspaceStore } from '../workspace/workspace-store'
 import { ChatAgentSession } from './chat-agent'
@@ -25,7 +26,10 @@ class ChatAgentHost {
   /** Ended chats whose agent is still on its way out; quitting waits for them. */
   private readonly ending = new Set<ChatAgentSession>()
 
-  async start(owner: WebContents, requested: string | null): Promise<{ chatId: string }> {
+  async start(
+    owner: WebContents,
+    requested: string | null
+  ): Promise<{ chatId: string; provider: ChatProvider }> {
     this.end()
     const generation = ++this.generation
     const roots = (await fileRoots.current()).map((root) => root.path)
@@ -84,7 +88,7 @@ class ChatAgentHost {
       owner.once('destroyed', () => this.end())
     }
     void session.open()
-    return { chatId: session.id }
+    return { chatId: session.id, provider }
   }
 
   /** The running chat with this id; a stale id (an ended chat) is refused. */

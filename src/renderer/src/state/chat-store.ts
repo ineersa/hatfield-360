@@ -5,6 +5,7 @@ import type {
   ChatEvent,
   ChatImage
 } from '../../../shared/chat-agent-api'
+import type { ChatProvider } from '../../../shared/settings-api'
 import { expandPromptReferences } from '../../../shared/chat-references'
 import { editorPromptContext } from './editor-selection'
 import { useEditorTabStore } from './editor-tab-store'
@@ -16,12 +17,17 @@ import {
   withUserMessage
 } from './chat-transcript'
 
+/** How the chat names its agent; the setting's names are longer ("Claude Code"). */
+const AGENT_NAMES: Record<ChatProvider, string> = { claude: 'Claude', hatfield: 'Hatfield' }
+
 /** Where the chat is: starting the agent, waiting for a prompt, running a turn, or gone. */
 type ChatStatus = 'none' | 'starting' | 'ready' | 'busy' | 'ended'
 
 type ChatState = {
   open: boolean
   chatId: string | null
+  /** The running chat's agent, as it was started; null until its start answers. */
+  agent: string | null
   status: ChatStatus
   items: ChatItem[]
   configOptions: ChatConfigOption[]
@@ -76,6 +82,7 @@ let starts = 0
 export const useChatStore = create<ChatState>((set, get) => ({
   open: false,
   chatId: null,
+  agent: null,
   status: 'none',
   items: [],
   configOptions: [],
@@ -85,7 +92,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     window.desktop.subscribeChatEvents((event: ChatEvent) => {
       const state = get()
       if (event.chatId !== state.chatId) return
-      const items = applyChatEvent(state.items, event)
+      const items = applyChatEvent(state.items, event, state.agent ?? 'The agent')
       switch (event.kind) {
         case 'ready':
           set({
@@ -118,6 +125,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set({
       open: false,
       chatId: null,
+      agent: null,
       status: 'none',
       items: [],
       configOptions: [],
@@ -131,6 +139,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const start = ++starts
     set({
       chatId: null,
+      agent: null,
       status: 'starting',
       items: [],
       configOptions: [],
@@ -140,9 +149,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (previous !== null) window.desktop.endChat(previous).catch(() => undefined)
     window.desktop
       .startChat(null)
-      .then(({ chatId }) => {
+      .then(({ chatId, provider }) => {
         // Closed, or a newer chat asked for, while this one started.
-        if (start === starts && get().open) set({ chatId })
+        if (start === starts && get().open) set({ chatId, agent: AGENT_NAMES[provider] })
         else window.desktop.endChat(chatId).catch(() => undefined)
       })
       .catch((error: unknown) => {
