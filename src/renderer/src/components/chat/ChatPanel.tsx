@@ -100,6 +100,7 @@ const TOOL_STATE: Record<ChatToolStatus, ToolState> = {
 
 function Item({ item, live }: { item: ChatItem; live: boolean }): React.JSX.Element {
   const answer = useChatStore((state) => state.answerPermission)
+  const agent = useChatStore((state) => state.agent) ?? 'The agent'
   switch (item.kind) {
     case 'user':
       return (
@@ -123,7 +124,7 @@ function Item({ item, live }: { item: ChatItem; live: boolean }): React.JSX.Elem
       )
     case 'assistant':
       return (
-        <Message from="assistant" aria-label="Claude's reply">
+        <Message from="assistant" aria-label={`${agent}'s reply`}>
           <MessageContent>
             <ChatMarkdown text={item.text} streaming={live} />
           </MessageContent>
@@ -357,14 +358,14 @@ function Composer(): React.JSX.Element {
   )
 }
 
-/** Claude in the workspace, on the right: opened with New Chat (Ctrl/Cmd+Shift+L), resized from its left edge. */
+/** The chat's agent in the workspace, on the right: opened with New Chat (Ctrl/Cmd+Shift+L), resized from its left edge. */
 export function ChatPanel(): React.JSX.Element {
   const width = useShellLayoutStore((state) => state.chatWidth)
   const setWidth = useShellLayoutStore((state) => state.setChatWidth)
   const fontFamily = useSettingsStore((state) => state.values['editor.fontFamily'])
   const newChatShortcut = useKeymapStore((state) => appShortcutLabel(state.shell, 'new-chat'))
   const newChatLabel = newChatShortcut === '' ? 'New Chat' : `New Chat (${newChatShortcut})`
-  const { chatId, status, items, error, newChat, close, stop, generateMap, editMap } =
+  const { chatId, agent, status, items, error, newChat, close, stop, generateMap, editMap } =
     useChatStore()
   const aside = useRef<HTMLElement>(null)
   const busy = status === 'busy'
@@ -421,7 +422,13 @@ export function ChatPanel(): React.JSX.Element {
           <ConversationContent className="gap-3 px-4 py-2">
             {items.length === 0 && status !== 'none' ? (
               <ConversationEmptyState
-                title={status === 'starting' ? 'Starting Claude…' : 'Ask Claude'}
+                title={
+                  status === 'starting'
+                    ? agent === null
+                      ? 'Starting…'
+                      : `Starting ${agent}…`
+                    : `Ask ${agent ?? 'the agent'}`
+                }
                 description="About the projects in this workspace."
               />
             ) : null}

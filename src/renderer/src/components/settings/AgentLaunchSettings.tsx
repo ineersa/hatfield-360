@@ -7,9 +7,14 @@ import {
 import { checkAgentProfile } from '../../../../shared/agent-profile'
 import { isPlainObject } from '../../../../shared/plain-object'
 import { useSettingsStore } from '@/state/settings-store'
-import { RESTORE_DELAY_RANGE, WORKERS_PER_LEAD_RANGE } from '../../../../shared/settings-api'
+import {
+  CHAT_PROVIDERS,
+  RESTORE_DELAY_RANGE,
+  WORKERS_PER_LEAD_RANGE
+} from '../../../../shared/settings-api'
 import { NumberStepper } from './NumberStepper'
 import { ResetButton } from './ResetButton'
+import { SettingChoices } from './SettingChoices'
 
 const inputClass =
   'type-body w-full rounded-component border border-separator bg-island px-2 py-1 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
@@ -139,8 +144,22 @@ export function AgentLaunchSettings(): React.JSX.Element {
         <ProfileFields key={provider} provider={provider} />
       ))}
       <p className="type-hint">
-        The workspace chat (New Chat) and commit messages run Claude Code from this profile, with
-        its arguments and environment, and its own login: API keys in the environment are not used.
+        Commit messages, and the workspace chat on Claude Code, run Claude Code from its profile,
+        with its arguments and environment, and its own login: API keys in the environment are not
+        used.
+      </p>
+      <div className="pt-3">
+        <SettingChoices
+          settingKey="chat.provider"
+          label="Workspace chat agent"
+          choices={CHAT_PROVIDERS}
+        />
+      </div>
+      <p className="type-hint">
+        A new chat (New Chat) runs on this agent, from its profile above; a running chat keeps its
+        agent. Hatfield runs as hatfield acp --temporary, so nothing of the chat is kept. It has its
+        own tools and asks for approvals; it gets no playbook tool, and only the prompt keeps its
+        workspace map turn from changing files.
       </p>
       <div className="flex items-center gap-2 pt-3">
         <span className="type-description">Workers per lead</span>

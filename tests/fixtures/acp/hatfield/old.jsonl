@@ -1,0 +1,3 @@
+{"cassette":"hatfield-old","adapter":"hand-made: chat.jsonl's initialize without sessionCapabilities.systemPrompt, as a Hatfield before v0.1.12"}
+{"from":"client","message":{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"hatfield-360","version":"1"}}}}
+{"from":"agent","message":{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false,"mcpCapabilities":{"http":true,"sse":false},"sessionCapabilities":{}},"agentInfo":{"name":"hatfield","version":"v0.1.12 (commit 89ed1376728736d5f308801eaec40210dbfd10a0)"}}}}

@@ -11,6 +11,7 @@ import type { AgentProfile } from '../../shared/agent-api'
 import { checkAgentProfile } from '../../shared/agent-profile'
 import { AGENT_SOUND_IDS } from '../../shared/agent-sound-catalog'
 import {
+  CHAT_PROVIDERS,
   COMMIT_MESSAGE_INSTRUCTIONS_LIMIT,
   COMMIT_MESSAGE_PROVIDERS,
   DEFAULT_SETTINGS,
@@ -103,6 +104,13 @@ function agentOptionId(value: unknown): Checked<string> {
     : { problem: 'must be a model or effort id, such as "haiku" or "medium"' }
 }
 
+/** A Hatfield model (`provider/model`) or effort id, or empty for Hatfield's default. */
+function hatfieldOptionId(value: unknown): Checked<string> {
+  return typeof value === 'string' && /^[\w.:@/[\]-]{0,128}$/.test(value)
+    ? { value }
+    : { problem: 'must be a model or effort id, such as "openai/gpt-5.5" or "medium", or empty' }
+}
+
 /** An absolute HTTP(S) endpoint without credentials, query or fragment, or empty for none. */
 function librarianUrl(value: unknown): Checked<string> {
   if (typeof value !== 'string') return { problem: 'must be a URL or empty' }
@@ -143,8 +151,11 @@ const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = 
   'agents.agy': checkAgentProfile,
   'agents.workersPerLead': wholeNumber(WORKERS_PER_LEAD_RANGE, 'must be a whole number'),
   'agents.hatfieldRestoreDelaySeconds': inRange(RESTORE_DELAY_RANGE),
+  'chat.provider': oneOf(CHAT_PROVIDERS.map(({ value }) => value)),
   'chat.model': agentOptionId,
   'chat.effort': agentOptionId,
+  'chat.hatfield.model': hatfieldOptionId,
+  'chat.hatfield.effort': hatfieldOptionId,
   'git.commitMessage.provider': oneOf(COMMIT_MESSAGE_PROVIDERS.map(({ value }) => value)),
   'git.commitMessage.model': agentOptionId,
   'git.commitMessage.effort': agentOptionId,

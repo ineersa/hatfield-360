@@ -21,10 +21,12 @@ import {
   type ChatImage,
   type ChatStopReason
 } from '../../shared/chat-agent-api'
+import type { ChatProvider } from '../../shared/settings-api'
 import { startAcpAgent } from './acp-agent-process'
 import type { ChatAgentCommand } from './chat-agent-launch'
 import { chatConfigOptions, chatEventsFor, permissionOptions } from './chat-session-updates'
 import {
+  hatfieldSessionRequest,
   MAP_PROMPT,
   newSessionRequest,
   PLAYBOOK_TOOL,
@@ -34,7 +36,9 @@ import type { WorkspaceMapFile } from './workspace-map-file'
 
 /** What a chat needs from the rest of the app, given when it starts. */
 export type ChatSetup = {
-  /** Finds Claude Code and builds the adapter's command; a failure shows in the chat. */
+  /** The agent the chat runs on, Claude Code when not given; only Claude Code gets the playbook. */
+  provider?: ChatProvider
+  /** Builds the agent's command from its launch profile; a failure shows in the chat. */
   command: () => Promise<ChatAgentCommand>
   cwd: string
   additionalDirectories: string[]
@@ -43,7 +47,14 @@ export type ChatSetup = {
   preferred: { model: string; effort: string }
 }
 
-type PendingPermission = { resolve: (response: RequestPermissionResponse) => void }
+type PendingPermission = {
+  resolve: (response: RequestPermissionResponse) => void
+  /** The options the agent offered; the untrusted renderer may answer only with one of these. */
+  optionIds: string[]
+}
+
+/** How long a Hatfield agent gets to delete its temporary sessions once its input is closed. */
+const HATFIELD_EXIT_GRACE_MS = 5000
 
 const CANCELLED: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } }
 
@@ -90,21 +101,36 @@ export class ChatAgentSession {
         clientInfo: { name: 'hatfield-360', version: '1' }
       })
       this.images = initialized.agentCapabilities?.promptCapabilities?.image === true
-      const provider = this.provider
-      const registration = provider.registerServer(agent, {
-        name: 'hatfield',
-        handler: this.playbookServer().handler
-      })
+      if (
+        this.setup.provider === 'hatfield' &&
+        !initialized.agentCapabilities?.sessionCapabilities?.systemPrompt
+      )
+        throw new Error(
+          "This Hatfield is too old for the workspace chat: it doesn't take the chat's system prompt. Update Hatfield to v0.1.12 or later."
+        )
       const instructions = await this.setup.mapFile.instructions()
       const session = await agent.request(
         'session/new',
-        newSessionRequest({
-          cwd: this.setup.cwd,
-          additionalDirectories: this.setup.additionalDirectories,
-          instructions,
-          mcpServers: [registration.declaration],
-          purpose: 'chat'
-        })
+        this.setup.provider === 'hatfield'
+          ? // Hatfield refuses MCP over ACP, which serves the playbook.
+            hatfieldSessionRequest({
+              cwd: this.setup.cwd,
+              additionalDirectories: this.setup.additionalDirectories,
+              instructions,
+              purpose: 'chat'
+            })
+          : newSessionRequest({
+              cwd: this.setup.cwd,
+              additionalDirectories: this.setup.additionalDirectories,
+              instructions,
+              mcpServers: [
+                this.provider.registerServer(agent, {
+                  name: 'hatfield',
+                  handler: this.playbookServer().handler
+                }).declaration
+              ],
+              purpose: 'chat'
+            })
       )
       if (this.ended) return
       this.sessionId = session.sessionId
@@ -137,6 +163,8 @@ export class ChatAgentSession {
   answerPermission(requestId: string, optionId: string | null): void {
     const pending = this.permissions.get(requestId)
     if (!pending) return
+    if (optionId !== null && !pending.optionIds.includes(optionId))
+      throw new Error("The agent didn't offer that answer.")
     this.permissions.delete(requestId)
     pending.resolve(optionId === null ? CANCELLED : { outcome: { outcome: 'selected', optionId } })
     this.send({ kind: 'permission-settled', requestId })
@@ -172,13 +200,21 @@ export class ChatAgentSession {
     void (async () => {
       const session = await agent.request(
         'session/new',
-        newSessionRequest({
-          cwd: this.setup.cwd,
-          additionalDirectories: this.setup.additionalDirectories,
-          instructions: '',
-          mcpServers: [],
-          purpose: 'map'
-        })
+        // Hatfield has no read-only tool set: only the prompt keeps its map turn from editing.
+        this.setup.provider === 'hatfield'
+          ? hatfieldSessionRequest({
+              cwd: this.setup.cwd,
+              additionalDirectories: this.setup.additionalDirectories,
+              instructions: '',
+              purpose: 'map'
+            })
+          : newSessionRequest({
+              cwd: this.setup.cwd,
+              additionalDirectories: this.setup.additionalDirectories,
+              instructions: '',
+              mcpServers: [],
+              purpose: 'map'
+            })
       )
       this.mapSessionId = session.sessionId
       this.mapReply = ''
@@ -220,7 +256,12 @@ export class ChatAgentSession {
     for (const pending of this.permissions.values()) pending.resolve(CANCELLED)
     this.permissions.clear()
     void this.playbook?.close()
-    this.child?.kill()
+    const child = this.child
+    if (this.setup.provider === 'hatfield' && child) {
+      // Only a client disconnect deletes a temporary Hatfield session; a kill leaves it on disk for a day.
+      child.stdin?.end()
+      setTimeout(() => child.kill(), HATFIELD_EXIT_GRACE_MS).unref()
+    } else child?.kill()
     this.emit({ chatId: this.id, kind: 'ended' })
   }
 
@@ -258,13 +299,17 @@ export class ChatAgentSession {
           if (this.ended) return CANCELLED
           const requestId = randomUUID()
           return new Promise<RequestPermissionResponse>((resolve) => {
-            this.permissions.set(requestId, { resolve })
+            const options = permissionOptions(params.options)
+            this.permissions.set(requestId, {
+              resolve,
+              optionIds: options.map((option) => option.optionId)
+            })
             this.send({
               kind: 'permission',
               requestId,
               toolCallId: params.toolCall.toolCallId,
               title: params.toolCall.title ?? 'Permission needed',
-              options: permissionOptions(params.options)
+              options
             })
           })
         })
@@ -358,9 +403,10 @@ export class ChatAgentSession {
     if (this.ended) return
     const detail = this.stderr.length > 0 ? `\n\n${this.stderr.join('\n')}` : ''
     const text = `${message(error)}${detail}`
-    const hint = /\b(auth\w*|log ?in|credentials?|401)\b/i.test(text)
-      ? '\n\nLog in to Claude Code: run `claude` in a terminal and use /login, then start a new chat.'
-      : ''
+    const hint =
+      this.setup.provider !== 'hatfield' && /\b(auth\w*|log ?in|credentials?|401)\b/i.test(text)
+        ? '\n\nLog in to Claude Code: run `claude` in a terminal and use /login, then start a new chat.'
+        : ''
     this.send({ kind: 'error', message: `${text}${hint}` })
     this.end()
   }
