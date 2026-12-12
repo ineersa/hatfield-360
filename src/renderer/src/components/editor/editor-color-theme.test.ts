@@ -15,7 +15,7 @@ function loadScheme(id: string): EditorScheme {
 }
 
 const darcula = loadScheme('darcula')
-const light = loadScheme('light')
+const light = loadScheme('islands-light')
 
 const menu: MenuColors = {
   background: 'menu-background',

@@ -90,6 +90,54 @@ test('the Settings rail button toggles Settings without losing the previous view
   })
 })
 
+test("Settings takes the side panel's room and gives it back on closing", async () => {
+  await withApp(async (_app, page) => {
+    await viewButton(page, 'Files').click()
+    await expect(sidePanel(page, 'Files')).toBeVisible()
+    await viewButton(page, 'Settings').click()
+    await expect(page.getByRole('main', { name: 'Settings' })).toBeVisible()
+    await expect(sidePanel(page, 'Files')).toBeHidden()
+    await expect(resizeHandle(page, 'Files')).toHaveCount(0)
+    await saveScreenshot(page, 'settings-without-side-panel')
+    await viewButton(page, 'Settings').click()
+    await expect(sidePanel(page, 'Files')).toBeVisible()
+    await expect(resizeHandle(page, 'Files')).toBeVisible()
+  })
+})
+
+/** Nothing of the Commit and Stash tabs' names is cut off, and the toolbar's first icon sits below them. */
+async function expectGitTabsAboveToolbar(page: Page): Promise<void> {
+  const git = sidePanel(page, 'Git')
+  const refresh = await git.getByRole('button', { name: 'Refresh' }).boundingBox()
+  if (!refresh) throw new Error('Refresh is not rendered')
+  for (const name of ['Commit', 'Stash']) {
+    const tab = git.getByRole('tab', { name, exact: true })
+    expect(
+      await tab.evaluate(
+        (element: { scrollWidth: number; clientWidth: number }) =>
+          element.scrollWidth <= element.clientWidth
+      )
+    ).toBe(true)
+    const box = await tab.boundingBox()
+    if (!box) throw new Error(`${name} tab is not rendered`)
+    expect(refresh.y).toBeGreaterThanOrEqual(box.y + box.height)
+  }
+}
+
+test("the Git panel's Commit and Stash tabs keep their names above its toolbar, at its narrowest too", async () => {
+  await withApp(async (_app, page) => {
+    await viewButton(page, 'Git').click()
+    const handle = resizeHandle(page, 'Git')
+    await expect(handle).toHaveAttribute('aria-valuenow', '300')
+    await expectGitTabsAboveToolbar(page)
+    await handle.focus()
+    await page.keyboard.press('Home')
+    await expect(handle).toHaveAttribute('aria-valuenow', '180')
+    await expectGitTabsAboveToolbar(page)
+    await saveScreenshot(page, 'git-panel-header-narrowest')
+  })
+})
+
 async function mainWidth(page: Page, view: string): Promise<number> {
   const box = await page.getByRole('main', { name: view }).boundingBox()
   if (!box) throw new Error(`${view} main area is not rendered`)

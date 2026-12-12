@@ -81,11 +81,12 @@ export function ToolWindowStripe(): React.JSX.Element {
         label="Chat"
         title="Chat"
         shortcut={newChatShortcut}
-        pressed={chatOpen}
+        pressed={chatOpen && !notificationsOpen}
         onClick={() => {
-          // As its panel's Close Chat does, closing ends the chat.
           const chat = useChatStore.getState()
-          if (chat.open) chat.close()
+          // A chat behind the notifications comes back; as its panel's Close Chat does, closing ends it.
+          if (chat.open && notificationsOpen) toggleNotifications()
+          else if (chat.open) chat.close()
           else chat.openNewChat()
         }}
       >

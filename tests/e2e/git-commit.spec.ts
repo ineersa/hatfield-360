@@ -48,6 +48,8 @@ test('the Commit panel lists changes, commits checked files, amends, and commits
         await expect(include(page, 'a.txt')).not.toBeChecked()
         await message(page).fill('Change a and add new')
         await expect(commitButton(page)).toHaveAttribute('aria-disabled', 'true')
+        // Unavailable, the default button drops Islands Dark's accent fill for a plain button's.
+        await expect(commitButton(page)).toHaveCSS('background-color', 'rgba(25, 26, 28, 0)')
 
         // An untracked file is checked to be added, never to be committed as it is.
         await expect(include(page, 'new.txt')).toHaveCount(0)

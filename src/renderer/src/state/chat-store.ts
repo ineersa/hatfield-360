@@ -10,6 +10,7 @@ import type { ChatProvider } from '../../../shared/settings-api'
 import { expandPromptReferences } from '../../../shared/chat-references'
 import { editorPromptContext } from './editor-selection'
 import { useEditorTabStore } from './editor-tab-store'
+import { useNotificationStore } from './notification-store'
 import { useShellLayoutStore } from './shell-layout-store'
 import {
   applyChatEvent,
@@ -124,6 +125,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
     }),
   openNewChat: () => {
+    // One tool window at a time on the right.
+    useNotificationStore.setState({ panelOpen: false })
     set({ open: true })
     get().newChat()
   },

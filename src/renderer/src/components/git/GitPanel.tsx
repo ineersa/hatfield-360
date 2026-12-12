@@ -162,6 +162,10 @@ export function GitPanel(): React.JSX.Element {
     <>
       <div className="flex h-panel-header shrink-0 items-center gap-1 pt-1 pr-2 pl-2">
         <PanelTabs tab={tab} onTab={showTab} />
+        <HidePanelButton view="git" />
+      </div>
+      {/* Below the tabs, so a narrow panel never squeezes their names. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-1 px-2 pb-1">
         <PanelHeaderButton
           label="Refresh"
           busy={running === 'refresh'}
@@ -211,7 +215,6 @@ export function GitPanel(): React.JSX.Element {
             </PanelHeaderButton>
           </>
         ) : null}
-        <HidePanelButton view="git" />
       </div>
       <div
         role="tabpanel"
