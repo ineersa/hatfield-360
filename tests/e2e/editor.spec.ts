@@ -137,7 +137,9 @@ test('files open in editor tabs that switch, reorder and close, with highlightin
         await expect(tabs(page)).toHaveText(['index.ts'])
         await page.getByRole('button', { name: 'Close index.ts' }).click()
         await expect(tabs(page)).toHaveCount(0)
-        await expect(page.getByText('Opened files will appear here in editor tabs.')).toBeVisible()
+        await expect(
+          page.getByText('Double-click a file in the tree to open it here')
+        ).toBeVisible()
         expect(refused).toEqual([])
       },
       { userDataDir: userData }

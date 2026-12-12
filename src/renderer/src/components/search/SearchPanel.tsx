@@ -1,6 +1,14 @@
-import { CaseSensitive, PackageOpen, Regex, WholeWord, X } from 'lucide-react'
+import {
+  CaseSensitive,
+  ChevronRight,
+  PackageOpen,
+  Regex,
+  RotateCw,
+  WholeWord,
+  X
+} from 'lucide-react'
 import { FileResultMenu } from './FileResultMenu'
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { separatorOf } from '@/components/editor/editor-tab-labels'
 import { FileTreeIcon } from '@/components/icons/FileTreeIcon'
 import { HidePanelButton } from '@/components/shell/HidePanelButton'
@@ -96,22 +104,26 @@ export function SearchPanel(): React.JSX.Element {
   const setActive = (index: number): void => setChosen({ generation, index })
 
   const namedFolders = useNamedFolders()
-  /** Every match in list order, with the file it is in. */
-  const matches = useMemo(
-    () => files.flatMap((file) => file.matches.map((match) => ({ file, match }))),
-    [files]
-  )
-  /** Where each file's first match is in `matches`. */
-  const firstIndex = useMemo(() => {
-    const starts: number[] = []
-    let total = 0
-    for (const file of files) {
-      starts.push(total)
-      total += file.matches.length
-    }
-    return starts
-  }, [files])
-  const count = matches.length
+  // Files whose matches are folded away, for this search only.
+  const [folded, setFolded] = useState({ generation: 0, paths: new Set<string>() })
+  const collapsed = folded.generation === generation ? folded.paths : new Set<string>()
+  const toggleFile = (path: string): void => {
+    const paths = new Set(collapsed)
+    if (!paths.delete(path)) paths.add(path)
+    setFolded({ generation, paths })
+  }
+  const shownMatches = (file: SearchFileResult): SearchMatch[] =>
+    collapsed.has(file.path) ? [] : file.matches
+  /** Every shown match in list order, with the file it is in. */
+  const matches = files.flatMap((file) => shownMatches(file).map((match) => ({ file, match })))
+  /** Where each file's first shown match is in `matches`. */
+  const firstIndex: number[] = []
+  let shownSoFar = 0
+  for (const file of files) {
+    firstIndex.push(shownSoFar)
+    shownSoFar += shownMatches(file).length
+  }
+  const count = files.reduce((total, file) => total + file.matches.length, 0)
 
   useEffect(() => {
     if (focusRequest === 0) return
@@ -152,10 +164,10 @@ export function SearchPanel(): React.JSX.Element {
         input.current?.focus()
         return
       }
-      setActive(Math.min(Math.max(active + step, 0), count - 1))
+      setActive(Math.min(Math.max(active + step, 0), matches.length - 1))
     } else if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault()
-      setActive(event.key === 'Home' ? 0 : count - 1)
+      setActive(event.key === 'Home' ? 0 : matches.length - 1)
     } else if (event.key === 'Enter') {
       event.preventDefault()
       open(active, true)
@@ -175,6 +187,20 @@ export function SearchPanel(): React.JSX.Element {
     <>
       <div className="flex h-panel-header shrink-0 items-center gap-1 pt-1 pr-2 pl-4">
         <h2 className="type-panel-title flex-1 truncate">Find in Files</h2>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label="Search Again"
+              disabled={query.text === ''}
+              onClick={() => setQuery({})}
+              className="flex size-icon-button items-center justify-center rounded-button text-muted-foreground enabled:hover:bg-hover enabled:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-40"
+            >
+              <RotateCw className="size-4.5" strokeWidth={1.75} aria-hidden />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Search Again</TooltipContent>
+        </Tooltip>
         <HidePanelButton view="search" />
       </div>
       <div className="flex shrink-0 flex-col gap-1.5 px-2 pb-2">
@@ -267,7 +293,7 @@ export function SearchPanel(): React.JSX.Element {
           role="listbox"
           aria-label="Results"
           tabIndex={0}
-          aria-activedescendant={optionId(active)}
+          aria-activedescendant={matches.length > 0 ? optionId(active) : undefined}
           onKeyDown={onListKeyDown}
           className="group/results flex min-h-0 flex-col overflow-y-auto px-2 pb-2 outline-none"
         >
@@ -278,6 +304,19 @@ export function SearchPanel(): React.JSX.Element {
                 onOpen={() => open(firstIndex[fileIndex] ?? 0, true)}
               >
                 <div className="type-tree-row flex h-tree-row items-center gap-1.5 px-1.5">
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={`${collapsed.has(file.path) ? 'Expand' : 'Collapse'} ${fileName(file.path)}`}
+                    aria-expanded={!collapsed.has(file.path)}
+                    onClick={() => toggleFile(file.path)}
+                    className="-ml-1 flex size-4 shrink-0 items-center justify-center rounded-button text-muted-foreground hover:text-foreground"
+                  >
+                    <ChevronRight
+                      className={cn('size-4', !collapsed.has(file.path) && 'rotate-90')}
+                      aria-hidden
+                    />
+                  </button>
                   <FileTreeIcon
                     kind="file"
                     name={fileName(file.path)}
@@ -290,7 +329,7 @@ export function SearchPanel(): React.JSX.Element {
                   <span className="type-hint shrink-0">{file.matches.length}</span>
                 </div>
               </FileResultMenu>
-              {file.matches.map((match, matchIndex) => {
+              {shownMatches(file).map((match, matchIndex) => {
                 const at = (firstIndex[fileIndex] ?? 0) + matchIndex
                 const selected = at === active
                 return (

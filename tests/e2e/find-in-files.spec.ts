@@ -58,6 +58,17 @@ test('Find in Files searches the workspace and opens a result at its match', asy
         await expect(summary(page)).toHaveText('2 matches in 2 files')
         await saveScreenshot(page, 'find-in-files')
 
+        // A file's matches fold away under its name and come back.
+        await results(page).getByRole('button', { name: 'Collapse a.ts' }).click()
+        await expect(results(page).getByRole('option')).toHaveText([/export const needle = 3/])
+        await results(page).getByRole('button', { name: 'Expand a.ts' }).click()
+        await expect(results(page).getByRole('option')).toHaveCount(2)
+
+        // Search Again picks up what changed on disk since.
+        await writeFile(join(app, 'src', 'c.ts'), 'needle\n')
+        await panel(page).getByRole('button', { name: 'Search Again' }).click()
+        await expect(summary(page)).toHaveText('3 matches in 3 files')
+
         // Down from the box into the results, Enter opens the file with the match selected.
         await searchText(page).press('ArrowDown')
         await expect(results(page)).toBeFocused()

@@ -546,11 +546,13 @@ function WorktreeRow({
 /** The name being edited in place of an entry's label (F2 or Rename…). */
 function RenameInput({
   name,
+  directory,
   value,
   onChange,
   onCancel
 }: {
   name: string
+  directory: boolean
   value: string
   onChange: (value: string) => void
   onCancel: () => void
@@ -565,8 +567,8 @@ function RenameInput({
         if (!input || input.dataset.started) return
         input.dataset.started = 'true'
         input.focus()
-        // As in IDEs: the name is selected without its extension.
-        const dot = name.lastIndexOf('.')
+        // As in IDEs: a file's name is selected without its extension, a folder's whole.
+        const dot = directory ? -1 : name.lastIndexOf('.')
         input.setSelectionRange(0, dot > 0 ? dot : name.length)
       }}
       onChange={(event) => onChange(event.target.value)}
@@ -1175,7 +1177,9 @@ export function FilesPanel(): React.JSX.Element {
       event.preventDefault()
       if (row.type === 'error') reload(row.folder)
       else if (folder !== null) toggle(folder)
-      else if (row.type === 'entry') openFile(row.entry.path)
+      // The editor takes the keys, as when a search result is opened with Enter.
+      else if (row.type === 'entry')
+        openFile(row.entry.path, { line: null, start: 0, end: 0, focus: true })
       return
     }
     if (event.key === '*') {
@@ -1259,6 +1263,7 @@ export function FilesPanel(): React.JSX.Element {
               item.isRenaming() ? (
                 <RenameInput
                   name={row.entry.name}
+                  directory={row.entry.kind === 'directory'}
                   value={renamingValue}
                   onChange={setRenamingValue}
                   onCancel={() => tree.abortRenaming()}

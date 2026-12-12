@@ -1,7 +1,7 @@
 import { AgentSoundPreviews } from './AgentSoundPreviews'
 import { AgentLaunchSettings } from './AgentLaunchSettings'
 import { FileJson, FolderRoot, RotateCcw, X } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { CatppuccinRootFolderIcon } from '@/components/icons/CatppuccinIcons'
 import { cn } from '@/lib/class-names'
 import { cssFontFamily } from '@/lib/css-font-family'
@@ -23,6 +23,15 @@ import { NumberStepper } from './NumberStepper'
 import { ResetButton } from './ResetButton'
 import { settingMenuItems } from './setting-menu-items'
 import { TextContextMenu } from '@/components/text-menu/TextContextMenu'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle
+} from '@/components/ui/alert-dialog'
 
 const PREVIEW_TEXT = 'The quick brown fox jumps over the lazy dog · 0O 1lI {}'
 
@@ -57,8 +66,8 @@ function IconThemeSetting(): React.JSX.Element {
           File icons
         </h3>
         <p className="type-description">
-          Icons for folders and files. For now the project folders in the Projects panel use them;
-          the Files view will use them for every file.
+          Icons for folders and files in the Projects panel, the Files view, editor tabs, Git
+          changes and search results.
         </p>
       </div>
       <div className="flex items-center gap-2">
@@ -275,28 +284,61 @@ function FlagSetting({
   )
 }
 
+/** The page's parts, which its jump links scroll to. */
+const SECTIONS = [
+  { id: 'appearance', label: 'Appearance' },
+  { id: 'fonts', label: 'Fonts' },
+  { id: 'editor-terminal', label: 'Editor & terminal' },
+  { id: 'notifications', label: 'Notifications' },
+  { id: 'agents', label: 'Agents' },
+  { id: 'git', label: 'Git' },
+  { id: 'memory', label: 'Memory' },
+  { id: 'language-servers', label: 'Language servers' }
+] as const
+type SectionId = (typeof SECTIONS)[number]['id']
+
+/** Whether a form on the page holds typing its Save button hasn't saved; its fields start from defaultValue. */
+const hasUnsavedForm = (page: HTMLElement | null): boolean =>
+  [
+    ...(page?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'form input, form textarea'
+    ) ?? [])
+  ].some((field) => field.value !== field.defaultValue)
+
 export function SettingsPage(): React.JSX.Element {
   const editable = useSettingsStore((state) => state.editable)
   const openFile = useSettingsStore((state) => state.openFile)
   const openKeybindings = useKeymapStore((state) => state.openFile)
   const close = useShellLayoutStore((state) => state.closeSettings)
+  const page = useRef<HTMLDivElement>(null)
+  const sectionId = useId()
+  const anchor = (id: SectionId): string => `${sectionId}-${id}`
+  const [confirmingClose, setConfirmingClose] = useState(false)
+  // Unsaved typing in a form is asked about before the page closes over it.
+  const requestClose = useCallback(() => {
+    if (hasUnsavedForm(page.current)) setConfirmingClose(true)
+    else close()
+  }, [close])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       // A menu or popup the key closed has handled it.
-      if (event.defaultPrevented) return
+      if (event.defaultPrevented || confirmingClose) return
       // Escape inside a font picker closes only the picker.
       const inPicker =
         event.target instanceof Element && event.target.closest(`[${FONT_PICKER_ATTRIBUTE}]`)
-      if (event.key === 'Escape' && !inPicker) close()
+      if (event.key === 'Escape' && !inPicker) requestClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [close])
+  }, [requestClose, confirmingClose])
 
   return (
     <TextContextMenu renderItems={settingMenuItems}>
-      <div className="flex min-h-0 w-full flex-1 justify-center overflow-y-auto px-8 py-8">
+      <div
+        ref={page}
+        className="flex min-h-0 w-full flex-1 justify-center overflow-y-auto px-8 py-8"
+      >
         <div className="flex w-full max-w-2xl flex-col">
           <header className="flex flex-wrap items-center gap-2 pb-2">
             <h1 className="type-page-title flex-1">Settings</h1>
@@ -320,12 +362,26 @@ export function SettingsPage(): React.JSX.Element {
             <button
               type="button"
               aria-label="Close Settings"
-              onClick={close}
+              onClick={requestClose}
               className="flex size-icon-button items-center justify-center rounded-button text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <X className="size-4" aria-hidden />
             </button>
           </header>
+          <nav aria-label="Settings sections" className="flex flex-wrap gap-1 pb-2">
+            {SECTIONS.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() =>
+                  document.getElementById(anchor(id))?.scrollIntoView({ block: 'start' })
+                }
+                className="type-button flex h-control items-center rounded-button px-2 text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
           {editable ? null : (
             <p
               role="status"
@@ -337,27 +393,33 @@ export function SettingsPage(): React.JSX.Element {
             </p>
           )}
           <div className="flex flex-col divide-y divide-separator">
-            <ColorThemeSettings />
-            <IconThemeSetting />
-            {FONT_SETTINGS.map((setting) => (
-              <FontSetting key={setting.familyKey} {...setting} />
-            ))}
-            <FlagSetting
-              settingKey="editor.gitBlame"
-              label="Git blame on the caret's line"
-              description="Shows who last changed the line with the caret, and why, at its end. Hover it for the whole commit message. Toggle Git Blame in the editor turns it on and off."
-            />
-            <FlagSetting
-              settingKey="terminal.gpuAcceleration"
-              label="Terminal GPU rendering"
-              description="Draws terminals with WebGL. Turn it off if terminal text looks garbled or flickers."
-            />
-            <FlagSetting
-              settingKey="terminal.trimLeadingWhitespaceOnCopy"
-              label="Trim leading whitespace on copy"
-              description="Remove spaces and tabs at the start of each copied line. Terminal output stays unchanged."
-            />
-            <div>
+            <div id={anchor('appearance')} className="flex flex-col divide-y divide-separator">
+              <ColorThemeSettings />
+              <IconThemeSetting />
+            </div>
+            <div id={anchor('fonts')} className="flex flex-col divide-y divide-separator">
+              {FONT_SETTINGS.map((setting) => (
+                <FontSetting key={setting.familyKey} {...setting} />
+              ))}
+            </div>
+            <div id={anchor('editor-terminal')} className="flex flex-col divide-y divide-separator">
+              <FlagSetting
+                settingKey="editor.gitBlame"
+                label="Git blame on the caret's line"
+                description="Shows who last changed the line with the caret, and why, at its end. Hover it for the whole commit message. Toggle Git Blame in the editor turns it on and off."
+              />
+              <FlagSetting
+                settingKey="terminal.gpuAcceleration"
+                label="Terminal GPU rendering"
+                description="Draws terminals with WebGL. Turn it off if terminal text looks garbled or flickers."
+              />
+              <FlagSetting
+                settingKey="terminal.trimLeadingWhitespaceOnCopy"
+                label="Trim leading whitespace on copy"
+                description="Remove spaces and tabs at the start of each copied line. Terminal output stays unchanged."
+              />
+            </div>
+            <div id={anchor('notifications')}>
               <FlagSetting
                 settingKey="notifications.agentSounds"
                 label="Agent notification sounds"
@@ -365,11 +427,33 @@ export function SettingsPage(): React.JSX.Element {
               />
               <AgentSoundPreviews />
             </div>
-            <AgentLaunchSettings />
-            <CommitMessageSettings />
-            <MemorySearchSettings />
-            <LanguageServerSettings />
+            <div id={anchor('agents')}>
+              <AgentLaunchSettings />
+            </div>
+            <div id={anchor('git')}>
+              <CommitMessageSettings />
+            </div>
+            <div id={anchor('memory')}>
+              <MemorySearchSettings />
+            </div>
+            <div id={anchor('language-servers')}>
+              <LanguageServerSettings />
+            </div>
           </div>
+          <AlertDialog open={confirmingClose} onOpenChange={setConfirmingClose}>
+            <AlertDialogContent>
+              <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
+              <AlertDialogDescription>
+                A form on this page has changes that weren't saved. Closing Settings drops them.
+              </AlertDialogDescription>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Keep Editing</AlertDialogCancel>
+                <AlertDialogAction primary autoFocus onClick={close}>
+                  Discard
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </div>
       </div>
     </TextContextMenu>

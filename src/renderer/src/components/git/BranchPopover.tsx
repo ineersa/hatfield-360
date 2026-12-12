@@ -467,7 +467,9 @@ function BranchesContent({ group }: { group: GitGroup }): React.JSX.Element {
 export function BranchPopover({ group }: { group: GitGroup }): React.JSX.Element {
   const open = useSourceControlStore((state) => state.branchesOpen === group.root)
   const openBranches = useSourceControlStore((state) => state.openBranches)
-  const switching = useSourceControlStore((state) => state.running === 'switch-branch')
+  const switching = useSourceControlStore(
+    (state) => state.running === 'switch-branch' && state.runningRoot === group.root
+  )
   return (
     <Popover open={open} onOpenChange={(next) => openBranches(next ? group.root : null)}>
       <PopoverTrigger asChild>

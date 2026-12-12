@@ -41,7 +41,8 @@ export const SHELL_VIEWS: readonly ShellView[] = [
     description: 'Project file tree and editor',
     Icon: FolderTree,
     Panel: FilesPanel,
-    mainPlaceholder: 'Opened files will appear here in editor tabs.'
+    mainPlaceholder:
+      'Double-click a file in the tree to open it here, or press Shift twice to search everywhere.'
   },
   {
     id: 'search',

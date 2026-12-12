@@ -806,7 +806,7 @@ test('agent notifications follow accepted transitions and open only the owning t
         await expect(panel).toHaveCount(0)
         await page.getByRole('button', { name: 'Files', exact: true }).click()
         await send('child-done')
-        const completedToast = page.getByRole('alert', { name: 'Agent turn completed' })
+        const completedToast = page.getByRole('status', { name: 'Agent turn completed' })
         await expect(completedToast).toBeVisible()
         await expect(completedToast).toContainText('Hatfield · #hatfield-e2e — Review <draft>')
         await expect(completedToast.locator('strong')).toHaveText('<3> files')

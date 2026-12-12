@@ -2,6 +2,7 @@ import { Check, ChevronDown, Volume2 } from 'lucide-react'
 import { useState } from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { playAgentNotificationSound } from '@/lib/agent-notification-sound'
+import { cn } from '@/lib/class-names'
 import { useSettingsStore } from '@/state/settings-store'
 import {
   AGENT_SOUNDS,
@@ -94,6 +95,7 @@ function SoundPicker({
 export function AgentSoundPreviews(): React.JSX.Element {
   const [playing, setPlaying] = useState(false)
   const [result, setResult] = useState('')
+  const soundsOn = useSettingsStore((state) => state.values['notifications.agentSounds'])
   async function preview(sound: AgentSound, eventLabel: string): Promise<void> {
     setPlaying(true)
     setResult('')
@@ -106,7 +108,13 @@ export function AgentSoundPreviews(): React.JSX.Element {
     setPlaying(false)
   }
   return (
-    <div className="flex flex-col gap-2 pb-4" role="group" aria-label="Agent sound presets">
+    <div
+      // With the sounds off the choices still keep, and preview, but read as not in use.
+      className={cn('flex flex-col gap-2 pb-4', !soundsOn && 'opacity-50')}
+      role="group"
+      aria-label="Agent sound presets"
+      aria-description={soundsOn ? undefined : 'Agent notification sounds are off'}
+    >
       {events.map((event) => (
         <SoundPicker
           key={event.key}

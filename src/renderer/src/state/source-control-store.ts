@@ -114,6 +114,8 @@ type SourceControlState = {
   /** The tree's selected row and the working tree it belongs to: Pull acts on that one. */
   selected: { key: string; root: string } | null
   running: SourceControlAction | null
+  /** The working tree the running action is for, when it is for one: only its buttons spin. */
+  runningRoot: string | null
   /** Cancel was asked for the running action: it stops after the git command now running. */
   cancelling: boolean
   failure: ActionFailure | null
@@ -381,10 +383,11 @@ export const useSourceControlStore = create<SourceControlState>((set, get, store
   const act = async (
     action: SourceControlAction,
     steps: (fail: (what: string, name: string, outcome: GitOutcome) => boolean) => Promise<void>,
-    title: () => string
+    title: () => string,
+    root: string | null = null
   ): Promise<void> => {
     if (get().running) return
-    set({ running: action, cancelling: false, failure: null })
+    set({ running: action, runningRoot: root, cancelling: false, failure: null })
     const fail = (what: string, name: string, outcome: GitOutcome): boolean => {
       if (outcome.ok) return false
       const cancelled = outcome.cancelled === true
@@ -402,7 +405,7 @@ export const useSourceControlStore = create<SourceControlState>((set, get, store
     } catch (error) {
       set({ failure: { title: title(), output: mainErrorMessage(error) } })
     } finally {
-      set({ running: null, cancelling: false })
+      set({ running: null, runningRoot: null, cancelling: false })
     }
     await get().refresh()
   }
@@ -465,7 +468,8 @@ export const useSourceControlStore = create<SourceControlState>((set, get, store
       async (fail) => {
         fail(what, group.name, await run())
       },
-      () => `${what} failed in ${group.name}`
+      () => `${what} failed in ${group.name}`,
+      group.root
     )
 
   return {
@@ -477,6 +481,7 @@ export const useSourceControlStore = create<SourceControlState>((set, get, store
     unversionedOpen: new Set(),
     selected: null,
     running: null,
+    runningRoot: null,
     cancelling: false,
     failure: null,
     message: '',

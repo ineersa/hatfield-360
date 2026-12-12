@@ -747,6 +747,23 @@ test('New File and New Folder create entries from the context menu', async () =>
         await newFolder.getByRole('button', { name: 'Create' }).click()
         await expect(item(page, 'archive')).toHaveAttribute('aria-selected', 'true')
         expect((await readdir(root)).toSorted()).toEqual(['a.md', 'archive', 'drafts'])
+
+        // Renaming a folder selects its whole name, dots and all.
+        await contextMenu(page, item(page, 'archive'), 'New Folder…')
+        await newFolder.getByRole('textbox', { name: 'Folder name' }).fill('v1.2')
+        await newFolder.getByRole('button', { name: 'Create' }).click()
+        await expect(item(page, 'v1.2')).toHaveAttribute('aria-selected', 'true')
+        await contextMenu(page, item(page, 'v1.2'), 'Rename…')
+        await expect(tree(page).getByRole('textbox', { name: 'New name for v1.2' })).toBeFocused()
+        await page.keyboard.type('v2')
+        await page.keyboard.press('Enter')
+        await expect(item(page, 'v2')).toHaveAttribute('aria-selected', 'true')
+
+        // Enter on a file opens it with the keys in the editor.
+        await item(page, 'a.md').click()
+        await page.keyboard.press('Enter')
+        await expect(tab(page, 'a.md')).toHaveAttribute('aria-selected', 'true')
+        await expect(editor(page).getByRole('textbox')).toBeFocused()
       },
       { userDataDir: userData }
     )

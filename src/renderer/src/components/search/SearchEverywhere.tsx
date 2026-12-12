@@ -179,7 +179,8 @@ export function SearchEverywhere(): React.JSX.Element {
   const [selection, setSelection] = useState({ among: '', value: '' })
   const namedFolders = useNamedFolders()
   const workspaceFolders = useWorkspaceStore((state) => state.workspace?.folders.length ?? 0)
-  const multiFolder = new Set(files.map((hit) => hit.folder)).size > 1
+  // Files and symbols both name their workspace folder whenever there is more than one.
+  const multiFolder = workspaceFolders > 1
 
   const all = kind === 'all'
   const shownFiles = all ? files.slice(0, ALL_TAB_LIMIT) : files
@@ -222,7 +223,7 @@ export function SearchEverywhere(): React.JSX.Element {
     <SymbolItem
       key={symbolKey(hit)}
       hit={hit}
-      folder={folderLabel(hit.path, namedFolders, workspaceFolders > 1)}
+      folder={folderLabel(hit.path, namedFolders, multiFolder)}
       unlisted={unlisted.has(hit.path)}
       onChoose={() => pick(hit)}
     />
@@ -291,6 +292,12 @@ export function SearchEverywhere(): React.JSX.Element {
             onValueChange={setQuery}
             onKeyDown={onKeyDown}
           />
+          {error !== null && (shownFiles.length > 0 || symbols.length > 0) ? (
+            // The hits found still show; what failed is said above them.
+            <p role="alert" className="border-b px-4 py-1.5 type-hint text-error">
+              {error}
+            </p>
+          ) : null}
           <CommandList className="max-h-[60vh]">
             <CommandEmpty className="px-4 py-6 text-center type-description">{empty}</CommandEmpty>
             {kind === 'all' ? (
