@@ -123,9 +123,18 @@ test('agent launches report through the real socket and sidebar rows select exac
         await expect(output(second)).toContainText(`Directory: ${project}`)
         await expect(claude).toHaveText('ID not reportedNo session yet')
         await expect(hatfield).toHaveAttribute('aria-description', /Working · Read/)
+        const sideProject = projectList.getByRole('listitem', { name: 'side-project', exact: true })
+        await expect(sideProject).toBeVisible()
+        await expect(filter.getByRole('button', { name: 'Working', exact: true })).toHaveAttribute(
+          'aria-description',
+          '1 session'
+        )
         await filter.getByRole('button', { name: 'Working', exact: true }).click()
         await expect(claude).toHaveCount(0)
+        // A project without a matching session leaves the list while the filter holds.
+        await expect(sideProject).toHaveCount(0)
         await filter.getByRole('button', { name: 'All', exact: true }).click()
+        await expect(sideProject).toBeVisible()
         await expect(claude).toHaveText('ID not reportedNo session yet')
         await command(page, second, 'start')
         await expect(claude).toHaveText('a3f91c2dWorking')
@@ -280,9 +289,11 @@ test('agent launches report through the real socket and sidebar rows select exac
           /Active agents: 1 · Background scripts: 1/
         )
         expect((await hatfield.boundingBox())?.height).toBe(rowHeight)
+        // A session waiting on the user counts under Needs input only, not under Working too.
         await filter.getByRole('button', { name: 'Working', exact: true }).click()
-        await expect(hatfield).toHaveAttribute('aria-description', /Needs input: permission/)
+        await expect(hatfield).toHaveCount(0)
         await filter.getByRole('button', { name: 'Needs input' }).click()
+        await expect(hatfield).toHaveAttribute('aria-description', /Needs input: permission/)
         await expect(claude).toHaveCount(0)
         await filter.getByRole('button', { name: 'All', exact: true }).click()
         await command(page, first, 'resolve')
@@ -707,6 +718,12 @@ test('agent launch settings are validated and a missing executable keeps diagnos
         await expect(output(pane)).toContainText('missing-agent-command')
         const row = page.getByRole('button', { name: /^Hatfield (?:#|·)/ })
         await expect(row).toHaveCount(0)
+        // Restart runs the profile again in the same pane, as a new process.
+        const ended = await pane.getAttribute('data-pid')
+        await pane.getByRole('button', { name: 'Restart' }).click()
+        await expect(pane).toHaveAttribute('data-pid', new RegExp(`^(?!${ended}$)\\d+$`))
+        await expect(pane.getByRole('status')).toHaveText('Process exited with code 127')
+        await expect(page.getByTestId('terminal-pane')).toHaveCount(1)
       },
       { userDataDir }
     )
@@ -789,7 +806,7 @@ test('agent notifications follow accepted transitions and open only the owning t
         await expect(panel).toHaveCount(0)
         await page.getByRole('button', { name: 'Files', exact: true }).click()
         await send('child-done')
-        const completedToast = page.getByRole('alert', { name: 'Agent turn completed' })
+        const completedToast = page.getByRole('status', { name: 'Agent turn completed' })
         await expect(completedToast).toBeVisible()
         await expect(completedToast).toContainText('Hatfield · #hatfield-e2e — Review <draft>')
         await expect(completedToast.locator('strong')).toHaveText('<3> files')

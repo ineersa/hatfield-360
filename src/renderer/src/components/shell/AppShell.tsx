@@ -41,6 +41,7 @@ import { SHELL_VIEWS } from './shell-views'
 import { SIDE_PANEL_HANDLE_WIDTH, PanelResizeHandle } from './PanelResizeHandle'
 import { StatusBar } from './StatusBar'
 import { ToolWindowStripe } from './ToolWindowStripe'
+import { useViewShortcuts } from './use-view-shortcuts'
 
 /** Sliver of main area that stays visible however wide the side panel gets, as in JetBrains IDEs. */
 const MAIN_AREA_MIN_WIDTH = 120
@@ -99,6 +100,7 @@ export function AppShell(): React.JSX.Element {
   useFindInFiles()
   useChatShortcut()
   useSearchEverywhere()
+  useViewShortcuts()
   useEffect(() => {
     document.title = workspaceName ? `${workspaceName} — Hatfield 360` : 'Hatfield 360'
   }, [workspaceName])

@@ -132,6 +132,13 @@ test('splits and tabs each get their own shell; closing them ends it, and so doe
         const splitPid = await panePid(panes(page).last())
         await saveScreenshot(page, 'terminal-splits')
 
+        // A divider takes the arrow keys along its split.
+        const divider = page.getByRole('separator', { name: 'Resize panes left and right' })
+        await divider.focus()
+        const before = Number(await divider.getAttribute('aria-valuenow'))
+        await page.keyboard.press('ArrowRight')
+        expect(Number(await divider.getAttribute('aria-valuenow'))).toBeGreaterThan(before)
+
         await panes(page).last().hover()
         await panes(page).last().getByRole('button', { name: 'Close pane' }).click()
         await expect(panes(page)).toHaveCount(2)
@@ -257,6 +264,27 @@ test('terminal tabs that overflow scroll with arrow buttons and keep the selecte
         await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
         await expect(tabs.first()).toBeInViewport()
         await expect(left).toBeDisabled()
+
+        // The strip is one tab stop: the arrows, Home and End move focus along it, wrapping round.
+        await tabs.first().focus()
+        await page.keyboard.press('End')
+        await expect(tabs.last()).toBeFocused()
+        await expect(tabs.last()).toBeInViewport()
+        await page.keyboard.press('ArrowRight')
+        await expect(tabs.first()).toBeFocused()
+        await page.keyboard.press('ArrowLeft')
+        await expect(tabs.last()).toBeFocused()
+        await page.keyboard.press('Home')
+        await expect(tabs.first()).toBeFocused()
+        await expect(tabs.nth(1)).toHaveAttribute('tabindex', '-1')
+        // Moving focus doesn't select; Enter does.
+        await page.keyboard.press('ArrowRight')
+        await page.keyboard.press('Enter')
+        await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
+
+        // A middle click closes a tab, as in browsers.
+        await tabs.last().click({ button: 'middle' })
+        await expect(tabs).toHaveCount(11)
       },
       { userDataDir: userData }
     )

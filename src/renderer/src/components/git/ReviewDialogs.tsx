@@ -23,6 +23,27 @@ function Reading({ what }: { what: string }): React.JSX.Element {
   )
 }
 
+/** The filter box's keys: Enter submits, the arrows move the choice through the list. */
+function filterKeys(
+  choices: readonly Choice[],
+  chosen: string | null,
+  choose: (id: string) => void,
+  submit: () => void
+): (event: React.KeyboardEvent<HTMLInputElement>) => void {
+  return (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      submit()
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const index = choices.findIndex((choice) => choice.id === chosen)
+      const by = event.key === 'ArrowDown' ? 1 : -1
+      const next = choices[Math.min(Math.max(index + by, 0), choices.length - 1)]
+      if (next) choose(next.id)
+    }
+  }
+}
+
 /** Chooses the branch to review the current one against: its commits since leaving that branch. */
 function BaseBranchDialog({
   dialog
@@ -68,11 +89,7 @@ function BaseBranchDialog({
               placeholder="Filter branches"
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter') return
-                event.preventDefault()
-                submit()
-              }}
+              onKeyDown={filterKeys(choices, chosen, setPicked, submit)}
             />
             {choices.length === 0 ? (
               <AlertDialogDescription>No branch matches.</AlertDialogDescription>
@@ -141,12 +158,33 @@ function PullRequestsDialog({
   const reviewPullRequest = useReviewStore((state) => state.reviewPullRequest)
   const own = useReviewStore((state) => state.reviews[dialog.group.root]?.pullRequest ?? null)
   const [picked, setPicked] = useState<string | null>(null)
+  const [filter, setFilter] = useState('')
   const labelId = useId()
   const { group, list } = dialog
-  const pullRequests = list?.status === 'listed' ? list.pullRequests : []
+  const listed = list?.status === 'listed' ? list.pullRequests : []
+  const terms = filter.trim().toLowerCase()
+  const pullRequests = listed.filter((each) =>
+    [`#${each.number}`, each.title, each.branch, each.author].some((field) =>
+      field.toLowerCase().includes(terms)
+    )
+  )
   const chosen =
     pullRequests.find((each) => String(each.number) === (picked ?? String(own?.number))) ??
     pullRequests[0]
+  const choices: Choice[] = pullRequests.map((each) => ({
+    id: String(each.number),
+    label: `#${each.number} ${each.title}`,
+    hint: [
+      each.draft ? 'draft' : null,
+      each.number === own?.number ? 'this branch' : each.branch,
+      each.author
+    ]
+      .filter((part) => part !== null)
+      .join(' · ')
+  }))
+  const submit = (): void => {
+    if (chosen) reviewPullRequest(group, chosen)
+  }
   return (
     <AlertDialog open onOpenChange={(open) => !open && close()}>
       <AlertDialogContent>
@@ -155,27 +193,34 @@ function PullRequestsDialog({
           <Reading what="pull requests" />
         ) : list.status !== 'listed' ? (
           <PullRequestsUnavailable list={list} />
-        ) : pullRequests.length === 0 ? (
+        ) : listed.length === 0 ? (
           <AlertDialogDescription>{`${group.name} has no open pull requests.`}</AlertDialogDescription>
         ) : (
           <>
-            <ChoiceList
-              labelledBy={labelId}
-              name="pull-request"
-              choices={pullRequests.map((each) => ({
-                id: String(each.number),
-                label: `#${each.number} ${each.title}`,
-                hint: [
-                  each.draft ? 'draft' : null,
-                  each.number === own?.number ? 'this branch' : each.branch,
-                  each.author
-                ]
-                  .filter((part) => part !== null)
-                  .join(' · ')
-              }))}
-              chosen={chosen ? String(chosen.number) : null}
-              onChoose={setPicked}
+            <Input
+              aria-label="Filter pull requests"
+              autoFocus
+              placeholder="Filter by number, title, branch or author"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              onKeyDown={filterKeys(
+                choices,
+                chosen ? String(chosen.number) : null,
+                setPicked,
+                submit
+              )}
             />
+            {choices.length === 0 ? (
+              <AlertDialogDescription>No pull request matches.</AlertDialogDescription>
+            ) : (
+              <ChoiceList
+                labelledBy={labelId}
+                name="pull-request"
+                choices={choices}
+                chosen={chosen ? String(chosen.number) : null}
+                onChoose={setPicked}
+              />
+            )}
             <AlertDialogDescription>
               hunk fetches the pull request’s changes from GitHub; nothing changes here.
             </AlertDialogDescription>
@@ -184,7 +229,7 @@ function PullRequestsDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>{chosen ? 'Cancel' : 'Close'}</AlertDialogCancel>
           {chosen ? (
-            <AlertDialogAction primary onClick={() => reviewPullRequest(group, chosen)}>
+            <AlertDialogAction primary onClick={submit}>
               Review
             </AlertDialogAction>
           ) : null}

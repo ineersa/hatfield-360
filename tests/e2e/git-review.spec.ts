@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { commitFixture, git, row, showGit } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
@@ -37,6 +37,11 @@ test('Review Branch shows the branch’s commits since its base in hunk, against
   git(repo, 'switch', '-q', '-c', 'feature')
   await writeFile(join(repo, 'a.txt'), 'feature\n')
   git(repo, 'commit', '-q', '-am', 'Feature work')
+  const topics = Array.from(
+    { length: 20 },
+    (_, index) => `topic-${String(index + 1).padStart(2, '0')}`
+  )
+  for (const topic of topics) git(repo, 'branch', topic, 'main')
   try {
     await withApp(
       async (_app, page) => {
@@ -61,7 +66,7 @@ test('Review Branch shows the branch’s commits since its base in hunk, against
         // Its key is the app's, also with hunk focused: it says there's nothing to copy yet.
         await panel.locator('.xterm').click()
         await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+C' : 'Control+Alt+C')
-        await expect(page.getByRole('alert').filter({ hasText: 'Nothing to copy' })).toBeVisible()
+        await expect(page.getByRole('status').filter({ hasText: 'Nothing to copy' })).toBeVisible()
         // Ctrl+C, reached for to copy, would quit hunk: it never gets there. Keys reach the program
         // in order, so an interrupt would show before the typed line.
         const branchText = terminalText(page, 'Branch · app · feature vs origin/main')
@@ -79,6 +84,18 @@ test('Review Branch shows the branch’s commits since its base in hunk, against
         await expect(dialog(page).getByRole('radio', { name: /^origin\/main/ })).toBeChecked()
         await dialog(page).getByRole('textbox', { name: 'Filter branches' }).fill('mai')
         await expect(dialog(page).getByRole('radio')).toHaveCount(2)
+        // The arrows choose from the filter box.
+        await page.keyboard.press('ArrowUp')
+        await expect(dialog(page).getByRole('radio', { name: /^main/ })).toBeChecked()
+        await page.keyboard.press('ArrowDown')
+        await expect(dialog(page).getByRole('radio', { name: /^origin\/main/ })).toBeChecked()
+        // A choice the arrows move past the list's edge scrolls into sight.
+        await dialog(page).getByRole('textbox', { name: 'Filter branches' }).fill('topic')
+        for (let step = 0; step < topics.length; step++) await page.keyboard.press('ArrowDown')
+        await expect(dialog(page).getByRole('radio', { name: /^topic-20/ })).toBeChecked()
+        await expect(dialog(page).getByText('topic-20', { exact: true })).toBeInViewport()
+        await expect(dialog(page).getByText('topic-01', { exact: true })).not.toBeInViewport()
+        await dialog(page).getByRole('textbox', { name: 'Filter branches' }).fill('mai')
         await dialog(page).getByText('main', { exact: true }).click()
         await expect(dialog(page).getByRole('radio', { name: /^main/ })).toBeChecked()
         await saveScreenshot(page, 'git-review-base')
@@ -171,6 +188,70 @@ test('asking about a worktree whose folder was just deleted answers nothing inst
       { userDataDir: fixture.userData, env: fixture.env }
     )
   } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('Review Pull Request… lists the open pull requests, narrowed by a filter', async () => {
+  const fixture = await commitFixture()
+  const { repo } = fixture
+  const [bin, cleanBin] = await fakeHunkPath()
+  const [home, cleanHome] = await makeTempDir('home')
+  git(repo, 'remote', 'set-url', 'origin', 'git@github.com:example/app.git')
+  const pullRequests = [
+    {
+      number: 7,
+      title: 'Faster search',
+      author: { login: 'ada' },
+      headRefName: 'search',
+      isDraft: false,
+      url: 'https://github.com/example/app/pull/7'
+    },
+    {
+      number: 9,
+      title: 'Dark theme',
+      author: { login: 'lin' },
+      headRefName: 'theme',
+      isDraft: true,
+      url: 'https://github.com/example/app/pull/9'
+    }
+  ]
+  // A gh that lists those for `pr list`, and knows nothing else.
+  await writeFile(
+    join(bin, 'gh'),
+    `#!/bin/sh\n[ "$1 $2" = "pr list" ] && echo '${JSON.stringify(pullRequests)}' && exit 0\nexit 1\n`
+  )
+  await chmod(join(bin, 'gh'), 0o755)
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showGit(page)
+        await repositoryMenu(page)
+        await page.getByRole('menuitem', { name: 'Review Pull Request…' }).click()
+        await expect(dialog(page).getByRole('radio')).toHaveCount(2)
+        const filter = dialog(page).getByRole('textbox', { name: 'Filter pull requests' })
+        await expect(filter).toBeFocused()
+        await filter.fill('theme')
+        await expect(dialog(page).getByRole('radio')).toHaveCount(1)
+        await expect(dialog(page).getByRole('radio', { name: /^#9 Dark theme/ })).toBeChecked()
+        await filter.fill('nothing like it')
+        await expect(dialog(page)).toContainText('No pull request matches.')
+        await expect(dialog(page).getByRole('button', { name: 'Review', exact: true })).toHaveCount(
+          0
+        )
+        await filter.fill('')
+        await page.keyboard.press('ArrowDown')
+        await expect(dialog(page).getByRole('radio', { name: /^#9/ })).toBeChecked()
+        await saveScreenshot(page, 'git-review-pull-requests')
+      },
+      {
+        userDataDir: fixture.userData,
+        env: { ...fixture.env, PATH: bin, HOME: home, SHELL: '/bin/bash' }
+      }
+    )
+  } finally {
+    await cleanHome()
+    await cleanBin()
     await fixture.cleanup()
   }
 })

@@ -332,3 +332,53 @@ test('the notifications panel resizes from its left edge and keeps its width aft
     await cleanUserData()
   }
 })
+
+test('keys switch views, hide and show the side panel, and toggle Notifications', async () => {
+  const mac = process.platform === 'darwin'
+  const keys = {
+    files: mac ? 'Meta+Digit1' : 'Alt+Digit1',
+    git: mac ? 'Meta+Digit9' : 'Alt+Digit9',
+    agents: 'Alt+F12',
+    sidePanel: 'ControlOrMeta+Shift+F12',
+    notifications: mac ? 'Meta+Alt+KeyN' : 'Alt+Shift+KeyN'
+  }
+  await withApp(async (_app, page) => {
+    await expect(sidePanel(page, 'Agents')).toBeVisible()
+    await page.keyboard.press(keys.files)
+    await expect(viewButton(page, 'Files')).toHaveAttribute('aria-pressed', 'true')
+    await expect(sidePanel(page, 'Files')).toBeVisible()
+    // The shown view's key hides its panel, as its button does.
+    await page.keyboard.press(keys.files)
+    await expect(sidePanel(page, 'Files')).toHaveCount(0)
+    await page.keyboard.press(keys.sidePanel)
+    await expect(sidePanel(page, 'Files')).toBeVisible()
+    await page.keyboard.press(keys.git)
+    await expect(viewButton(page, 'Git')).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press(keys.agents)
+    await expect(viewButton(page, 'Agents')).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press(keys.sidePanel)
+    await expect(sidePanel(page, 'Agents')).toHaveCount(0)
+    await page.keyboard.press(keys.sidePanel)
+    await expect(sidePanel(page, 'Agents')).toBeVisible()
+
+    // Notifications open from their key and close from their Close button or Escape.
+    await page.keyboard.press(keys.notifications)
+    await expect(sidePanel(page, 'Notifications')).toBeVisible()
+    await expect(bell(page)).toHaveAttribute('aria-pressed', 'true')
+    await sidePanel(page, 'Notifications')
+      .getByRole('button', { name: 'Close Notifications' })
+      .click()
+    await expect(sidePanel(page, 'Notifications')).toHaveCount(0)
+    await page.keyboard.press(keys.notifications)
+    const close = sidePanel(page, 'Notifications').getByRole('button', {
+      name: 'Close Notifications'
+    })
+    await close.focus()
+    await page.keyboard.press('Escape')
+    await expect(sidePanel(page, 'Notifications')).toHaveCount(0)
+    await page.keyboard.press(keys.notifications)
+    await expect(sidePanel(page, 'Notifications')).toBeVisible()
+    await page.keyboard.press(keys.notifications)
+    await expect(sidePanel(page, 'Notifications')).toHaveCount(0)
+  })
+})

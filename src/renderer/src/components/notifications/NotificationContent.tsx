@@ -14,7 +14,8 @@ export function NotificationContent({
   closeLabel,
   onClose,
   showTime,
-  scrollBody
+  scrollBody,
+  onAction
 }: {
   notification: AppNotification
   titleId: string
@@ -23,6 +24,8 @@ export function NotificationContent({
   showTime: boolean
   /** Caps the body's height and scrolls it, for toasts over the layout. */
   scrollBody: boolean
+  /** Runs after the action's own work, as a toast closes once its action is taken. */
+  onAction?: () => void
 }): React.JSX.Element {
   const { severity, title, body, markdown, action, time } = notification
   return (
@@ -62,7 +65,10 @@ export function NotificationContent({
         {action ? (
           <button
             type="button"
-            onClick={action.run}
+            onClick={() => {
+              action.run()
+              onAction?.()
+            }}
             className="self-start rounded-button text-link hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             {action.label}

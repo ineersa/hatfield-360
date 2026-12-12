@@ -30,6 +30,9 @@ type SearchEverywhereState = {
   choose: (hit: { path: string; line: number | null; column: number | null }) => void
 }
 
+/** Typing pauses this long before the language servers are asked, as Find in Files waits too. */
+const SYMBOL_TYPING_PAUSE_MS = 150
+
 const wantsFiles = (kind: SearchEverywhereKind): boolean => kind === 'all' || kind === 'files'
 
 export const useSearchEverywhereStore = create<SearchEverywhereState>((set, get) => {
@@ -37,11 +40,18 @@ export const useSearchEverywhereStore = create<SearchEverywhereState>((set, get)
   let symbolRequests: CancellationTokenSource | null = null
   let focusedBefore: HTMLElement | null = null
 
-  /** Looks `query` up again: files in main, symbols in the running language servers. */
-  const run = (): void => {
+  let symbolTimer: ReturnType<typeof setTimeout> | null = null
+
+  /**
+   * Looks `query` up again: files in main, symbols in the running language servers. Typing waits
+   * for a pause before asking the servers, so each letter doesn't send them a workspace/symbol.
+   */
+  const run = (typing = false): void => {
     const id = ++generation
     symbolRequests?.cancel()
     symbolRequests = null
+    if (symbolTimer) clearTimeout(symbolTimer)
+    symbolTimer = null
     const { query, kind, open } = get()
     if (!open || query.trim() === '') {
       set({ files: [], symbols: [], unlisted: new Set(), searching: false, error: null })
@@ -57,7 +67,14 @@ export const useSearchEverywhereStore = create<SearchEverywhereState>((set, get)
     if (kind !== 'files') {
       const requests = new CancellationTokenSource()
       symbolRequests = requests
-      symbols = findWorkspaceSymbols(query, requests.token).then(async (lists) => {
+      const paused = typing
+        ? new Promise<void>((resolve) => {
+            symbolTimer = setTimeout(resolve, SYMBOL_TYPING_PAUSE_MS)
+          })
+        : Promise.resolve()
+      symbols = paused.then(async () => {
+        if (!current()) return
+        const lists = await findWorkspaceSymbols(query, requests.token)
         if (!current()) return
         const ranked = rankSymbols(query, lists, kind === 'classes')
         set({ symbols: ranked })
@@ -104,7 +121,7 @@ export const useSearchEverywhereStore = create<SearchEverywhereState>((set, get)
     },
     setQuery: (query) => {
       set({ query })
-      run()
+      run(true)
     },
     returnFocus: () => {
       if (focusedBefore?.isConnected) focusedBefore.focus()

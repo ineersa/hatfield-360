@@ -1,3 +1,4 @@
+import { X } from 'lucide-react'
 import { useId, useRef } from 'react'
 import { SIDE_PANEL_HANDLE_WIDTH, PanelResizeHandle } from '@/components/shell/PanelResizeHandle'
 import { type AppNotification, useNotificationStore } from '@/state/notification-store'
@@ -44,6 +45,7 @@ function NotificationItem({ notification }: { notification: AppNotification }): 
 export function NotificationsPanel(): React.JSX.Element {
   const notifications = useNotificationStore((state) => state.notifications)
   const clearAll = useNotificationStore((state) => state.clearAll)
+  const togglePanel = useNotificationStore((state) => state.togglePanel)
   const width = useShellLayoutStore((state) => state.notificationsWidth)
   const setWidth = useShellLayoutStore((state) => state.setNotificationsWidth)
   const aside = useRef<HTMLElement>(null)
@@ -71,6 +73,11 @@ export function NotificationsPanel(): React.JSX.Element {
         // the chosen width returns when there is room.
         style={{ width, maxWidth: `calc(50% - ${SIDE_PANEL_HANDLE_WIDTH}px)` }}
         className="flex min-w-0 flex-col overflow-hidden rounded-island bg-island"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented) return
+          event.preventDefault()
+          togglePanel()
+        }}
       >
         <div className="flex h-panel-header shrink-0 items-center gap-2 pr-2 pl-4">
           <h2 className="type-panel-title flex-1">Notifications</h2>
@@ -83,6 +90,14 @@ export function NotificationsPanel(): React.JSX.Element {
               Clear all
             </button>
           ) : null}
+          <button
+            type="button"
+            aria-label="Close Notifications"
+            onClick={togglePanel}
+            className="flex size-icon-button items-center justify-center rounded-button text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <X className="size-4.5" strokeWidth={1.75} aria-hidden />
+          </button>
         </div>
         {notifications.length > 0 ? (
           <ul

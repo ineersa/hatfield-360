@@ -41,7 +41,8 @@ function Toast({ notification }: { notification: AppNotification }): React.JSX.E
       }
     >
       <div
-        role="alert"
+        // Only problems interrupt a screen reader; routine news waits its turn.
+        role={notification.severity === 'info' ? 'status' : 'alert'}
         data-text-scope
         aria-labelledby={titleId}
         data-severity={notification.severity}
@@ -60,6 +61,7 @@ function Toast({ notification }: { notification: AppNotification }): React.JSX.E
           onClose={() => closeToast(id)}
           showTime={false}
           scrollBody
+          onAction={() => closeToast(id)}
         />
       </div>
     </TextContextMenu>

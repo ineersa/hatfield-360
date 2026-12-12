@@ -1,4 +1,14 @@
-import { Bell, Clock, CornerUpLeft, Mail, Search, TriangleAlert, Undo2, Users } from 'lucide-react'
+import {
+  Bell,
+  Clock,
+  CornerUpLeft,
+  Mail,
+  Search,
+  TriangleAlert,
+  Undo2,
+  Users,
+  X
+} from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { useEffect, useRef, useState } from 'react'
 import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
@@ -292,13 +302,17 @@ function Mailbox({ name }: { name: string }): React.JSX.Element {
     setGoTo((was) => ({ id, request: (was?.request ?? 0) + 1 }))
   }
 
-  const step = (by: number): void => {
+  const nav = useRef<HTMLElement>(null)
+  const step = (by: number, moveFocus: boolean): void => {
     const index = correspondents.findIndex((each) => each.key === selectedKey)
-    const next = correspondents[Math.min(Math.max(index + by, 0), correspondents.length - 1)]
+    const nextIndex = Math.min(Math.max(index + by, 0), correspondents.length - 1)
+    const next = correspondents[nextIndex]
     if (next) {
       setCorrespondent(next.value)
       setGoTo(null)
       following.current = true
+      // From the list, focus follows the selection; from the filter, typing goes on.
+      if (moveFocus) nav.current?.querySelectorAll('button')[nextIndex]?.focus()
     }
   }
 
@@ -309,13 +323,10 @@ function Mailbox({ name }: { name: string }): React.JSX.Element {
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
         // Elsewhere (a reply quote, the conversation) the arrows scroll as usual.
         const target = event.target
-        if (
-          target !== input.current &&
-          !(target instanceof Element && target.closest('[aria-label="Correspondents"]'))
-        )
-          return
+        const inList = target instanceof Node && nav.current?.contains(target) === true
+        if (target !== input.current && !inList) return
         event.preventDefault()
-        step(event.key === 'ArrowDown' ? 1 : -1)
+        step(event.key === 'ArrowDown' ? 1 : -1, inList)
       }}
     >
       <div className="flex items-center gap-2 border-b border-separator px-4 py-3">
@@ -329,9 +340,16 @@ function Mailbox({ name }: { name: string }): React.JSX.Element {
           {name}
         </Dialog.Title>
         {relation ? <span className="type-hint truncate">{relation}</span> : null}
+        <Dialog.Close
+          aria-label="Close mailbox"
+          className="ml-auto flex size-icon-button shrink-0 items-center justify-center rounded-button text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <X className="size-4.5" aria-hidden />
+        </Dialog.Close>
       </div>
       <div className="flex min-h-0 flex-1">
         <nav
+          ref={nav}
           aria-label="Correspondents"
           className="flex w-52 shrink-0 flex-col gap-px overflow-y-auto border-r border-separator p-2"
         >

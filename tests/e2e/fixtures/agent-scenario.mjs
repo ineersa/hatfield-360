@@ -117,6 +117,7 @@ if (marker === 'resume-proof') {
 // Restored sessions report under the conversation each resumes.
 if (marker === 'restore-order') {
   sessionId = process.argv[5]?.replace(/^--resume=/, '') ?? sessionId
+  print(`Conversation ${sessionId}${process.argv[5] ? ' resumed' : ' started'}`)
   await report()
 }
 if (marker === 'catalog-resume') {

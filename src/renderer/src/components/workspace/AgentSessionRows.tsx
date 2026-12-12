@@ -118,7 +118,7 @@ export function matchesStatus(session: AgentSession, filter: SessionFilter): boo
     case 'attention':
       return session.wait !== null
     case 'working':
-      return session.activity === 'working'
+      return session.activity === 'working' && !session.wait
     case 'idle':
       return session.activity === 'idle' && !session.wait && !isStopped(session)
     default:

@@ -382,6 +382,9 @@ function AddToVcsButton({
 }): React.JSX.Element {
   const addToVcs = useSourceControlStore((state) => state.addToVcs)
   const running = useSourceControlStore((state) => state.running)
+  const adding = useSourceControlStore(
+    (state) => state.running === 'add' && state.runningRoot === group.root
+  )
   const openFolders = useSourceControlStore((state) => state.openFolders)
   const selected = chosenUntracked(group, openFolders, toAdd)
   const blocked =
@@ -398,7 +401,7 @@ function AddToVcsButton({
           tabIndex={-1}
           aria-label={`Add to VCS in ${group.name}`}
           aria-disabled={blocked !== null || undefined}
-          aria-busy={running === 'add' || undefined}
+          aria-busy={adding || undefined}
           onClick={(event) => {
             event.stopPropagation()
             if (blocked === null) void addToVcs(group, selected)
@@ -406,7 +409,7 @@ function AddToVcsButton({
           onDoubleClick={(event) => event.stopPropagation()}
           className="ml-auto flex size-small-icon-button shrink-0 items-center justify-center rounded-button text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-disabled:opacity-50 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground"
         >
-          {running === 'add' ? (
+          {adding ? (
             <Spinner className="size-3.5" aria-hidden />
           ) : (
             <FilePlus className="size-3.5" aria-hidden />
@@ -475,6 +478,7 @@ export function ChangesTree({
   onAbort: (group: GitGroup) => void
 }): React.JSX.Element {
   const running = useSourceControlStore((state) => state.running)
+  const runningRoot = useSourceControlStore((state) => state.runningRoot)
   const checked = useSourceControlStore((state) => state.checked)
   const toAdd = useSourceControlStore((state) => state.toAdd)
   const selected = useSourceControlStore((state) => state.selected)
@@ -737,14 +741,16 @@ export function ChangesTree({
                   tabIndex={row.key === tabbable ? 0 : -1}
                   aria-label={`Abort the ${noun} in ${group.name}…`}
                   aria-disabled={blocked || undefined}
-                  aria-busy={running === 'abort' || undefined}
+                  aria-busy={(running === 'abort' && runningRoot === group.root) || undefined}
                   onClick={(event) => {
                     event.stopPropagation()
                     if (!blocked) onAbort(group)
                   }}
                   className={cn(SECONDARY_BUTTON, 'shrink-0')}
                 >
-                  {running === 'abort' ? <Spinner className="size-4" aria-hidden /> : null}
+                  {running === 'abort' && runningRoot === group.root ? (
+                    <Spinner className="size-4" aria-hidden />
+                  ) : null}
                   <ButtonLabel>Abort</ButtonLabel>
                 </button>
               </TooltipTrigger>

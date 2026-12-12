@@ -184,7 +184,12 @@ test('the Settings page applies each change as it is made and writes it into set
         await settingsPage
           .getByRole('button', { name: 'Terminal font family', exact: true })
           .click()
-        await expect(page.getByRole('combobox', { name: 'Search fonts' })).toBeFocused()
+        const search = page.getByRole('combobox', { name: 'Search fonts' })
+        await expect(search).toBeFocused()
+        // The arrows move the active option, which the box names for assistive technology.
+        await page.keyboard.press('ArrowDown')
+        const activeId = await search.getAttribute('aria-activedescendant')
+        await expect(fonts.locator(`[id="${activeId}"]`)).toHaveAttribute('data-active', 'true')
         await page.keyboard.press('Escape')
         await expect(fonts).toHaveCount(0)
         await expect(settingsPage).toBeVisible()
@@ -239,7 +244,10 @@ test('the Settings page applies each change as it is made and writes it into set
         await expect(settingsMain(page)).toHaveCount(0)
         await page.getByRole('button', { name: 'Settings', exact: true }).click()
         await expect(settingsMain(page)).toBeVisible()
-        await page.getByRole('button', { name: 'Agents' }).click()
+        await page
+          .getByRole('navigation', { name: 'Views' })
+          .getByRole('button', { name: 'Agents' })
+          .click()
         await expect(page.getByRole('main', { name: 'Agents' })).toBeVisible()
         await expect(page.getByRole('complementary', { name: 'Agents panel' })).toBeVisible()
       },
@@ -351,7 +359,13 @@ test('agent sound choices and mute survive restart, and selected sounds preview 
         const settings = settingsMain(page)
         const mute = settings.getByRole('checkbox', { name: 'Agent notification sounds' })
         await expect(mute).toBeChecked()
+        const presets = settings.getByRole('group', { name: 'Agent sound presets' })
+        await expect(presets).not.toHaveAttribute('aria-description')
         await mute.uncheck()
+        await expect(presets).toHaveAttribute(
+          'aria-description',
+          'Agent notification sounds are off'
+        )
         for (const [cue, sound] of choices) {
           const picker = settings.getByRole('button', { name: new RegExp(`^${cue} sound:`) })
           await picker.press('Enter')
@@ -393,6 +407,50 @@ test('agent sound choices and mute survive restart, and selected sounds preview 
             settingsMain(page).getByRole('button', { name: `${cue} sound: ${sound}`, exact: true })
           ).toBeVisible()
         }
+      },
+      { userDataDir }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('the Settings page jumps to its sections, keeps sizes whole and asks before Escape drops unsaved typing', async () => {
+  const [userDataDir, cleanup] = await makeTempDir('settings-page')
+  try {
+    await withApp(
+      async (_app, page) => {
+        await page.getByRole('button', { name: 'Settings', exact: true }).click()
+        const settings = settingsMain(page)
+        const servers = settings.getByRole('heading', { name: 'Language servers', exact: true })
+        await expect(servers).not.toBeInViewport()
+        await settings
+          .getByRole('navigation', { name: 'Settings sections' })
+          .getByRole('button', { name: 'Language servers' })
+          .click()
+        await expect(servers).toBeInViewport()
+
+        // A font size is a whole number, whatever is typed.
+        const size = settings.getByLabel('App font size', { exact: true })
+        await size.fill('13.6')
+        await size.press('Tab')
+        await expect(size).toHaveValue('14')
+
+        // Escape with a form's typing unsaved asks first; Keep Editing keeps it.
+        const rules = settings.getByRole('textbox', { name: /Your rules for commit messages/ })
+        await rules.fill('Short subjects')
+        await page.keyboard.press('Escape')
+        const confirm = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })
+        await confirm.getByRole('button', { name: 'Keep Editing' }).click()
+        await expect(confirm).toHaveCount(0)
+        await expect(rules).toHaveValue('Short subjects')
+        await rules.press('Escape')
+        await confirm.getByRole('button', { name: 'Discard' }).click()
+        await expect(settingsMain(page)).toHaveCount(0)
+        // Saved, nothing is left to ask about.
+        await page.getByRole('button', { name: 'Settings', exact: true }).click()
+        await page.keyboard.press('Escape')
+        await expect(settingsMain(page)).toHaveCount(0)
       },
       { userDataDir }
     )

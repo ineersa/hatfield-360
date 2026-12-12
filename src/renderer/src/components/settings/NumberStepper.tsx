@@ -1,12 +1,10 @@
 import { Minus, Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { NumberRange } from '../../../../shared/settings-api'
+import { clampToRange, typedNumber } from './number-in-range'
 
 /** Typing pauses this long before a value applies, so "16" doesn't pass through 1. */
 const TYPING_DELAY_MS = 350
-
-// Rounds away float noise from stepping by 0.1 (1.2 + 0.1 is 1.3000000000000003).
-const tidy = (value: number): number => Math.round(value * 1e6) / 1e6
 
 const STEP_BUTTON_CLASS =
   'flex size-icon-button shrink-0 items-center justify-center rounded-button text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50'
@@ -25,7 +23,7 @@ export function NumberStepper({
   disabled: boolean
   onChange: (value: number) => void
 }): React.JSX.Element {
-  const clamp = (next: number): number => tidy(Math.min(range.max, Math.max(range.min, next)))
+  const clamp = (next: number): number => clampToRange(next, range)
   // A fractional step shows whole values as 1.0, so the field reads as a multiplier.
   const shown = (next: number): string =>
     range.step < 1 && Number.isInteger(next) ? next.toFixed(1) : String(next)
@@ -48,8 +46,8 @@ export function NumberStepper({
 
   const apply = (text: string): void => {
     cancelPending()
-    const next = Number(text)
-    if (text.trim() !== '' && Number.isFinite(next) && clamp(next) !== value) onChange(clamp(next))
+    const next = typedNumber(text, range)
+    if (next !== null && next !== value) onChange(next)
   }
 
   const step = (by: number): void => {
@@ -71,7 +69,7 @@ export function NumberStepper({
       </button>
       <input
         aria-label={label}
-        inputMode="decimal"
+        inputMode={Number.isInteger(range.step) ? 'numeric' : 'decimal'}
         disabled={disabled}
         value={draft ?? shown(value)}
         onFocus={() => setDraft(shown(value))}

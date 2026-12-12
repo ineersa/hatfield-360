@@ -58,6 +58,30 @@ test('Find in Files searches the workspace and opens a result at its match', asy
         await expect(summary(page)).toHaveText('2 matches in 2 files')
         await saveScreenshot(page, 'find-in-files')
 
+        // A file's matches fold away under its name and come back; the selected match stays selected.
+        await results(page)
+          .getByRole('option', { name: /^b\.ts line 3:/ })
+          .click()
+        await results(page).getByRole('button', { name: 'Collapse a.ts' }).click()
+        await expect(results(page).getByRole('option')).toHaveText([/export const needle = 3/])
+        await expect(results(page).getByRole('option', { selected: true })).toHaveAccessibleName(
+          /^b\.ts line 3:/
+        )
+        // Open on a folded file's name opens that file, not the next one shown.
+        await results(page)
+          .getByRole('group', { name: 'a.ts' })
+          .getByText('a.ts')
+          .click({ button: 'right' })
+        await page.getByRole('menuitem', { name: /^Open/ }).click()
+        await expect(tab(page, 'a.ts')).toHaveAttribute('aria-selected', 'true')
+        await results(page).getByRole('button', { name: 'Expand a.ts' }).click()
+        await expect(results(page).getByRole('option')).toHaveCount(2)
+
+        // Search Again picks up what changed on disk since.
+        await writeFile(join(app, 'src', 'c.ts'), 'needle\n')
+        await panel(page).getByRole('button', { name: 'Search Again' }).click()
+        await expect(summary(page)).toHaveText('3 matches in 3 files')
+
         // Down from the box into the results, Enter opens the file with the match selected.
         await searchText(page).press('ArrowDown')
         await expect(results(page)).toBeFocused()

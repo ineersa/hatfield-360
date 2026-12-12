@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react'
+
 const CHOICE_ROW =
   'type-body flex h-tree-row shrink-0 cursor-pointer items-center gap-2 rounded-component px-2 hover:bg-row-hover has-checked:bg-selection has-focus-visible:ring-2 has-focus-visible:ring-ring'
 
@@ -18,8 +20,18 @@ export function ChoiceList({
   chosen: string | null
   onChoose: (id: string) => void
 }): React.JSX.Element {
+  const group = useRef<HTMLDivElement>(null)
+  // The arrows in a filter box above can move the choice out of sight.
+  useEffect(() => {
+    if (chosen === null) return
+    group.current
+      ?.querySelector(`input[value="${CSS.escape(chosen)}"]`)
+      ?.closest('label')
+      ?.scrollIntoView({ block: 'nearest' })
+  }, [chosen])
   return (
     <div
+      ref={group}
       role="radiogroup"
       aria-labelledby={labelledBy}
       className="flex max-h-64 flex-col overflow-y-auto"

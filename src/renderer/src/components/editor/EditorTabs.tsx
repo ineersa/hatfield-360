@@ -143,6 +143,8 @@ function Tab({
           role="tab"
           aria-selected={active}
           aria-label={[title, ...state].join(', ')}
+          // One tab stop for the strip: the arrow keys move between its tabs.
+          tabIndex={active ? 0 : -1}
           title={tab.deleted ? `${tab.path} (deleted on disk)` : tab.path}
           onClick={onActivate}
           className="flex min-w-0 flex-1 items-center gap-2 pr-2 pl-3 outline-none focus-visible:underline"
@@ -155,6 +157,7 @@ function Tab({
           type="button"
           aria-label={`Close ${title}`}
           title={`Close (${appShortcutLabel(keymap, 'close-editor-tab')})`}
+          tabIndex={active ? 0 : -1}
           onClick={onClose}
           className={cn(
             'group/close flex shrink-0 items-center pr-2 text-muted-foreground hover:text-foreground focus-visible:opacity-100',
@@ -166,10 +169,13 @@ function Tab({
             {tab.dirty ? (
               <>
                 <span
-                  className="size-2 rounded-full bg-foreground group-hover:hidden"
+                  className="size-2 rounded-full bg-foreground group-focus-within:hidden group-hover:hidden"
                   aria-hidden
                 />
-                <X className="hidden size-3.5 group-hover:block" aria-hidden />
+                <X
+                  className="hidden size-3.5 group-focus-within:block group-hover:block"
+                  aria-hidden
+                />
               </>
             ) : (
               <X className="size-3.5" aria-hidden />
@@ -227,6 +233,12 @@ export function EditorTabs({ hidden }: { hidden: boolean }): React.JSX.Element {
   const showsText = activeFile !== null && activeFile.file !== 'binary'
   const canPreview = active !== undefined && showsText && isMarkdown(active.path)
   const previewing = canPreview && active.preview
+  const readOnlyPlace =
+    activeFile?.outside === true
+      ? 'outside the workspace'
+      : active && isDependencyFile(active.path)
+        ? 'in a dependency folder'
+        : null
 
   useEffect(() => {
     for (const tab of tabs) if (tab.load.status === 'loading') void loadDocument(tab.path)
@@ -339,6 +351,14 @@ export function EditorTabs({ hidden }: { hidden: boolean }): React.JSX.Element {
           >
             {fileName(active.path)} is {fileSize(activeFile.size)}: only its first{' '}
             {fileSize(EDITOR_FILE_LIMITS.editable)} are shown, read-only.
+          </p>
+        ) : null}
+        {active && activeFile?.file === 'text' && readOnlyPlace ? (
+          <p
+            role="status"
+            className="type-description mx-2 mt-2 rounded-banner border border-warning-border bg-warning-background px-3 py-1.5"
+          >
+            Read-only: {fileName(active.path)} is {readOnlyPlace}.
           </p>
         ) : null}
         {previewing ? <MarkdownPreview path={active.path} /> : null}
