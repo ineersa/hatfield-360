@@ -35,14 +35,13 @@ function showExited(pane: ManagedPane, text: string, onRestart?: () => void): vo
   pane.terminal.options.cursorBlink = false
 }
 
-/** Takes away what an ended program left on its pane, so another can start there. */
+/**
+ * Takes away what an ended program left on its pane, so another can start there. Its terminal ID
+ * and the exited mark stay until the next program starts.
+ */
 export function clearExited(pane: ManagedPane): void {
   for (const badge of pane.container.querySelectorAll('.pane-exit-badge')) badge.remove()
-  const { dataset } = pane.container
-  delete dataset.exited
-  delete dataset.terminalId
-  delete dataset.pid
-  delete dataset.pendingConversation
+  delete pane.container.dataset.pendingConversation
   pane.terminal.reset()
   pane.terminal.options.cursorBlink = true
 }
@@ -112,6 +111,7 @@ export function startPaneProgram(pane: ManagedPane, program: PaneProgram): PaneS
           return
         }
         sessionId = session.id
+        delete pane.container.dataset.exited
         pane.container.dataset.terminalId = session.id
         pane.container.dataset.pid = String(session.pid)
         program.onStarted?.()

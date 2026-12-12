@@ -165,3 +165,46 @@ test('a pinned and muted session leads the panel and the strip, asks before clos
     await cleanProjects()
   }
 })
+
+test('Restart on an ended agent resumes its conversation and keeps its pin', async () => {
+  const { repo: project, cleanup: cleanProjects } = await makeRepo({ name: 'restart-project' })
+  const folders = [{ path: project, kind: 'project' as const }]
+  const [userDataDir, cleanUserData] = await seedWorkspace(folders)
+  await writeFile(
+    join(userDataDir, 'settings.json'),
+    JSON.stringify({
+      'terminal.gpuAcceleration': false,
+      'agents.hatfield': {
+        executable: process.execPath,
+        args: [fixture, 'hatfield', '42', 'restore-order']
+      }
+    })
+  )
+  try {
+    await withApp(
+      async (_app, page) => {
+        const projectRow = page.getByRole('listitem', { name: 'restart-project', exact: true })
+        await projectRow.click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Launch Hatfield', exact: true }).click()
+        const pane = panes(page).first()
+        await expect(pane.locator('.xterm-rows')).toContainText('Conversation 42 started')
+        await projectList(page).getByRole('button', { name: sessionRow }).click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Pin Session' }).click()
+        await expect(pinnedList(page).getByRole('button', { name: sessionRow })).toBeVisible()
+
+        // A crash keeps the pane (a clean exit closes it): killed, the agent leaves Restart behind.
+        process.kill(Number(await pane.getAttribute('data-pid')), 'SIGKILL')
+        await expect(pane.getByRole('status')).toHaveText('Process ended by signal 9')
+        await pane.getByRole('button', { name: 'Restart' }).click()
+        // Main has dropped the ended agent's record by now: the saved pane still knows its conversation.
+        await expect(pane.locator('.xterm-rows')).toContainText('Conversation 42 resumed')
+        await expect(pinnedList(page).getByRole('button', { name: sessionRow })).toBeVisible()
+        await expect(page.getByRole('tab').first()).toHaveAccessibleName(/ · pinned$/)
+      },
+      { userDataDir }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanProjects()
+  }
+})

@@ -3,7 +3,7 @@ import { closeUnlessPinned } from '@/state/pinned-close'
 import { conversationKey } from '../../../../shared/recent-conversation'
 import type { PaneLeaf } from '../../../../shared/terminal-workspace-api'
 import type { ManagedPane } from '@/lib/pane-manager/pane-manager-types'
-import type { AgentLaunch } from '../../../../shared/agent-api'
+import type { AgentLaunch, AgentSession } from '../../../../shared/agent-api'
 import { useEffect, useRef } from 'react'
 import { PaneManager } from '@/lib/pane-manager/pane-manager'
 import { terminalShortcutLabel } from '@/lib/keymap-match'
@@ -11,7 +11,6 @@ import { useKeymapStore } from '@/state/keymap-store'
 import { useTerminalStore, type TerminalTab } from '@/state/terminal-store'
 import { clearExited, startPaneShell, type PaneShell } from './pane-shell'
 import { useAgentSessionStore } from '@/state/agent-session-store'
-import { useWorkspaceStore } from '@/state/workspace-store'
 import {
   currentGpuAcceleration,
   currentTerminalOptions,
@@ -106,43 +105,60 @@ export function TerminalTabBody({
           publishActivePane,
           Boolean(saved) || Boolean(agent && 'recent' in agent.target),
           saved?.agent?.provider === 'hatfield' ? { first: mountedActive.current } : undefined,
-          () => restart(pane, leaf.cwd, agent)
+          () => restart(pane, agent)
         )
       )
       checkpoint()
     }
-    // Runs an ended pane's program again in place: an agent resumes the conversation it reported.
-    const restart = (pane: ManagedPane, cwd: string | null, launched?: AgentLaunch) => {
-      const terminalId = pane.container.dataset.terminalId
-      const ended = useAgentSessionStore
-        .getState()
-        .sessions.find((session) => session.terminalId === terminalId)
-      const key = ended ? conversationKey(ended) : null
-      const generation = useWorkspaceStore.getState().workspace?.terminalGeneration
+    // The conversation each pane's agent last reported: main drops an agent's record once it exits.
+    const lastReported = new Map<number, AgentSession>()
+    const noteConversations = (sessions: readonly AgentSession[]) => {
+      for (const pane of panes.getPanes()) {
+        const live = sessions.find(
+          (session) =>
+            session.terminalId === pane.container.dataset.terminalId &&
+            session.process === 'running'
+        )
+        if (live?.providerSessionId) lastReported.set(pane.id, live)
+      }
+    }
+    // Runs an ended pane's program again in place: an agent resumes the conversation it reported,
+    // or the one its pane was saved with.
+    const restart = (pane: ManagedPane, launched?: AgentLaunch) => {
+      const id = pane.container.dataset.layoutId ?? ''
+      let leaf = leaves.get(id) ?? { kind: 'pane', id, cwd: tab.cwd }
+      const last = lastReported.get(pane.id)
+      if (launched && last) {
+        const { provider, providerSessionId, title, project } = last
+        // Saved with the pane, so a checkpoint before the new process reports keeps its pin and mute.
+        leaf = { ...leaf, cwd: last.cwd, agent: { provider, providerSessionId, title, project } }
+        leaves.set(id, leaf)
+      }
+      // Main keeps an ended pane's saved agent, so the pane resumes like one restored at startup.
       const agent: AgentLaunch | undefined =
-        launched && key && generation !== undefined
-          ? { provider: launched.provider, target: { recent: { generation, key } } }
-          : launched && ended?.project && ended.cwd
-            ? { provider: launched.provider, target: { project: ended.project, cwd: ended.cwd } }
-            : launched
+        launched && leaf.agent?.providerSessionId && owner !== undefined
+          ? { provider: launched.provider, target: { restore: { generation: owner, paneId: id } } }
+          : launched
       shells.get(pane.id)?.dispose()
+      // The ended terminal's ID stays until the new one starts: checkpoints meanwhile keep the
+      // pane's saved agent.
       clearExited(pane)
-      if (agent && 'recent' in agent.target)
-        pane.container.dataset.pendingConversation = agent.target.recent.key
+      const key = leaf.agent ? conversationKey({ ...leaf.agent, cwd: leaf.cwd }) : null
+      if (agent && 'restore' in agent.target && key)
+        pane.container.dataset.pendingConversation = key
       shells.set(
         pane.id,
         startPaneShell(
           pane,
-          cwd,
+          leaf.cwd,
           () => panes.closePane(pane.id),
           agent,
           publishActivePane,
           false,
           undefined,
-          () => restart(pane, cwd, agent)
+          () => restart(pane, agent)
         )
       )
-      checkpoint()
       pane.terminal.focus()
     }
     const panes = new PaneManager(
@@ -165,6 +181,8 @@ export function TerminalTabBody({
       checkpoint
     )
     manager.current = panes
+    noteConversations(useAgentSessionStore.getState().sessions)
+    const stopNoting = useAgentSessionStore.subscribe((state) => noteConversations(state.sessions))
     // A pane running a pinned session closes only once the user confirms.
     const requestClosePane = (paneId: number) => {
       const terminalId = panes.getPanes().find((pane) => pane.id === paneId)?.container
@@ -245,6 +263,7 @@ export function TerminalTabBody({
     })
     return () => {
       terminalTabControllers.delete(tab.id)
+      stopNoting()
       for (const shell of shells.values()) shell.dispose()
       shells.clear()
       panes.destroy()

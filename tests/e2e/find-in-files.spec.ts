@@ -67,6 +67,13 @@ test('Find in Files searches the workspace and opens a result at its match', asy
         await expect(results(page).getByRole('option', { selected: true })).toHaveAccessibleName(
           /^b\.ts line 3:/
         )
+        // Open on a folded file's name opens that file, not the next one shown.
+        await results(page)
+          .getByRole('group', { name: 'a.ts' })
+          .getByText('a.ts')
+          .click({ button: 'right' })
+        await page.getByRole('menuitem', { name: /^Open/ }).click()
+        await expect(tab(page, 'a.ts')).toHaveAttribute('aria-selected', 'true')
         await results(page).getByRole('button', { name: 'Expand a.ts' }).click()
         await expect(results(page).getByRole('option')).toHaveCount(2)
 

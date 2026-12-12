@@ -37,6 +37,11 @@ test('Review Branch shows the branch’s commits since its base in hunk, against
   git(repo, 'switch', '-q', '-c', 'feature')
   await writeFile(join(repo, 'a.txt'), 'feature\n')
   git(repo, 'commit', '-q', '-am', 'Feature work')
+  const topics = Array.from(
+    { length: 20 },
+    (_, index) => `topic-${String(index + 1).padStart(2, '0')}`
+  )
+  for (const topic of topics) git(repo, 'branch', topic, 'main')
   try {
     await withApp(
       async (_app, page) => {
@@ -84,6 +89,13 @@ test('Review Branch shows the branch’s commits since its base in hunk, against
         await expect(dialog(page).getByRole('radio', { name: /^main/ })).toBeChecked()
         await page.keyboard.press('ArrowDown')
         await expect(dialog(page).getByRole('radio', { name: /^origin\/main/ })).toBeChecked()
+        // A choice the arrows move past the list's edge scrolls into sight.
+        await dialog(page).getByRole('textbox', { name: 'Filter branches' }).fill('topic')
+        for (let step = 0; step < topics.length; step++) await page.keyboard.press('ArrowDown')
+        await expect(dialog(page).getByRole('radio', { name: /^topic-20/ })).toBeChecked()
+        await expect(dialog(page).getByText('topic-20', { exact: true })).toBeInViewport()
+        await expect(dialog(page).getByText('topic-01', { exact: true })).not.toBeInViewport()
+        await dialog(page).getByRole('textbox', { name: 'Filter branches' }).fill('mai')
         await dialog(page).getByText('main', { exact: true }).click()
         await expect(dialog(page).getByRole('radio', { name: /^main/ })).toBeChecked()
         await saveScreenshot(page, 'git-review-base')

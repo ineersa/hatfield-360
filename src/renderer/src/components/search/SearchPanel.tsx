@@ -315,7 +315,18 @@ export function SearchPanel(): React.JSX.Element {
             <div key={file.path} role="group" aria-label={fileName(file.path)}>
               <FileResultMenu
                 path={file.path}
-                onOpen={() => open(firstIndex[fileIndex] ?? 0, true)}
+                onOpen={() => {
+                  const first = file.matches[0]
+                  // A folded file has no shown match to select: open its own first match directly.
+                  if (collapsed.has(file.path) && first)
+                    openFile(file.path, {
+                      line: first.line,
+                      start: first.start,
+                      end: first.end,
+                      focus: true
+                    })
+                  else open(firstIndex[fileIndex] ?? 0, true)
+                }}
               >
                 <div className="type-tree-row flex h-tree-row items-center gap-1.5 px-1.5">
                   <button
