@@ -40,10 +40,38 @@ export type SearchEvent =
 /** The most matches one search returns. */
 export const SEARCH_MATCH_LIMIT = 2000
 
+/** Where a match to replace is, as the search reported it. */
+export type ReplaceMatch = Pick<SearchMatch, 'line' | 'start' | 'end'>
+
+export type ReplaceFileRequest = {
+  path: string
+  matches: ReplaceMatch[]
+  /** An open tab's unsaved text: the matches are replaced in it, not on disk. */
+  text?: string
+}
+
+/** Replace in Files: matches a search with `query` found, replaced in their files. */
+type ReplaceRequest = {
+  query: SearchQuery
+  /** In regex mode, `$1`…`$99` are the match's groups, `$&` all of it and `$$` a dollar sign. */
+  replacement: string
+  /** Plain text only: each replacement takes the case of the match it replaces. */
+  preserveCase: boolean
+  files: ReplaceFileRequest[]
+}
+
+export type ReplaceFileOutcome =
+  | { path: string; status: 'written'; count: number }
+  /** The tab's text with the matches replaced, for the tab to take. */
+  | { path: string; status: 'edited'; count: number; text: string }
+  /** Nothing was replaced in the file, for this reason. */
+  | { path: string; status: 'failed'; error: string }
+
 export const SEARCH_CHANNELS = {
   start: 'search:start',
   cancel: 'search:cancel',
-  event: 'search:event'
+  event: 'search:event',
+  replace: 'search:replace'
 } as const
 
 export type SearchApi = {
@@ -55,4 +83,6 @@ export type SearchApi = {
   /** Stops this window's running search, if any. */
   cancelSearch: () => Promise<void>
   subscribeSearch: (callback: (event: SearchEvent) => void) => () => void
+  /** Replaces matches in workspace files, each file on its own: one that fails is left as it was. */
+  replaceInFiles: (request: ReplaceRequest) => Promise<ReplaceFileOutcome[]>
 }

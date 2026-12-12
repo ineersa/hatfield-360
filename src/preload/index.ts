@@ -188,6 +188,7 @@ const desktopApi: DesktopApi = {
   },
   startSearch: (id, query) => ipcRenderer.invoke(SEARCH_CHANNELS.start, id, query),
   cancelSearch: () => ipcRenderer.invoke(SEARCH_CHANNELS.cancel),
+  replaceInFiles: (request) => ipcRenderer.invoke(SEARCH_CHANNELS.replace, request),
   findWorkspaceFiles: (query) => ipcRenderer.invoke(SEARCH_EVERYWHERE_CHANNELS.findFiles, query),
   findUnlistedPaths: (paths) => ipcRenderer.invoke(SEARCH_EVERYWHERE_CHANNELS.findUnlisted, paths),
   subscribeSearch: (callback) => {
