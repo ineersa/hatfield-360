@@ -341,6 +341,9 @@ test('the chat shows why the agent stopped when it fails', async () => {
         await expect(chat).toContainText('The chat ended.')
         await expect(message).toBeDisabled()
         // With no prompt box to take the keys, the panel takes them, so Toggle Chat still hides it.
+        // A click on the main area's empty corner takes the keys out of the chat.
+        await page.getByRole('main').click({ position: { x: 4, y: 4 } })
+        await expect(message).not.toBeFocused()
         await toggleChatKey(page)
         await expect(chat).toBeFocused()
         await toggleChatKey(page)
