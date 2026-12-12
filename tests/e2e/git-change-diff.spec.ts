@@ -42,8 +42,17 @@ test('without hunk, choosing a changed file shows its diff in the Git view, and 
         await row(page, 'a.txt').click({ button: 'right' })
         await page.getByRole('menuitem', { name: 'Review Changes' }).click()
         await expect(sides(page, 'a.txt')).toContainText('a.txt two')
+        // The diff follows the file as the panel reads it again, and closes once it has no changes.
+        const refresh = page.getByRole('button', { name: 'Refresh', exact: true })
+        await writeFile(join(repo, 'a.txt'), 'a.txt three\n')
+        await refresh.click()
+        await expect(sides(page, 'a.txt')).toContainText('a.txt three')
+        await writeFile(join(repo, 'a.txt'), 'a.txt one\n')
+        await refresh.click()
+        await expect(changeDiff(page, 'a.txt')).toHaveCount(0)
+        await row(page, 'b.txt').click()
         // Installing hunk is a click away.
-        await changeDiff(page, 'a.txt').getByRole('button', { name: 'Install hunk…' }).click()
+        await changeDiff(page, 'b.txt').getByRole('button', { name: 'Install hunk…' }).click()
         await expect(page.getByText("hunk isn't installed", { exact: true })).toBeVisible()
       },
       {

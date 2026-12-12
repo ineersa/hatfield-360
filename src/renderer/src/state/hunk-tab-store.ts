@@ -6,7 +6,8 @@ import type {
   ChangedFile,
   HunkKind,
   PullRequestComments,
-  PullRequestPublish
+  PullRequestPublish,
+  SourceControlGroup
 } from '../../../shared/source-control-api'
 import { useEditorTabStore } from './editor-tab-store'
 import { notify } from './notification-store'
@@ -63,6 +64,11 @@ type HunkTabState = {
    */
   showChange: (root: string, name: string, file: ChangedFile) => void
   closeChangeDiff: () => void
+  /**
+   * The Commit panel read the working trees again: the Git view's own diff reads its file again,
+   * or closes once the file has no changes left.
+   */
+  followStatus: (groups: readonly SourceControlGroup[]) => void
   /**
    * Shows the root's tab of that kind and target, opening one (shown once hunk runs) when there is
    * none. `target.label` ends the tab's title.
@@ -216,9 +222,17 @@ const without = (set: ReadonlySet<string>, id: string): ReadonlySet<string> =>
 export const useHunkTabStore = create<HunkTabState>((set, get) => {
   /** Counts changed files asked for: an answer for one asked for before is dropped. */
   let changeRequests = 0
-  const showBuiltIn = (root: string, file: ChangedFile, note: string | null): void => {
+  /** hunk navigations, one at a time: a later choice never ends up behind an earlier one. */
+  let navigations: Promise<unknown> = Promise.resolve()
+  const showBuiltIn = (
+    root: string,
+    file: ChangedFile,
+    note: string | null,
+    reload = false
+  ): void => {
     const request = ++changeRequests
-    set({ changeDiff: { root, file, note, diff: { status: 'loading' } } })
+    // Read again, the diff stays until the new one is in.
+    if (!reload) set({ changeDiff: { root, file, note, diff: { status: 'loading' } } })
     void window.desktop
       .getChangeDiff(root, file.path)
       .catch((error: unknown): ChangeDiff => ({
@@ -428,17 +442,34 @@ export const useHunkTabStore = create<HunkTabState>((set, get) => {
       set({ activeTabId: tab.id, changeDiff: null })
       const terminalId = terminals.get(tab.id)
       if (terminalId === undefined) return
-      void window.desktop
-        .showFileInHunk(terminalId, file.path)
-        .catch((error: unknown) => ({ status: 'none' as const, reason: mainErrorMessage(error) }))
-        .then((shown) => {
-          if (shown.status === 'none' && request === changeRequests)
-            showBuiltIn(root, file, `hunk couldn’t show it: ${shown.reason}`)
-        })
+      navigations = navigations.then(async () => {
+        // A file chosen since goes instead.
+        if (request !== changeRequests) return
+        const shown = await window.desktop
+          .showFileInHunk(terminalId, file.path)
+          .catch((error: unknown) => ({ status: 'none' as const, reason: mainErrorMessage(error) }))
+        if (shown.status === 'none' && request === changeRequests)
+          showBuiltIn(root, file, `hunk couldn’t show it: ${shown.reason}`)
+      })
     },
     closeChangeDiff: () => {
       changeRequests += 1
       set({ changeDiff: null })
+    },
+    followStatus: (groups) => {
+      const shown = get().changeDiff
+      if (shown === null) return
+      const group = groups.find((each) => each.root === shown.root)
+      if (group?.status !== 'git') return
+      const { path } = shown.file
+      // An untracked folder's files are listed with it, one entry.
+      const file =
+        group.files.find((each) => each.path === path) ??
+        (group.files.some((each) => each.folder && path.startsWith(`${each.path}/`))
+          ? shown.file
+          : undefined)
+      if (file === undefined) get().closeChangeDiff()
+      else showBuiltIn(shown.root, file, shown.note, true)
     }
   }
 })

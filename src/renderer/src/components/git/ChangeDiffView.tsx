@@ -3,7 +3,9 @@ import { ReadOnlyDiff } from '@/components/editor/ReadOnlyDiff'
 import { FileTreeIcon } from '@/components/icons/FileTreeIcon'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/class-names'
+import { useEffect, useRef } from 'react'
 import { type ChangeDiffView as ChangeDiffState, useHunkTabStore } from '@/state/hunk-tab-store'
+import { useSourceControlStore } from '@/state/source-control-store'
 import type { ChangeDiff } from '../../../../shared/source-control-api'
 import { CHANGE_KINDS, nameOf } from './ChangesTree'
 
@@ -22,6 +24,14 @@ function noDiffText(diff: Exclude<ChangeDiff, { status: 'text' }>): string {
 export function ChangeDiffView({ view }: { view: ChangeDiffState }): React.JSX.Element {
   const missing = useHunkTabStore((state) => state.missing)
   const close = useHunkTabStore((state) => state.closeChangeDiff)
+  const groups = useSourceControlStore((state) => state.groups)
+  // A commit, rollback or edit since: the diff follows, or closes once nothing is left of it.
+  const shownWith = useRef(groups)
+  useEffect(() => {
+    if (groups === null || groups === shownWith.current) return
+    shownWith.current = groups
+    useHunkTabStore.getState().followStatus(groups)
+  }, [groups])
   const { file, diff, note } = view
   const kind = CHANGE_KINDS[file.kind]
   return (

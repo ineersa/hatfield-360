@@ -29,11 +29,12 @@ async function committedSide(root: string, base: string, path: string): Promise<
 /** The file in the working tree; empty when it's gone. A link is its target, as git records it, never followed. */
 async function workingSide(root: string, path: string): Promise<Side> {
   const file = join(root, path)
+  const info = await lstat(file).catch(() => null)
+  // Gone, with its folder too maybe: nothing is read.
+  if (info === null) return { status: 'side', text: '' }
   // A linked folder on the way could lead out of the repository.
   if ((await resolveInsideRoots(dirname(file), [root])) === null)
     return { status: 'unavailable', reason: `${path} is outside the repository.` }
-  const info = await lstat(file).catch(() => null)
-  if (info === null) return { status: 'side', text: '' }
   if (info.isSymbolicLink()) return side(await readlink(file))
   if (!info.isFile()) return { status: 'unavailable', reason: `${path} isn't a file.` }
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)

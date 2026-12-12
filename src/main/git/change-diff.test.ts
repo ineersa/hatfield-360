@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -71,6 +79,19 @@ describe('changeDiff', () => {
       status: 'text',
       original: '',
       modified: 'fresh\n'
+    })
+  })
+
+  it('has an empty side for a file deleted with its folder', async () => {
+    mkdirSync(join(repo, 'feature'))
+    writeFileSync(join(repo, 'feature', 'b.txt'), 'b\n')
+    git('add', '.')
+    git('commit', '-q', '-m', 'feature')
+    rmSync(join(repo, 'feature'), { recursive: true })
+    expect(await changeDiff(repo, 'feature/b.txt')).toEqual({
+      status: 'text',
+      original: 'b\n',
+      modified: ''
     })
   })
 
