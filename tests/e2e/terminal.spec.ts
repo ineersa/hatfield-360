@@ -233,6 +233,124 @@ test("Rearrange Panes drags a pane to another pane's edge and keeps its shell", 
   }
 })
 
+test('Find in Terminal searches the scrollback and gives the keys back on Escape', async () => {
+  const { userData, cleanup } = await seedProject()
+  try {
+    await withApp(
+      async (_app, page) => {
+        await openProjectTerminal(page)
+        const pane = panes(page)
+        await panePid(pane)
+        // The typed command reads `nee""dle`, so only the output holds the word.
+        await run(page, pane, 'echo nee""dle-a; echo NEE""DLE-b; echo nee""dles')
+        await expect(screenText(pane)).toContainText('needles')
+
+        await page.keyboard.press('ControlOrMeta+F')
+        const findInput = pane.getByRole('textbox', { name: 'Find in terminal' })
+        const results = pane.getByTestId('terminal-find-results')
+        await expect(findInput).toBeFocused()
+        await page.keyboard.type('needle')
+        await expect(results).toHaveText('1 of 3')
+        await page.keyboard.press('Enter')
+        await expect(results).toHaveText('2 of 3')
+        await page.keyboard.press('Shift+Enter')
+        await expect(results).toHaveText('1 of 3')
+        await saveScreenshot(page, 'terminal-find')
+
+        await pane.getByRole('button', { name: 'Match Case' }).click()
+        await expect(results).toHaveText('1 of 2')
+        await pane.getByRole('button', { name: 'Words' }).click()
+        await expect(results).toHaveText('1 of 1')
+        await pane.getByRole('button', { name: 'Regex' }).click()
+        await findInput.fill('needle-[b-z]')
+        await expect(results).toHaveText('No results')
+        await pane.getByRole('button', { name: 'Match Case' }).click()
+        await expect(results).toHaveText('1 of 1')
+        await findInput.fill('needle-[')
+        await expect(results).toHaveText('Invalid regex')
+
+        // Pressed again from the terminal, the open bar takes the keys back with its text selected.
+        await pane.click()
+        await expect(findInput).not.toBeFocused()
+        await page.keyboard.press('ControlOrMeta+F')
+        await expect(findInput).toBeFocused()
+        await page.keyboard.type('NEEDLE')
+        await expect(findInput).toHaveValue('NEEDLE')
+
+        await page.keyboard.press('Escape')
+        await expect(findInput).toHaveCount(0)
+        await page.keyboard.type('echo back-in-$((40 + 2))')
+        await page.keyboard.press('Enter')
+        await expect(screenText(pane)).toContainText('back-in-42')
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('Toggle Pane Zoom fills the tab with one pane and restores the splits as they were', async () => {
+  const { userData, cleanup } = await seedProject()
+  try {
+    await withApp(
+      async (_app, page) => {
+        await openProjectTerminal(page)
+        const leftPid = await panePid(panes(page).first())
+        // A lone pane has nothing to zoom over.
+        await expect(panes(page).getByRole('button', { name: 'Zoom pane' })).toBeHidden()
+        await page.getByRole('button', { name: 'Split Right' }).click()
+        const rightPid = await panePid(panes(page).last())
+        const divider = page.getByRole('separator', { name: 'Resize panes left and right' })
+        await divider.focus()
+        await page.keyboard.press('ArrowRight')
+        await page.keyboard.press('ArrowRight')
+        const split = await Promise.all([
+          panes(page).first().boundingBox(),
+          panes(page).last().boundingBox()
+        ])
+        const area = await page.getByTestId('terminal-tab-panel').boundingBox()
+
+        // The key zooms the active (right) pane; its neighbour's shell keeps running, hidden.
+        await run(page, panes(page).last(), 'echo zoomed-$((40 + 2))')
+        await page.keyboard.press('ControlOrMeta+Shift+Enter')
+        await expect(panes(page).first()).toBeHidden()
+        expect(await panes(page).last().boundingBox()).toEqual(area)
+        const unzoom = panes(page).last().getByRole('button', { name: 'Unzoom pane' })
+        await expect(unzoom).toBeVisible()
+        await expect(unzoom).toHaveAttribute('aria-pressed', 'true')
+        await saveScreenshot(page, 'terminal-zoomed')
+        expect([leftPid, rightPid].every(isRunning)).toBe(true)
+
+        await unzoom.click()
+        await expect(panes(page).first()).toBeVisible()
+        expect(
+          await Promise.all([panes(page).first().boundingBox(), panes(page).last().boundingBox()])
+        ).toEqual(split)
+
+        // From the context menu, then the pane's own button; neither zoom survives a layout change.
+        await panes(page).last().click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Zoom Pane' }).click()
+        await expect(panes(page).first()).toBeHidden()
+        await page.getByRole('button', { name: 'Split Down' }).click()
+        await expect(panes(page)).toHaveCount(3)
+        for (const index of [0, 1, 2]) await expect(panes(page).nth(index)).toBeVisible()
+
+        await panes(page).last().hover()
+        await panes(page).last().getByRole('button', { name: 'Zoom pane' }).click()
+        await expect(panes(page).first()).toBeHidden()
+        await panes(page).last().getByRole('button', { name: 'Close pane' }).click()
+        await expect(panes(page)).toHaveCount(2)
+        for (const index of [0, 1]) await expect(panes(page).nth(index)).toBeVisible()
+        await expect(page.getByRole('button', { name: 'Unzoom pane' })).toHaveCount(0)
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
 test('terminal tabs that overflow scroll with arrow buttons and keep the selected tab in view', async () => {
   const { userData, cleanup } = await seedProject()
   try {

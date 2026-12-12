@@ -1,4 +1,5 @@
 import type { FitAddon } from '@xterm/addon-fit'
+import type { SearchAddon } from '@xterm/addon-search'
 import type { Unicode11Addon } from '@xterm/addon-unicode11'
 import type { WebLinksAddon } from '@xterm/addon-web-links'
 import type { WebglAddon } from '@xterm/addon-webgl'
@@ -22,16 +23,21 @@ export type PaneManagerOptions = {
   closePaneTitle: string
   /** The close button asks this instead of closing at once, e.g. to confirm a pinned session first. */
   requestClosePane?: (paneId: number) => void
+  /** Tooltip of each pane's zoom button, e.g. with its shortcut. */
+  zoomPaneTitle?: string
 }
 
 export type ManagedPane = {
   id: number
   terminal: Terminal
   container: HTMLElement
+  /** Searches the terminal's scrollback (the in-pane find bar). */
+  search: SearchAddon
 }
 
 export type ManagedPaneInternal = ManagedPane & {
   xtermContainer: HTMLElement
+  zoomButton: HTMLButtonElement
   fitAddon: FitAddon
   unicode11Addon: Unicode11Addon
   webLinksAddon: WebLinksAddon

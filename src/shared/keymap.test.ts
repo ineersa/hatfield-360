@@ -88,7 +88,8 @@ describe('keymap', () => {
       terminalShortcut(shellKeymap('linux'), command)
     )
     const app = APP_COMMANDS.map((command) => appShortcut(shellKeymap('linux'), command))
-    expect(terminal.filter((key) => key !== null && plainCtrl.test(key))).toEqual([])
+    // Find in Terminal takes Ctrl+F (forward-char) on purpose: Ctrl+Shift+F is Find in Files.
+    expect(terminal.filter((key) => key !== null && plainCtrl.test(key))).toEqual(['Ctrl+F'])
     // Search Memory takes Ctrl+K (kill-line) on purpose: it opens over a focused terminal.
     expect(app.filter((key) => key !== null && plainCtrl.test(key))).toEqual([
       'Ctrl+O',

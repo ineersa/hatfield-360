@@ -75,7 +75,8 @@
 }
 
 /* Shown in a pane whose shell ended; the pane stays until closed, so its output can still be read. */
-.pane-close {
+.pane-close,
+.pane-zoom {
   position: absolute;
   top: 6px;
   right: 10px;
@@ -92,7 +93,12 @@
   transition: opacity 100ms linear;
 }
 
-.pane-close svg {
+.pane-zoom {
+  right: calc(14px + var(--small-icon-button-size));
+}
+
+.pane-close svg,
+.pane-zoom svg {
   width: 14px;
   height: 14px;
   fill: none;
@@ -101,22 +107,55 @@
   stroke-linecap: round;
 }
 
-/* A lone pane closes with its tab, so only split panes get their own close button. */
-.has-multiple-panes .pane-close {
+/* A lone pane closes with its tab, so only split panes get their own close and zoom buttons. */
+.has-multiple-panes .pane-close,
+.has-multiple-panes .pane-zoom {
   display: flex;
 }
 
 .pane:hover .pane-close,
-.pane-close:focus-visible {
+.pane-close:focus-visible,
+.pane:hover .pane-zoom,
+.pane-zoom:focus-visible {
   opacity: 1;
 }
 
-.pane-close:hover {
+.pane-close:hover,
+.pane-zoom:hover {
   color: var(--foreground);
 }
 
-.pane-close:focus-visible {
+.pane-close:focus-visible,
+.pane-zoom:focus-visible {
   outline: 2px solid var(--ring);
+}
+
+/* Zoom (tmux prefix+z): the active pane fills its tab. Its siblings stay in the tree with their
+   shells and flex ratios, hidden, so unzooming brings back the exact layout. */
+.pane-manager-root.is-zoomed .pane-split > :not(.is-zoom-path) {
+  display: none;
+}
+
+.pane-manager-root.is-zoomed .is-zoom-path {
+  flex-grow: 1 !important;
+}
+
+/* While zoomed the unzoom button stays in view, the reminder that other panes are hidden. */
+.pane-manager-root.is-zoomed .pane.is-zoom-path .pane-zoom {
+  opacity: 1;
+  color: var(--primary);
+}
+
+/* The find bar (TerminalFindBar) sits in its pane's top corner, left of the pane's own buttons. */
+.pane-find {
+  position: absolute;
+  top: 4px;
+  right: 16px;
+  z-index: 20;
+}
+
+.has-multiple-panes .pane-find {
+  right: calc(18px + 2 * var(--small-icon-button-size));
 }
 
 .pane-exit-badge {
@@ -152,7 +191,7 @@
 }
 
 .has-multiple-panes .pane-exit-badge {
-  right: 40px;
+  right: calc(22px + 2 * var(--small-icon-button-size));
 }
 
 /* Rearrange mode (Rearrange Panes in the terminal menu): each pane is a drag handle above its terminal. */
