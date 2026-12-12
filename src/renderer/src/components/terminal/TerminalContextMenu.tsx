@@ -5,7 +5,17 @@ import {
   type AgentProvider
 } from '../../../../shared/agent-api'
 import type { Terminal } from '@xterm/xterm'
-import { Clipboard, Columns2, Copy, Eraser, Move, Rows2, X } from 'lucide-react'
+import {
+  Clipboard,
+  Columns2,
+  Copy,
+  Eraser,
+  Maximize2,
+  Minimize2,
+  Move,
+  Rows2,
+  X
+} from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import {
   ContextMenu,
@@ -35,19 +45,23 @@ export function TerminalContextMenu({
   canLaunch,
   rearrangePanes,
   canRearrange,
+  zoomed,
   children
 }: {
   activeTerminal: () => Terminal | null
-  runCommand: (command: 'split-right' | 'split-down' | 'close-pane') => void
+  runCommand: (command: 'split-right' | 'split-down' | 'close-pane' | 'toggle-zoom') => void
   launchSplit: (provider: AgentProvider) => void
   canLaunch: () => boolean
   rearrangePanes: () => void
   canRearrange: () => boolean
+  /** Whether a pane fills the tab (Toggle Pane Zoom). */
+  zoomed: () => boolean
   children: ReactNode
 }): React.JSX.Element {
   const keymap = useKeymapStore((state) => state.shell)
   const [launchable, setLaunchable] = useState(false)
   const [rearrangeable, setRearrangeable] = useState(false)
+  const [isZoomed, setIsZoomed] = useState(false)
   const [hasSelection, setHasSelection] = useState(false)
   const closeAfterMenu = useRef<(() => void) | null>(null)
   const withTerminal = (action: (terminal: Terminal) => void) => () => {
@@ -62,6 +76,7 @@ export function TerminalContextMenu({
           setHasSelection(activeTerminal()?.hasSelection() ?? false)
           setLaunchable(canLaunch())
           setRearrangeable(canRearrange())
+          setIsZoomed(zoomed())
         }
         // Back to typing in the terminal once the closing menu has let go of focus, unless Close
         // Pane, run only then, is asking about a pinned session.
@@ -100,6 +115,11 @@ export function TerminalContextMenu({
         <ContextMenuItem disabled={!rearrangeable} onSelect={rearrangePanes}>
           <Move aria-hidden />
           Rearrange Panes
+        </ContextMenuItem>
+        <ContextMenuItem disabled={!rearrangeable} onSelect={() => runCommand('toggle-zoom')}>
+          {isZoomed ? <Minimize2 aria-hidden /> : <Maximize2 aria-hidden />}
+          {isZoomed ? 'Unzoom Pane' : 'Zoom Pane'}
+          <ContextMenuShortcut>{terminalShortcutLabel(keymap, 'toggle-zoom')}</ContextMenuShortcut>
         </ContextMenuItem>
         <ContextMenuSeparator />
         {AGENT_PROVIDER_LIST.map((provider) => (

@@ -13,6 +13,8 @@ export const TERMINAL_COMMANDS = [
   'close-pane',
   'focus-next-pane',
   'focus-previous-pane',
+  'toggle-zoom',
+  'find',
   'next-tab',
   'previous-tab'
 ] as const

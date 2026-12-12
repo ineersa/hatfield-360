@@ -484,6 +484,20 @@ const TERMINAL_KEYMAP: Record<TerminalCommand, ShellAction> = {
     mac: 'Command+[',
     other: 'Ctrl+Shift+['
   },
+  'toggle-zoom': {
+    id: 'hatfield.terminal.toggleZoom',
+    label: 'Toggle Pane Zoom',
+    mac: 'Command+Shift+Enter',
+    other: 'Ctrl+Shift+Enter'
+  },
+  // Takes Ctrl+F (forward-char) from the shell on purpose, as other IDE terminals do: Ctrl+Shift+F
+  // is Find in Files. keybindings.json can rebind or unbind hatfield.terminal.find.
+  find: {
+    id: 'hatfield.terminal.find',
+    label: 'Find in Terminal',
+    mac: 'Command+F',
+    other: 'Ctrl+F'
+  },
   'next-tab': {
     id: 'hatfield.terminal.nextTab',
     label: 'Next Terminal Tab',
