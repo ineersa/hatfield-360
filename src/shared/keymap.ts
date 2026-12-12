@@ -530,6 +530,7 @@ export const APP_COMMANDS = [
   'go-to-file',
   'go-to-class',
   'go-to-symbol',
+  'toggle-chat',
   'new-chat',
   'search-memory',
   'hunk-ask-agent',
@@ -646,11 +647,18 @@ const APP_KEYMAP: Record<AppCommand, ShellAction> = {
     other: 'Ctrl+Alt+Shift+N'
   },
   // Taken from a focused terminal too; a shell gets Ctrl+L without Shift, and Hatfield's TUI keeps Ctrl+\.
+  'toggle-chat': {
+    id: 'hatfield.chat.toggle',
+    label: 'Toggle Chat',
+    mac: 'Command+Shift+L',
+    other: 'Ctrl+Shift+L'
+  },
+  // Not Ctrl/Cmd+Alt+L, the editor's Reformat Code.
   'new-chat': {
     id: 'hatfield.chat.new',
     label: 'New Chat',
-    mac: 'Command+Shift+L',
-    other: 'Ctrl+Shift+L'
+    mac: 'Command+Alt+Shift+L',
+    other: 'Ctrl+Alt+Shift+L'
   },
   // Like a command palette; it opens from a focused terminal too, which never receives the key.
   'search-memory': {

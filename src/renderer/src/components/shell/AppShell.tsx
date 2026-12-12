@@ -72,6 +72,7 @@ export function AppShell(): React.JSX.Element {
   const hunkMissing = useHunkTabStore((state) => state.missing)
   const notificationsOpen = useNotificationStore((state) => state.panelOpen)
   const chatOpen = useChatStore((state) => state.open)
+  const chatVisible = useChatStore((state) => state.visible)
 
   useEffect(() => connectWorkspace(), [connectWorkspace])
   useEffect(() => connectWorktrees(), [connectWorktrees])
@@ -206,8 +207,8 @@ export function AppShell(): React.JSX.Element {
                 )}
               </main>
             </div>
-            {/* One tool window at a time: Notifications covers Chat without ending it. */}
-            {chatOpen ? <ChatPanel hidden={notificationsOpen} /> : null}
+            {/* One tool window at a time: Notifications covers Chat, and hiding it, without ending it. */}
+            {chatOpen ? <ChatPanel hidden={!chatVisible || notificationsOpen} /> : null}
             {notificationsOpen ? <NotificationsPanel /> : null}
             <ToolWindowStripe />
           </div>

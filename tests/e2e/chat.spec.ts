@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { cp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { editor, tab } from './editor-page'
+import { editor, lines, tab } from './editor-page'
+import { git, makeRepo } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
 
@@ -21,9 +22,14 @@ const panel = (page: Page) => page.getByRole('complementary', { name: 'Chat pane
 const picker = (chat: Locator, label: string) =>
   chat.getByRole('combobox', { name: label, exact: true })
 
+/** Toggle Chat's key, from wherever the keys are. */
+async function toggleChatKey(page: Page): Promise<void> {
+  await page.keyboard.press('ControlOrMeta+Shift+KeyL')
+}
+
 /** New Chat's key, from wherever the keys are. */
 async function newChatKey(page: Page): Promise<void> {
-  await page.keyboard.press('ControlOrMeta+Shift+KeyL')
+  await page.keyboard.press('ControlOrMeta+Alt+Shift+KeyL')
 }
 
 /** A copy of the project the cassettes were recorded in, as the workspace's only folder. */
@@ -47,19 +53,37 @@ const replaying = (cassette: string) => ({
   HATFIELD_CHAT_CASSETTE: join(fixtures, `${cassette}.jsonl`)
 })
 
-test('Ctrl/Cmd+Shift+L opens a new chat on Haiku whose answer links to the code it found', async () => {
+/**
+ * The answer cassette as replayed with one more workspace folder beside the chat's, which the chat
+ * passes as an additional directory: written into `dir`, it takes any one folder there.
+ */
+async function replayingAnswerBesideAFolder(dir: string): Promise<Record<string, string>> {
+  const recorded = await readFile(join(fixtures, 'answer.jsonl'), 'utf8')
+  const none = '"additionalDirectories":[]'
+  if (recorded.split(none).length !== 2) throw new Error(`answer.jsonl has no single ${none}`)
+  const cassette = join(dir, 'answer-beside-a-folder.jsonl')
+  await writeFile(cassette, recorded.replace(none, '"additionalDirectories":["<id:99>"]'))
+  return { ...replaying('answer'), HATFIELD_CHAT_CASSETTE: cassette }
+}
+
+const question =
+  'Where is the greeting implemented? Reply in one sentence with a path:line reference.'
+
+test('Ctrl/Cmd+Shift+L opens a chat on Haiku whose answer links to the code it found, and hides it without ending it', async () => {
   const [, userData, cleanup] = await recordedProject()
   try {
     await withApp(
       async (_app, page) => {
         await expect(page.getByRole('main')).toBeVisible()
-        await newChatKey(page)
+        await toggleChatKey(page)
         const chat = panel(page)
         await expect(chat).toBeVisible()
         // The chat starts on the cheap defaults, in auto mode.
         await expect(picker(chat, 'Model')).toHaveText('Haiku 5.5')
         await expect(picker(chat, 'Effort')).toHaveText('Medium')
         await expect(picker(chat, 'Mode')).toHaveText('Auto')
+        // One folder without worktrees: nothing to pick.
+        await expect(picker(chat, 'Folder')).toHaveCount(0)
 
         const message = chat.getByRole('textbox', { name: 'Message' })
         await expect(message).toBeFocused()
@@ -67,9 +91,7 @@ test('Ctrl/Cmd+Shift+L opens a new chat on Haiku whose answer links to the code 
         await message.press('Control+KeyJ')
         await message.pressSequentially('two')
         await expect(message).toHaveValue('one\ntwo')
-        await message.fill(
-          'Where is the greeting implemented? Reply in one sentence with a path:line reference.'
-        )
+        await message.fill(question)
         await message.press('Enter')
         await expect(chat.getByLabel('Your message')).toContainText('Where is the greeting')
         const reply = chat.getByLabel("Claude's reply")
@@ -83,20 +105,52 @@ test('Ctrl/Cmd+Shift+L opens a new chat on Haiku whose answer links to the code 
         await expect(tab(page, 'greeting.js')).toBeVisible()
         await expect(editor(page).locator('.line-numbers.active-line-number')).toHaveText('2')
 
-        // The key again starts over in a fresh session, from wherever the keys are.
+        // The key again, from the editor, gives the chat the keys and keeps its conversation.
+        const editorKeys = editor(page).getByRole('textbox')
+        await editor(page).locator('.view-lines').click()
+        await expect(editorKeys).toBeFocused()
+        await toggleChatKey(page)
+        await expect(message).toBeFocused()
+        await expect(reply).toContainText('src/main.js:3 prints it')
+        // Pressed in the chat, it hides it and gives the keys back, even after a picker had them;
+        // shown again, the draft is there.
+        await picker(chat, 'Effort').click()
+        await page.getByRole('option', { name: 'Medium' }).click()
+        await expect(picker(chat, 'Effort')).toBeFocused()
+        await message.fill('a draft')
+        await toggleChatKey(page)
+        await expect(chat).toBeHidden()
+        await expect(editorKeys).toBeFocused()
+        await toggleChatKey(page)
+        await expect(chat).toBeVisible()
+        await expect(message).toBeFocused()
+        await expect(message).toHaveValue('a draft')
+        await expect(reply).toContainText('src/main.js:3 prints it')
+
+        // New Chat starts over in a fresh session, from wherever the keys are.
         await editor(page).locator('.view-lines').click()
         await newChatKey(page)
         await expect(chat.getByLabel("Claude's reply")).toHaveCount(0)
         await expect(picker(chat, 'Model')).toHaveText('Haiku 5.5')
-        await expect(chat.getByRole('textbox', { name: 'Message' })).toBeFocused()
+        await expect(message).toBeFocused()
+        await expect(message).toHaveValue('')
 
-        // The Chat button under the notifications bell shows the panel is open, and closes it.
+        // The Chat button under the notifications bell shows the panel is open, and hides it; the chat goes on.
         const chatButton = page
           .getByRole('navigation', { name: 'Tool windows' })
           .getByRole('button', { name: 'Chat' })
         await expect(chatButton).toHaveAttribute('aria-pressed', 'true')
+        await message.fill('kept')
         await chatButton.click()
         await expect(chat).toBeHidden()
+        await expect(chatButton).toHaveAttribute('aria-pressed', 'false')
+        await chatButton.click()
+        await expect(chat).toBeVisible()
+        await expect(message).toHaveValue('kept')
+
+        // Close Chat ends it: the panel goes.
+        await chat.getByRole('button', { name: 'Close Chat' }).click()
+        await expect(chat).toHaveCount(0)
         await expect(chatButton).toHaveAttribute('aria-pressed', 'false')
       },
       { userDataDir: userData, env: replaying('answer') }
@@ -132,6 +186,14 @@ test('Notifications covers the chat without ending it, and the chat comes back i
         await chatButton.click()
         await expect(notifications).toHaveCount(0)
         await expect(chat).toBeVisible()
+        await expect(message).toHaveValue('a draft')
+
+        // So does Toggle Chat, giving it the keys.
+        await bell.click()
+        await expect(chat).toBeHidden()
+        await toggleChatKey(page)
+        await expect(notifications).toHaveCount(0)
+        await expect(message).toBeFocused()
         await expect(message).toHaveValue('a draft')
 
         // New Chat closes the notifications too.
@@ -278,6 +340,16 @@ test('the chat shows why the agent stopped when it fails', async () => {
         await expect(chat.getByRole('alert').first()).toContainText("doesn't match the client")
         await expect(chat).toContainText('The chat ended.')
         await expect(message).toBeDisabled()
+        // With no prompt box to take the keys, the panel takes them, so Toggle Chat still hides it.
+        // A click on the main area's empty corner takes the keys out of the chat.
+        await page.getByRole('main').click({ position: { x: 4, y: 4 } })
+        await expect(message).not.toBeFocused()
+        await toggleChatKey(page)
+        await expect(chat).toBeFocused()
+        await toggleChatKey(page)
+        await expect(chat).toBeHidden()
+        await toggleChatKey(page)
+        await expect(chat).toContainText('The chat ended.')
       },
       { userDataDir: userData, env: replaying('answer') }
     )
@@ -307,6 +379,16 @@ test('a permission request waits for the user, and Yes lets the tool run', async
         const request = chat.getByRole('region', { name: 'Permission request' })
         await expect(request).toContainText('notes.txt')
         await saveScreenshot(page, 'chat-permission')
+        // Hidden, the chat's Chat button says a request waits; shown again, the request is there.
+        const chatButton = page
+          .getByRole('navigation', { name: 'Tool windows' })
+          .getByRole('button', { name: /^Chat/ })
+        await expect(chatButton).toHaveAccessibleName('Chat')
+        await chatButton.click()
+        await expect(chat).toBeHidden()
+        await expect(chatButton).toHaveAccessibleName('Chat (a request waits for you)')
+        await chatButton.click()
+        await expect(chatButton).toHaveAccessibleName('Chat')
         await expect(request.getByRole('button')).toHaveText([
           'Yes',
           'Yes, allow all edits during this session',
@@ -347,6 +429,155 @@ test('Stop cancels a running command and the chat takes the next message', async
       { userDataDir: userData, env: replaying('cancel') }
     )
   } finally {
+    await cleanup()
+  }
+})
+
+test('New Chat asks before it stops a running turn, and Cancel keeps the turn running', async () => {
+  const [, userData, cleanup] = await recordedProject()
+  try {
+    await withApp(
+      async (_app, page) => {
+        await expect(page.getByRole('main')).toBeVisible()
+        await newChatKey(page)
+        const chat = panel(page)
+        await expect(picker(chat, 'Model')).toHaveText('Haiku 5.5')
+        const message = chat.getByRole('textbox', { name: 'Message' })
+        await message.fill('Use Bash to run exactly this command: sleep 20; echo finished')
+        await message.press('Enter')
+        await expect(chat.getByRole('group', { name: /sleep 20/ })).toBeVisible()
+
+        const confirm = page.getByRole('alertdialog', { name: 'Start a new chat?' })
+        await newChatKey(page)
+        await expect(confirm).toContainText('The agent is still working.')
+        await saveScreenshot(page, 'chat-new-while-busy')
+        await confirm.getByRole('button', { name: 'Cancel' }).click()
+        await expect(confirm).toHaveCount(0)
+        await expect(chat.getByRole('button', { name: 'Stop (Esc)' })).toBeVisible()
+        await expect(chat.getByLabel('Your message')).toHaveCount(1)
+        // Cancel gives the keys back to the prompt box, where the draft goes on.
+        await expect(message).toBeFocused()
+        // Escape cancels it the same way, without stopping the turn.
+        await newChatKey(page)
+        await expect(confirm).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(confirm).toHaveCount(0)
+        await expect(message).toBeFocused()
+        await expect(chat.getByRole('button', { name: 'Stop (Esc)' })).toBeVisible()
+
+        // The panel's New Chat asks the same; yes starts over.
+        await chat.getByRole('button', { name: /^New Chat/ }).click()
+        await confirm.getByRole('button', { name: 'New Chat' }).click()
+        await expect(chat.getByLabel('Your message')).toHaveCount(0)
+        await expect(chat.getByRole('group', { name: /sleep 20/ })).toHaveCount(0)
+        await expect(picker(chat, 'Model')).toHaveText('Haiku 5.5')
+        await expect(chat.getByRole('button', { name: 'Send (Enter)' })).toBeEnabled()
+        await expect(message).toBeFocused()
+      },
+      { userDataDir: userData, env: replaying('cancel') }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('the chat runs in the folder picked for it, and moving a conversation asks first', async () => {
+  const [dir, cleanProject] = await makeTempDir('chat')
+  const projects = await realpath(dir)
+  const repo = join(projects, 'repo')
+  const other = join(projects, 'other')
+  await cp(join(fixtures, 'repo'), repo, { recursive: true })
+  await cp(join(fixtures, 'repo'), other, { recursive: true })
+  await writeFile(
+    join(other, 'src', 'greeting.js'),
+    '/** The other folder. */\nexport function greeting(name) {\n  return name\n}\n'
+  )
+  const [userData, cleanUserData] = await seedWorkspace([
+    { path: repo, kind: 'folder' },
+    { path: other, kind: 'folder' }
+  ])
+  try {
+    await withApp(
+      async (_app, page) => {
+        await expect(page.getByRole('main')).toBeVisible()
+        await toggleChatKey(page)
+        const chat = panel(page)
+        const folder = picker(chat, 'Folder')
+        const send = chat.getByRole('button', { name: 'Send (Enter)' })
+        await expect(send).toBeEnabled()
+        // Nothing open to work in: the first folder.
+        await expect(folder).toHaveText('repo')
+        const message = chat.getByRole('textbox', { name: 'Message' })
+        await message.fill('a draft')
+        await folder.click()
+        await expect(page.getByRole('option')).toHaveText(['repo', 'other'])
+        await saveScreenshot(page, 'chat-folder-picker')
+        await page.getByRole('option', { name: 'other' }).click()
+        // Nothing sent yet: the chat starts over there at once, keeping the draft.
+        await expect(folder).toHaveText('other')
+        await expect(message).toHaveValue('a draft')
+        await expect(send).toBeEnabled()
+
+        await message.fill(question)
+        await message.press('Enter')
+        const reply = chat.getByLabel("Claude's reply")
+        await expect(reply).toContainText('src/main.js:3 prints it')
+        await expect(send).toBeVisible()
+        // Its paths are its folder's: the agent runs there.
+        await reply.getByRole('button', { name: 'src/greeting.js:2' }).click()
+        await expect(tab(page, 'greeting.js')).toBeVisible()
+        await expect(lines(page)).toContainText('The other folder.')
+
+        // Another folder would end the conversation, so it asks; Cancel keeps it where it is.
+        const confirm = page.getByRole('alertdialog', { name: 'Start a new chat in repo?' })
+        await folder.click()
+        await page.getByRole('option', { name: 'repo' }).click()
+        await expect(confirm).toContainText('Starting over ends this conversation.')
+        await confirm.getByRole('button', { name: 'Cancel' }).click()
+        await expect(confirm).toHaveCount(0)
+        await expect(folder).toHaveText('other')
+        await expect(reply).toContainText('src/main.js:3 prints it')
+        await folder.click()
+        await page.getByRole('option', { name: 'repo' }).click()
+        await confirm.getByRole('button', { name: 'New Chat' }).click()
+        await expect(folder).toHaveText('repo')
+        await expect(reply).toHaveCount(0)
+        await expect(send).toBeEnabled()
+        await expect(message).toBeFocused()
+      },
+      { userDataDir: userData, env: await replayingAnswerBesideAFolder(projects) }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanProject()
+  }
+})
+
+test("a chat opened from a worktree's terminal runs in that worktree", async () => {
+  const { projects, repo, cleanup } = await makeRepo()
+  const feature = join(projects, 'app-feature')
+  git(repo, 'worktree', 'add', '-q', '-b', 'feature', feature)
+  const [userData, cleanUserData] = await seedWorkspace([{ path: repo, kind: 'project' }])
+  try {
+    await withApp(
+      async (_app, page) => {
+        await page.getByRole('button', { name: 'Worktrees (1)', exact: true }).click()
+        await page.getByRole('listitem', { name: 'feature worktree' }).click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Open Terminal Here' }).click()
+        await expect(page.getByTestId('terminal-pane')).toBeVisible()
+        await toggleChatKey(page)
+        const chat = panel(page)
+        const folder = picker(chat, 'Folder')
+        await expect(chat.getByRole('button', { name: 'Send (Enter)' })).toBeEnabled()
+        await expect(folder).toHaveText('app-feature (feature)')
+        await saveScreenshot(page, 'chat-folder-worktree')
+        await folder.click()
+        await expect(page.getByRole('option')).toHaveText(['app', 'app-feature (feature)'])
+      },
+      { userDataDir: userData, env: await replayingAnswerBesideAFolder(projects) }
+    )
+  } finally {
+    await cleanUserData()
     await cleanup()
   }
 })

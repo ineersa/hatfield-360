@@ -10,7 +10,7 @@ export type ShellLayout = {
   panels: Record<ShellViewId, SidePanelLayout>
   /** The notifications panel on the right; it shares the side panels' width range. */
   notificationsWidth: number
-  /** The workspace chat panel on the right, opened with New Chat (Ctrl/Cmd+Shift+L). */
+  /** The workspace chat panel on the right, shown with Toggle Chat (Ctrl/Cmd+Shift+L). */
   chatWidth: number
   /** The Git view's commit message box, resized from the handle on its top edge. */
   commitMessageHeight: number
