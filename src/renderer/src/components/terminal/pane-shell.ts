@@ -1,7 +1,7 @@
 import { notify } from '@/state/notification-store'
 import type { AgentLaunch } from '../../../../shared/agent-api'
 import type { ManagedPane } from '@/lib/pane-manager/pane-manager-types'
-import { listenToSession } from '@/lib/terminal-output-router'
+import { discardSession, listenToSession } from '@/lib/terminal-output-router'
 import type { TerminalExit, TerminalSession } from '../../../../shared/terminal-api'
 import { mainErrorMessage } from '@/lib/main-error-message'
 import { hatfieldRestoreTurn } from './hatfield-restore-queue'
@@ -107,6 +107,7 @@ export function startPaneProgram(pane: ManagedPane, program: PaneProgram): PaneS
         if (!started) return
         const { session, size } = started
         if (disposed) {
+          discardSession(session.id)
           void window.desktop.killTerminal(session.id)
           return
         }

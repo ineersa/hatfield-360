@@ -72,6 +72,9 @@ export class ChatAgentSession {
   private connectionLost: AbortSignal | null = null
   private sessionId: string | null = null
   private mapSessionId: string | null = null
+  /** A map turn's session is being made; `mapStopped` once Stop came for it meanwhile. */
+  private mapStarting = false
+  private mapStopped = false
   private mapReply = ''
   private configOptions: ChatConfigOption[] = []
   /** The chat session's commands, kept until `ready` carries them, then sent as they change. */
@@ -191,6 +194,8 @@ export class ChatAgentSession {
     for (const id of [this.sessionId, this.mapSessionId]) {
       if (id) void agent.notify('session/cancel', { sessionId: id })
     }
+    // A map turn whose session is still being made has nothing to cancel yet: it never starts.
+    if (this.mapStarting) this.mapStopped = true
     for (const requestId of Array.from(this.permissions.keys()))
       this.answerPermission(requestId, null)
   }
@@ -198,6 +203,8 @@ export class ChatAgentSession {
   /** Runs the map turn in a separate read-only session, shown in this chat, and writes its block. */
   generateMap(): void {
     const { agent } = this.ready()
+    this.mapStarting = true
+    this.mapStopped = false
     void (async () => {
       const session = await agent.request(
         'session/new',
@@ -217,6 +224,12 @@ export class ChatAgentSession {
               purpose: 'map'
             })
       )
+      this.mapStarting = false
+      if (this.mapStopped) {
+        void agent.request('session/close', { sessionId: session.sessionId }).catch(() => undefined)
+        this.send({ kind: 'turn-end', stopReason: 'cancelled' })
+        return
+      }
       this.mapSessionId = session.sessionId
       this.mapReply = ''
       try {
@@ -227,7 +240,10 @@ export class ChatAgentSession {
           .request('session/close', { sessionId: session.sessionId })
           .catch(() => undefined)
       }
-    })().catch((error: unknown) => this.turnFailed(error))
+    })().catch((error: unknown) => {
+      this.mapStarting = false
+      this.turnFailed(error)
+    })
   }
 
   private async runMapTurn(agent: ClientContext, sessionId: string): Promise<void> {

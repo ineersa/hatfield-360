@@ -84,6 +84,14 @@ describe('parseRipgrepLine', () => {
     })
   })
 
+  it('keeps a match on a CRLF line that takes in its \\r, ending it with the text', () => {
+    expect(parseRipgrepLine(match('a needle\r\n', [{ start: 2, end: 9 }]))).toEqual({
+      kind: 'match',
+      path: '/w/a.ts',
+      matches: [{ line: 3, start: 2, end: 8, text: 'a needle', textStart: 0 }]
+    })
+  })
+
   it('reads many matches on a minified line in order, up to the limit', () => {
     // Two-byte characters before each match: columns and bytes drift further apart with each one.
     const line = 'é needle '.repeat(5)

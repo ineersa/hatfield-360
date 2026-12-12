@@ -81,7 +81,7 @@ import { appCommandForKey, appShortcutLabel } from '@/lib/keymap-match'
 import { useKeymapStore } from '@/state/keymap-store'
 import { useSearchStore } from '@/state/search-store'
 import { useEditorTabStore } from '@/state/editor-tab-store'
-import { type FileTreeRoot, useFileTreeStore } from '@/state/file-tree-store'
+import { useFileTreeStore } from '@/state/file-tree-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import { useWorktreeStore } from '@/state/worktree-store'
 import {
@@ -94,7 +94,8 @@ import {
   type TreeRoot,
   type TreeWorktree,
   treeRoots,
-  treeRows
+  treeRows,
+  fileTreeRoots
 } from './file-tree-rows'
 import type { DirectoryEntry } from '../../../../shared/file-tree-api'
 
@@ -872,7 +873,6 @@ export function FilesPanel(): React.JSX.Element {
   const listings = useFileTreeStore((state) => state.listings)
   const hideIgnored = useFileTreeStore((state) => state.hideIgnored)
   const toggleHideIgnored = useFileTreeStore((state) => state.toggleHideIgnored)
-  const setRoots = useFileTreeStore((state) => state.setRoots)
   const connect = useFileTreeStore((state) => state.connect)
   const toggle = useFileTreeStore((state) => state.toggle)
   const openFile = useEditorTabStore((state) => state.open)
@@ -908,25 +908,8 @@ export function FilesPanel(): React.JSX.Element {
 
   const folders = workspace?.folders
   const roots = useMemo(() => treeRoots(folders ?? [], projects), [folders, projects])
-  const watchedRoots = useMemo(
-    (): FileTreeRoot[] =>
-      roots
-        .filter((root) => !root.folder.missing)
-        .map((root) => ({
-          path: root.path,
-          kind: root.folder.kind,
-          worktrees: root.worktrees.map((tree) => tree.path),
-          nested: Object.fromEntries(
-            Object.entries(root.nested).map(([folder, trees]) => [
-              folder,
-              trees.map((tree) => tree.path)
-            ])
-          )
-        })),
-    [roots]
-  )
+  const watchedRoots = useMemo(() => fileTreeRoots(roots), [roots])
   useEffect(() => connect(), [connect])
-  useEffect(() => setRoots(watchedRoots), [watchedRoots, setRoots])
   // No file changes when folders are excluded (here or in another window): list them again.
   const exclusions = JSON.stringify(folders?.map((folder) => [folder.path, folder.excluded]))
   const listedExclusions = useRef(exclusions)
@@ -935,8 +918,12 @@ export function FilesPanel(): React.JSX.Element {
     listedExclusions.current = exclusions
     for (const root of watchedRoots) reload(root.path)
   }, [exclusions, watchedRoots, reload])
-  // Closing the panel stops every watch; reopening lists its open folders fresh.
-  useEffect(() => () => setRoots([]), [setRoots])
+  // Closing the panel stops every watch, keeping the roots; reopening lists its open folders fresh.
+  const setShown = useFileTreeStore((state) => state.setShown)
+  useEffect(() => {
+    setShown(true)
+    return () => setShown(false)
+  }, [setShown])
 
   const { rows, hiddenIgnored } = useMemo(
     () => treeRows(roots, expanded, listings, hideIgnored),

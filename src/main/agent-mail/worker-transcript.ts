@@ -148,8 +148,14 @@ async function trustedLocation(
   if (dataDir === undefined)
     throw new TranscriptFailure('Trusted provider data location is unavailable.')
   const inside = relative(await realpath(dataDir), resolved)
-  if (provider === 'claude')
-    return inside === join('projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${session}.jsonl`)
+  if (provider === 'claude') {
+    // Claude names the folder after its working directory, which is the resolved one (macOS /var).
+    const resolvedCwd = await realpath(cwd).catch(() => cwd)
+    return [cwd, resolvedCwd].some(
+      (folder) =>
+        inside === join('projects', folder.replace(/[^a-zA-Z0-9]/g, '-'), `${session}.jsonl`)
+    )
+  }
   const logs = join('brain', session, '.system_generated', 'logs')
   return (
     AGY_SESSION.test(session) &&

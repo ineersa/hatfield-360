@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/command'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { folderLabel, useNamedFolders } from '@/components/search/workspace-folder-label'
+import { separatorOf } from '@/components/editor/editor-tab-labels'
 import { cn } from '@/lib/class-names'
 import { useSearchEverywhereStore } from '@/state/search-everywhere-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
@@ -126,12 +127,14 @@ function FileItem({
 function SymbolItem({
   hit,
   folder,
+  inWorkspace,
   unlisted,
   onChoose
 }: {
   hit: SymbolHit
   /** Where its file is, from the workspace folder. */
   folder: string
+  inWorkspace: boolean
   /** Ignored by git, a dependency or outside the workspace: coloured as JetBrains colours ignored files. */
   unlisted: boolean
   onChoose: () => void
@@ -139,7 +142,7 @@ function SymbolItem({
   const file = hit.path.split(/[\\/]/).pop() ?? hit.path
   const at = hit.line === null ? file : `${file}:${String(hit.line)}`
   return (
-    <FileResultMenu path={hit.path} onOpen={onChoose}>
+    <FileResultMenu path={hit.path} onOpen={onChoose} inWorkspace={inWorkspace}>
       <CommandItem
         value={symbolKey(hit)}
         onSelect={onChoose}
@@ -192,7 +195,14 @@ export function SearchEverywhere(): React.JSX.Element {
   const firstKey =
     first === undefined ? '' : 'relative' in first ? fileKey(first) : symbolKey(first)
 
-  const selected = selection.among === firstKey ? selection.value : firstKey
+  const shownKeys = [
+    ...shownFiles.map(fileKey),
+    ...classes.map(symbolKey),
+    ...others.map(symbolKey)
+  ]
+  // A result the keys moved to stays selected while narrowing the query still shows it.
+  const kept = selection.value !== selection.among && shownKeys.includes(selection.value)
+  const selected = selection.among === firstKey || kept ? selection.value : firstKey
   useEffect(() => {
     if (open) {
       chose.current = false
@@ -224,6 +234,10 @@ export function SearchEverywhere(): React.JSX.Element {
       key={symbolKey(hit)}
       hit={hit}
       folder={folderLabel(hit.path, namedFolders, multiFolder)}
+      inWorkspace={namedFolders.some(
+        (folder) =>
+          hit.path === folder.path || hit.path.startsWith(folder.path + separatorOf(folder.path))
+      )}
       unlisted={unlisted.has(hit.path)}
       onChoose={() => pick(hit)}
     />

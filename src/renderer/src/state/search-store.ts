@@ -26,6 +26,8 @@ type SearchState = {
   connect: () => () => void
   /** Changes the query and searches again. */
   setQuery: (change: Partial<SearchQuery>) => void
+  /** Starts a search still waiting for a typing pause; false when none was waiting. */
+  searchNow: () => boolean
   /** Shows Find in Files with the search box focused: the editor's selection as the text, if any. */
   findInFiles: (scope?: string[]) => void
   /** Stops the running search, to run again on `resume`. */
@@ -93,9 +95,16 @@ export const useSearchStore = create<SearchState>((set, get) => {
     setQuery: (change) => {
       set((state) => ({ query: { ...state.query, ...change } }))
       if (timer) clearTimeout(timer)
-      // Typed text waits for a pause; a toggled option searches at once.
-      if ('text' in change && get().query.text !== '') timer = setTimeout(run, TYPING_PAUSE_MS)
+      // Typed text and file masks wait for a pause; a toggled option searches at once.
+      if (('text' in change || 'fileMask' in change) && get().query.text !== '')
+        timer = setTimeout(run, TYPING_PAUSE_MS)
       else run()
+    },
+    searchNow: () => {
+      if (!timer) return false
+      clearTimeout(timer)
+      run()
+      return true
     },
     findInFiles: (scope = []) => {
       const selected = focusedEditorSelection()

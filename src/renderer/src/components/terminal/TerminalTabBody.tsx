@@ -16,7 +16,7 @@ import {
   currentTerminalOptions,
   useTerminalAppearance
 } from './terminal-appearance'
-import { bindClipboardKeys } from './terminal-clipboard'
+import { bindClipboardKeys, bindProgramCopy } from './terminal-clipboard'
 import { TerminalContextMenu } from './TerminalContextMenu'
 import { openTerminalLink } from './terminal-link'
 import { terminalTabControllers } from './terminal-tab-controllers'
@@ -68,18 +68,32 @@ export function TerminalTabBody({
           layout
         })
     }
+    // The folder of the pane focused last: a split makes its new pane active before creating it.
+    let splitCwd = tab.cwd
     const publishActivePane = () => {
+      const id = panes.getActivePane()?.container.dataset.layoutId
+      if (id !== undefined) splitCwd = leaves.get(id)?.cwd ?? tab.cwd
       useTerminalStore
         .getState()
         .setActivePane(tab.id, panes.getActivePane()?.container.dataset.terminalId ?? null)
       checkpoint()
     }
     let nextLaunch = tab.agent
-    let nextCwd = tab.cwd
+    // A split starts where the pane it splits started, unless told otherwise.
+    let nextCwd: string | null | undefined
+    const activeCwd = (): string | null => {
+      const id = panes.getActivePane()?.container.dataset.layoutId
+      return (id === undefined ? undefined : leaves.get(id)?.cwd) ?? tab.cwd
+    }
     const create = (pane: ManagedPane, saved?: PaneLeaf) => {
-      const leaf = saved ?? { kind: 'pane', id: crypto.randomUUID(), cwd: nextCwd }
+      const leaf = saved ?? {
+        kind: 'pane',
+        id: crypto.randomUUID(),
+        cwd: nextCwd === undefined ? splitCwd : nextCwd
+      }
       pane.container.dataset.layoutId = leaf.id
       leaves.set(leaf.id, leaf)
+      if (panes.getActivePane()?.id === pane.id) splitCwd = leaf.cwd ?? tab.cwd
       const agent: AgentLaunch | undefined =
         saved?.agent && owner !== undefined
           ? {
@@ -95,6 +109,7 @@ export function TerminalTabBody({
         if (key) pane.container.dataset.pendingConversation = key
       }
       bindClipboardKeys(pane.terminal)
+      bindProgramCopy(pane.terminal)
       shells.set(
         pane.id,
         startPaneShell(
@@ -240,7 +255,7 @@ export function TerminalTabBody({
           return panes.splitPane(pane.id, 'vertical') !== null
         } finally {
           nextLaunch = undefined
-          nextCwd = tab.cwd
+          nextCwd = undefined
         }
       },
       launchSplit: (provider) => {
@@ -255,10 +270,7 @@ export function TerminalTabBody({
         }
       },
       focus: () => panes.getActivePane()?.terminal.focus(),
-      activeCwd: () => {
-        const id = panes.getActivePane()?.container.dataset.layoutId
-        return (id === undefined ? undefined : leaves.get(id)?.cwd) ?? tab.cwd
-      },
+      activeCwd,
       isShown: () => isShown.current
     })
     return () => {

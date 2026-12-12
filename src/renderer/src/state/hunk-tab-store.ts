@@ -286,6 +286,8 @@ export const useHunkTabStore = create<HunkTabState>((set, get) => {
       const terminalId = terminals.get(id)
       const tab = get().tabs.find((each) => each.id === id)
       if (terminalId === undefined || tab === undefined) return false
+      // One publish at a time: a second would post the same notes again.
+      if (get().gitHub[id]?.publishing === true) return false
       const put = (gitHub: TabGitHub) =>
         set((state) =>
           state.tabs.some((each) => each.id === id)

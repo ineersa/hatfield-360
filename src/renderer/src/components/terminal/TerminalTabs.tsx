@@ -226,8 +226,8 @@ export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element
                     <SessionIcon session={lead} />
                   ) : live ? (
                     <SessionIcon session={live} />
-                  ) : tab.agent ? (
-                    <AgentProviderIcon provider={tab.agent.provider} className="size-4" />
+                  ) : tab.provider ? (
+                    <AgentProviderIcon provider={tab.provider} className="size-4" />
                   ) : (
                     <SquareTerminal className="size-4 shrink-0" aria-hidden />
                   )

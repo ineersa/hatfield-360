@@ -9,6 +9,7 @@ import {
   AlertDialogTitle
 } from '@/components/ui/alert-dialog'
 import { useEditorTabStore } from '@/state/editor-tab-store'
+import { useShellLayoutStore } from '@/state/shell-layout-store'
 import { fileName } from './editor-tab-labels'
 
 const answer = (proceed: boolean): void => {
@@ -49,7 +50,15 @@ export function UnsavedChangesDialog(): React.JSX.Element {
       setSaving(false)
     }
     // A failed save has said why; the window stays open with the changes.
-    if (!saved) return
+    if (!saved) {
+      // A file changed on disk is asked about in the Files view: the close waits for that answer.
+      if (useEditorTabStore.getState().tabs.some((tab) => tab.conflict !== null)) {
+        setOpen(false)
+        answer(false)
+        useShellLayoutStore.getState().showFiles()
+      }
+      return
+    }
     setOpen(false)
     answer(true)
   }

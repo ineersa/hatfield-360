@@ -15,6 +15,8 @@ export function focusActiveTerminal(): void {
   if (controller?.isShown()) controller.focus()
 }
 
+const OPEN_DIALOG = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+
 /**
  * Runs a Terminal menu command; false when it has nothing to act on. Commands on tabs and panes
  * act only on terminals on screen: a shortcut pressed in Settings must not close a hidden shell.
@@ -22,6 +24,10 @@ export function focusActiveTerminal(): void {
 export function runTerminalCommand(command: TerminalCommand): boolean {
   // The Search Memory popup owns the keys: a pane must not close or split behind it.
   if (useMemorySearchStore.getState().project !== null) return false
+  // So does any open dialog (Search Everywhere, Mailbox, confirmations).
+  if (document.querySelector(OPEN_DIALOG)) return false
+  // A panel that keeps its keys (Workspace Chat) has them, from the page or the menu.
+  if (document.activeElement?.closest('[data-own-keys]')) return false
   const { tabs, activeTabId, openTerminal, cycleTab } = useTerminalStore.getState()
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const controller = activeTab ? terminalTabControllers.get(activeTab.id) : undefined
@@ -31,7 +37,9 @@ export function runTerminalCommand(command: TerminalCommand): boolean {
       const firstFolder = useWorkspaceStore
         .getState()
         .workspace?.folders.find((folder) => !folder.missing)
-      openTerminal(activeTab ? activeTab.cwd : (firstFolder?.path ?? null))
+      openTerminal(
+        activeTab ? (controller?.activeCwd() ?? activeTab.cwd) : (firstFolder?.path ?? null)
+      )
       return true
     }
     case 'next-tab':

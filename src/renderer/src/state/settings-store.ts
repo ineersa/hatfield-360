@@ -58,7 +58,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
         await window.desktop.updateSetting(key, value)
         return true
       } catch (error) {
-        set({ values: previous })
+        // Only this key goes back, and only if nothing (another update, main) changed it since.
+        if (value !== null)
+          set((state) =>
+            state.values[key] === value ? { values: { ...state.values, [key]: previous[key] } } : {}
+          )
         failed(error)
         return false
       }

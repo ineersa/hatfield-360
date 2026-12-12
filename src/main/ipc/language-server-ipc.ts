@@ -13,7 +13,7 @@ import {
   libraryRoots,
   serverForLanguage
 } from '../language-servers/language-server-registry'
-import { multiRepoServerRoot } from '../language-servers/language-server-root'
+import { multiRepoServerRoot, rootHolding } from '../language-servers/language-server-root'
 import { languageServerSessions } from '../language-servers/language-server-sessions'
 import { serverConfiguration } from '../language-servers/language-server-settings'
 import { worktreeStore } from '../git/worktree-store'
@@ -79,8 +79,7 @@ export function registerLanguageServerIpc(): void {
       const folders = await rootPaths()
       const real = await resolveInsideRoots(path, folders)
       const realFolder = await realFolders(folders)
-      const inside =
-        real === null ? undefined : realFolder.find((each) => isPathInside(real, each.real))
+      const inside = real === null ? undefined : rootHolding(real, realFolder)
       if (real === null || inside === undefined) {
         // A library source a jump opened is served by the page's server it came from, if still running.
         const library = await resolveInsideRoots(path, await libraryRoots(definition))

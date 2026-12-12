@@ -29,7 +29,7 @@ import {
 } from './change-tree-rows'
 import { ChangesLoading, ChangesTree } from './ChangesTree'
 import { pullPlan, stashPlan } from './commit-plan'
-import { CommitBox } from './CommitBox'
+import { CancelGitAction, cancellable, CommitBox } from './CommitBox'
 import { RollbackDialog } from './RollbackDialog'
 import { AbortOperationDialog } from './AbortOperationDialog'
 import { BranchDialogs } from './BranchDialogs'
@@ -226,6 +226,12 @@ export function GitPanel(): React.JSX.Element {
           <>
             <StashView groups={groups} />
             {failure ? <ActionFailureNotice failure={failure} onDismiss={dismissFailure} /> : null}
+            {/* Applying or popping a stash runs hooks and can wait on them, as a commit can. */}
+            {cancellable(running) ? (
+              <div className="flex shrink-0 justify-end p-2">
+                <CancelGitAction />
+              </div>
+            ) : null}
           </>
         ) : (
           <>

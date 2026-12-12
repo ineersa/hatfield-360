@@ -121,9 +121,13 @@ test('a pinned and muted session leads the panel and the strip, asks before clos
         await tab.click({ button: 'right' })
         await page.getByRole('menuitem', { name: 'Unpin Session' }).click()
         await expect(pinnedList(page)).toHaveCount(0)
+        // The restored agent tab keeps its provider in its name, as before the restart.
         await expect(
           page.getByRole('button', { name: 'Close pin-project', exact: true })
-        ).toHaveCount(2)
+        ).toHaveCount(1)
+        await expect(
+          page.getByRole('button', { name: 'Close Hatfield · pin-project', exact: true })
+        ).toHaveCount(1)
         await expect(page.getByRole('tab').nth(1)).toHaveAttribute('aria-selected', 'true')
         await expect(panes(page).first().locator('.xterm-rows')).toContainText('Scenario ready')
         await page.getByRole('tab').nth(1).click({ button: 'right' })

@@ -18,3 +18,17 @@ export function multiRepoServerRoot(
   const [child, ...rest] = relative(folder, file).split(sep)
   return child === undefined || child === '' || rest.length === 0 ? null : join(folder, child)
 }
+
+/**
+ * The workspace root a server is started for `file` (a real path) in: the deepest holding it, so a
+ * worktree nested in a project gets its own; of roots that are one folder (a link and its target),
+ * the first listed, so they share one server.
+ */
+export function rootHolding<T extends { real: string }>(
+  file: string,
+  roots: readonly T[]
+): T | undefined {
+  return roots
+    .filter((each) => isPathInside(file, each.real))
+    .toSorted((a, b) => b.real.length - a.real.length)[0]
+}

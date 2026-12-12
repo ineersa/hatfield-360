@@ -10,6 +10,7 @@ import { registerFileSystemOverlay } from '@codingame/monaco-vscode-files-servic
 import { mainErrorMessage } from '@/lib/main-error-message'
 import { useEditorTabStore } from '@/state/editor-tab-store'
 import { notify } from '@/state/notification-store'
+import { isDependencyFile } from '../../../../shared/dependency-folders'
 import type { EditorFile } from '../../../../shared/editor-api'
 import { monaco } from './monaco-environment'
 import { fileName } from './editor-tab-labels'
@@ -24,6 +25,10 @@ type EditorDocument = {
   base: string
   /** A large file's start: never edited or saved. */
   readOnly: boolean
+  /** Outside the workspace or a dependency's: shown read-only, so never saved. */
+  locked: boolean
+  /** Stops following VS Code's dirty mark once the model is let go. */
+  dirtyWatch: { dispose: () => void }
   /** The file as it is on disk now, while the user picks between it and the tab's edits. */
   disk: EditorFile | null
 }
@@ -43,6 +48,7 @@ const markSaved = (document: EditorDocument): Promise<void> =>
 
 /** Lets VS Code dispose the model once nothing else (a peek) uses it; unsaved edits are dropped. */
 function releaseModel(document: EditorDocument): void {
+  document.dirtyWatch.dispose()
   void markSaved(document)
     .catch(() => undefined)
     .then(() => document.file.dispose())
@@ -54,8 +60,13 @@ registerFileSystemOverlay(1, files)
 /** Unsaved text of tabs whose files a server moved, for the tab at the new path once it loads. */
 const carried = new Map<string, string>()
 
-// A tab follows its file when a language server moves it (or a folder holding it), unsaved edits too.
-files.onDidMove(({ from, to }) => {
+/** Tabs follow a file, or a folder holding it, moved or renamed on disk, unsaved edits too. */
+export function followMovedFile(from: string, to: string): void {
+  followMove(URI.file(from), URI.file(to))
+}
+
+function followMove(from: URI, to: URI): void {
+  if (from.toString() === to.toString()) return
   for (const tab of useEditorTabStore.getState().tabs) {
     const uri = URI.file(tab.path)
     const inside = isEqualOrParent(uri, from) ? relativePath(from, uri) : undefined
@@ -65,7 +76,10 @@ files.onDidMove(({ from, to }) => {
     if (document && isEdited(document)) carried.set(target, document.model.getValue())
     useEditorTabStore.getState().retarget(tab.path, target)
   }
-})
+}
+
+// So do they when a language server moves it.
+files.onDidMove(({ from, to }) => followMove(from, to))
 
 export const editorDocument = (path: string): monaco.editor.ITextModel | undefined =>
   documents.get(path)?.model
@@ -114,9 +128,10 @@ export async function loadDocument(path: string): Promise<void> {
       model,
       base: file.version,
       readOnly: file.kind === 'large',
-      disk: null
+      locked: file.outside === true || isDependencyFile(path),
+      disk: null,
+      dirtyWatch: reference.object.onDidChangeDirty(() => setDirty(path, isEdited(document)))
     }
-    reference.object.onDidChangeDirty(() => setDirty(path, isEdited(document)))
     documents.set(path, document)
     const unsaved = carried.get(path)
     carried.delete(path)
@@ -171,6 +186,16 @@ async function writeDocument(path: string): Promise<boolean> {
   const document = documents.get(path)
   if (!document) return false
   if (document.readOnly) return true
+  if (document.locked) {
+    if (!isEdited(document)) return true
+    // Changes carried into a dependency folder or outside the workspace are kept, never dropped.
+    notify({
+      severity: 'error',
+      title: `Couldn't save ${fileName(path)}`,
+      body: 'It is read-only here: outside the workspace or in a dependency folder.'
+    })
+    return false
+  }
   const { model } = document
   const version = model.getAlternativeVersionId()
   const { setConflict, setDeleted, setDirty } = useEditorTabStore.getState()
@@ -227,7 +252,7 @@ function replaceText(model: monaco.editor.ITextModel, text: string): void {
 }
 
 /** The tab shows the file as it is on disk, with no unsaved edits left. */
-function showDisk(path: string, document: EditorDocument, file: EditorFile): void {
+async function showDisk(path: string, document: EditorDocument, file: EditorFile): Promise<void> {
   const { setConflict, setDirty, setLoad } = useEditorTabStore.getState()
   document.disk = null
   setConflict(path, null)
@@ -242,7 +267,8 @@ function showDisk(path: string, document: EditorDocument, file: EditorFile): voi
   }
   replaceText(document.model, file.text)
   document.base = file.version
-  void markSaved(document)
+  // Before the next change on disk is looked at: until then the tab still counts as edited.
+  await markSaved(document)
   setDirty(path, false)
 }
 
@@ -270,7 +296,7 @@ async function refreshDocument(path: string): Promise<void> {
     return
   }
   if (!isEdited(document)) {
-    showDisk(path, document, file)
+    await showDisk(path, document, file)
     return
   }
   document.disk = file
@@ -305,7 +331,7 @@ export function loadDiskVersion(path: string): void {
     const file = await window.desktop.readTextFile(path)
     if (documents.get(path) !== document) return
     useEditorTabStore.getState().setDeleted(path, file.kind === 'missing')
-    showDisk(path, document, file)
+    await showDisk(path, document, file)
   }).catch((error: unknown) =>
     notify({
       severity: 'error',

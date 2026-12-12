@@ -1,5 +1,6 @@
 import type { PaneLeaf, PaneLayout, TerminalLayout } from '../../shared/terminal-workspace-api'
 import { pinKey } from '../../shared/pinned-session'
+import { createHash } from 'node:crypto'
 import { readdir, realpath, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { isPathInside } from '../files/path-containment'
@@ -159,12 +160,16 @@ async function loadWorkspaceFile(file: string): Promise<OpenWorkspace> {
   throw new Error(`Can't open workspace "${workspaceFileName(file)}": ${reason}.`)
 }
 
+type NamedLock = { key: string; file: string; lock: DefaultWorkspaceLock }
+
 /** The workspace open in the window, the Recent list, and change notifications. */
 export class WorkspaceStore {
   private terminalGeneration = 0
   private terminalsFrozen = false
   private session: Promise<Session> | null = null
   private defaultLock: DefaultWorkspaceLock | null = null
+  /** The lock on the named workspace open in this window, so no other window opens it too. */
+  private namedLock: NamedLock | null = null
   private notice: Notice | null = null
   private noticeCount = 0
   /** Serializes changes so concurrent actions can't interleave their writes. */
@@ -344,7 +349,9 @@ export class WorkspaceStore {
         return
       }
       const workspace = await loadWorkspaceFile(resolved)
-      await this.switchTo(session, workspace, remembered(session.state, workspace.file))
+      await this.withNamedLock(workspace.file, () =>
+        this.switchTo(session, workspace, remembered(session.state, workspace.file))
+      )
     })
   }
 
@@ -365,18 +372,22 @@ export class WorkspaceStore {
       const renameGenerated = mode === 'save-as' && workspace.generated === true && !sameDestination
       const sourceInstructions = workspace.instructions ?? defaultInstructionsFile(workspace.file)
       const targetInstructions = defaultInstructionsFile(target)
-      // The copy starts with the map's contents in a file of its own, beside the new workspace file.
-      const copiedInstructions = await copyInstructionsFile(sourceInstructions, targetInstructions)
-      await this.readLanguageServers(workspace)
-      const { instructions: _source, generated: _generated, ...copy } = workspace
-      await writeWorkspaceFile(target, copy)
-      await this.switchTo(
-        session,
-        { ...copy, file: target, isDefault: false },
-        remembered(session.state, target),
-        true,
-        renameGenerated ? 'always' : mode === 'duplicate' ? 'never' : 'auto'
-      )
+      let copiedInstructions = false
+      // Locked before it is written: a workspace another window has open is never overwritten.
+      await this.withNamedLock(target, async () => {
+        // The copy starts with the map's contents in a file of its own, beside the new workspace file.
+        copiedInstructions = await copyInstructionsFile(sourceInstructions, targetInstructions)
+        await this.readLanguageServers(workspace)
+        const { instructions: _source, generated: _generated, ...copy } = workspace
+        await writeWorkspaceFile(target, copy)
+        await this.switchTo(
+          session,
+          { ...copy, file: target, isDefault: false },
+          remembered(session.state, target),
+          true,
+          renameGenerated ? 'always' : mode === 'duplicate' ? 'never' : 'auto'
+        )
+      })
       if (
         renameGenerated &&
         copiedInstructions &&
@@ -421,7 +432,9 @@ export class WorkspaceStore {
       }
       if (!(await isFile(target.path))) return 'missing'
       const workspace = await loadWorkspaceFile(target.path)
-      await this.switchTo(session, workspace, remembered(session.state, target.path))
+      await this.withNamedLock(workspace.file, () =>
+        this.switchTo(session, workspace, remembered(session.state, target.path))
+      )
       return 'opened'
     })
   }
@@ -530,6 +543,49 @@ export class WorkspaceStore {
     return join(this.dataDir(), 'state.json')
   }
 
+  /** Where a named workspace's lock lives, by its resolved path, so a symlink locks the same file. */
+  private async namedLockFile(file: string): Promise<{ key: string; path: string }> {
+    const canonical = await realpath(file).catch(async () =>
+      join(await realpath(dirname(file)).catch(() => dirname(file)), basename(file))
+    )
+    const key = createHash('sha256').update(canonical).digest('hex')
+    return { key, path: join(this.workspacesFolder(), 'locks', `${key}.lock`) }
+  }
+
+  /** The named workspace's lock; null while another window holds it. */
+  private async acquireNamedLock(file: string): Promise<NamedLock | null> {
+    const { key, path } = await this.namedLockFile(file)
+    if (this.namedLock?.key === key) return this.namedLock
+    const lock = await acquireDefaultWorkspaceLock(path)
+    return lock === null ? null : { key, file: path, lock }
+  }
+
+  /**
+   * Runs a switch to the named workspace `file` holding its lock, refusing one another window has
+   * open; the lock of the workspace left behind is let go once the switch is made.
+   */
+  private async withNamedLock(file: string, run: () => Promise<void>): Promise<void> {
+    const lock = await this.acquireNamedLock(file)
+    if (lock === null)
+      throw new Error(`${workspaceFileName(file)} is already open in another Hatfield 360 window.`)
+    const previous = this.namedLock
+    try {
+      await run()
+    } catch (error) {
+      if (lock !== previous) await lock.lock.release().catch(() => undefined)
+      throw error
+    }
+    this.namedLock = lock
+    if (previous !== null && previous !== lock) await this.releaseNamedLock(previous)
+  }
+
+  private async releaseNamedLock(held: NamedLock): Promise<void> {
+    if (this.namedLock === held) this.namedLock = null
+    await held.lock
+      .release()
+      .catch((error: unknown) => console.error('Releasing workspace lock failed:', error))
+  }
+
   private async acquireDefaultLock(): Promise<boolean> {
     if (this.defaultLock !== null) return true
     const lock = await acquireDefaultWorkspaceLock(this.defaultLockFile())
@@ -574,6 +630,7 @@ export class WorkspaceStore {
       await this.releaseDefaultLock().catch(() => undefined)
       throw error
     }
+    if (this.namedLock !== null) await this.releaseNamedLock(this.namedLock)
   }
 
   // The session changes only after the write succeeds, so main never runs ahead of what the window shows.
@@ -660,6 +717,7 @@ export class WorkspaceStore {
 
   private async createGeneratedWorkspace(): Promise<Session> {
     const { file } = await createGeneratedWorkspaceFile(this.workspacesFolder())
+    this.namedLock = await this.acquireNamedLock(file)
     // Preserve `current` so another instance's last workspace (or default) stays intact on next launch.
     const latest = await readAppState(this.stateFile())
     const nextState: AppState = {
@@ -693,14 +751,15 @@ export class WorkspaceStore {
       return this.createGeneratedWorkspace()
     }
     if (state.current && !(await isSamePath(state.current, this.defaultFile()))) {
+      let workspace: OpenWorkspace
       try {
-        return { workspace: await loadWorkspaceFile(state.current), state }
+        workspace = await loadWorkspaceFile(state.current)
       } catch (error) {
         if (await this.acquireDefaultLock()) {
-          const workspace = await this.loadLockedDefaultWorkspace()
+          const fallback = await this.loadLockedDefaultWorkspace()
           this.setNotice(`${message(error)} Opened the default workspace instead.`)
           return {
-            workspace,
+            workspace: fallback,
             state: { ...state, current: null }
           }
         }
@@ -709,6 +768,12 @@ export class WorkspaceStore {
         )
         return this.createGeneratedWorkspace()
       }
+      this.namedLock = await this.acquireNamedLock(workspace.file)
+      if (this.namedLock !== null) return { workspace, state }
+      this.setNotice(
+        `${workspaceFileName(workspace.file)} is open in another Hatfield 360 window, so a new workspace was opened instead.`
+      )
+      return this.createGeneratedWorkspace()
     }
     if (await this.acquireDefaultLock()) {
       return {
@@ -719,7 +784,7 @@ export class WorkspaceStore {
     return this.createGeneratedWorkspace()
   }
 
-  /** Releases the default workspace lock and deletes a still-empty generated workspace on exit. */
+  /** Releases the workspace locks and deletes a still-empty generated workspace on exit. */
   async shutdown(): Promise<void> {
     try {
       if (this.session !== null) {
@@ -743,6 +808,7 @@ export class WorkspaceStore {
         }
       }
     } finally {
+      if (this.namedLock !== null) await this.releaseNamedLock(this.namedLock)
       await this.releaseDefaultLock()
     }
   }
@@ -801,7 +867,7 @@ export class WorkspaceStore {
           collect(node.first)
           collect(node.second)
         } else if (node.agent) {
-          const key = pinKey(node.agent)
+          const key = pinKey({ ...node.agent, cwd: node.cwd })
           if (key) held.add(key)
         }
       }

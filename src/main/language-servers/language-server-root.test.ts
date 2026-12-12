@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { multiRepoServerRoot } from './language-server-root'
+import { multiRepoServerRoot, rootHolding } from './language-server-root'
 
 describe('multiRepoServerRoot', () => {
   const folder = '/home/me/projects'
@@ -29,5 +29,25 @@ describe('multiRepoServerRoot', () => {
 
   it('gives no root to a file directly in the folder', () => {
     expect(multiRepoServerRoot('/home/me/projects/stray.php', folder, trees)).toBeNull()
+  })
+})
+
+describe('rootHolding', () => {
+  it('gives a file in a worktree nested in a project that worktree', () => {
+    const roots = [
+      { folder: '/w/app', real: '/w/app' },
+      { folder: '/w/app/.worktrees/fix', real: '/w/app/.worktrees/fix' }
+    ]
+    expect(rootHolding('/w/app/.worktrees/fix/src/a.ts', roots)?.folder).toBe(
+      '/w/app/.worktrees/fix'
+    )
+  })
+
+  it('gives a file under two roots that are one folder the first of them', () => {
+    const roots = [
+      { folder: '/w/app', real: '/w/app' },
+      { folder: '/links/app', real: '/w/app' }
+    ]
+    expect(rootHolding('/w/app/src/a.ts', roots)?.folder).toBe('/w/app')
   })
 })
