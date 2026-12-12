@@ -290,8 +290,8 @@ export const TERMINAL_THEMES = [
     }
   },
   {
-    id: 'light',
-    label: 'Light',
+    id: 'islands-light',
+    label: 'Islands Light',
     palette: {
       background: '#ffffff',
       foreground: '#000000',

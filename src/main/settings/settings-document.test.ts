@@ -94,6 +94,16 @@ describe('parseSettings', () => {
     })
   })
 
+  it('reads the old "light" editor and terminal theme ids as "islands-light"', () => {
+    const parsed = parseSettings(
+      '{ "editor.colorTheme": "light", "terminal.colorTheme": "light" }',
+      DEFAULT_SETTINGS
+    )
+    expect(parsed.values['editor.colorTheme']).toBe('islands-light')
+    expect(parsed.values['terminal.colorTheme']).toBe('islands-light')
+    expect(parsed.problems).toEqual([])
+  })
+
   it('reads a launch profile from JSON with comments and trailing commas', () => {
     const text = `{
       // Keep launches wrapped by the sandbox.

@@ -10,10 +10,11 @@ const settingsMain = (page: Page) => page.getByRole('main', { name: 'Settings' }
 const toast = (page: Page, title: string) =>
   page.getByRole('region', { name: 'Notification toasts' }).getByRole('alert', { name: title })
 const message = (page: Page) => toast(page, 'Settings')
+// Settings hides the side panel the list is in, without unmounting it.
 const projectIcon = (page: Page, name: string) =>
   page
-    .getByRole('list', { name: 'Workspace folders' })
-    .getByRole('listitem')
+    .getByRole('list', { name: 'Workspace folders', includeHidden: true })
+    .getByRole('listitem', { includeHidden: true })
     .filter({ hasText: name })
     .locator('svg[data-icon-theme]')
 

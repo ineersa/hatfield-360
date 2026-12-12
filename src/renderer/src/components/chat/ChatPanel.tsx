@@ -441,7 +441,8 @@ function ComposerForm(): React.JSX.Element {
 }
 
 /** The chat's agent in the workspace, on the right: opened with New Chat (Ctrl/Cmd+Shift+L), resized from its left edge. */
-export function ChatPanel(): React.JSX.Element {
+/** `hidden` keeps the conversation and its draft while the Notifications panel takes the place. */
+export function ChatPanel({ hidden }: { hidden: boolean }): React.JSX.Element {
   const width = useShellLayoutStore((state) => state.chatWidth)
   const setWidth = useShellLayoutStore((state) => state.setChatWidth)
   const fontFamily = useSettingsStore((state) => state.values['editor.fontFamily'])
@@ -461,17 +462,20 @@ export function ChatPanel(): React.JSX.Element {
     )
   return (
     <>
-      <PanelResizeHandle
-        label="Resize Chat panel"
-        size={width}
-        renderedSize={() => aside.current?.getBoundingClientRect().width ?? width}
-        minSize={SIDE_PANEL_MIN_WIDTH}
-        maxSize={maxWidth}
-        onSizeChange={(next) => setWidth(Math.min(next, maxWidth()))}
-        panelSide="right"
-      />
+      {hidden ? null : (
+        <PanelResizeHandle
+          label="Resize Chat panel"
+          size={width}
+          renderedSize={() => aside.current?.getBoundingClientRect().width ?? width}
+          minSize={SIDE_PANEL_MIN_WIDTH}
+          maxSize={maxWidth}
+          onSizeChange={(next) => setWidth(Math.min(next, maxWidth()))}
+          panelSide="right"
+        />
+      )}
       <aside
         ref={aside}
+        hidden={hidden}
         aria-label="Chat panel"
         style={{ width, maxWidth: `calc(50% - ${SIDE_PANEL_HANDLE_WIDTH}px)` }}
         className="flex min-w-0 flex-col overflow-hidden rounded-island bg-island"

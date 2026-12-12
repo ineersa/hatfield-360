@@ -11,5 +11,5 @@ export const EDITOR_THEMES = [
   { id: 'darcula', label: 'Darcula', dark: true },
   { id: 'high-contrast', label: 'High contrast', dark: true },
   { id: 'islands-dark', label: 'Islands Dark', dark: true },
-  { id: 'light', label: 'Light', dark: false }
+  { id: 'islands-light', label: 'Islands Light', dark: false }
 ] as const

@@ -80,10 +80,15 @@ function wholeNumber(range: NumberRange, problem: string): (value: unknown) => C
 const fontSize = inRange(FONT_SIZE_RANGE)
 const lineHeight = inRange(LINE_HEIGHT_RANGE)
 
-/** Checks a value is one of `choices`. */
-function oneOf<T extends string>(choices: readonly T[]): (value: unknown) => Checked<T> {
+/** Checks a value is one of `choices`, or an older name `aliases` maps to one. */
+function oneOf<T extends string>(
+  choices: readonly T[],
+  aliases: Readonly<Partial<Record<string, T>>> = {}
+): (value: unknown) => Checked<T> {
   return (value) => {
-    const choice = choices.find((candidate) => candidate === value)
+    const choice =
+      choices.find((candidate) => candidate === value) ??
+      (typeof value === 'string' && Object.hasOwn(aliases, value) ? aliases[value] : undefined)
     return choice
       ? { value: choice }
       : { problem: `must be one of ${choices.map((name) => `"${name}"`).join(', ')}` }
@@ -92,6 +97,8 @@ function oneOf<T extends string>(choices: readonly T[]): (value: unknown) => Che
 
 const ids = <T extends string>(themes: readonly { id: T }[]): T[] => themes.map(({ id }) => id)
 const agentSound = oneOf(AGENT_SOUND_IDS)
+/** The light editor and terminal themes were "light" before they took the app theme's name. */
+const LIGHT_THEME_ALIAS = { light: 'islands-light' } as const
 
 function flag(value: unknown): Checked<boolean> {
   return typeof value === 'boolean' ? { value } : { problem: 'must be true or false' }
@@ -188,8 +195,8 @@ const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = 
   'editor.gitBlame': flag,
   'workbench.iconTheme': oneOf(ICON_THEMES),
   'workbench.colorTheme': oneOf(ids(APP_THEMES)),
-  'editor.colorTheme': oneOf(ids(EDITOR_THEMES)),
-  'terminal.colorTheme': oneOf(ids(TERMINAL_THEMES))
+  'editor.colorTheme': oneOf(ids(EDITOR_THEMES), LIGHT_THEME_ALIAS),
+  'terminal.colorTheme': oneOf(ids(TERMINAL_THEMES), LIGHT_THEME_ALIAS)
 }
 
 /** Settings that no longer exist, left alone in older files: change markers now follow the pull request. */

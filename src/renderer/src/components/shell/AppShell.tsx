@@ -111,6 +111,7 @@ export function AppShell(): React.JSX.Element {
   // hunk tabs stay mounted the same way; a failed launch shows how to install hunk in their place.
   const inGitView = !settingsOpen && view.id === 'git'
   const showHunkTabs = hasStartedHunkTabs && inGitView && !hunkMissing
+  const sidePanelShown = !panel.collapsed && !settingsOpen
 
   return (
     <TooltipProvider>
@@ -126,7 +127,7 @@ export function AppShell(): React.JSX.Element {
               // Keeps the side panel's minimum and a sliver of main area; the notifications panel gives way first.
               style={{
                 minWidth:
-                  (panel.collapsed ? 0 : SIDE_PANEL_MIN_WIDTH + SIDE_PANEL_HANDLE_WIDTH) +
+                  (sidePanelShown ? SIDE_PANEL_MIN_WIDTH + SIDE_PANEL_HANDLE_WIDTH : 0) +
                   MAIN_AREA_MIN_WIDTH
               }}
             >
@@ -135,6 +136,8 @@ export function AppShell(): React.JSX.Element {
                   <aside
                     aria-label={`${view.label} panel`}
                     ref={aside}
+                    // Settings takes the panel's room too; the panel stays mounted to keep its state.
+                    hidden={settingsOpen}
                     // CSS caps the panel when the window narrows; the chosen width returns when there is room.
                     style={{
                       width: panel.width,
@@ -145,14 +148,18 @@ export function AppShell(): React.JSX.Element {
                   >
                     <view.Panel />
                   </aside>
-                  <PanelResizeHandle
-                    label={`Resize ${view.label} panel`}
-                    size={panel.width}
-                    renderedSize={() => aside.current?.getBoundingClientRect().width ?? panel.width}
-                    minSize={SIDE_PANEL_MIN_WIDTH}
-                    maxSize={maxWidth}
-                    onSizeChange={(next) => setPanelWidth(view.id, Math.min(next, maxWidth()))}
-                  />
+                  {settingsOpen ? null : (
+                    <PanelResizeHandle
+                      label={`Resize ${view.label} panel`}
+                      size={panel.width}
+                      renderedSize={() =>
+                        aside.current?.getBoundingClientRect().width ?? panel.width
+                      }
+                      minSize={SIDE_PANEL_MIN_WIDTH}
+                      maxSize={maxWidth}
+                      onSizeChange={(next) => setPanelWidth(view.id, Math.min(next, maxWidth()))}
+                    />
+                  )}
                 </>
               )}
               <main
@@ -187,7 +194,8 @@ export function AppShell(): React.JSX.Element {
                 )}
               </main>
             </div>
-            {chatOpen ? <ChatPanel /> : null}
+            {/* One tool window at a time: Notifications covers Chat without ending it. */}
+            {chatOpen ? <ChatPanel hidden={notificationsOpen} /> : null}
             {notificationsOpen ? <NotificationsPanel /> : null}
             <ToolWindowStripe />
           </div>
