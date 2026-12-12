@@ -108,7 +108,12 @@ test('the Settings page applies each change as it is made and writes it into set
     '{\n  // my terminal\n  "terminal.fontSize": 15,\n  "app.fontFamily": "Noto Sans"\n}\n'
   )
   const folderName = projects.split(/[\\/]/).at(-1) ?? ''
-  const readSettings = async (): Promise<unknown> => parse(await readFile(settings, 'utf8'))
+  // The launcher adds its agent isolation to the file; these are the settings this test wrote.
+  const readSettings = async (): Promise<unknown> => {
+    const parsed: unknown = parse(await readFile(settings, 'utf8'))
+    if (typeof parsed !== 'object' || parsed === null) return parsed
+    return Object.fromEntries(Object.entries(parsed).filter(([key]) => !key.startsWith('agents.')))
+  }
   try {
     await withApp(
       async (app, page) => {
@@ -133,10 +138,11 @@ test('the Settings page applies each change as it is made and writes it into set
         await expect(settingsPage.getByLabel('Terminal font size', { exact: true })).toHaveValue(
           '16'
         )
+        // The first line is the agent isolation the launcher adds to this test's settings.
         await expect
-          .poll(() => readFile(settings, 'utf8'))
+          .poll(async () => (await readFile(settings, 'utf8')).split('\n').slice(1).join('\n'))
           .toBe(
-            '{\n  // my terminal\n  "terminal.fontSize": 16,\n  "app.fontFamily": "Noto Sans",\n  "app.fontSize": 16\n}\n'
+            '  // my terminal\n  "terminal.fontSize": 16,\n  "app.fontFamily": "Noto Sans",\n  "app.fontSize": 16\n}\n'
           )
 
         // Line height steps by 0.1 and shows on the font preview: 1.3 × 13px.
