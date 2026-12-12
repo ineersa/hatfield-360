@@ -26,6 +26,8 @@ export function runTerminalCommand(command: TerminalCommand): boolean {
   if (useMemorySearchStore.getState().project !== null) return false
   // So does any open dialog (Search Everywhere, Mailbox, confirmations).
   if (document.querySelector(OPEN_DIALOG)) return false
+  // A panel that keeps its keys (Workspace Chat) has them, from the page or the menu.
+  if (document.activeElement?.closest('[data-own-keys]')) return false
   const { tabs, activeTabId, openTerminal, cycleTab } = useTerminalStore.getState()
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const controller = activeTab ? terminalTabControllers.get(activeTab.id) : undefined
@@ -62,13 +64,7 @@ export function useTerminalCommands(): void {
     // Capture phase, before xterm turns the keys into input for the shell.
     const onKeyDown = (event: KeyboardEvent): void => {
       const command = terminalCommandForKey(event, useKeymapStore.getState().shell)
-      if (!command) return
-      // A panel that keeps its keys (Workspace Chat) gets them; macOS's menu must not run them either.
-      if (event.target instanceof Element && event.target.closest('[data-own-keys]')) {
-        event.preventDefault()
-        return
-      }
-      if (!runTerminalCommand(command)) return
+      if (!command || !runTerminalCommand(command)) return
       event.preventDefault()
       event.stopPropagation()
     }

@@ -579,11 +579,6 @@ export class WorkspaceStore {
     if (previous !== null && previous !== lock) await this.releaseNamedLock(previous)
   }
 
-  /** A removed generated workspace leaves no lock file behind: nothing can open it again. */
-  private async removeNamedLockFile(file: string): Promise<void> {
-    await unlink((await this.namedLockFile(file)).path).catch(() => undefined)
-  }
-
   private async releaseNamedLock(held: NamedLock): Promise<void> {
     if (this.namedLock === held) this.namedLock = null
     await held.lock
@@ -680,7 +675,6 @@ export class WorkspaceStore {
           console.error('Removing generated workspace failed:', error)
         }
       })
-      await this.removeNamedLockFile(previous.file)
     }
   }
 
@@ -802,7 +796,6 @@ export class WorkspaceStore {
               console.error('Removing empty generated workspace failed:', error)
             }
           })
-          await this.removeNamedLockFile(unusedFile)
           const latest = await readAppState(this.stateFile())
           const recent = latest.recent.filter(
             (item) => !(item.kind === 'workspace' && item.path === unusedFile)
