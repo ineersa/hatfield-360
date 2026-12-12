@@ -11,7 +11,14 @@ describe('parseFilesSession', () => {
         expanded: ['/app', '', 7, '/app/src'],
         hideIgnored: true,
         tabs: [{ path: '/app/a.ts', view }, { path: '' }, 'b', { path: '/app/b.ts', view: [1] }],
-        activePath: '/app/b.ts'
+        activePath: '/app/b.ts',
+        recentlyClosed: [
+          { path: '/app/c.md', preview: true },
+          { path: '' },
+          'd',
+          { path: '/app/e.ts' }
+        ],
+        recentFiles: ['/app/b.ts', 3, '', '/app/c.md']
       })
     ).toEqual({
       expanded: ['/app', '/app/src'],
@@ -20,7 +27,12 @@ describe('parseFilesSession', () => {
         { path: '/app/a.ts', view },
         { path: '/app/b.ts', view: null }
       ],
-      activePath: '/app/b.ts'
+      activePath: '/app/b.ts',
+      recentlyClosed: [
+        { path: '/app/c.md', preview: true },
+        { path: '/app/e.ts', preview: false }
+      ],
+      recentFiles: ['/app/b.ts', '/app/c.md']
     })
   })
 

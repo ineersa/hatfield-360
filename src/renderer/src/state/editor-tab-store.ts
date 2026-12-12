@@ -44,10 +44,21 @@ type EditorPosition = {
   focus: boolean
 }
 
+/** A tab Reopen Closed Tab can bring back. */
+type ClosedTab = { path: string; preview: boolean }
+
+/** How many closed tabs Reopen Closed Tab remembers, and how many files Recent Files lists. */
+const CLOSED_TABS_LIMIT = 20
+const RECENT_FILES_LIMIT = 30
+
 type EditorTabState = {
   /** In tab-bar order. */
   tabs: EditorTab[]
   activePath: string | null
+  /** This workspace's closed tabs, the latest first. */
+  recentlyClosed: ClosedTab[]
+  /** This workspace's files as they were last opened or shown in a tab, the latest first. */
+  recentFiles: string[]
   /** Where the editor should go next, set by opening a file at a position. */
   reveal: (EditorPosition & { path: string }) | null
   /** Opens a tab for the file, or switches to it if it is already open; `at` selects a range in it. */
@@ -61,14 +72,27 @@ type EditorTabState = {
   retarget: (from: string, to: string) => void
   /** Closes the tab, dropping unsaved changes; the neighbour to its right becomes active. */
   close: (path: string) => void
+  /** Takes `closed` off the closed tabs; `reopen` opens it again, as it was, with the keys. */
+  takeClosed: (closed: ClosedTab, reopen: boolean) => void
   setLoad: (path: string, load: EditorTabLoad) => void
   setDirty: (path: string, dirty: boolean) => void
   setDeleted: (path: string, deleted: boolean) => void
   setConflict: (path: string, conflict: EditorTabConflict | null) => void
   togglePreview: (path: string) => void
-  /** Puts back a workspace's saved tabs in place of the open ones; tabs with unsaved changes stay. */
-  restore: (paths: string[], activePath: string | null) => void
+  /**
+   * Puts back a workspace's saved tabs in place of the open ones, with its closed tabs and recent
+   * files; tabs with unsaved changes stay.
+   */
+  restore: (
+    paths: string[],
+    activePath: string | null,
+    history: { recentlyClosed: ClosedTab[]; recentFiles: string[] }
+  ) => void
 }
+
+/** `path` first in the recent files. */
+const touched = (recentFiles: string[], path: string): string[] =>
+  [path, ...recentFiles.filter((other) => other !== path)].slice(0, RECENT_FILES_LIMIT)
 
 const update = (tabs: EditorTab[], path: string, change: Partial<EditorTab>): EditorTab[] =>
   tabs.map((tab) => (tab.path === path ? { ...tab, ...change } : tab))
@@ -76,6 +100,8 @@ const update = (tabs: EditorTab[], path: string, change: Partial<EditorTab>): Ed
 export const useEditorTabStore = create<EditorTabState>((set) => ({
   tabs: [],
   activePath: null,
+  recentlyClosed: [],
+  recentFiles: [],
   reveal: null,
   open: (path, at) =>
     set((state) => ({
@@ -83,10 +109,12 @@ export const useEditorTabStore = create<EditorTabState>((set) => ({
         ? state.tabs
         : [...state.tabs, newTab(path)],
       activePath: path,
+      recentFiles: touched(state.recentFiles, path),
       reveal: at ? { ...at, path } : null
     })),
   revealDone: () => set({ reveal: null }),
-  activate: (path) => set({ activePath: path }),
+  activate: (path) =>
+    set((state) => ({ activePath: path, recentFiles: touched(state.recentFiles, path) })),
   move: (path, before) =>
     set((state) => {
       const from = state.tabs.findIndex((tab) => tab.path === path)
@@ -109,13 +137,42 @@ export const useEditorTabStore = create<EditorTabState>((set) => ({
   close: (path) =>
     set((state) => {
       const index = state.tabs.findIndex((tab) => tab.path === path)
-      if (index === -1) return state
+      const closed = state.tabs[index]
+      if (!closed) return state
       const tabs = state.tabs.filter((tab) => tab.path !== path)
       const activePath =
         state.activePath === path
           ? (tabs[Math.min(index, tabs.length - 1)]?.path ?? null)
           : state.activePath
-      return { tabs, activePath }
+      const recentlyClosed = [
+        { path, preview: closed.preview },
+        ...state.recentlyClosed.filter((other) => other.path !== path)
+      ].slice(0, CLOSED_TABS_LIMIT)
+      return {
+        tabs,
+        activePath,
+        recentlyClosed,
+        recentFiles:
+          activePath === null ? state.recentFiles : touched(state.recentFiles, activePath)
+      }
+    }),
+  takeClosed: (closed, reopen) =>
+    set((state) => {
+      if (!state.recentlyClosed.includes(closed)) return state
+      const recentlyClosed = state.recentlyClosed.filter((other) => other !== closed)
+      if (!reopen) return { recentlyClosed }
+      const { path } = closed
+      const tab = state.tabs.find((other) => other.path === path)
+      return {
+        recentlyClosed,
+        tabs: tab
+          ? update(state.tabs, path, { preview: closed.preview })
+          : [...state.tabs, { ...newTab(path), preview: closed.preview }],
+        activePath: path,
+        recentFiles: touched(state.recentFiles, path),
+        // A Markdown preview has no editor to take the keys.
+        reveal: closed.preview ? null : { path, line: null, start: 0, end: 0, focus: true }
+      }
     }),
   setLoad: (path, load) => set((state) => ({ tabs: update(state.tabs, path, { load }) })),
   setDirty: (path, dirty) => set((state) => ({ tabs: update(state.tabs, path, { dirty }) })),
@@ -126,7 +183,7 @@ export const useEditorTabStore = create<EditorTabState>((set) => ({
     set((state) => ({
       tabs: state.tabs.map((tab) => (tab.path === path ? { ...tab, preview: !tab.preview } : tab))
     })),
-  restore: (paths, activePath) =>
+  restore: (paths, activePath, { recentlyClosed, recentFiles }) =>
     set((state) => {
       const restored = [...new Set(paths)].map(
         (path): EditorTab => state.tabs.find((tab) => tab.path === path) ?? newTab(path)
@@ -135,6 +192,11 @@ export const useEditorTabStore = create<EditorTabState>((set) => ({
       const tabs = [...restored, ...unsaved]
       const open = (path: string | null): boolean => tabs.some((tab) => tab.path === path)
       const active = [activePath, state.activePath].find(open) ?? tabs[0]?.path ?? null
-      return { tabs, activePath: active }
+      return {
+        tabs,
+        activePath: active,
+        recentlyClosed: recentlyClosed.slice(0, CLOSED_TABS_LIMIT),
+        recentFiles: recentFiles.slice(0, RECENT_FILES_LIMIT)
+      }
     })
 }))

@@ -1,8 +1,9 @@
 import { useEffect } from 'react'
 import { connectTerminalOutput } from '@/lib/terminal-output-router'
-import { terminalCommandForKey } from '@/lib/keymap-match'
+import { appCommandForKey, terminalCommandForKey } from '@/lib/keymap-match'
 import { useKeymapStore } from '@/state/keymap-store'
 import { useMemorySearchStore } from '@/state/memory-search-store'
+import { editorViewShown } from '@/state/shell-layout-store'
 import { useTerminalStore } from '@/state/terminal-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import type { TerminalCommand } from '../../../../shared/terminal-api'
@@ -17,17 +18,22 @@ export function focusActiveTerminal(): void {
 
 const OPEN_DIALOG = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
 
+/** Something keeps the keys from the window's shortcuts, so they must not act behind it. */
+export function keysTakenElsewhere(): boolean {
+  // The Search Memory popup owns the keys: a pane must not close or split behind it.
+  if (useMemorySearchStore.getState().project !== null) return true
+  // So does any open dialog (Search Everywhere, Mailbox, confirmations).
+  if (document.querySelector(OPEN_DIALOG)) return true
+  // A panel that keeps its keys (Workspace Chat) has them, from the page or the menu.
+  return Boolean(document.activeElement?.closest('[data-own-keys]'))
+}
+
 /**
  * Runs a Terminal menu command; false when it has nothing to act on. Commands on tabs and panes
  * act only on terminals on screen: a shortcut pressed in Settings must not close a hidden shell.
  */
 export function runTerminalCommand(command: TerminalCommand): boolean {
-  // The Search Memory popup owns the keys: a pane must not close or split behind it.
-  if (useMemorySearchStore.getState().project !== null) return false
-  // So does any open dialog (Search Everywhere, Mailbox, confirmations).
-  if (document.querySelector(OPEN_DIALOG)) return false
-  // A panel that keeps its keys (Workspace Chat) has them, from the page or the menu.
-  if (document.activeElement?.closest('[data-own-keys]')) return false
+  if (keysTakenElsewhere()) return false
   const { tabs, activeTabId, openTerminal, cycleTab } = useTerminalStore.getState()
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const controller = activeTab ? terminalTabControllers.get(activeTab.id) : undefined
@@ -63,7 +69,10 @@ export function useTerminalCommands(): void {
     })
     // Capture phase, before xterm turns the keys into input for the shell.
     const onKeyDown = (event: KeyboardEvent): void => {
-      const command = terminalCommandForKey(event, useKeymapStore.getState().shell)
+      const keymap = useKeymapStore.getState().shell
+      const command = terminalCommandForKey(event, keymap)
+      // On Linux Reopen Closed Tab shares New Terminal's key; the editor has it while it is in view.
+      if (editorViewShown() && appCommandForKey(event, keymap) === 'reopen-closed-tab') return
       if (!command || !runTerminalCommand(command)) return
       event.preventDefault()
       event.stopPropagation()

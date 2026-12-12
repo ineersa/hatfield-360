@@ -16,6 +16,8 @@ type SearchEverywhereState = {
   symbols: SymbolHit[]
   /** The symbols' files Go to File doesn't list (git-ignored, dependencies, outside the workspace). */
   unlisted: ReadonlySet<string>
+  /** The recent files Go to File lists (not deleted, ignored or outside the workspace), as last checked. */
+  recent: ReadonlySet<string>
   /** Whether results for `query` are still coming. */
   searching: boolean
   error: string | null
@@ -55,6 +57,18 @@ export const useSearchEverywhereStore = create<SearchEverywhereState>((set, get)
     const { query, kind, open } = get()
     if (!open || query.trim() === '') {
       set({ files: [], symbols: [], unlisted: new Set(), searching: false, error: null })
+      if (open && wantsFiles(kind)) {
+        const paths = useEditorTabStore.getState().recentFiles
+        window.desktop
+          .findUnlistedPaths(paths)
+          .then((unlisted) => {
+            if (id === generation)
+              set({ recent: new Set(paths.filter((path) => !unlisted.includes(path))) })
+          })
+          .catch((error: unknown) => {
+            if (id === generation) set({ error: mainErrorMessage(error) })
+          })
+      }
       return
     }
     const current = (): boolean => id === generation
@@ -101,6 +115,7 @@ export const useSearchEverywhereStore = create<SearchEverywhereState>((set, get)
     files: [],
     symbols: [],
     unlisted: new Set(),
+    recent: new Set(),
     searching: false,
     error: null,
     show: (kind) => {

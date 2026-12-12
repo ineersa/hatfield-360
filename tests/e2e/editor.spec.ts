@@ -1,5 +1,5 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { chmod, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { clickMenuItem } from './app-menu'
 import { editor, item, lines, openFile, showView, tab, tabs, typeAtEnd } from './editor-page'
@@ -8,6 +8,7 @@ import { CLIPBOARD_TAG, keepUserClipboard } from './user-clipboard'
 import { seedWorkspace } from './workspace-seed'
 
 const activeLine = (page: Page) => editor(page).locator('.line-numbers.active-line-number')
+const reopenClosedTab = (page: Page) => page.keyboard.press('ControlOrMeta+Shift+KeyT')
 const folded = (page: Page) => editor(page).locator('.codicon-folding-collapsed')
 // Where the text sits in the editor: above its top once the file is scrolled. (A script string:
 // the tests are typed for Node, without the DOM.)
@@ -141,6 +142,67 @@ test('files open in editor tabs that switch, reorder and close, with highlightin
           page.getByText('Double-click a file in the tree to open it here')
         ).toBeVisible()
         expect(refused).toEqual([])
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanProject()
+  }
+})
+
+test('Reopen Closed Tab brings back closed tabs, latest first, passing over deleted files; in Agents its Linux key opens a terminal', async () => {
+  const [app, cleanProject] = await makeProject()
+  await writeFile(join(app, 'README.md'), '# Read me\n')
+  const [userData, cleanUserData] = await seedWorkspace([{ path: app, kind: 'folder' }])
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showView(page, 'Files')
+        await openFile(page, 'app', 'notes.txt')
+        await openFile(page, 'app', 'broken.json')
+        await openFile(page, 'app', 'README.md')
+        await page.getByRole('button', { name: 'Preview' }).click()
+        await page.getByRole('button', { name: 'Close README.md' }).click()
+        await page.getByRole('button', { name: 'Close notes.txt' }).click()
+        await expect(tabs(page)).toHaveText(['broken.json'])
+
+        // The latest closed tab comes back where the keys go.
+        await reopenClosedTab(page)
+        await expect(tabs(page)).toHaveText(['broken.json', 'notes.txt'])
+        await expect(tab(page, 'notes.txt')).toHaveAttribute('aria-selected', 'true')
+        await expect(editor(page)).toHaveClass(/\bfocused\b/)
+
+        // With every tab closed too; a file deleted since it was closed is passed over.
+        await page.getByRole('button', { name: 'Close notes.txt' }).click()
+        await page.getByRole('button', { name: 'Close broken.json' }).click()
+        await expect(tabs(page)).toHaveCount(0)
+        await rm(join(app, 'broken.json'))
+        await reopenClosedTab(page)
+        await expect(tabs(page)).toHaveText(['notes.txt'])
+        // The Markdown file comes back as its preview, as it was closed.
+        await reopenClosedTab(page)
+        await expect(tab(page, 'README.md')).toHaveAttribute('aria-selected', 'true')
+        await expect(page.getByRole('button', { name: 'Preview' })).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        )
+
+        // Nothing left to bring back but a deleted file: it says so.
+        await page.getByRole('button', { name: 'Close README.md' }).click()
+        await rm(join(app, 'README.md'))
+        await reopenClosedTab(page)
+        await expect(page.getByText('No closed tab to reopen')).toBeVisible()
+        await expect(tabs(page)).toHaveText(['notes.txt'])
+
+        // None of those keys opened a terminal; in Agents, New Terminal's key still does.
+        await showView(page, 'Agents')
+        const agents = page.getByRole('main', { name: 'Agents' })
+        await expect(agents.getByRole('button', { name: 'New Terminal' })).toBeVisible()
+        await page.keyboard.press(
+          process.platform === 'darwin' ? 'Meta+KeyT' : 'Control+Shift+KeyT'
+        )
+        await expect(page.getByRole('tab', { name: 'app', selected: true })).toBeVisible()
       },
       { userDataDir: userData }
     )

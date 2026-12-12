@@ -11,10 +11,16 @@ import {
   CommandList
 } from '@/components/ui/command'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
-import { folderLabel, useNamedFolders } from '@/components/search/workspace-folder-label'
-import { separatorOf } from '@/components/editor/editor-tab-labels'
+import {
+  folderLabel,
+  type NamedFolder,
+  useNamedFolders
+} from '@/components/search/workspace-folder-label'
+import { fileName, separatorOf } from '@/components/editor/editor-tab-labels'
 import { cn } from '@/lib/class-names'
+import { useEditorTabStore } from '@/state/editor-tab-store'
 import { useSearchEverywhereStore } from '@/state/search-everywhere-store'
+import { editorViewShown } from '@/state/shell-layout-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import type { MatchRanges } from '../../../../shared/fuzzy-path-match'
 import type { FileHit, SearchEverywhereKind } from '../../../../shared/search-everywhere-api'
@@ -90,6 +96,14 @@ function StartTruncated({ children }: { children: React.ReactNode }): React.JSX.
 /** The container's own name: `RunEventLog` of `App\Session\RunEventLog`. */
 const shortContainer = (container: string): string =>
   container.split(/\\|::|[./]/).findLast((part) => part !== '') ?? container
+
+/** A recent file as a result: its folder in the workspace (named when there are several) and name. */
+function recentHit(path: string, folders: NamedFolder[], multiFolder: boolean): FileHit {
+  const relative = [folderLabel(path, folders, multiFolder), fileName(path)]
+    .filter(Boolean)
+    .join('/')
+  return { path, relative, folder: '', score: 0, ranges: [] }
+}
 
 function FileItem({
   hit,
@@ -169,8 +183,10 @@ function SymbolItem({
 
 /** JetBrains' Search Everywhere: files, classes and symbols of the workspace, from one box. */
 export function SearchEverywhere(): React.JSX.Element {
-  const { open, kind, query, files, symbols, unlisted, searching, error } =
+  const { open, kind, query, files, symbols, unlisted, recent, searching, error } =
     useSearchEverywhereStore()
+  const recentFiles = useEditorTabStore((state) => state.recentFiles)
+  const activePath = useEditorTabStore((state) => state.activePath)
   const close = useSearchEverywhereStore((state) => state.close)
   const setKind = useSearchEverywhereStore((state) => state.setKind)
   const setQuery = useSearchEverywhereStore((state) => state.setQuery)
@@ -186,7 +202,18 @@ export function SearchEverywhere(): React.JSX.Element {
   const multiFolder = workspaceFolders > 1
 
   const all = kind === 'all'
-  const shownFiles = all ? files.slice(0, ALL_TAB_LIMIT) : files
+  // Before anything is typed, the files opened last; the one in view last, so Enter switches away.
+  const listsRecent = query.trim() === '' && (all || kind === 'files')
+  const inView = editorViewShown() ? activePath : null
+  const recentHits = [
+    ...recentFiles.filter((path) => path !== inView),
+    ...recentFiles.filter((path) => path === inView)
+  ]
+    .filter((path) => recent.has(path))
+    .map((path) => recentHit(path, namedFolders, multiFolder))
+  const fileHits = listsRecent ? recentHits : files
+  const shownFiles = all ? fileHits.slice(0, ALL_TAB_LIMIT) : fileHits
+  const filesHeading = listsRecent ? 'Recent Files' : all ? 'Files' : undefined
   const classes = all ? symbols.filter((hit) => isClassKind(hit.kind)).slice(0, ALL_TAB_LIMIT) : []
   const others = all
     ? symbols.filter((hit) => !isClassKind(hit.kind)).slice(0, ALL_TAB_LIMIT)
@@ -225,7 +252,7 @@ export function SearchEverywhere(): React.JSX.Element {
     <FileItem
       key={fileKey(hit)}
       hit={hit}
-      showFolder={multiFolder}
+      showFolder={multiFolder && hit.folder !== ''}
       onChoose={() => pick({ path: hit.path, line: null, column: null })}
     />
   )
@@ -317,7 +344,7 @@ export function SearchEverywhere(): React.JSX.Element {
             {kind === 'all' ? (
               <>
                 {shownFiles.length > 0 ? (
-                  <CommandGroup heading="Files">{shownFiles.map(fileItem)}</CommandGroup>
+                  <CommandGroup heading={filesHeading}>{shownFiles.map(fileItem)}</CommandGroup>
                 ) : null}
                 {classes.length > 0 ? (
                   <CommandGroup heading="Classes">{classes.map(symbolItem)}</CommandGroup>
@@ -327,7 +354,7 @@ export function SearchEverywhere(): React.JSX.Element {
                 ) : null}
               </>
             ) : kind === 'files' ? (
-              <CommandGroup>{shownFiles.map(fileItem)}</CommandGroup>
+              <CommandGroup heading={filesHeading}>{shownFiles.map(fileItem)}</CommandGroup>
             ) : (
               <CommandGroup>{others.map(symbolItem)}</CommandGroup>
             )}
