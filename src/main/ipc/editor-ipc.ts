@@ -151,6 +151,9 @@ async function write(
   }
   if (real !== null && real === known && (await resolveInsideRoots(path, roots)) === null) {
     await writeFileReadAs(path, text, real)
+  } else if (real === null && known !== undefined && (await isAppFile(path))) {
+    // An app file deleted on disk is created again where the app keeps it.
+    await writeFileInRoots(path, text, [dirname(path)])
   } else {
     await writeFileInRoots(path, text, roots)
   }

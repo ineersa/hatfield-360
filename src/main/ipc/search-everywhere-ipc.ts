@@ -1,17 +1,19 @@
-import { isAbsolute } from 'node:path'
+import { isAbsolute, relative } from 'node:path'
 import {
   SEARCH_EVERYWHERE_CHANNELS,
   SEARCH_EVERYWHERE_QUERY_LIMIT,
   UNLISTED_PATHS_LIMIT
 } from '../../shared/search-everywhere-api'
 import { fileIndex, type IndexedFolder } from '../search/file-index'
-import { workspaceStore } from '../workspace/workspace-store'
+import { fileRoots } from '../files/file-roots'
 import { handleTrusted } from './trusted-ipc'
 
+// The workspace's folders and its projects' linked worktrees, as the Files tree shows them.
 const workspaceFolders = async (): Promise<IndexedFolder[]> =>
-  (await workspaceStore.view()).folders
-    .filter((folder) => !folder.missing)
-    .map((folder) => ({ path: folder.path, excluded: folder.excluded }))
+  (await fileRoots.current()).map((root) => ({
+    path: root.path,
+    excluded: root.excluded.map((folder) => relative(root.path, folder))
+  }))
 
 /** Set by the first search, which starts the index; cleared if starting it failed, to try again. */
 let following: Promise<void> | null = null
@@ -25,7 +27,7 @@ function startIndex(): Promise<void> {
 }
 
 export function registerSearchEverywhereIpc(): void {
-  workspaceStore.onChange(() => {
+  fileRoots.onChange(() => {
     if (following === null) return
     fileIndex.update(workspaceFolders).catch((error: unknown) => {
       console.error('Following the workspace for Search Everywhere failed:', error)

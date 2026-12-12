@@ -104,9 +104,10 @@ export function parseRipgrepLine(line: string, limit = SEARCH_MATCH_LIMIT): Ripg
     if (!isPlainObject(submatch)) continue
     const { start, end } = submatch
     if (typeof start !== 'number' || typeof end !== 'number') continue
-    if (start < byteAt || end < start || end > bytes.length) continue
+    if (start < byteAt || end < start || start > bytes.length) continue
     const from = columnOf(start)
-    const to = columnOf(end)
+    // A match running into a CRLF line's \r ends with the text, which leaves the line break out.
+    const to = columnOf(Math.min(end, bytes.length))
     const textStart = cut ? Math.max(0, from - LINE_TEXT_BEFORE) : 0
     matches.push({
       line: lineNumber,

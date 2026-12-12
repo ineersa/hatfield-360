@@ -1,3 +1,5 @@
+import { fileTreeRoots, treeRoots } from '@/components/files/file-tree-rows'
+import { useFileTreeStore } from '@/state/file-tree-store'
 import { startSlowTaskReports } from '@/lib/slow-task-reports'
 import { useEffect, useRef } from 'react'
 import { MailboxDialog } from '@/components/mailbox/MailboxDialog'
@@ -76,6 +78,14 @@ export function AppShell(): React.JSX.Element {
   useEffect(() => connectLanguageServerSettings(), [connectLanguageServerSettings])
   useEffect(() => connectLayout(), [connectLayout])
   useEffect(() => connectFilesSession(), [])
+  // The tree's roots follow the workspace with the Files panel closed too: tab actions and links use them.
+  const folders = useWorkspaceStore((state) => state.workspace?.folders)
+  const projects = useWorktreeStore((state) => state.projects)
+  const setTreeRoots = useFileTreeStore((state) => state.setRoots)
+  useEffect(
+    () => setTreeRoots(fileTreeRoots(treeRoots(folders ?? [], projects))),
+    [folders, projects, setTreeRoots]
+  )
   useEffect(() => connectHunkOpen(), [])
   useEffect(() => startSlowTaskReports(), [])
   useEffect(() => window.desktop.subscribeShowSettings(openSettings), [openSettings])

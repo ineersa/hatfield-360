@@ -15,6 +15,7 @@ import {
   untrackedPathspecs,
   untrackedTargets
 } from './source-control'
+import { runGitWithOutput } from './git-command'
 
 /** One stash per record: its commit, git's reflog subject and when it was made. */
 const LIST_FORMAT = '%H%x00%gs%x00%ct%x1e'
@@ -158,6 +159,10 @@ async function stashRef(root: string, id: string): Promise<string | null> {
   return index === -1 ? null : `stash@{${index}}`
 }
 
+/** A git command whose message is matched in English, whatever the user's language. */
+const matched = (root: string, args: string[], signal?: AbortSignal) =>
+  runGitWithOutput(root, args, { parsed: true, signal })
+
 const GONE: GitOutcome = {
   ok: false,
   output: 'That stash is no longer there: it was popped or dropped meanwhile.'
@@ -174,7 +179,7 @@ const DROPPED = /^Dropped .* \(([0-9a-f]{40,64})\)$/m
 async function dropById(root: string, id: string, signal?: AbortSignal): Promise<GitOutcome> {
   const ref = await stashRef(root, id)
   if (ref === null) return GONE
-  const dropped = outcome(await run(root, ['stash', 'drop', ref], undefined, signal))
+  const dropped = outcome(await matched(root, ['stash', 'drop', ref], signal))
   const other = DROPPED.exec(dropped.output)?.[1]
   if (!dropped.ok || other === undefined || other === id) return dropped
   const subject = await query(root, ['log', '-1', '--format=%s', other])
@@ -202,7 +207,7 @@ export async function unstash(
   const stash = stashId(id)
   if ((await stashRef(root, stash)) === null) return GONE
   // The commit itself, never stash@{n}: what is applied can't be another stash.
-  let applied = outcome(await run(root, ['stash', 'apply', '--index', stash], undefined, signal))
+  let applied = outcome(await matched(root, ['stash', 'apply', '--index', stash], signal))
   // The index changed since (a staged file the stash also holds): git touched nothing.
   if (!applied.ok && !applied.cancelled && /Try without --index/.test(applied.output))
     applied = outcome(await run(root, ['stash', 'apply', stash], undefined, signal))

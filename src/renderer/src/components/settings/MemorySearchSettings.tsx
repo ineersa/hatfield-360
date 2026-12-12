@@ -22,9 +22,11 @@ export function MemorySearchSettings(): React.JSX.Element {
     const nextUrl = data.get('url')
     const nextVariable = data.get('tokenVariable')
     if (typeof nextUrl !== 'string' || typeof nextVariable !== 'string') return
-    const saved =
-      (await update('memory.librarianUrl', nextUrl.trim())) &&
-      (await update('memory.librarianTokenVariable', nextVariable.trim()))
+    // Saved together or not at all: an endpoint kept with the old token variable would be used.
+    const previousUrl = url
+    const urlSaved = await update('memory.librarianUrl', nextUrl.trim())
+    const saved = urlSaved && (await update('memory.librarianTokenVariable', nextVariable.trim()))
+    if (urlSaved && !saved) await update('memory.librarianUrl', previousUrl)
     setError(
       saved
         ? null

@@ -94,7 +94,8 @@ export class Workers {
   readonly #retired = new Map<string, { worker: OpenWorker; launch: LaunchStatus }>()
   readonly #ownership = new LeadOwnership()
   readonly #resuming = new Set<string>()
-  #reading = false
+  /** Workers whose transcript or reply a read is going through, one file read per worker at a time. */
+  readonly #reading = new Set<string>()
   /** Starts and resumes in flight per lead session, so they count toward the cap before they open. */
   readonly #starting = new Map<string, number>()
   /** Notices for a lead whose pane is closed, by lead session, until its conversation is open again. */
@@ -540,12 +541,15 @@ export class Workers {
     if (!target) return refused(request.id, 'unknown-worker')
     const worker = this.#open.get(target.launchId) ?? this.#retired.get(name)?.worker
     if (!worker || worker.lead !== lead.session) return refused(request.id, 'not-your-worker')
-    if (this.#reading) return refused(request.id, 'rate-limited')
-    this.#reading = true
+    // Status is read from memory; only file reads are limited, one at a time per worker.
+    if ((request.view ?? 'status') === 'status')
+      return await this.#readView(name, worker, target, request)
+    if (this.#reading.has(name)) return refused(request.id, 'rate-limited')
+    this.#reading.add(name)
     try {
       return await this.#readView(name, worker, target, request)
     } finally {
-      this.#reading = false
+      this.#reading.delete(name)
     }
   }
 

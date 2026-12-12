@@ -46,7 +46,9 @@ export function resumeRecentConversation(
     split &&
     store.activeTabId &&
     terminalTabControllers.get(store.activeTabId)?.splitConversation(agent, cwd)
-  )
+  ) {
+    useShellLayoutStore.getState().showAgents()
     return
+  }
   store.openTerminal(cwd, agent)
 }

@@ -210,6 +210,30 @@ test('a project and its linked worktree can both be roots', async () => {
   }
 })
 
+test("Go to File finds files in a project's linked worktrees", async () => {
+  const [projects, cleanProjects] = await makeProjectsDir()
+  const app = makeRepo(projects, 'app')
+  const feature = join(projects, 'app-feature')
+  git(app, 'worktree', 'add', '-q', '-b', 'feature', feature)
+  await writeFile(join(feature, 'feature-only.txt'), '')
+  const [userData, cleanUserData] = await seedWorkspace([{ path: app, kind: 'project' }])
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showView(page, 'Files')
+        await item(page, 'app main').click()
+        // Listed under the project once main knows the worktree.
+        await expect(item(page, 'feature worktree app-feature')).toBeVisible()
+        await expect(await goToFile(page, 'feature-only')).toHaveText([/^feature-only\.txt/])
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanProjects()
+  }
+})
+
 test('the file tree reloads disk changes and git ignore rules in expanded folders', async () => {
   const [projects, cleanProjects] = await makeProjectsDir()
   const repo = makeRepo(projects, 'app')
@@ -688,6 +712,9 @@ test('rows are selected as ranges and all at once, and can be renamed and moved 
         await page.keyboard.press('Escape')
         await expect(name).toHaveCount(0)
         await expect(item(page, 'd.md')).toBeVisible()
+        // An open file's tab follows it to its new name.
+        await openFile(page, 'a.md')
+        await expect(tab(page, 'a.md')).toHaveAttribute('aria-selected', 'true')
         await contextMenu(page, item(page, 'a.md'), 'Rename…')
         await expect(tree(page).getByRole('textbox', { name: 'New name for a.md' })).toBeFocused()
         await page.keyboard.type('intro')
@@ -695,6 +722,8 @@ test('rows are selected as ranges and all at once, and can be renamed and moved 
         await expect(item(page, 'intro.md')).toHaveAttribute('aria-selected', 'true')
         expect(await readFile(join(root, 'intro.md'), 'utf8')).toBe('a.md')
         await expect(item(page, 'a.md')).toHaveCount(0)
+        await expect(tab(page, 'intro.md')).toHaveAttribute('aria-selected', 'true')
+        await expect(tab(page, 'a.md')).toHaveCount(0)
       },
       { userDataDir: userData, env: { XDG_DATA_HOME: dataHome } }
     )

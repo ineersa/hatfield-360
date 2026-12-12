@@ -57,6 +57,7 @@ export class AgentMailServer {
   readonly #rate = new PairRateLimit()
   #server: Server | undefined
   #directory: string | undefined
+  #loaded: Promise<void> | undefined
   #path: Promise<string | undefined> | undefined
   #sweep: NodeJS.Timeout | undefined
   /** The one connection per launch that mail is pushed to. */
@@ -109,13 +110,14 @@ export class AgentMailServer {
   start(parent = '/tmp'): Promise<string | undefined> {
     this.#path ??= this.#listen(parent).catch((error: unknown) => {
       console.error('Agent mail listener failed:', error)
+      // The next launch tries again rather than going without mail for the app's life.
+      this.#path = undefined
       return undefined
     })
     return this.#path
   }
 
-  async #listen(parent: string): Promise<string | undefined> {
-    if (process.platform !== 'linux' && process.platform !== 'darwin') return undefined
+  async #load(): Promise<void> {
     try {
       await this.#names.load()
     } catch (error) {
@@ -125,15 +127,27 @@ export class AgentMailServer {
     }
     await this.#workers.load()
     for (const launch of this.#live()) this.#observeConversation(launch.launchId)
+  }
+
+  async #listen(parent: string): Promise<string | undefined> {
+    if (process.platform !== 'linux' && process.platform !== 'darwin') return undefined
+    // Loaded once: a retry after a failed listen must not restore names and workers twice.
+    await (this.#loaded ??= this.#load())
     const directory = await mkdtemp(join(await realpath(parent), 'h360-'))
-    this.#directory = directory
-    await chmod(directory, 0o700)
     const path = join(directory, 'mail')
     const server = createServer((socket) => this.#connect(socket))
-    const listening = once(server, 'listening')
-    server.listen(path)
-    await listening
-    await chmod(path, 0o600)
+    try {
+      await chmod(directory, 0o700)
+      const listening = once(server, 'listening')
+      server.listen(path)
+      await listening
+      await chmod(path, 0o600)
+    } catch (error) {
+      server.close()
+      await rm(directory, { recursive: true, force: true })
+      throw error
+    }
+    this.#directory = directory
     this.#server = server
     this.#unsubscribe = this.#status.subscribe((change) => {
       if (change.kind === 'exited') this.#closed(change.launchId, change.reason, change.error)

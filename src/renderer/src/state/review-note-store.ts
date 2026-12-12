@@ -38,7 +38,8 @@ export const useReviewNoteStore = create<ReviewNoteState>((set, get) => ({
   cancel: () => set({ draft: null }),
   send: async (text) => {
     const draft = get().draft
-    if (!draft || text.trim() === '') return
+    // Sent once: a second Enter while it goes would add the note twice.
+    if (!draft || draft.status.kind === 'sending' || text.trim() === '') return
     const update = (status: ReviewNoteDraft['status']): void =>
       set((state) => (state.draft?.id === draft.id ? { draft: { ...draft, status } } : {}))
     update({ kind: 'sending' })

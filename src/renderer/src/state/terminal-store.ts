@@ -1,5 +1,5 @@
 import type { SavedTerminalTab } from '../../../shared/terminal-workspace-api'
-import { AGENT_PROVIDERS, type AgentLaunch } from '../../../shared/agent-api'
+import { AGENT_PROVIDERS, type AgentLaunch, type AgentProvider } from '../../../shared/agent-api'
 import { create } from 'zustand'
 import { useShellLayoutStore } from './shell-layout-store'
 import { useAgentSessionStore } from './agent-session-store'
@@ -14,7 +14,10 @@ export type TerminalTab = {
   title: string
   /** The folder new shells in this tab start in; null for the home folder. */
   cwd: string | null
+  /** What the tab's first pane launches; restored tabs launch from `saved` instead. */
   agent?: AgentLaunch
+  /** The agent the tab opened with, shown as the strip's icon. */
+  provider?: AgentProvider
   saved?: SavedTerminalTab
   generation?: number
 }
@@ -40,6 +43,11 @@ type TerminalState = {
   closeTab: (id: string) => void
   activateTab: (id: string) => void
   cycleTab: (step: 1 | -1) => void
+}
+
+/** The title an agent tab carries: its provider, then its folder. */
+export function tabTitle(label: string, provider: AgentProvider | undefined): string {
+  return provider ? `${AGENT_PROVIDERS[provider]} · ${label}` : label
 }
 
 function folderName(path: string): string {
@@ -79,9 +87,9 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     const tab: TerminalTab = {
       id: crypto.randomUUID(),
       label,
-      title: agent ? `${AGENT_PROVIDERS[agent.provider]} · ${label}` : label,
+      title: tabTitle(label, agent?.provider),
       cwd,
-      ...(agent ? { agent } : {})
+      ...(agent ? { agent, provider: agent.provider } : {})
     }
     set((state) => ({
       tabs: [...state.tabs, tab],
@@ -91,11 +99,13 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   },
   closeTab: (id) => {
     set((state) => {
-      const index = state.tabs.findIndex((tab) => tab.id === id)
+      // The neighbour to the left in the strip takes over, as in browsers and IDEs.
+      const sessions = useAgentSessionStore.getState().sessions
+      const strip = stripOrder(state.tabs, pinnedTabIds(state.tabTerminals, sessions, state.pinned))
+      const index = strip.findIndex((tab) => tab.id === id)
       if (index === -1) return state
       const tabs = state.tabs.filter((tab) => tab.id !== id)
-      // The neighbour to the left takes over, as in browsers and IDEs.
-      const neighbour = tabs[Math.max(0, index - 1)]
+      const neighbour = strip.filter((tab) => tab.id !== id)[Math.max(0, index - 1)]
       const activeTabId = state.activeTabId === id ? (neighbour?.id ?? null) : state.activeTabId
       const paneByTab = { ...state.paneByTab }
       delete paneByTab[id]

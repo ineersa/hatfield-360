@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { tab, typeAtEnd } from './editor-page'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
 
@@ -108,6 +109,56 @@ test('entries move and copy by dragging, Cut, Copy and Paste, and drops from out
         await expect(item(page, 'outside.txt')).toHaveAttribute('aria-selected', 'true')
         expect(await readFile(join(drafts, 'outside.txt'), 'utf8')).toBe('from the file manager')
         expect(await readFile(outside, 'utf8')).toBe('from the file manager')
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanProjects()
+  }
+})
+
+test("an open file's unsaved changes survive a paste into its own folder and a move into a dependency folder", async () => {
+  const [projects, cleanProjects] = await makeTempDir('projects')
+  const root = join(await realpath(projects), 'notes')
+  const vendor = join(root, 'vendor')
+  await mkdir(vendor, { recursive: true })
+  await writeFile(join(root, 'a.md'), 'saved')
+  const [userData, cleanUserData] = await seedWorkspace([{ path: root, kind: 'folder' }])
+  try {
+    await withApp(
+      async (_app, page) => {
+        await page
+          .getByRole('navigation', { name: 'Views' })
+          .getByRole('button', { name: 'Files', exact: true })
+          .click()
+        await item(page, 'notes').click()
+        await item(page, 'a.md').dblclick()
+        await typeAtEnd(page, ' draft')
+        await expect(tab(page, 'a.md, unsaved')).toBeVisible()
+
+        // Cut and Paste into the folder it is in leaves the file, and its tab, where they were.
+        await item(page, 'a.md').click()
+        await page.keyboard.press('ControlOrMeta+KeyX')
+        await item(page, 'notes').click()
+        await page.keyboard.press('ControlOrMeta+KeyV')
+        await expect(item(page, 'a.md')).toHaveAttribute('aria-selected', 'true')
+        await expect(tab(page, 'a.md, unsaved')).toBeVisible()
+        expect(await listed(root)).toEqual(['a.md', 'vendor'])
+
+        // Moved into a dependency folder, the tab can't save there: closing with Save keeps it.
+        await item(page, 'a.md').dragTo(item(page, 'vendor'))
+        expect(await listed(vendor)).toEqual(['a.md'])
+        await expect(tab(page, 'a.md, unsaved')).toBeVisible()
+        await page.getByRole('button', { name: 'Close a.md' }).click()
+        const dialog = page.getByRole('alertdialog', { name: 'Save changes to a.md?' })
+        await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+        await expect(toast(page, "Couldn't save a.md")).toBeVisible()
+        await expect(tab(page, 'a.md, unsaved')).toBeVisible()
+        expect(await readFile(join(vendor, 'a.md'), 'utf8')).toBe('saved')
+        await page.getByRole('button', { name: 'Close a.md' }).click()
+        await dialog.getByRole('button', { name: "Don't Save" }).click()
+        await expect(tab(page, 'a.md')).toHaveCount(0)
       },
       { userDataDir: userData }
     )

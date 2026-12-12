@@ -3,6 +3,7 @@ import type { WorkspaceFolder } from '../../../../shared/workspace-api'
 import { projectRepositories } from '../../../../shared/project-repositories'
 import type { ProjectWorktrees, Worktree } from '../../../../shared/worktree-api'
 import { separatorOf } from '../editor/editor-tab-labels'
+import type { FileTreeRoot } from '@/state/file-tree-store'
 
 export type TreeWorktree = { path: string; name: string; branch: string }
 
@@ -74,6 +75,23 @@ export function treeRoots(
       nested
     }
   })
+}
+
+/** The roots the tree lists and watches: the workspace's folders that are there, with their worktrees. */
+export function fileTreeRoots(roots: TreeRoot[]): FileTreeRoot[] {
+  return roots
+    .filter((root) => !root.folder.missing)
+    .map((root) => ({
+      path: root.path,
+      kind: root.folder.kind,
+      worktrees: root.worktrees.map((tree) => tree.path),
+      nested: Object.fromEntries(
+        Object.entries(root.nested).map(([folder, trees]) => [
+          folder,
+          trees.map((tree) => tree.path)
+        ])
+      )
+    }))
 }
 
 /**

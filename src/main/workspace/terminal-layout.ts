@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path'
 import { isAgentProvider } from '../../shared/agent-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type { PaneLayout, TerminalLayout } from '../../shared/terminal-workspace-api'
+import { pinKey } from '../../shared/pinned-session'
 import { isTerminalId } from '../terminal/terminal-request'
 
 function string(value: unknown, limit: number): value is string {
@@ -105,8 +106,9 @@ export function parseTerminalLayout(
           : null
     })
   }
-  const pinned = sessionKeys(value.pinned)
-  const muted = sessionKeys(value.muted)
+  const legacy = legacyPinKeys(tabs)
+  const pinned = sessionKeys(value.pinned).map((key) => legacy.get(key) ?? key)
+  const muted = sessionKeys(value.muted).map((key) => legacy.get(key) ?? key)
   return {
     tabs,
     activeTabId:
@@ -116,4 +118,33 @@ export function parseTerminalLayout(
     ...(pinned.length ? { pinned } : {}),
     ...(muted.length ? { muted } : {})
   }
+}
+
+/**
+ * Pins and mutes saved before Hatfield's were scoped by folder named its project instead: each
+ * saved pane's old key, to its key now. A key that is still some pane's own, or that two panes'
+ * old keys share, is left as it is.
+ */
+function legacyPinKeys(tabs: TerminalLayout['tabs']): Map<string, string> {
+  const current = new Set<string>()
+  const moves = new Map<string, string | null>()
+  const visit = (node: PaneLayout): void => {
+    if (node.kind === 'split') {
+      visit(node.first)
+      visit(node.second)
+      return
+    }
+    const agent = node.agent
+    if (!agent) return
+    const key = pinKey({ ...agent, cwd: node.cwd })
+    if (key) current.add(key)
+    if (agent.provider !== 'hatfield' || !agent.providerSessionId || !key) return
+    const legacy = JSON.stringify(['hatfield', agent.providerSessionId, agent.project])
+    if (legacy === key) return
+    moves.set(legacy, moves.has(legacy) && moves.get(legacy) !== key ? null : key)
+  }
+  for (const tab of tabs) visit(tab.layout)
+  const keys = new Map<string, string>()
+  for (const [legacy, key] of moves) if (key !== null && !current.has(legacy)) keys.set(legacy, key)
+  return keys
 }

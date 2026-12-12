@@ -1,5 +1,5 @@
 import type { TerminalLayout } from '../../shared/terminal-workspace-api'
-import { constants, copyFile, readFile } from 'node:fs/promises'
+import { constants, copyFile, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { WorkspaceFolderKind } from '../../shared/workspace-api'
 import { writeFileAtomic } from '../files/atomic-write'
@@ -124,7 +124,7 @@ export async function writeWorkspaceFileKeepingOptions(
   return languageServers
 }
 
-export function writeWorkspaceFile(
+export async function writeWorkspaceFile(
   file: string,
   { folders, terminals, instructions, languageServers }: WorkspaceContents
 ): Promise<void> {
@@ -135,5 +135,7 @@ export function writeWorkspaceFile(
     ...(instructions === undefined ? {} : { instructions: toStoredFolderPath(instructions, file) }),
     ...(languageServers === undefined ? {} : { languageServers })
   }
-  return writeFileAtomic(file, serializeWorkspaceDocument(document))
+  // Written through a symlink, so it stays one and the file it names (the one locked) changes.
+  const target = await realpath(file).catch(() => file)
+  await writeFileAtomic(target, serializeWorkspaceDocument(document))
 }
