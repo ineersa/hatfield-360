@@ -21,6 +21,7 @@ export function workerPrompt(task: string, lead: string): string {
     'You are a worker: another assistant in Hatfield 360, your lead, started you for the task below.',
     ...leadAuthority(lead),
     `When you finish and become idle, your lead receives the first ${REPLY_LIMIT} characters of your reply and can use read_worker for detail. Don't also message it the result.`,
+    "If work you started is still running and will notify you when it finishes (a background command, a subagent), and nothing independent remains, end your turn: that is not completion, and the notification resumes this conversation. Your lead may still be sent that interim reply, so say what is pending, not that the task is done. Don't poll, sleep or repeat updates to keep the turn open.",
     `Use message_peer, addressed to "${MAIL_LEAD_ADDRESS}", only for a question you need answered to go on. Messages you send to your lead's other workers are copied to it.`,
     '',
     'Task from your lead:',
@@ -33,7 +34,8 @@ export function workerJoinedNotice(lead: string): string {
   return [
     `This conversation is now a worker in Hatfield 360: ${lead} is your lead.`,
     ...leadAuthority(lead),
-    `When your turn ends, your lead is sent your final reply. Address it as "${MAIL_LEAD_ADDRESS}" with message_peer.`
+    `When your turn ends, your lead is sent your final reply. Address it as "${MAIL_LEAD_ADDRESS}" with message_peer.`,
+    "If work that will notify you when it finishes is still running and nothing independent remains, end your turn: that is not completion. Say what is pending, not that the task is done, and don't poll or sleep to keep the turn open."
   ].join('\n')
 }
 
