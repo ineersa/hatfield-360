@@ -19,8 +19,12 @@ type WorkspaceState = {
   setFolderMultiRepo: (path: string, multiRepo: boolean) => Promise<void>
   setDirectoryExcluded: (path: string, excluded: boolean) => Promise<void>
   openWorkspaceFile: () => Promise<void>
+  newWorkspace: () => Promise<void>
   openRecent: (target: RecentTarget) => Promise<void>
   removeRecent: (target: RecentTarget) => Promise<void>
+  /** The status bar's Workspace Switcher menu is open. */
+  switcherOpen: boolean
+  setSwitcherOpen: (open: boolean) => void
 }
 
 const showNotice = followNotice((body) => ({ severity: 'error', title: 'Workspace', body }))
@@ -56,7 +60,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => {
     setDirectoryExcluded: (path, excluded) =>
       run(() => window.desktop.setDirectoryExcluded(path, excluded)),
     openWorkspaceFile: () => run(() => window.desktop.openWorkspaceFile()),
+    newWorkspace: () => run(() => window.desktop.newWorkspace()),
     openRecent: ({ kind, path }) => run(() => window.desktop.openRecent({ kind, path })),
-    removeRecent: ({ kind, path }) => run(() => window.desktop.removeRecent({ kind, path }))
+    removeRecent: ({ kind, path }) => run(() => window.desktop.removeRecent({ kind, path })),
+    switcherOpen: false,
+    setSwitcherOpen: (switcherOpen) => set({ switcherOpen })
   }
 })

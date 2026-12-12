@@ -2,8 +2,11 @@ import { Settings } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
 import { appShortcutLabel } from '@/lib/keymap-match'
+import { useAgentSessionStore } from '@/state/agent-session-store'
 import { useKeymapStore } from '@/state/keymap-store'
 import { useShellLayoutStore } from '@/state/shell-layout-store'
+import { useTerminalStore } from '@/state/terminal-store'
+import { waitingAgents } from '@/state/waiting-agents'
 import { SHELL_VIEWS } from './shell-views'
 import type { AppCommand } from '../../../../shared/keymap'
 import type { ShellViewId } from '../../../../shared/shell-layout-api'
@@ -22,6 +25,9 @@ export function ActivityBar(): React.JSX.Element {
   const openSettings = useShellLayoutStore((state) => state.openSettings)
   const closeSettings = useShellLayoutStore((state) => state.closeSettings)
   const keymap = useKeymapStore((state) => state.shell)
+  const sessions = useAgentSessionStore((state) => state.sessions)
+  const muted = useTerminalStore((state) => state.muted)
+  const waiting = waitingAgents(sessions, muted).length
 
   return (
     <nav
@@ -33,6 +39,8 @@ export function ActivityBar(): React.JSX.Element {
         const open = active && !panels[view.id].collapsed
         const command = VIEW_COMMANDS[view.id]
         const shortcut = command ? appShortcutLabel(keymap, command) : ''
+        // The Agents view lists its waiting agents itself; elsewhere its button carries a dot.
+        const attention = view.id === 'agents' && !active && waiting > 0
         return (
           <Tooltip key={view.id}>
             <TooltipTrigger asChild>
@@ -41,15 +49,27 @@ export function ActivityBar(): React.JSX.Element {
                 aria-label={view.label}
                 aria-pressed={active}
                 aria-expanded={active ? open : undefined}
+                aria-description={
+                  attention
+                    ? `${waiting} ${waiting === 1 ? 'agent needs' : 'agents need'} input`
+                    : undefined
+                }
                 onClick={() => activateView(view.id)}
                 className={cn(
-                  'flex size-activity-button items-center justify-center rounded-button text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                  'relative flex size-activity-button items-center justify-center rounded-button text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                   active && 'text-foreground',
                   open &&
                     'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground'
                 )}
               >
                 <view.Icon className="size-5.5" strokeWidth={1.75} aria-hidden />
+                {attention ? (
+                  <span
+                    aria-hidden
+                    data-testid="agents-attention"
+                    className="absolute top-1 right-1 size-2 rounded-full bg-warning ring-2 ring-frame"
+                  />
+                ) : null}
               </button>
             </TooltipTrigger>
             <TooltipContent side="right">

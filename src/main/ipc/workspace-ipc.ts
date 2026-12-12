@@ -12,6 +12,7 @@ import {
   pickAndOpenWorkspaceFile
 } from '../workspace/workspace-dialogs'
 import { workspaceStore } from '../workspace/workspace-store'
+import { launchNewWorkspaceInstance } from '../workspace/launch-instance'
 import { handleTrusted } from './trusted-ipc'
 
 function parseRecentTarget(value: unknown): RecentTarget {
@@ -106,6 +107,8 @@ export function registerWorkspaceIpc(): void {
   handleTrusted(WORKSPACE_CHANNELS.openFile, (event) =>
     pickAndOpenWorkspaceFile(BrowserWindow.fromWebContents(event.sender))
   )
+
+  handleTrusted(WORKSPACE_CHANNELS.newWorkspace, () => launchNewWorkspaceInstance())
 
   handleTrusted(WORKSPACE_CHANNELS.openRecent, (event, target) =>
     openRecentOrOfferRemoval(BrowserWindow.fromWebContents(event.sender), parseRecentTarget(target))

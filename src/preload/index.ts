@@ -94,6 +94,7 @@ const desktopApi: DesktopApi = {
   setDirectoryExcluded: (path, excluded) =>
     ipcRenderer.invoke(WORKSPACE_CHANNELS.setDirectoryExcluded, path, excluded),
   openWorkspaceFile: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.openFile),
+  newWorkspace: () => ipcRenderer.invoke(WORKSPACE_CHANNELS.newWorkspace),
   openRecent: (target) => ipcRenderer.invoke(WORKSPACE_CHANNELS.openRecent, target),
   removeRecent: (target) => ipcRenderer.invoke(WORKSPACE_CHANNELS.removeRecent, target),
   subscribeWorkspace: (callback) => {

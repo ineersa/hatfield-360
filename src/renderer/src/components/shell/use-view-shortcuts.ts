@@ -1,10 +1,17 @@
 import { useEffect } from 'react'
+import { keysTakenElsewhere } from '@/components/terminal/use-terminal-commands'
+import { jumpToNextWaitingAgent } from '@/components/workspace/jump-to-waiting-agent'
 import { appCommandForKey } from '@/lib/keymap-match'
 import { useKeymapStore } from '@/state/keymap-store'
 import { useNotificationStore } from '@/state/notification-store'
 import { useShellLayoutStore } from '@/state/shell-layout-store'
+import { useWorkspaceStore } from '@/state/workspace-store'
+import { openWorkspaceSwitcher } from './WorkspaceSwitcher'
 
-/** The keys that switch views, hide or show the side panel and toggle Notifications, from anywhere. */
+/**
+ * The keys that switch views, hide or show the side panel, toggle Notifications, jump to a waiting
+ * agent and open the Workspace Switcher, from anywhere.
+ */
 export function useViewShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -18,7 +25,12 @@ export function useViewShortcuts(): void {
           layout.showPanel(layout.activeView)
         } else layout.hidePanel(layout.activeView)
       } else if (command === 'toggle-notifications') useNotificationStore.getState().togglePanel()
-      else return
+      else if (command === 'next-waiting-agent' && !keysTakenElsewhere()) jumpToNextWaitingAgent()
+      else if (command === 'switch-workspace' && !keysTakenElsewhere()) {
+        if (useWorkspaceStore.getState().switcherOpen)
+          useWorkspaceStore.getState().setSwitcherOpen(false)
+        else openWorkspaceSwitcher()
+      } else return
       event.preventDefault()
       event.stopPropagation()
     }

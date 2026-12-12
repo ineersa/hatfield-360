@@ -1,4 +1,4 @@
-import { Columns2, Mail, Pin, PinOff, Plus, Rows2, SquareTerminal } from 'lucide-react'
+import { ChevronDown, Columns2, Mail, Pin, PinOff, Plus, Rows2, SquareTerminal } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { ScrollingTabList } from '@/components/shell/ScrollingTabList'
 import {
@@ -18,6 +18,8 @@ import { useKeymapStore } from '@/state/keymap-store'
 import { useTerminalStore } from '@/state/terminal-store'
 import { useAgentSessionStore } from '@/state/agent-session-store'
 import { useMailboxStore } from '@/state/mailbox-store'
+import { useWorkspaceStore } from '@/state/workspace-store'
+import { useWorktreeStore } from '@/state/worktree-store'
 import { closeUnlessPinned } from '@/state/pinned-close'
 import { isPinned, pinnedIn, pinnedTabIds, stripOrder } from '@/state/pinned-sessions'
 import { ContextMenuItem } from '@/components/ui/context-menu'
@@ -32,7 +34,9 @@ import { tabLabels } from '@/components/editor/editor-tab-labels'
 import type { AgentSession } from '../../../../shared/agent-api'
 import { pinKey } from '../../../../shared/pinned-session'
 import type { TerminalCommand } from '../../../../shared/terminal-api'
+import { NewSessionMenu, projectOf, type SessionTarget } from './NewSessionMenu'
 import { PinnedCloseDialog } from './PinnedCloseDialog'
+import { terminalTabControllers } from './terminal-tab-controllers'
 import { TerminalTabBody } from './TerminalTabBody'
 import { runTerminalCommand } from './use-terminal-commands'
 
@@ -67,6 +71,18 @@ function StripCommand({
       </TooltipContent>
     </Tooltip>
   )
+}
+
+/** Where New Session starts from the strip: the folder of the active tab's active pane, as New Terminal does. */
+function activeSessionTarget(): SessionTarget[] {
+  const { tabs, activeTabId } = useTerminalStore.getState()
+  const tab = tabs.find((each) => each.id === activeTabId)
+  if (!tab) return []
+  const cwd = terminalTabControllers.get(tab.id)?.activeCwd() ?? tab.cwd
+  const folders = useWorkspaceStore.getState().workspace?.folders ?? []
+  const project = projectOf(cwd, folders, useWorktreeStore.getState().projects)
+  const name = cwd === null ? 'Home folder' : (cwd.split(/[\\/]/).findLast(Boolean) ?? cwd)
+  return [{ name, cwd, project }]
 }
 
 const dots = {
@@ -278,6 +294,15 @@ export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element
         </ScrollingTabList>
         <div className="flex flex-1 items-center gap-0.5 px-2">
           <StripCommand command="new-terminal" label="New Terminal" icon={Plus} />
+          <NewSessionMenu label="New Session" targets={activeSessionTarget}>
+            <button
+              type="button"
+              aria-label="New Session"
+              className="-ml-0.5 flex h-icon-button shrink-0 items-center justify-center rounded-button px-0.5 text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=open]:bg-hover"
+            >
+              <ChevronDown className="size-3.5" aria-hidden />
+            </button>
+          </NewSessionMenu>
           <div className="flex-1" />
           <StripCommand command="split-right" label="Split Right" icon={Columns2} />
           <StripCommand command="split-down" label="Split Down" icon={Rows2} />

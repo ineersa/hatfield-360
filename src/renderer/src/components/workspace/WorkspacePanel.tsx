@@ -26,6 +26,7 @@ import {
   GitBranch,
   Lock,
   Pin,
+  Plus,
   Search,
   Trash2
 } from 'lucide-react'
@@ -47,6 +48,7 @@ import { useMemorySearchStore } from '@/state/memory-search-store'
 import { focusMemorySearch } from '@/components/memory/MemorySearchDialog'
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { OpenTerminalMenuContent } from '@/components/terminal/OpenTerminalMenuContent'
+import { NewSessionMenu } from '@/components/terminal/NewSessionMenu'
 import { focusActiveTerminal } from '@/components/terminal/use-terminal-commands'
 import {
   OpenFolderEmptyState,
@@ -591,11 +593,28 @@ export function WorkspacePanel(): React.JSX.Element {
   }
   // Action errors and notices show in the shell's workspace message; the panel shows why the workspace is read-only.
   const problem = workspace?.problem ?? null
+  // New Session starts in the project the panel is filtered to, else in a project picked from the menu.
+  const sessionTargets = folders
+    .filter((folder) => !folder.missing && (!scope || folder.path === scope))
+    .map((folder) => ({ name: folder.name, cwd: folder.path, project: folder.path }))
 
   return (
     <>
       <div className="flex h-panel-header shrink-0 items-center gap-1 pt-1 pr-2 pl-4">
         <h2 className="type-panel-title flex-1 truncate">Agents</h2>
+        <NewSessionMenu
+          label="New Session"
+          targets={() => sessionTargets}
+          disabled={sessionTargets.length === 0}
+        >
+          <button
+            type="button"
+            aria-label="New Session"
+            className="flex size-icon-button items-center justify-center rounded-button text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+          >
+            <Plus className="size-4.5" strokeWidth={1.75} aria-hidden />
+          </button>
+        </NewSessionMenu>
         <Tooltip>
           <TooltipTrigger asChild>
             <button
