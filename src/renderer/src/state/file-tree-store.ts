@@ -28,8 +28,11 @@ const allWorktrees = (root: FileTreeRoot): string[] => [
 ]
 
 type FileTreeState = {
-  /** The shown tree's roots, in order; empty while the Files panel is closed, so nothing is watched. */
+  /** The tree's roots, in order; kept while the Files panel is closed, for tab actions and links. */
   roots: FileTreeRoot[]
+  /** Whether the Files panel shows the tree: nothing is watched while it doesn't. */
+  shown: boolean
+  setShown: (shown: boolean) => void
   /** Expanded folders, kept while their parent is collapsed so they reopen as they were. */
   expanded: Record<string, boolean>
   listings: Record<string, DirectoryListing>
@@ -104,6 +107,9 @@ const parentOf = (path: string): string => {
   return cut <= 0 ? separator : path.slice(0, cut)
 }
 
+const isInsideAny = (path: string, folders: string[]): boolean =>
+  folders.some((folder) => path.startsWith(folder + separatorOf(folder)))
+
 const failed = (error: unknown): void => {
   notify({ severity: 'error', title: 'Files', body: mainErrorMessage(error) })
 }
@@ -149,7 +155,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => {
 
   /** Main watches exactly the folders the tree shows open. */
   const syncWatches = (): void => {
-    const open = shownOpenFolders()
+    const open = get().shown ? shownOpenFolders() : []
     const key = open.join('\0')
     if (key === watched) return
     watched = key
@@ -174,6 +180,24 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => {
     reportFailures(result, copy)
     const first = result.paths[0]
     if (first !== undefined) get().select(first, true)
+  }
+  /** Open tabs and expanded folders follow an entry the tree renamed or moved. */
+  const followMove = (from: string, to: string): void => {
+    const under = (path: string): boolean =>
+      path === from || path.startsWith(from + separatorOf(from))
+    set((state) => ({
+      expanded: Object.fromEntries(
+        Object.entries(state.expanded).map(([path, open]) => [
+          under(path) ? to + path.slice(from.length) : path,
+          open
+        ])
+      )
+    }))
+    // Loaded with the editor, which a tab under it already has.
+    if (useEditorTabStore.getState().tabs.some((tab) => under(tab.path)))
+      void import('@/components/editor/editor-documents').then(({ followMovedFile }) =>
+        followMovedFile(from, to)
+      )
   }
   const load = (path: string): void => {
     const request = ++requestCount
@@ -206,6 +230,15 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => {
 
   return {
     roots: [],
+    shown: false,
+    setShown: (shown) => {
+      if (get().shown === shown) return
+      set({ shown })
+      // Nothing was watched while the panel was closed: its open folders are listed fresh.
+      const stale = shown ? shownOpenFolders() : []
+      for (const path of stale) load(path)
+      if (stale.length === 0) syncWatches()
+    },
     expanded: {},
     listings: {},
     hideIgnored: false,
@@ -276,7 +309,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => {
     },
     rename: async (path, name) => {
       try {
-        await window.desktop.renamePath(path, name)
+        followMove(path, await window.desktop.renamePath(path, name))
         return true
       } catch (error) {
         failed(error)
@@ -309,7 +342,16 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => {
       settle(
         copy
           ? window.desktop.copyPathsInto(paths, folder)
-          : window.desktop.movePathsInto(paths, folder),
+          : window.desktop.movePathsInto(paths, folder).then((result) => {
+              const refused = new Set(result.failures.map((failure) => failure.path))
+              for (const path of paths) {
+                // One inside another moved entry went along with it.
+                if (refused.has(path) || isInsideAny(path, paths)) continue
+                const name = path.slice(parentOf(path).length + 1)
+                followMove(path, `${folder}${separatorOf(folder)}${name}`)
+              }
+              return result
+            }),
         [folder, ...(copy ? [] : paths.map(parentOf))],
         copy
       ),

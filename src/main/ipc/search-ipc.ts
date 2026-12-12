@@ -2,7 +2,7 @@ import type { WebContents } from 'electron'
 import { isPlainObject } from '../../shared/plain-object'
 import { SEARCH_CHANNELS, type SearchEvent, type SearchQuery } from '../../shared/search-api'
 import { fileRoots } from '../files/file-roots'
-import { resolveInsideRoots } from '../files/path-containment'
+import { isPathInside, resolveInsideRoots } from '../files/path-containment'
 import { startRipgrep } from '../search/ripgrep-search'
 import { SearchRuns } from '../search/search-runs'
 import { handleTrusted } from './trusted-ipc'
@@ -65,7 +65,13 @@ export function registerSearchIpc(): void {
     let excluded: string[] = []
     const scoped = Promise.all([searchPaths(query.scope), fileRoots.excludedPaths()]).then(
       ([found, folders]) => {
-        excluded = folders
+        // Find in Folder on an excluded folder (or one inside it) searches it all the same.
+        excluded =
+          query.scope.length === 0
+            ? folders
+            : folders.filter(
+                (folder) => !found.some((path) => path === folder || isPathInside(path, folder))
+              )
         return found
       }
     )

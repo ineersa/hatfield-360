@@ -933,8 +933,12 @@ export function FilesPanel(): React.JSX.Element {
     listedExclusions.current = exclusions
     for (const root of watchedRoots) reload(root.path)
   }, [exclusions, watchedRoots, reload])
-  // Closing the panel stops every watch; reopening lists its open folders fresh.
-  useEffect(() => () => setRoots([]), [setRoots])
+  // Closing the panel stops every watch, keeping the roots; reopening lists its open folders fresh.
+  const setShown = useFileTreeStore((state) => state.setShown)
+  useEffect(() => {
+    setShown(true)
+    return () => setShown(false)
+  }, [setShown])
 
   const { rows, hiddenIgnored } = useMemo(
     () => treeRows(roots, expanded, listings, hideIgnored),

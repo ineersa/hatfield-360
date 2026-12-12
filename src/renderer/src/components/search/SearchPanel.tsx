@@ -80,6 +80,7 @@ export function SearchPanel(): React.JSX.Element {
   const error = useSearchStore((state) => state.error)
   const focusRequest = useSearchStore((state) => state.focusRequest)
   const setQuery = useSearchStore((state) => state.setQuery)
+  const searchNow = useSearchStore((state) => state.searchNow)
   const cancel = useSearchStore((state) => state.cancel)
   const resume = useSearchStore((state) => state.resume)
   const openFile = useEditorTabStore((state) => state.open)
@@ -192,7 +193,8 @@ export function SearchPanel(): React.JSX.Element {
                 list.current?.focus()
               } else if (event.key === 'Enter') {
                 event.preventDefault()
-                open(active, true)
+                // Results of text still being typed are stale: Enter searches for it instead.
+                if (!searchNow()) open(active, true)
               }
             }}
             className="h-full min-w-0 flex-1 bg-transparent px-2 text-input-foreground outline-none"

@@ -15,6 +15,13 @@ monaco.editor.registerEditorOpener({
     const path = resource.fsPath
     if (selectionOrPosition) reveals.set(path, selectionOrPosition)
     useEditorTabStore.getState().open(path)
+    // From a peek into the file the editor already shows: its tab doesn't change, so it moves now.
+    const shown = monaco.editor
+      .getEditors()
+      .find(
+        (editor) => editor !== source && editor.getModel()?.uri.toString() === resource.toString()
+      )
+    if (shown && useEditorTabStore.getState().activePath === path) revealJumpTarget(shown, path)
     return true
   }
 })
