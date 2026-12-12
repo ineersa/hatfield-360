@@ -410,6 +410,9 @@ export const useHunkTabStore = create<HunkTabState>((set, get) => {
       if (tab !== undefined && pending.has(tab.id)) {
         // Shown once its hunk starts, if it hasn't read what to show yet.
         requestedFiles.set(tab.id, file)
+        quietTabs.add(tab.id)
+        changeRequests += 1
+        set({ changeDiff: null })
         return
       }
       if (tab === undefined) {
