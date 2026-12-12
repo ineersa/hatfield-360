@@ -289,5 +289,7 @@ export async function contextDiffs(
     diffs.push(diff)
     size += diff.length
   }
-  return `<diffs>\n${diffs.join('\n')}\n</diffs>`
+  // A diff carrying the closing marker, however cased or spaced, would end its own block early and
+  // let what follows pass as the app's words: there it is escaped.
+  return `<diffs>\n${diffs.join('\n').replace(/<(\/\s*diffs\s*)>/gi, '<\\$1>')}\n</diffs>`
 }

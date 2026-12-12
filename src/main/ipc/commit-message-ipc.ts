@@ -32,6 +32,11 @@ const running = new Map<number, AbortController>()
 const probes = new Map<number, AbortController>()
 /** Generations and reads not yet answered: a stopped one stops its agent before it answers. */
 const answering = new Set<Promise<unknown>>()
+/**
+ * Set when quitting begins: a request arriving from then on would start an agent that nothing
+ * stops.
+ */
+let quitting = false
 
 function answered<T>(answer: Promise<T>): Promise<T> {
   answering.add(answer)
@@ -101,13 +106,14 @@ async function generate(
   sender: Electron.WebContents,
   request: unknown
 ): Promise<CommitMessageOutcome> {
+  const cancelled: CommitMessageOutcome = { ok: false, output: '', cancelled: true }
+  if (quitting) return cancelled
   if (!isPlainObject(request) || typeof request.amend !== 'boolean')
     throw new Error('Invalid commit message request.')
   // Registered before anything is read, so a Stop that comes while git runs is not lost.
   const controller = new AbortController()
   running.get(sender.id)?.abort()
   running.set(sender.id, controller)
-  const cancelled: CommitMessageOutcome = { ok: false, output: '', cancelled: true }
   let provider: CommitMessageProvider = 'claude'
   try {
     const { root } = await workingTree(request.root)
@@ -158,6 +164,7 @@ async function hatfieldOptions(
   sender: Electron.WebContents,
   requested: unknown
 ): Promise<HatfieldOptionsOutcome> {
+  if (quitting) return { ok: false, error: 'The app is quitting.' }
   // A newer read, for another model, replaces this window's last one.
   const controller = new AbortController()
   probes.get(sender.id)?.abort()
@@ -191,9 +198,12 @@ export function registerCommitMessageIpc(): void {
   )
 }
 
-/** Stops every running generation, and so its agent, with the app. */
-/** Stops every generation and options read, and resolves once their agents have exited. */
+/**
+ * Stops every generation and options read, refuses those that arrive later, and resolves once their
+ * agents have exited.
+ */
 export async function endCommitMessageAgents(): Promise<void> {
+  quitting = true
   for (const controller of [...running.values(), ...probes.values()]) controller.abort()
   await Promise.allSettled(answering)
   await agentsStopped()
