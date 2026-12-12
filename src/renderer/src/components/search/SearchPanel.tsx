@@ -1,8 +1,11 @@
 import {
+  ALargeSmall,
   CaseSensitive,
   ChevronRight,
   PackageOpen,
   Regex,
+  Replace,
+  ReplaceAll,
   RotateCw,
   WholeWord,
   X
@@ -12,12 +15,21 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 
 import { separatorOf } from '@/components/editor/editor-tab-labels'
 import { FileTreeIcon } from '@/components/icons/FileTreeIcon'
 import { HidePanelButton } from '@/components/shell/HidePanelButton'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle
+} from '@/components/ui/alert-dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
 import { appShortcutLabel } from '@/lib/keymap-match'
 import { useEditorTabStore } from '@/state/editor-tab-store'
 import { useKeymapStore } from '@/state/keymap-store'
-import { useSearchStore } from '@/state/search-store'
+import { type ReplaceReport, useSearchStore } from '@/state/search-store'
 import { folderLabel, useNamedFolders } from '@/components/search/workspace-folder-label'
 import {
   SEARCH_MATCH_LIMIT,
@@ -45,14 +57,42 @@ function MatchText({ match }: { match: SearchMatch }): React.JSX.Element {
   )
 }
 
+const plural = (count: number, one: string, many: string): string =>
+  `${count} ${count === 1 ? one : many}`
+
+/** What the last replace did, and why any file was left as it was. */
+function ReplaceSummary({ report }: { report: ReplaceReport }): React.JSX.Element {
+  const { count, files, failures } = report
+  return (
+    <div role="status" aria-label="Replace result" className="type-hint flex flex-col gap-0.5">
+      <p className="break-words">
+        {count === 0
+          ? 'Nothing was replaced'
+          : `Replaced ${plural(count, 'occurrence', 'occurrences')} in ${plural(files, 'file', 'files')}`}
+        {failures.length > 0
+          ? `; couldn't replace in ${plural(failures.length, 'file', 'files')}:`
+          : ''}
+      </p>
+      {failures.map((failure) => (
+        <p key={failure.path} title={failure.path} className="break-words text-error">
+          {fileName(failure.path)}: {failure.error}
+        </p>
+      ))}
+    </div>
+  )
+}
+
 function OptionButton({
   label,
   pressed,
+  disabled = false,
   onClick,
   children
 }: {
   label: string
-  pressed: boolean
+  /** Null for an action rather than a toggle. */
+  pressed: boolean | null
+  disabled?: boolean
   onClick: () => void
   children: ReactNode
 }): React.JSX.Element {
@@ -62,10 +102,11 @@ function OptionButton({
         <button
           type="button"
           aria-label={label}
-          aria-pressed={pressed}
+          aria-pressed={pressed ?? undefined}
+          disabled={disabled}
           onClick={onClick}
           className={cn(
-            'flex size-small-icon-button shrink-0 items-center justify-center rounded-button text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+            'flex size-small-icon-button shrink-0 items-center justify-center rounded-button text-muted-foreground enabled:hover:bg-hover enabled:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-40',
             pressed && 'bg-selection-inactive text-foreground'
           )}
         >
@@ -87,16 +128,29 @@ export function SearchPanel(): React.JSX.Element {
   const limited = useSearchStore((state) => state.limited)
   const error = useSearchStore((state) => state.error)
   const focusRequest = useSearchStore((state) => state.focusRequest)
+  const focusField = useSearchStore((state) => state.focusField)
+  const searched = useSearchStore((state) => state.searched)
+  const replaceShown = useSearchStore((state) => state.replaceShown)
+  const replacement = useSearchStore((state) => state.replacement)
+  const preserveCase = useSearchStore((state) => state.preserveCase)
+  const replacing = useSearchStore((state) => state.replacing)
+  const replaceReport = useSearchStore((state) => state.replaceReport)
+  const setReplaceShown = useSearchStore((state) => state.setReplaceShown)
+  const setReplacement = useSearchStore((state) => state.setReplacement)
+  const setPreserveCase = useSearchStore((state) => state.setPreserveCase)
+  const replace = useSearchStore((state) => state.replace)
   const setQuery = useSearchStore((state) => state.setQuery)
   const searchNow = useSearchStore((state) => state.searchNow)
   const cancel = useSearchStore((state) => state.cancel)
   const resume = useSearchStore((state) => state.resume)
   const openFile = useEditorTabStore((state) => state.open)
-  const shortcut = appShortcutLabel(
-    useKeymapStore((state) => state.shell),
-    'find-in-files'
-  )
+  const keymap = useKeymapStore((state) => state.shell)
+  const shortcut = appShortcutLabel(keymap, 'find-in-files')
+  const replaceShortcut = appShortcutLabel(keymap, 'replace-in-files')
   const input = useRef<HTMLInputElement>(null)
+  const replaceInput = useRef<HTMLInputElement>(null)
+  // Replace All over more than one file, waiting for the user to confirm it.
+  const [confirming, setConfirming] = useState<SearchFileResult[] | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const generation = useSearchStore((state) => state.generation)
   const [chosen, setChosen] = useState({ generation: 0, index: 0 })
@@ -139,12 +193,20 @@ export function SearchPanel(): React.JSX.Element {
     shownSoFar += shownMatches(file).length
   }
   const count = files.reduce((total, file) => total + file.matches.length, 0)
+  // Only finished results: a replace never acts on a search still streaming in.
+  const canReplace = status === 'done' && searched !== null && !replacing && count > 0
+  const replaceAll = (): void => {
+    if (files.length > 1) setConfirming(files)
+    else void replace(files)
+  }
+  const confirmCount = (confirming ?? []).reduce((total, file) => total + file.matches.length, 0)
 
   useEffect(() => {
     if (focusRequest === 0) return
-    input.current?.focus()
-    input.current?.select()
-  }, [focusRequest])
+    const field = focusField === 'replace' ? replaceInput.current : input.current
+    field?.focus()
+    field?.select()
+  }, [focusRequest, focusField])
   // A search still running when the panel closes stops, and runs again when it opens.
   useEffect(() => {
     resume()
@@ -219,47 +281,91 @@ export function SearchPanel(): React.JSX.Element {
         <HidePanelButton view="search" />
       </div>
       <div className="flex shrink-0 flex-col gap-1.5 px-2 pb-2">
-        <div className="flex h-control items-center gap-0.5 rounded-component border border-input-border bg-input pr-1 focus-within:ring-2 focus-within:ring-ring">
-          <input
-            ref={input}
-            aria-label="Search text"
-            placeholder={shortcut ? `Search (${shortcut})` : 'Search'}
-            spellCheck={false}
-            value={query.text}
-            onChange={(event) => setQuery({ text: event.target.value })}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowDown' && count > 0) {
-                event.preventDefault()
-                list.current?.focus()
-              } else if (event.key === 'Enter') {
-                event.preventDefault()
-                // Results of text still being typed are stale: Enter searches for it instead.
-                if (!searchNow()) open(active, true)
-              }
-            }}
-            className="h-full min-w-0 flex-1 bg-transparent px-2 text-input-foreground outline-none"
-          />
-          <OptionButton
-            label="Match Case"
-            pressed={query.matchCase}
-            onClick={() => setQuery({ matchCase: !query.matchCase })}
+        <div className="flex gap-0.5">
+          <button
+            type="button"
+            aria-label="Replace"
+            aria-expanded={replaceShown}
+            onClick={() => setReplaceShown(!replaceShown)}
+            className="flex h-control w-4 shrink-0 items-center justify-center rounded-button text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
-            <CaseSensitive className="size-4" aria-hidden />
-          </OptionButton>
-          <OptionButton
-            label="Words"
-            pressed={query.wholeWord}
-            onClick={() => setQuery({ wholeWord: !query.wholeWord })}
-          >
-            <WholeWord className="size-4" aria-hidden />
-          </OptionButton>
-          <OptionButton
-            label="Regex"
-            pressed={query.regex}
-            onClick={() => setQuery({ regex: !query.regex })}
-          >
-            <Regex className="size-4" aria-hidden />
-          </OptionButton>
+            <ChevronRight className={cn('size-4', replaceShown && 'rotate-90')} aria-hidden />
+          </button>
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <div className="flex h-control items-center gap-0.5 rounded-component border border-input-border bg-input pr-1 focus-within:ring-2 focus-within:ring-ring">
+              <input
+                ref={input}
+                aria-label="Search text"
+                placeholder={shortcut ? `Search (${shortcut})` : 'Search'}
+                spellCheck={false}
+                value={query.text}
+                onChange={(event) => setQuery({ text: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === 'ArrowDown' && count > 0) {
+                    event.preventDefault()
+                    list.current?.focus()
+                  } else if (event.key === 'Enter') {
+                    event.preventDefault()
+                    // Results of text still being typed are stale: Enter searches for it instead.
+                    if (!searchNow()) open(active, true)
+                  }
+                }}
+                className="h-full min-w-0 flex-1 bg-transparent px-2 text-input-foreground outline-none"
+              />
+              <OptionButton
+                label="Match Case"
+                pressed={query.matchCase}
+                onClick={() => setQuery({ matchCase: !query.matchCase })}
+              >
+                <CaseSensitive className="size-4" aria-hidden />
+              </OptionButton>
+              <OptionButton
+                label="Words"
+                pressed={query.wholeWord}
+                onClick={() => setQuery({ wholeWord: !query.wholeWord })}
+              >
+                <WholeWord className="size-4" aria-hidden />
+              </OptionButton>
+              <OptionButton
+                label="Regex"
+                pressed={query.regex}
+                onClick={() => setQuery({ regex: !query.regex })}
+              >
+                <Regex className="size-4" aria-hidden />
+              </OptionButton>
+            </div>
+            {replaceShown ? (
+              <div className="flex items-center gap-1">
+                <div className="flex h-control min-w-0 flex-1 items-center gap-0.5 rounded-component border border-input-border bg-input pr-1 focus-within:ring-2 focus-within:ring-ring">
+                  <input
+                    ref={replaceInput}
+                    aria-label="Replace text"
+                    placeholder={replaceShortcut ? `Replace (${replaceShortcut})` : 'Replace'}
+                    spellCheck={false}
+                    value={replacement}
+                    onChange={(event) => setReplacement(event.target.value)}
+                    className="h-full min-w-0 flex-1 bg-transparent px-2 text-input-foreground outline-none"
+                  />
+                  <OptionButton
+                    label="Preserve Case"
+                    pressed={preserveCase && !query.regex}
+                    disabled={query.regex}
+                    onClick={() => setPreserveCase(!preserveCase)}
+                  >
+                    <ALargeSmall className="size-4" aria-hidden />
+                  </OptionButton>
+                </div>
+                <OptionButton
+                  label="Replace All"
+                  pressed={null}
+                  disabled={!canReplace}
+                  onClick={replaceAll}
+                >
+                  <ReplaceAll className="size-4" aria-hidden />
+                </OptionButton>
+              </div>
+            ) : null}
+          </div>
         </div>
         <div className="flex items-center gap-1">
           <input
@@ -302,6 +408,7 @@ export function SearchPanel(): React.JSX.Element {
             {error}
           </p>
         ) : null}
+        {replaceReport ? <ReplaceSummary report={replaceReport} /> : null}
       </div>
       {count > 0 ? (
         <div
@@ -354,6 +461,16 @@ export function SearchPanel(): React.JSX.Element {
                     {folderLabel(file.path, namedFolders)}
                   </span>
                   <span className="type-hint shrink-0">{file.matches.length}</span>
+                  {replaceShown ? (
+                    <OptionButton
+                      label={`Replace All in ${fileName(file.path)}`}
+                      pressed={null}
+                      disabled={!canReplace}
+                      onClick={() => void replace([file])}
+                    >
+                      <ReplaceAll className="size-3.5" aria-hidden />
+                    </OptionButton>
+                  ) : null}
                 </div>
               </FileResultMenu>
               {shownMatches(file).map((match, matchIndex) => {
@@ -381,6 +498,16 @@ export function SearchPanel(): React.JSX.Element {
                     >
                       <MatchText match={match} />
                       <span className="type-hint shrink-0">{match.line}</span>
+                      {replaceShown ? (
+                        <OptionButton
+                          label={`Replace ${fileName(file.path)} line ${match.line}`}
+                          pressed={null}
+                          disabled={!canReplace}
+                          onClick={() => void replace([{ path: file.path, matches: [match] }])}
+                        >
+                          <Replace className="size-3.5" aria-hidden />
+                        </OptionButton>
+                      ) : null}
                     </div>
                   </FileResultMenu>
                 )
@@ -389,6 +516,31 @@ export function SearchPanel(): React.JSX.Element {
           ))}
         </div>
       ) : null}
+      <AlertDialog
+        open={confirming !== null}
+        onOpenChange={(shown) => {
+          if (!shown) setConfirming(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>
+            Replace {plural(confirmCount, 'match', 'matches')} in{' '}
+            {plural(confirming?.length ?? 0, 'file', 'files')}?
+          </AlertDialogTitle>
+          <AlertDialogDescription className="break-words">
+            {replacement === ''
+              ? 'Each match is deleted.'
+              : `Each match is replaced with “${replacement}”.`}{' '}
+            Open tabs with unsaved changes are edited, not saved.
+          </AlertDialogDescription>
+          <AlertDialogFooter>
+            <AlertDialogAction primary onClick={() => void replace(confirming ?? [])}>
+              Replace All
+            </AlertDialogAction>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   )
 }

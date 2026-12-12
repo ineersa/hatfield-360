@@ -1,8 +1,18 @@
 import type { WebContents } from 'electron'
 import { isPlainObject } from '../../shared/plain-object'
-import { SEARCH_CHANNELS, type SearchEvent, type SearchQuery } from '../../shared/search-api'
+import { EDITOR_FILE_LIMITS } from '../../shared/editor-api'
+import {
+  SEARCH_CHANNELS,
+  SEARCH_MATCH_LIMIT,
+  type ReplaceFileOutcome,
+  type ReplaceFileRequest,
+  type ReplaceMatch,
+  type SearchEvent,
+  type SearchQuery
+} from '../../shared/search-api'
 import { fileRoots } from '../files/file-roots'
 import { isPathInside, resolveInsideRoots } from '../files/path-containment'
+import { replaceInFile } from '../search/replace-in-files'
 import { startRipgrep } from '../search/ripgrep-search'
 import { SearchRuns } from '../search/search-runs'
 import { handleTrusted } from './trusted-ipc'
@@ -37,6 +47,59 @@ function parseQuery(value: unknown): SearchQuery {
     throw new Error('Expected a list of folders')
   }
   return { text, regex, matchCase, wholeWord, fileMask, includeNonProject, scope }
+}
+
+const isPosition = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+
+function parseMatch(value: unknown): ReplaceMatch {
+  if (!isPlainObject(value)) throw new Error('Expected a match')
+  const { line, start, end } = value
+  if (!isPosition(line) || !isPosition(start) || !isPosition(end) || line < 1 || end < start) {
+    throw new Error('Expected where a match is')
+  }
+  return { line, start, end }
+}
+
+/** The files to replace in, with no more matches than one search finds. */
+function parseReplaceFiles(value: unknown): ReplaceFileRequest[] {
+  if (!Array.isArray(value) || value.length > SEARCH_MATCH_LIMIT) {
+    throw new Error('Expected the files to replace in')
+  }
+  let total = 0
+  return value.map((file: unknown) => {
+    if (!isPlainObject(file)) throw new Error('Expected a file to replace in')
+    const { path, matches, text } = file
+    if (typeof path !== 'string' || path === '') throw new Error('Expected a file path')
+    if (!Array.isArray(matches) || matches.length === 0) throw new Error('Expected matches')
+    total += matches.length
+    if (total > SEARCH_MATCH_LIMIT) throw new Error('Expected fewer matches')
+    if (
+      text !== undefined &&
+      (typeof text !== 'string' || text.length > EDITOR_FILE_LIMITS.editable)
+    ) {
+      throw new Error("Expected the tab's text")
+    }
+    const parsed = { path, matches: matches.map(parseMatch) }
+    return text === undefined ? parsed : { ...parsed, text }
+  })
+}
+
+async function replace(value: unknown): Promise<ReplaceFileOutcome[]> {
+  if (!isPlainObject(value)) throw new Error('Expected a replace request')
+  const query = parseQuery(value.query)
+  const { replacement, preserveCase } = value
+  if (typeof replacement !== 'string' || replacement.length > MAX_TEXT) {
+    throw new Error('Expected the replacement text')
+  }
+  if (typeof preserveCase !== 'boolean') throw new Error('Expected whether to preserve case')
+  const files = parseReplaceFiles(value.files)
+  const roots = (await fileRoots.current()).map((root) => root.path)
+  const options = { query, replacement, preserveCase: preserveCase && !query.regex }
+  const outcomes: ReplaceFileOutcome[] = []
+  // One file at a time: two paths can lead to the same file.
+  for (const file of files) outcomes.push(await replaceInFile(file, options, roots))
+  return outcomes
 }
 
 /** Where to search: the chosen folders once each is known to be inside the workspace, or every root. */
@@ -96,4 +159,6 @@ export function registerSearchIpc(): void {
   })
 
   handleTrusted(SEARCH_CHANNELS.cancel, (event) => runs.cancel(event.sender))
+
+  handleTrusted(SEARCH_CHANNELS.replace, (_event, request) => replace(request))
 }

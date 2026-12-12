@@ -251,6 +251,23 @@ function replaceText(model: monaco.editor.ITextModel, text: string): void {
   model.pushEditOperations([], [{ range, text: text.slice(start, text.length - end) }], () => null)
 }
 
+/** An open tab's text while it has unsaved changes, which Replace in Files edits instead of the file. */
+export function unsavedText(path: string): string | null {
+  const document = documents.get(path)
+  return document && isEdited(document) ? document.model.getValue() : null
+}
+
+/**
+ * Puts `after` in place of an open tab's text as one undoable edit, as long as the tab still holds
+ * `before`; false when it was edited, saved or closed since.
+ */
+export function replaceUnsavedText(path: string, before: string, after: string): boolean {
+  const document = documents.get(path)
+  if (!document || !isEdited(document) || document.model.getValue() !== before) return false
+  replaceText(document.model, after)
+  return true
+}
+
 /** The tab shows the file as it is on disk, with no unsaved edits left. */
 async function showDisk(path: string, document: EditorDocument, file: EditorFile): Promise<void> {
   const { setConflict, setDirty, setLoad } = useEditorTabStore.getState()

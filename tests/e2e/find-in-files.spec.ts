@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { editor, item, lines, openFile, showView, tab } from './editor-page'
+import { editor, item, lines, openFile, showView, tab, typeAtEnd } from './editor-page'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
 
@@ -11,6 +11,12 @@ const searchText = (page: Page) => panel(page).getByRole('textbox', { name: 'Sea
 const results = (page: Page) => panel(page).getByRole('listbox', { name: 'Results' })
 const summary = (page: Page) => panel(page).getByRole('status')
 const option = (page: Page, name: string) => panel(page).getByRole('button', { name })
+/** The search's own summary, beside a replace's. */
+const searchSummary = (page: Page) =>
+  panel(page)
+    .getByRole('status')
+    .filter({ hasNotText: /replace/i })
+const replaceReport = (page: Page) => panel(page).getByRole('status', { name: 'Replace result' })
 
 /** A git project with the word in its own files, an ignored folder and a dependency. */
 async function makeProject(): Promise<[string, () => Promise<void>]> {
@@ -205,6 +211,83 @@ test('results follow the workspace: a folder removed from it leaves them', async
           .click()
         await expect(summary(page)).toHaveText('3 matches in 2 files')
         await expect(results(page).getByRole('group', { name: 'notes.txt' })).toHaveCount(0)
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanProject()
+  }
+})
+
+test('Replace in Files replaces a match, a file and every file, editing unsaved tabs in place', async () => {
+  const [app, cleanProject] = await makeProject()
+  const src = join(app, 'src')
+  await writeFile(join(src, 'c.txt'), 'needle\r\nneedle\r\n')
+  await writeFile(join(src, 'd.ts'), 'export const needle = 5\n')
+  await writeFile(join(src, 'locked.ts'), 'needle\n')
+  await chmod(join(src, 'locked.ts'), 0o444)
+  const [userData, cleanUserData] = await seedWorkspace([{ path: app, kind: 'project' }])
+  const disk = (name: string) => readFile(join(src, name), 'utf8')
+  try {
+    await withApp(
+      async (_app, page) => {
+        await expect(page.getByRole('complementary', { name: 'Agents panel' })).toBeVisible()
+        // With nothing to search for yet, the key opens Replace with the search box taking the keys.
+        await page.keyboard.press('ControlOrMeta+Shift+KeyH')
+        await expect(searchText(page)).toBeFocused()
+        await expect(
+          panel(page).getByRole('button', { name: 'Replace', exact: true })
+        ).toHaveAttribute('aria-expanded', 'true')
+        await page.keyboard.type('needle')
+        await expect(searchSummary(page)).toHaveText('7 matches in 5 files')
+        await page.keyboard.press('ControlOrMeta+Shift+KeyH')
+        const replaceText = panel(page).getByRole('textbox', { name: 'Replace text' })
+        await expect(replaceText).toBeFocused()
+        await page.keyboard.type('pin')
+        await option(page, 'Preserve Case').click()
+
+        await results(page).getByRole('button', { name: 'Replace a.ts line 1' }).click()
+        await expect(replaceReport(page)).toHaveText('Replaced 1 occurrence in 1 file')
+        expect(await disk('a.ts')).toBe('export const pin = 1\n')
+        await expect(searchSummary(page)).toHaveText('6 matches in 4 files')
+
+        // Each match keeps its case.
+        await results(page).getByRole('button', { name: 'Replace All in b.ts' }).click()
+        await expect(replaceReport(page)).toHaveText('Replaced 2 occurrences in 1 file')
+        expect(await disk('b.ts')).toBe('// b\n\nexport const pin = 3\nexport const Pins = 4\n')
+        await expect(searchSummary(page)).toHaveText('4 matches in 3 files')
+
+        // A tab with unsaved changes gets the replacement in its text; its file waits for a save.
+        await results(page)
+          .getByRole('option', { name: /^d\.ts line 1:/ })
+          .click()
+        await expect(tab(page, 'd.ts')).toHaveAttribute('aria-selected', 'true')
+        await typeAtEnd(page, '// mine')
+        await expect(tab(page, 'd.ts, unsaved')).toBeVisible()
+
+        // Across files, it asks first; a read-only file is left alone and said so.
+        await panel(page).getByRole('button', { name: 'Replace All', exact: true }).click()
+        const confirm = page.getByRole('alertdialog')
+        await expect(confirm).toContainText('Replace 4 matches in 3 files?')
+        await saveScreenshot(page, 'replace-in-files-confirm')
+        await confirm.getByRole('button', { name: 'Replace All' }).click()
+        await expect(replaceReport(page)).toHaveText(
+          "Replaced 3 occurrences in 2 files; couldn't replace in 1 file:locked.ts: It is read-only."
+        )
+        expect(await disk('c.txt')).toBe('pin\r\npin\r\n')
+        expect(await disk('locked.ts')).toBe('needle\n')
+        expect(await disk('d.ts')).toBe('export const needle = 5\n')
+        await expect(lines(page)).toContainText('export const pin = 5')
+        await expect(tab(page, 'd.ts, unsaved')).toBeVisible()
+        // What is left on disk: the unsaved tab's file and the read-only one.
+        await expect(searchSummary(page)).toHaveText('2 matches in 2 files')
+        await saveScreenshot(page, 'replace-in-files')
+        // Saved, the tab writes the replacement with its own edits.
+        await lines(page).click()
+        await page.keyboard.press('ControlOrMeta+S')
+        await expect(tab(page, 'd.ts')).toBeVisible()
+        expect(await disk('d.ts')).toBe('export const pin = 5\n// mine')
       },
       { userDataDir: userData }
     )

@@ -1,0 +1,157 @@
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { replaceInFile, replaceMatches, type ReplaceOptions } from './replace-in-files'
+
+const plain = (text: string, replacement: string, change: object = {}): ReplaceOptions => ({
+  query: { text, regex: false, matchCase: true, wholeWord: false, ...change },
+  replacement,
+  preserveCase: false
+})
+
+describe('replaceMatches', () => {
+  it('replaces only the matches asked for, taking the text and the replacement literally', () => {
+    const text = 'a.b a.b axb\n$1 a.b\n'
+    const result = replaceMatches(
+      text,
+      [
+        { line: 1, start: 4, end: 7 },
+        { line: 2, start: 3, end: 6 }
+      ],
+      plain('a.b', '$1')
+    )
+    expect(result).toEqual({ text: 'a.b $1 axb\n$1 $1\n', count: 2 })
+  })
+
+  it("puts a regex match's groups, the whole match and dollar signs into the replacement", () => {
+    const result = replaceMatches(
+      'key-12 rest',
+      [{ line: 1, start: 0, end: 6 }],
+      plain(String.raw`(\w+)-(\d+)`, '$2_$1 [$&] $$5 $3', { regex: true })
+    )
+    expect(result.text).toBe('12_key [key-12] $5 $3 rest')
+  })
+
+  it('finds whole words and other cases as the search did, keeping the case of each match', () => {
+    const text = 'Needle needles NEEDLE needle'
+    const options: ReplaceOptions = {
+      ...plain('needle', 'pin', { matchCase: false, wholeWord: true }),
+      preserveCase: true
+    }
+    const result = replaceMatches(
+      text,
+      [
+        { line: 1, start: 0, end: 6 },
+        { line: 1, start: 15, end: 21 },
+        { line: 1, start: 22, end: 28 }
+      ],
+      options
+    )
+    expect(result).toEqual({ text: 'Pin needles PIN pin', count: 3 })
+  })
+
+  it('keeps CRLF line breaks, counting columns without them', () => {
+    const result = replaceMatches(
+      'one\r\ntwo two\r\nend',
+      [{ line: 2, start: 4, end: 7 }],
+      plain('two', 'three')
+    )
+    expect(result.text).toBe('one\r\ntwo three\r\nend')
+  })
+
+  it('counts only the matches still where the search found them', () => {
+    const result = replaceMatches(
+      'moved needle\n',
+      [
+        { line: 1, start: 0, end: 6 },
+        { line: 3, start: 0, end: 6 }
+      ],
+      plain('needle', 'pin')
+    )
+    expect(result).toEqual({ text: 'moved needle\n', count: 0 })
+  })
+
+  it('refuses a regex JavaScript cannot read', () => {
+    expect(() =>
+      replaceMatches('x', [{ line: 1, start: 0, end: 1 }], plain('(x', 'y', { regex: true }))
+    ).toThrow(/^Invalid regular expression/)
+  })
+})
+
+describe('replaceInFile', () => {
+  let dir: string
+  let root: string
+
+  beforeEach(async () => {
+    dir = await realpath(await mkdtemp(join(tmpdir(), 'hatfield-replace-')))
+    root = join(dir, 'root')
+    await mkdir(join(root, 'node_modules'), { recursive: true })
+    await writeFile(join(root, 'a.txt'), 'needle\n')
+    await writeFile(join(dir, 'secret.txt'), 'needle\n')
+  })
+
+  afterEach(() => rm(dir, { recursive: true, force: true }))
+
+  const at = [{ line: 1, start: 0, end: 6 }]
+  const options = plain('needle', 'pin')
+
+  it('writes the replaced text to a file inside the workspace', async () => {
+    const path = join(root, 'a.txt')
+    expect(await replaceInFile({ path, matches: at }, options, [root])).toEqual({
+      path,
+      status: 'written',
+      count: 1
+    })
+    expect(await readFile(path, 'utf8')).toBe('pin\n')
+  })
+
+  it("replaces in an open tab's unsaved text, leaving the file on disk alone", async () => {
+    const path = join(root, 'a.txt')
+    expect(
+      await replaceInFile({ path, matches: at, text: 'needle edited\n' }, options, [root])
+    ).toEqual({ path, status: 'edited', count: 1, text: 'pin edited\n' })
+    expect(await readFile(path, 'utf8')).toBe('needle\n')
+  })
+
+  it('leaves a file alone when its matches moved since the search', async () => {
+    const path = join(root, 'a.txt')
+    await writeFile(path, '\nneedle\n')
+    expect(await replaceInFile({ path, matches: at }, options, [root])).toEqual({
+      path,
+      status: 'failed',
+      error: 'It changed since the search: search again.'
+    })
+    expect(await readFile(path, 'utf8')).toBe('\nneedle\n')
+  })
+
+  it('refuses files outside the workspace, through a link too', async () => {
+    const link = join(root, 'link.txt')
+    await symlink(join(dir, 'secret.txt'), link)
+    for (const path of [join(dir, 'secret.txt'), link]) {
+      expect(await replaceInFile({ path, matches: at }, options, [root])).toEqual({
+        path,
+        status: 'failed',
+        error: 'Not inside the workspace.'
+      })
+    }
+    expect(await readFile(join(dir, 'secret.txt'), 'utf8')).toBe('needle\n')
+  })
+
+  it('refuses read-only files and files in dependency folders', async () => {
+    const locked = join(root, 'a.txt')
+    await chmod(locked, 0o444)
+    const dependency = join(root, 'node_modules', 'index.js')
+    await writeFile(dependency, 'needle\n')
+    expect(await replaceInFile({ path: locked, matches: at }, options, [root])).toMatchObject({
+      status: 'failed',
+      error: 'It is read-only.'
+    })
+    expect(await replaceInFile({ path: dependency, matches: at }, options, [root])).toMatchObject({
+      status: 'failed',
+      error: 'It is in a dependency folder, which is read-only here.'
+    })
+    expect(await readFile(locked, 'utf8')).toBe('needle\n')
+    expect(await readFile(dependency, 'utf8')).toBe('needle\n')
+  })
+})
