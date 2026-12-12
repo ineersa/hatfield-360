@@ -1,5 +1,4 @@
 import { create } from 'zustand'
-import { replaceUnsavedText, unsavedText } from '@/components/editor/editor-documents'
 import { mainErrorMessage } from '@/lib/main-error-message'
 import { focusedEditorSelection } from './editor-selection'
 import { useShellLayoutStore } from './shell-layout-store'
@@ -52,8 +51,8 @@ type SearchState = {
   setReplaceShown: (shown: boolean) => void
   setReplacement: (replacement: string) => void
   setPreserveCase: (preserveCase: boolean) => void
-  /** Replaces these results' matches with the replacement, then searches again. */
-  replace: (files: SearchFileResult[]) => Promise<void>
+  /** Replaces matches `query` found with the replacement, then searches again. */
+  replace: (files: SearchFileResult[], query: SearchQuery) => Promise<void>
   /** Stops the running search, to run again on `resume`. */
   cancel: () => void
   /** Runs a search the panel closing interrupted. */
@@ -155,10 +154,13 @@ export const useSearchStore = create<SearchState>((set, get) => {
     setReplaceShown: (replaceShown) => set({ replaceShown }),
     setReplacement: (replacement) => set({ replacement }),
     setPreserveCase: (preserveCase) => set({ preserveCase }),
-    replace: async (targets) => {
-      const { searched, replacement, preserveCase, replacing } = get()
-      if (searched === null || replacing || targets.length === 0) return
+    replace: async (targets, searched) => {
+      const { replacement, preserveCase, replacing } = get()
+      if (replacing || targets.length === 0) return
       set({ replacing: true, replaceReport: null })
+      // The editor loads with the first file opened, never for the shell.
+      const { replaceUnsavedText, unsavedText } =
+        await import('@/components/editor/editor-documents')
       // A tab with unsaved changes is edited in place, never written behind its back.
       const sent = new Map<string, string>()
       const files = targets.map((file) => {

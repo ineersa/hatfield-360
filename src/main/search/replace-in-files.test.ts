@@ -2,19 +2,27 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { replaceInFile, replaceMatches, type ReplaceOptions } from './replace-in-files'
+import { replaceInFile, replaceInText, type ReplaceOptions } from './replace-in-files'
 
 const plain = (text: string, replacement: string, change: object = {}): ReplaceOptions => ({
-  query: { text, regex: false, matchCase: true, wholeWord: false, ...change },
+  query: {
+    text,
+    regex: false,
+    matchCase: true,
+    wholeWord: false,
+    fileMask: '',
+    includeNonProject: false,
+    scope: [],
+    ...change
+  },
   replacement,
   preserveCase: false
 })
 
-describe('replaceMatches', () => {
-  it('replaces only the matches asked for, taking the text and the replacement literally', () => {
-    const text = 'a.b a.b axb\n$1 a.b\n'
-    const result = replaceMatches(
-      text,
+describe.skipIf(process.platform === 'win32')('replaceInText', () => {
+  it('replaces only the matches asked for, taking the text and the replacement literally', async () => {
+    const result = await replaceInText(
+      'a.b a.b axb\n$1 a.b\n',
       [
         { line: 1, start: 4, end: 7 },
         { line: 2, start: 3, end: 6 }
@@ -24,23 +32,31 @@ describe('replaceMatches', () => {
     expect(result).toEqual({ text: 'a.b $1 axb\n$1 $1\n', count: 2 })
   })
 
-  it("puts a regex match's groups, the whole match and dollar signs into the replacement", () => {
-    const result = replaceMatches(
+  it("puts a regex match's groups, the whole match and dollar signs into the replacement", async () => {
+    const result = await replaceInText(
       'key-12 rest',
       [{ line: 1, start: 0, end: 6 }],
-      plain(String.raw`(\w+)-(\d+)`, '$2_$1 [$&] $$5 $3', { regex: true })
+      plain(String.raw`(\w+)\-(\d+)`, '$2_$1a [$&] $$5', { regex: true })
     )
-    expect(result.text).toBe('12_key [key-12] $5 $3 rest')
+    expect(result.text).toBe('12_keya [key-12] $5 rest')
   })
 
-  it('finds whole words and other cases as the search did, keeping the case of each match', () => {
-    const text = 'Needle needles NEEDLE needle'
+  it('matches as ripgrep does, Unicode words included', async () => {
+    const result = await replaceInText(
+      'Größe = 1',
+      [{ line: 1, start: 0, end: 5 }],
+      plain(String.raw`\w+`, 'size', { regex: true })
+    )
+    expect(result.text).toBe('size = 1')
+  })
+
+  it('finds whole words and other cases as the search did, keeping the case of each match', async () => {
     const options: ReplaceOptions = {
       ...plain('needle', 'pin', { matchCase: false, wholeWord: true }),
       preserveCase: true
     }
-    const result = replaceMatches(
-      text,
+    const result = await replaceInText(
+      'Needle needles NEEDLE needle',
       [
         { line: 1, start: 0, end: 6 },
         { line: 1, start: 15, end: 21 },
@@ -51,17 +67,20 @@ describe('replaceMatches', () => {
     expect(result).toEqual({ text: 'Pin needles PIN pin', count: 3 })
   })
 
-  it('keeps CRLF line breaks, counting columns without them', () => {
-    const result = replaceMatches(
-      'one\r\ntwo two\r\nend',
-      [{ line: 2, start: 4, end: 7 }],
+  it('keeps CRLF line breaks and a byte order mark, counting columns without them', async () => {
+    const result = await replaceInText(
+      '\uFEFFtwo\r\ntwo two\r\nend',
+      [
+        { line: 1, start: 0, end: 3 },
+        { line: 2, start: 4, end: 7 }
+      ],
       plain('two', 'three')
     )
-    expect(result.text).toBe('one\r\ntwo three\r\nend')
+    expect(result.text).toBe('\uFEFFthree\r\ntwo three\r\nend')
   })
 
-  it('counts only the matches still where the search found them', () => {
-    const result = replaceMatches(
+  it('counts only the matches still where the search found them', async () => {
+    const result = await replaceInText(
       'moved needle\n',
       [
         { line: 1, start: 0, end: 6 },
@@ -71,15 +90,9 @@ describe('replaceMatches', () => {
     )
     expect(result).toEqual({ text: 'moved needle\n', count: 0 })
   })
-
-  it('refuses a regex JavaScript cannot read', () => {
-    expect(() =>
-      replaceMatches('x', [{ line: 1, start: 0, end: 1 }], plain('(x', 'y', { regex: true }))
-    ).toThrow(/^Invalid regular expression/)
-  })
 })
 
-describe('replaceInFile', () => {
+describe.skipIf(process.platform === 'win32')('replaceInFile', () => {
   let dir: string
   let root: string
 

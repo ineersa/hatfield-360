@@ -250,6 +250,8 @@ test('Replace in Files replaces a match, a file and every file, editing unsaved 
         await results(page).getByRole('button', { name: 'Replace a.ts line 1' }).click()
         await expect(replaceReport(page)).toHaveText('Replaced 1 occurrence in 1 file')
         expect(await disk('a.ts')).toBe('export const pin = 1\n')
+        // A row's button replaces without opening the file.
+        await expect(tab(page, 'a.ts')).toHaveCount(0)
         await expect(searchSummary(page)).toHaveText('6 matches in 4 files')
 
         // Each match keeps its case.

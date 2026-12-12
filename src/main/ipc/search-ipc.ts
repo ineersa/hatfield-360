@@ -74,12 +74,7 @@ function parseReplaceFiles(value: unknown): ReplaceFileRequest[] {
     if (!Array.isArray(matches) || matches.length === 0) throw new Error('Expected matches')
     total += matches.length
     if (total > SEARCH_MATCH_LIMIT) throw new Error('Expected fewer matches')
-    if (
-      text !== undefined &&
-      (typeof text !== 'string' || text.length > EDITOR_FILE_LIMITS.editable)
-    ) {
-      throw new Error("Expected the tab's text")
-    }
+    if (text !== undefined && typeof text !== 'string') throw new Error("Expected the tab's text")
     const parsed = { path, matches: matches.map(parseMatch) }
     return text === undefined ? parsed : { ...parsed, text }
   })
@@ -98,7 +93,17 @@ async function replace(value: unknown): Promise<ReplaceFileOutcome[]> {
   const options = { query, replacement, preserveCase: preserveCase && !query.regex }
   const outcomes: ReplaceFileOutcome[] = []
   // One file at a time: two paths can lead to the same file.
-  for (const file of files) outcomes.push(await replaceInFile(file, options, roots))
+  for (const file of files) {
+    outcomes.push(
+      file.text !== undefined && file.text.length > EDITOR_FILE_LIMITS.editable
+        ? {
+            path: file.path,
+            status: 'failed',
+            error: 'Its unsaved text is too large to replace in.'
+          }
+        : await replaceInFile(file, options, roots)
+    )
+  }
   return outcomes
 }
 

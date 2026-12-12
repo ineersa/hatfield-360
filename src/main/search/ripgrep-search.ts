@@ -63,7 +63,13 @@ export function ripgrepArgs(
 }
 
 type RipgrepMessage =
-  | { kind: 'match'; path: string; matches: SearchMatch[] }
+  | {
+      kind: 'match'
+      path: string
+      matches: SearchMatch[]
+      /** Each match's replacement, when ripgrep was given one with `--replace`. */
+      replacements: (string | null)[]
+    }
   /** Every match in the file has been reported. */
   | { kind: 'end'; path: string }
 
@@ -90,6 +96,7 @@ export function parseRipgrepLine(line: string, limit = SEARCH_MATCH_LIMIT): Ripg
   const bytes = Buffer.from(text, 'utf8')
   const cut = text.length > LINE_TEXT_LIMIT
   const matches: SearchMatch[] = []
+  const replacements: (string | null)[] = []
   // ripgrep's offsets are bytes; one pass turns them into editor columns, however many matches a
   // minified line has.
   let byteAt = 0
@@ -102,7 +109,7 @@ export function parseRipgrepLine(line: string, limit = SEARCH_MATCH_LIMIT): Ripg
   for (const submatch of submatches) {
     if (matches.length >= limit) break
     if (!isPlainObject(submatch)) continue
-    const { start, end } = submatch
+    const { start, end, replacement } = submatch
     if (typeof start !== 'number' || typeof end !== 'number') continue
     if (start < byteAt || end < start || start > bytes.length) continue
     const from = columnOf(start)
@@ -116,8 +123,11 @@ export function parseRipgrepLine(line: string, limit = SEARCH_MATCH_LIMIT): Ripg
       text: cut ? text.slice(textStart, textStart + LINE_TEXT_LIMIT) : text,
       textStart
     })
+    replacements.push(
+      isPlainObject(replacement) && typeof replacement.text === 'string' ? replacement.text : null
+    )
   }
-  return { kind: 'match', path: path.text, matches }
+  return { kind: 'match', path: path.text, matches, replacements }
 }
 
 export type SearchListener = {

@@ -1,5 +1,8 @@
+import { rgPath } from '@vscode/ripgrep'
+import { spawn } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access, readFile, stat } from 'node:fs/promises'
+import { createInterface } from 'node:readline'
 import { isDependencyFile } from '../../shared/dependency-folders'
 import type {
   ReplaceFileOutcome,
@@ -7,28 +10,10 @@ import type {
   ReplaceMatch,
   SearchQuery
 } from '../../shared/search-api'
+import { unpackedPath } from '../asar-unpacked-path'
 import { writeFileInRoots } from '../files/guarded-file'
 import { resolveInsideRoots } from '../files/path-containment'
-
-type MatchOptions = Pick<SearchQuery, 'text' | 'regex' | 'matchCase' | 'wholeWord'>
-
-/** A word character as ripgrep's Unicode `\w` has it. */
-const WORD = String.raw`[\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control}]`
-
-/** The search as a JavaScript regex, matching on one line what ripgrep matched there. */
-function searchRegExp(query: MatchOptions): RegExp {
-  const pattern = query.regex ? query.text : query.text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
-  // Like ripgrep's --word-regexp: no word character right before or after the match.
-  const source = query.wholeWord ? `(?<!${WORD})(?:${pattern})(?!${WORD})` : pattern
-  try {
-    return new RegExp(source, query.matchCase ? 'gu' : 'giu')
-  } catch (error) {
-    throw new Error(
-      `Invalid regular expression: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error }
-    )
-  }
-}
+import { parseRipgrepLine, ripgrepArgs, ripgrepError } from './ripgrep-search'
 
 /** `replacement` in the case `matched` was written in: all capitals, all lower case, or capitalised. */
 function withCaseOf(matched: string, replacement: string): string {
@@ -45,77 +30,113 @@ function withCaseOf(matched: string, replacement: string): string {
   return replacement
 }
 
-/** A regex replacement for one match: `$1`…`$99` its groups, `$&` all of it, `$$` a dollar sign. */
-function expandGroups(replacement: string, match: RegExpExecArray): string {
-  return replacement.replace(/\$(\$|&|\d{1,2})/g, (token, name: string) => {
-    if (name === '$') return '$'
-    if (name === '&') return match[0]
-    // `$10` with fewer than ten groups is `$1` then a 0, as in JavaScript's own replace.
-    const two = Number(name)
-    if (two > 0 && two < match.length) return match[two] ?? ''
-    const one = Number(name.charAt(0))
-    if (name.length === 2 && one > 0 && one < match.length)
-      return (match[one] ?? '') + name.charAt(1)
-    return token
-  })
+/**
+ * A replacement written as in JavaScript (`$1`, `$&`, `$$`) in ripgrep's syntax, where `$1a` would
+ * name a group `1a`.
+ */
+function ripgrepReplacement(replacement: string): string {
+  return replacement.replace(/\$(\$|&|\d+)/g, (_token, name: string) =>
+    name === '$' ? '$$' : `\${${name === '&' ? '0' : name}}`
+  )
 }
 
 export type ReplaceOptions = {
-  query: MatchOptions
+  query: SearchQuery
   replacement: string
   /** Plain text only: the replacement takes each match's case. */
   preserveCase: boolean
 }
 
-const positionKey = (start: number, end: number): string => `${start}:${end}`
+const positionKey = (line: number, start: number, end: number): string => `${line}:${start}:${end}`
+
+/**
+ * Every match ripgrep finds for the query in `text`, by position, with its replacement in regex
+ * mode. ripgrep itself matches, so the matches and groups are the ones the search found.
+ */
+function ripgrepMatches(
+  text: string,
+  options: ReplaceOptions
+): Promise<Map<string, string | null>> {
+  const args = ripgrepArgs(options.query, ['-'])
+  if (options.query.regex) {
+    args.splice(args.indexOf('--'), 0, `--replace=${ripgrepReplacement(options.replacement)}`)
+  }
+  const child = spawn(unpackedPath(rgPath), args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true
+  })
+  const found = new Map<string, string | null>()
+  let errors = ''
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    const message = parseRipgrepLine(line, Number.POSITIVE_INFINITY)
+    if (message?.kind !== 'match') return
+    message.matches.forEach((match, index) => {
+      found.set(
+        positionKey(match.line, match.start, match.end),
+        message.replacements[index] ?? null
+      )
+    })
+  })
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (chunk: string) => {
+    if (errors.length < 4096) errors += chunk
+  })
+  // ripgrep stops reading at a bad regex; the text it didn't take doesn't matter then.
+  child.stdin.on('error', () => undefined)
+  child.stdin.end(text)
+  return new Promise((resolve, reject) => {
+    child.on('error', reject)
+    // `close` waits for the output to be read to its end.
+    child.on('close', (code) => {
+      if (code === 0 || code === 1) resolve(found)
+      else reject(new Error(ripgrepError(errors)))
+    })
+  })
+}
 
 /**
  * `text` with the matches at `positions` (lines from 1, UTF-16 columns from 0, as the search
- * reports them) replaced, and how many were. A position the search no longer matches isn't
- * counted, so fewer than asked means the text changed since the search. Line breaks, CRLF
- * included, are kept as they are: matches never span them, as in ripgrep's line-by-line search.
+ * reports them) replaced, and how many were. A position ripgrep no longer matches isn't counted,
+ * so fewer than asked means the text changed since the search. Line breaks, CRLF included, and a
+ * byte order mark are kept as they are.
  */
-export function replaceMatches(
+export async function replaceInText(
   text: string,
   positions: readonly ReplaceMatch[],
   options: ReplaceOptions
-): { text: string; count: number } {
-  const wanted = new Map<number, Set<string>>()
-  for (const { line, start, end } of positions) {
-    const keys = wanted.get(line) ?? new Set<string>()
-    keys.add(positionKey(start, end))
-    wanted.set(line, keys)
+): Promise<{ text: string; count: number }> {
+  // ripgrep leaves a byte order mark out of its columns.
+  const bom = text.startsWith('﻿') ? '﻿' : ''
+  const body = text.slice(bom.length)
+  const found = await ripgrepMatches(body, options)
+  const wanted = new Map<number, Map<string, ReplaceMatch>>()
+  for (const position of positions) {
+    const onLine = wanted.get(position.line) ?? new Map<string, ReplaceMatch>()
+    onLine.set(positionKey(position.line, position.start, position.end), position)
+    wanted.set(position.line, onLine)
   }
-  const regex = searchRegExp(options.query)
-  const lines = text.split('\n')
+  const lines = body.split('\n')
   let count = 0
-  for (const [line, keys] of wanted) {
+  for (const [line, onLine] of wanted) {
     const whole = lines[line - 1]
     if (whole === undefined) continue
     const cr = whole.endsWith('\r')
-    const content = cr ? whole.slice(0, -1) : whole
-    let result = ''
-    let from = 0
-    regex.lastIndex = 0
-    for (let match = regex.exec(content); match !== null; match = regex.exec(content)) {
-      const start = match.index
-      const end = start + match[0].length
-      // An empty match moves on a character, so the search can't stall on it.
-      if (end === start)
-        regex.lastIndex = start + ((content.codePointAt(start) ?? 0) > 0xffff ? 2 : 1)
-      if (!keys.has(positionKey(start, end))) continue
+    let content = cr ? whole.slice(0, -1) : whole
+    // From the end of the line, so the columns of the matches before stay right.
+    const matches = [...onLine].toSorted(([, a], [, b]) => b.start - a.start)
+    for (const [key, { start, end }] of matches) {
+      if (!found.has(key) || end > content.length) continue
       const replaced = options.query.regex
-        ? expandGroups(options.replacement, match)
+        ? (found.get(key) ?? '')
         : options.preserveCase
-          ? withCaseOf(match[0], options.replacement)
+          ? withCaseOf(content.slice(start, end), options.replacement)
           : options.replacement
-      result += content.slice(from, start) + replaced
-      from = end
+      content = content.slice(0, start) + replaced + content.slice(end)
       count += 1
     }
-    lines[line - 1] = result + content.slice(from) + (cr ? '\r' : '')
+    lines[line - 1] = content + (cr ? '\r' : '')
   }
-  return { text: lines.join('\n'), count }
+  return { text: bom + lines.join('\n'), count }
 }
 
 const failed = (path: string, error: string): ReplaceFileOutcome => ({
@@ -136,7 +157,7 @@ export async function replaceInFile(
   roots: string[]
 ): Promise<ReplaceFileOutcome> {
   const { path, matches } = request
-  const wanted = new Set(matches.map((match) => `${match.line}:${match.start}:${match.end}`)).size
+  const wanted = new Set(matches.map(({ line, start, end }) => positionKey(line, start, end))).size
   const stale = 'It changed since the search: search again.'
   try {
     const real = await resolveInsideRoots(path, roots)
@@ -145,7 +166,7 @@ export async function replaceInFile(
       return failed(path, 'It is in a dependency folder, which is read-only here.')
     }
     if (request.text !== undefined) {
-      const edited = replaceMatches(request.text, matches, options)
+      const edited = await replaceInText(request.text, matches, options)
       if (edited.count !== wanted) {
         return failed(path, 'Its unsaved changes moved the matches: save it and search again.')
       }
@@ -163,7 +184,7 @@ export async function replaceInFile(
     if (bytes.includes(0) || !Buffer.from(text, 'utf8').equals(bytes)) {
       return failed(path, 'It is not UTF-8 text.')
     }
-    const replaced = replaceMatches(text, matches, options)
+    const replaced = await replaceInText(text, matches, options)
     if (replaced.count !== wanted) return failed(path, stale)
     const after = await stat(real)
     if (after.mtimeMs !== before.mtimeMs || after.size !== before.size) return failed(path, stale)

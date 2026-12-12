@@ -34,7 +34,8 @@ import { folderLabel, useNamedFolders } from '@/components/search/workspace-fold
 import {
   SEARCH_MATCH_LIMIT,
   type SearchFileResult,
-  type SearchMatch
+  type SearchMatch,
+  type SearchQuery
 } from '../../../../shared/search-api'
 
 const fileName = (path: string): string => path.slice(path.lastIndexOf(separatorOf(path)) + 1)
@@ -104,7 +105,12 @@ function OptionButton({
           aria-label={label}
           aria-pressed={pressed ?? undefined}
           disabled={disabled}
-          onClick={onClick}
+          // A result row's buttons act on the row's match without opening it.
+          onClick={(event) => {
+            event.stopPropagation()
+            onClick()
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
           className={cn(
             'flex size-small-icon-button shrink-0 items-center justify-center rounded-button text-muted-foreground enabled:hover:bg-hover enabled:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-40',
             pressed && 'bg-selection-inactive text-foreground'
@@ -150,7 +156,10 @@ export function SearchPanel(): React.JSX.Element {
   const input = useRef<HTMLInputElement>(null)
   const replaceInput = useRef<HTMLInputElement>(null)
   // Replace All over more than one file, waiting for the user to confirm it.
-  const [confirming, setConfirming] = useState<SearchFileResult[] | null>(null)
+  const [confirming, setConfirming] = useState<{
+    files: SearchFileResult[]
+    query: SearchQuery
+  } | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const generation = useSearchStore((state) => state.generation)
   const [chosen, setChosen] = useState({ generation: 0, index: 0 })
@@ -195,11 +204,17 @@ export function SearchPanel(): React.JSX.Element {
   const count = files.reduce((total, file) => total + file.matches.length, 0)
   // Only finished results: a replace never acts on a search still streaming in.
   const canReplace = status === 'done' && searched !== null && !replacing && count > 0
-  const replaceAll = (): void => {
-    if (files.length > 1) setConfirming(files)
-    else void replace(files)
+  /** Replaces matches of the shown results, by the query that found them. */
+  const replaceIn = (targets: SearchFileResult[]): void => {
+    if (searched !== null) void replace(targets, searched)
   }
-  const confirmCount = (confirming ?? []).reduce((total, file) => total + file.matches.length, 0)
+  const replaceAll = (): void => {
+    if (searched === null) return
+    if (files.length > 1) setConfirming({ files, query: searched })
+    else replaceIn(files)
+  }
+  const confirmFiles = confirming?.files ?? []
+  const confirmCount = confirmFiles.reduce((total, file) => total + file.matches.length, 0)
 
   useEffect(() => {
     if (focusRequest === 0) return
@@ -466,7 +481,7 @@ export function SearchPanel(): React.JSX.Element {
                       label={`Replace All in ${fileName(file.path)}`}
                       pressed={null}
                       disabled={!canReplace}
-                      onClick={() => void replace([file])}
+                      onClick={() => replaceIn([file])}
                     >
                       <ReplaceAll className="size-3.5" aria-hidden />
                     </OptionButton>
@@ -503,7 +518,7 @@ export function SearchPanel(): React.JSX.Element {
                           label={`Replace ${fileName(file.path)} line ${match.line}`}
                           pressed={null}
                           disabled={!canReplace}
-                          onClick={() => void replace([{ path: file.path, matches: [match] }])}
+                          onClick={() => replaceIn([{ path: file.path, matches: [match] }])}
                         >
                           <Replace className="size-3.5" aria-hidden />
                         </OptionButton>
@@ -525,7 +540,7 @@ export function SearchPanel(): React.JSX.Element {
         <AlertDialogContent>
           <AlertDialogTitle>
             Replace {plural(confirmCount, 'match', 'matches')} in{' '}
-            {plural(confirming?.length ?? 0, 'file', 'files')}?
+            {plural(confirmFiles.length, 'file', 'files')}?
           </AlertDialogTitle>
           <AlertDialogDescription className="break-words">
             {replacement === ''
@@ -534,7 +549,12 @@ export function SearchPanel(): React.JSX.Element {
             Open tabs with unsaved changes are edited, not saved.
           </AlertDialogDescription>
           <AlertDialogFooter>
-            <AlertDialogAction primary onClick={() => void replace(confirming ?? [])}>
+            <AlertDialogAction
+              primary
+              onClick={() => {
+                if (confirming) void replace(confirming.files, confirming.query)
+              }}
+            >
               Replace All
             </AlertDialogAction>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
