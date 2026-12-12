@@ -106,6 +106,48 @@ test('Ctrl/Cmd+Shift+L opens a new chat on Haiku whose answer links to the code 
   }
 })
 
+test('Notifications covers the chat without ending it, and the chat comes back in its place', async () => {
+  const [, userData, cleanup] = await recordedProject()
+  try {
+    await withApp(
+      async (_app, page) => {
+        const stripe = page.getByRole('navigation', { name: 'Tool windows' })
+        const chatButton = stripe.getByRole('button', { name: 'Chat' })
+        const bell = stripe.getByRole('button', { name: /^Notifications/ })
+        const notifications = page.getByRole('complementary', { name: 'Notifications panel' })
+        await expect(page.getByRole('main')).toBeVisible()
+        await newChatKey(page)
+        const chat = panel(page)
+        await expect(picker(chat, 'Model')).toHaveText('Haiku 5.5')
+        const message = chat.getByRole('textbox', { name: 'Message' })
+        await message.fill('a draft')
+
+        await bell.click()
+        await expect(notifications).toBeVisible()
+        await expect(chat).toBeHidden()
+        await expect(chatButton).toHaveAttribute('aria-pressed', 'false')
+        await saveScreenshot(page, 'chat-behind-notifications')
+
+        // The Chat button brings the same chat back, draft and all, and closes the notifications.
+        await chatButton.click()
+        await expect(notifications).toHaveCount(0)
+        await expect(chat).toBeVisible()
+        await expect(message).toHaveValue('a draft')
+
+        // New Chat closes the notifications too.
+        await bell.click()
+        await expect(chat).toBeHidden()
+        await newChatKey(page)
+        await expect(notifications).toHaveCount(0)
+        await expect(chat).toBeVisible()
+      },
+      { userDataDir: userData, env: replaying('answer') }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
 test('every file a reply names opens the editor at its line, and a missing one stays text', async () => {
   const [repo, userData, cleanup] = await recordedProject()
   try {
