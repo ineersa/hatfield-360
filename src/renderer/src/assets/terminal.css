@@ -131,9 +131,10 @@
 }
 
 /* Zoom (tmux prefix+z): the active pane fills its tab. Its siblings stay in the tree with their
-   shells and flex ratios, hidden, so unzooming brings back the exact layout. */
+   shells and flex ratios, hidden, so unzooming brings back the exact layout. Splits set their
+   display and flex inline, which only !important overrides. */
 .pane-manager-root.is-zoomed .pane-split > :not(.is-zoom-path) {
-  display: none;
+  display: none !important;
 }
 
 .pane-manager-root.is-zoomed .is-zoom-path {

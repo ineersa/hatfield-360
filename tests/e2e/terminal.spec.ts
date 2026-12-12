@@ -336,6 +336,14 @@ test('Toggle Pane Zoom fills the tab with one pane and restores the splits as th
         await expect(panes(page)).toHaveCount(3)
         for (const index of [0, 1, 2]) await expect(panes(page).nth(index)).toBeVisible()
 
+        // A pane whose neighbour is itself a split hides that whole split.
+        await panes(page).first().click()
+        await page.keyboard.press('ControlOrMeta+Shift+Enter')
+        for (const index of [1, 2]) await expect(panes(page).nth(index)).toBeHidden()
+        expect(await panes(page).first().boundingBox()).toEqual(area)
+        await page.keyboard.press('ControlOrMeta+Shift+Enter')
+        for (const index of [1, 2]) await expect(panes(page).nth(index)).toBeVisible()
+
         await panes(page).last().hover()
         await panes(page).last().getByRole('button', { name: 'Zoom pane' }).click()
         await expect(panes(page).first()).toBeHidden()
