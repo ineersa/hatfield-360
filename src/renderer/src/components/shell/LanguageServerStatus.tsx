@@ -24,7 +24,7 @@ export function LanguageServerStatus(): React.JSX.Element | null {
       : `${status.server} language server ${STATE_LABELS[status.state]}`
   if (status.state !== 'failed') {
     return (
-      <span role="status" className="mr-auto truncate">
+      <span role="status" className="truncate">
         {label}
       </span>
     )
@@ -35,7 +35,7 @@ export function LanguageServerStatus(): React.JSX.Element | null {
       onClick={() => {
         if (!panelOpen) openPanel()
       }}
-      className="mr-auto truncate rounded-button px-1 text-error hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      className="truncate rounded-button px-1 text-error hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       {label}: show log
     </button>

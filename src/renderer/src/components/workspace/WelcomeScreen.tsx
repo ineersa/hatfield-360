@@ -4,7 +4,7 @@ import { cn } from '@/lib/class-names'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import type { RecentEntry } from '../../../../shared/workspace-api'
 
-function RecentIcon({ entry }: { entry: RecentEntry }): React.JSX.Element {
+export function RecentIcon({ entry }: { entry: RecentEntry }): React.JSX.Element {
   const className = 'size-4.5 shrink-0'
   if (entry.missing) {
     const Missing = entry.kind === 'folder' ? FolderX : FileX

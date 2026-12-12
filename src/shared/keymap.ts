@@ -538,7 +538,9 @@ export const APP_COMMANDS = [
   'show-files',
   'show-git',
   'toggle-side-panel',
-  'toggle-notifications'
+  'toggle-notifications',
+  'next-waiting-agent',
+  'switch-workspace'
 ] as const
 export type AppCommand = (typeof APP_COMMANDS)[number]
 
@@ -698,6 +700,19 @@ const APP_KEYMAP: Record<AppCommand, ShellAction> = {
     label: 'Toggle Notifications',
     mac: 'Command+Alt+N',
     other: 'Alt+Shift+N'
+  },
+  // Taken from a focused terminal too, like the view keys; Option+Shift+letter types on macOS.
+  'next-waiting-agent': {
+    id: 'hatfield.agents.nextWaiting',
+    label: 'Jump to Next Waiting Agent',
+    mac: 'Command+Alt+W',
+    other: 'Alt+Shift+W'
+  },
+  'switch-workspace': {
+    id: 'hatfield.workspace.switch',
+    label: 'Switch Workspace',
+    mac: 'Command+Alt+R',
+    other: 'Alt+Shift+R'
   }
 }
 

@@ -56,6 +56,7 @@ export const WORKSPACE_CHANNELS = {
   setFolderMultiRepo: 'workspace:set-folder-multi-repo',
   setDirectoryExcluded: 'workspace:set-directory-excluded',
   openFile: 'workspace:open-file',
+  newWorkspace: 'workspace:new-workspace',
   openRecent: 'workspace:open-recent',
   removeRecent: 'workspace:remove-recent',
   changed: 'workspace:changed',
@@ -77,6 +78,8 @@ export type WorkspaceApi = {
   setDirectoryExcluded: (path: string, excluded: boolean) => Promise<void>
   /** Opens the native file picker in main and switches to the chosen workspace file. */
   openWorkspaceFile: () => Promise<void>
+  /** Starts another app instance on a freshly generated workspace, as File → New Workspace does. */
+  newWorkspace: () => Promise<void>
   /** Opens a Recent entry; main accepts only entries in its own Recent list. */
   openRecent: (target: RecentTarget) => Promise<void>
   removeRecent: (target: RecentTarget) => Promise<void>
