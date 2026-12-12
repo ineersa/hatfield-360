@@ -29,7 +29,7 @@ class ChatAgentHost {
   async start(
     owner: WebContents,
     requested: string | null
-  ): Promise<{ chatId: string; provider: ChatProvider }> {
+  ): Promise<{ chatId: string; provider: ChatProvider; cwd: string }> {
     this.end()
     const generation = ++this.generation
     const roots = (await fileRoots.current()).map((root) => root.path)
@@ -88,7 +88,7 @@ class ChatAgentHost {
       owner.once('destroyed', () => this.end())
     }
     void session.open()
-    return { chatId: session.id, provider }
+    return { chatId: session.id, provider, cwd }
   }
 
   /** The running chat with this id; a stale id (an ended chat) is refused. */

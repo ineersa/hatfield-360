@@ -18,12 +18,17 @@ export function focusActiveTerminal(): void {
 
 const OPEN_DIALOG = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
 
-/** Something keeps the keys from the window's shortcuts, so they must not act behind it. */
-export function keysTakenElsewhere(): boolean {
+/** A popup or dialog owns the keys, so the window's shortcuts must not act behind it. */
+export function keysTakenByDialog(): boolean {
   // The Search Memory popup owns the keys: a pane must not close or split behind it.
   if (useMemorySearchStore.getState().project !== null) return true
   // So does any open dialog (Search Everywhere, Mailbox, confirmations).
-  if (document.querySelector(OPEN_DIALOG)) return true
+  return Boolean(document.querySelector(OPEN_DIALOG))
+}
+
+/** Something keeps the keys from the window's shortcuts, so they must not act behind it. */
+export function keysTakenElsewhere(): boolean {
+  if (keysTakenByDialog()) return true
   // A panel that keeps its keys (Workspace Chat) has them, from the page or the menu.
   return Boolean(document.activeElement?.closest('[data-own-keys]'))
 }

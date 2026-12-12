@@ -119,8 +119,13 @@ export const CHAT_AGENT_CHANNELS = {
 } as const
 
 export type ChatAgentApi = {
-  /** Ends any running chat and starts a new session in `cwd` (a workspace folder or worktree), on the agent Settings chose. */
-  startChat: (cwd: string | null) => Promise<{ chatId: string; provider: ChatProvider }>
+  /**
+   * Ends any running chat and starts a new session in `cwd` (a workspace folder or worktree), on
+   * the agent Settings chose; it answers with the folder it used, the first one for any other.
+   */
+  startChat: (
+    cwd: string | null
+  ) => Promise<{ chatId: string; provider: ChatProvider; cwd: string }>
   /** Text, images or both. */
   sendChatPrompt: (chatId: string, prompt: ChatPrompt) => Promise<void>
   /** `optionId` null cancels the request. */

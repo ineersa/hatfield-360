@@ -55,8 +55,8 @@ export function ToolWindowStripe(): React.JSX.Element {
   const count = useNotificationStore((state) => state.notifications.length)
   const notificationsOpen = useNotificationStore((state) => state.panelOpen)
   const toggleNotifications = useNotificationStore((state) => state.togglePanel)
-  const chatOpen = useChatStore((state) => state.open)
-  const newChatShortcut = useKeymapStore((state) => appShortcutLabel(state.shell, 'new-chat'))
+  const chatShown = useChatStore((state) => state.open && state.visible) && !notificationsOpen
+  const chatShortcut = useKeymapStore((state) => appShortcutLabel(state.shell, 'toggle-chat'))
   const notificationsShortcut = useKeymapStore((state) =>
     appShortcutLabel(state.shell, 'toggle-notifications')
   )
@@ -83,14 +83,13 @@ export function ToolWindowStripe(): React.JSX.Element {
       <StripeButton
         label="Chat"
         title="Chat"
-        shortcut={newChatShortcut}
-        pressed={chatOpen && !notificationsOpen}
+        shortcut={chatShortcut}
+        pressed={chatShown}
         onClick={() => {
+          // Hiding keeps the chat going; only its panel's Close Chat ends it.
           const chat = useChatStore.getState()
-          // A chat behind the notifications comes back; as its panel's Close Chat does, closing ends it.
-          if (chat.open && notificationsOpen) toggleNotifications()
-          else if (chat.open) chat.close()
-          else chat.openNewChat()
+          if (chatShown) chat.hide()
+          else chat.show()
         }}
       >
         <MessagesSquare className="size-5.5" strokeWidth={1.75} aria-hidden />

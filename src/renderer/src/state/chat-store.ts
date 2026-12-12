@@ -8,10 +8,15 @@ import type {
 } from '../../../shared/chat-agent-api'
 import type { ChatProvider } from '../../../shared/settings-api'
 import { expandPromptReferences } from '../../../shared/chat-references'
+import { terminalTabControllers } from '@/components/terminal/terminal-tab-controllers'
+import { chatFolderHolding, chatFolders, type ChatFolder } from './chat-folders'
 import { editorPromptContext } from './editor-selection'
 import { useEditorTabStore } from './editor-tab-store'
 import { useNotificationStore } from './notification-store'
 import { useShellLayoutStore } from './shell-layout-store'
+import { useTerminalStore } from './terminal-store'
+import { useWorkspaceStore } from './workspace-store'
+import { useWorktreeStore } from './worktree-store'
 import {
   applyChatEvent,
   type ChatItem,
@@ -25,8 +30,21 @@ const AGENT_NAMES: Record<ChatProvider, string> = { claude: 'Claude', hatfield: 
 /** Where the chat is: starting the agent, waiting for a prompt, running a turn, or gone. */
 type ChatStatus = 'none' | 'starting' | 'ready' | 'busy' | 'ended'
 
+/** What waits for the user's yes before it discards the conversation. */
+type PendingChange = { kind: 'new-chat' } | { kind: 'folder'; folder: string }
+
 type ChatState = {
+  /** A chat is mounted: its panel keeps the conversation and draft while hidden. */
   open: boolean
+  /** Its panel is shown, unless the Notifications panel covers it. */
+  visible: boolean
+  /** The folder the chat runs in: the one asked for, then the one main started it in. */
+  folder: string | null
+  /** The folder the user picked; new chats start there while the workspace has it. */
+  chosen: string | null
+  /** Bumped to give the prompt box the keys. */
+  focusRequest: number
+  pending: PendingChange | null
   /** Counts the chats asked for: the prompt box starts empty for each, not when one's start answers. */
   start: number
   chatId: string | null
@@ -43,11 +61,21 @@ type ChatState = {
   error: string | null
   /** Follows the chats' events from main; returns the unsubscribe. */
   connect: () => () => void
-  /** New Chat (Ctrl/Cmd+Shift+L): opens the panel with a new chat, ending the one it had. */
-  openNewChat: () => void
+  /** Shows the chat over Notifications and focuses its prompt, starting one if none is open. */
+  show: () => void
+  /** Hides the panel; the chat goes on. */
+  hide: () => void
+  /** New Chat (Ctrl/Cmd+Alt+Shift+L, the + button): shows a new chat, asking first while a turn runs. */
+  requestNewChat: () => void
+  /** Moves the chat to another folder: at once while nothing was sent, else asking to start over. */
+  chooseFolder: (folder: string) => void
+  /** Runs the change waiting for the user's yes. */
+  confirmPending: () => void
+  cancelPending: () => void
   /** Closes the panel, ending its chat. */
   close: () => void
-  newChat: () => void
+  /** Ends the chat and starts another in the chosen folder; `keepDraft` keeps the prompt box's text. */
+  newChat: (options?: { keepDraft?: boolean }) => void
   /**
    * Sends the prompt; rejects when it didn't go (no chat, a reference with nothing to expand, or
    * main refused it), taking its message back out of the conversation.
@@ -122,8 +150,47 @@ function receive(event: ChatEvent): void {
   }
 }
 
+/** The open workspace's chat folders. */
+function currentChatFolders(): ChatFolder[] {
+  return chatFolders(
+    useWorkspaceStore.getState().workspace?.folders ?? [],
+    useWorktreeStore.getState().projects
+  )
+}
+
+/** Where the user is working: the active editor file in Files and Search, the active terminal in Agents. */
+function workingPath(): string | null {
+  const { activeView, settingsOpen } = useShellLayoutStore.getState()
+  if (settingsOpen) return null
+  if (activeView === 'files' || activeView === 'search')
+    return useEditorTabStore.getState().activePath
+  if (activeView !== 'agents') return null
+  const { tabs, activeTabId } = useTerminalStore.getState()
+  const tab = tabs.find((candidate) => candidate.id === activeTabId)
+  return tab ? (terminalTabControllers.get(tab.id)?.activeCwd() ?? tab.cwd) : null
+}
+
+/** The folder a new chat starts in: the user's pick while it is a choice, else where they work, else the first. */
+function newChatFolder(chosen: string | null, choices: ChatFolder[]): string | null {
+  if (chosen !== null && choices.some((choice) => choice.path === chosen)) return chosen
+  const working = workingPath()
+  return (working === null ? null : chatFolderHolding(working, choices)) ?? choices[0]?.path ?? null
+}
+
+/** One tool window at a time on the right. */
+const closeNotifications = (): void => useNotificationStore.setState({ panelOpen: false })
+
+/** Whether starting over loses something the user did: a message sent, or a turn running. */
+const conversationStarted = ({ items, status }: ChatState): boolean =>
+  status === 'busy' || items.some((item) => item.kind === 'user')
+
 export const useChatStore = create<ChatState>((set, get) => ({
   open: false,
+  visible: false,
+  folder: null,
+  chosen: null,
+  focusRequest: 0,
+  pending: null,
   start: 0,
   chatId: null,
   agent: null,
@@ -134,18 +201,45 @@ export const useChatStore = create<ChatState>((set, get) => ({
   images: false,
   error: null,
   connect: () => window.desktop.subscribeChatEvents(receive),
-  openNewChat: () => {
-    // One tool window at a time on the right.
-    useNotificationStore.setState({ panelOpen: false })
-    set({ open: true })
+  show: () => {
+    closeNotifications()
+    const { open, focusRequest } = get()
+    set({ open: true, visible: true, focusRequest: focusRequest + 1 })
+    if (!open) get().newChat()
+  },
+  hide: () => set({ visible: false }),
+  requestNewChat: () => {
+    const { open, status } = get()
+    get().show()
+    if (!open) return
+    if (status === 'busy') set({ pending: { kind: 'new-chat' } })
+    else get().newChat()
+  },
+  chooseFolder: (folder) => {
+    const state = get()
+    if (folder === state.folder) return
+    if (conversationStarted(state)) set({ pending: { kind: 'folder', folder } })
+    else {
+      set({ chosen: folder })
+      state.newChat({ keepDraft: true })
+    }
+  },
+  confirmPending: () => {
+    const { pending } = get()
+    if (pending === null) return
+    set({ pending: null, ...(pending.kind === 'folder' ? { chosen: pending.folder } : {}) })
     get().newChat()
   },
+  cancelPending: () => set({ pending: null }),
   close: () => {
     const start = ++starts
     early = []
     const { chatId } = get()
     set({
       open: false,
+      visible: false,
+      folder: null,
+      pending: null,
       start,
       chatId: null,
       agent: null,
@@ -158,12 +252,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
     })
     if (chatId !== null) window.desktop.endChat(chatId).catch(() => undefined)
   },
-  newChat: () => {
+  newChat: ({ keepDraft = false } = {}) => {
     const previous = get().chatId
     const start = ++starts
     early = []
+    const folder = newChatFolder(get().chosen, currentChatFolders())
     set({
-      start,
+      ...(keepDraft ? {} : { start }),
+      folder,
+      pending: null,
       chatId: null,
       agent: null,
       status: 'starting',
@@ -175,11 +272,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     })
     if (previous !== null) window.desktop.endChat(previous).catch(() => undefined)
     window.desktop
-      .startChat(null)
-      .then(({ chatId, provider }) => {
+      .startChat(folder)
+      .then(({ chatId, provider, cwd }) => {
         // Closed, or a newer chat asked for, while this one started.
         if (start === starts && get().open) {
-          set({ chatId, agent: AGENT_NAMES[provider] })
+          // Main starts in the first folder when the asked one left the workspace meanwhile.
+          set({ chatId, agent: AGENT_NAMES[provider], folder: cwd })
           for (const event of early.splice(0)) receive(event)
         } else window.desktop.endChat(chatId).catch(() => undefined)
       })

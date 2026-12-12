@@ -1,5 +1,13 @@
 import { FilePen, ImagePlus, Map as MapIcon, Plus, X } from 'lucide-react'
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent
+} from 'react'
 import {
   Confirmation,
   ConfirmationAccepted,
@@ -33,18 +41,31 @@ import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-e
 import { Shimmer } from '@/components/ai-elements/shimmer'
 import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from '@/components/ai-elements/tool'
 import type { ToolState } from '@/components/ai-elements/ui-parts'
+import { fileName } from '@/components/editor/editor-tab-labels'
 import { SIDE_PANEL_HANDLE_WIDTH, PanelResizeHandle } from '@/components/shell/PanelResizeHandle'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { ConfigPicker } from '@/components/chat/ConfigPicker'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
 import { cssFontFamily } from '@/lib/css-font-family'
 import { appShortcutLabel } from '@/lib/keymap-match'
+import { chatFolders, type ChatFolder } from '@/state/chat-folders'
 import { useChatStore } from '@/state/chat-store'
 import { useKeymapStore } from '@/state/keymap-store'
 import type { ChatItem } from '@/state/chat-transcript'
 import { useSettingsStore } from '@/state/settings-store'
 import { SIDE_PANEL_MIN_WIDTH, useShellLayoutStore } from '@/state/shell-layout-store'
+import { useWorkspaceStore } from '@/state/workspace-store'
+import { useWorktreeStore } from '@/state/worktree-store'
 import {
   CHAT_IMAGE_CAP,
   CHAT_IMAGE_MAX_BYTES,
@@ -57,6 +78,7 @@ import {
   type ChatToolStatus
 } from '../../../../shared/chat-agent-api'
 import { ChatMarkdown } from './ChatMarkdown'
+import { rememberFocusBeforeChat } from './chat-focus'
 
 function IconButton({
   label,
@@ -204,6 +226,91 @@ const PICKERS: { id: ChatConfigId; label: string }[] = [
   { id: 'model', label: 'Model' },
   { id: 'effort', label: 'Effort' }
 ]
+
+/** The folders a chat can run in, and the chat's own while it runs in one the workspace no longer has. */
+function useFolderChoices(): ChatFolder[] {
+  const chatFolder = useChatStore((state) => state.folder)
+  const folders = useWorkspaceStore((state) => state.workspace?.folders)
+  const projects = useWorktreeStore((state) => state.projects)
+  return useMemo(() => {
+    const choices = chatFolders(folders ?? [], projects)
+    return chatFolder === null || choices.some((choice) => choice.path === chatFolder)
+      ? choices
+      : [...choices, { path: chatFolder, name: fileName(chatFolder) }]
+  }, [chatFolder, folders, projects])
+}
+
+/** The folder or worktree the chat runs in; a workspace of one folder without worktrees has no choice. */
+function FolderPicker(): React.JSX.Element | null {
+  const folder = useChatStore((state) => state.folder)
+  const chooseFolder = useChatStore((state) => state.chooseFolder)
+  const choices = useFolderChoices()
+  if (folder === null || choices.length < 2) return null
+  return (
+    <ConfigPicker
+      label="Folder"
+      value={folder}
+      choices={choices.map((choice) => ({ value: choice.path, name: choice.name }))}
+      onChange={chooseFolder}
+    />
+  )
+}
+
+/** Asks before New Chat or another folder discards the conversation. */
+function PendingChangeDialog({ focusComposer }: { focusComposer: () => void }): React.JSX.Element {
+  const pending = useChatStore((state) => state.pending)
+  const busy = useChatStore((state) => state.status === 'busy')
+  const confirmPending = useChatStore((state) => state.confirmPending)
+  const cancelPending = useChatStore((state) => state.cancelPending)
+  const choices = useFolderChoices()
+  // Kept while the dialog closes, so its text doesn't change as it goes.
+  const [shown, setShown] = useState(pending)
+  if (pending !== null && pending !== shown) setShown(pending)
+  const confirmed = useRef(false)
+  const folder =
+    shown?.kind === 'folder'
+      ? (choices.find((choice) => choice.path === shown.folder)?.name ?? fileName(shown.folder))
+      : null
+  return (
+    <AlertDialog
+      open={pending !== null}
+      onOpenChange={(open) => {
+        if (!open) cancelPending()
+      }}
+    >
+      <AlertDialogContent
+        onCloseAutoFocus={(event) => {
+          // The new chat's prompt takes the keys; a cancel gives them back where they were.
+          if (!confirmed.current) return
+          confirmed.current = false
+          event.preventDefault()
+          focusComposer()
+        }}
+      >
+        <AlertDialogTitle>
+          {folder === null ? 'Start a new chat?' : `Start a new chat in ${folder}?`}
+        </AlertDialogTitle>
+        <AlertDialogDescription>
+          {busy
+            ? 'The agent is still working. Starting over stops it and ends this conversation.'
+            : 'Starting over ends this conversation.'}
+        </AlertDialogDescription>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            primary
+            onClick={() => {
+              confirmed.current = true
+              confirmPending()
+            }}
+          >
+            New Chat
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
 
 function ConfigPickers(): React.JSX.Element {
   const options = useChatStore((state) => state.configOptions)
@@ -441,21 +548,37 @@ function ComposerForm(): React.JSX.Element {
   )
 }
 
-/** The chat's agent in the workspace, on the right: opened with New Chat (Ctrl/Cmd+Shift+L), resized from its left edge. */
-/** `hidden` keeps the conversation and its draft while the Notifications panel takes the place. */
+/** The chat's agent in the workspace, on the right: shown with Toggle Chat (Ctrl/Cmd+Shift+L), resized from its left edge. */
+/** `hidden` keeps the conversation and its draft while hidden or while the Notifications panel takes the place. */
 export function ChatPanel({ hidden }: { hidden: boolean }): React.JSX.Element {
   const width = useShellLayoutStore((state) => state.chatWidth)
   const setWidth = useShellLayoutStore((state) => state.setChatWidth)
   const fontFamily = useSettingsStore((state) => state.values['editor.fontFamily'])
   const newChatShortcut = useKeymapStore((state) => appShortcutLabel(state.shell, 'new-chat'))
   const newChatLabel = newChatShortcut === '' ? 'New Chat' : `New Chat (${newChatShortcut})`
-  const { start, agent, status, items, error, newChat, close, stop, generateMap, editMap } =
-    useChatStore()
+  const {
+    start,
+    agent,
+    status,
+    items,
+    error,
+    focusRequest,
+    requestNewChat,
+    close,
+    stop,
+    generateMap,
+    editMap
+  } = useChatStore()
   const aside = useRef<HTMLElement>(null)
   const busy = status === 'busy'
   useLayoutEffect(() => {
     aside.current?.style.setProperty('--editor-font-family', cssFontFamily(fontFamily))
   }, [fontFamily])
+  const focusComposer = (): void => aside.current?.querySelector('textarea')?.focus()
+  useEffect(() => {
+    // Toggle Chat shows the panel in the same render, so its prompt box can take the keys.
+    if (focusRequest > 0) aside.current?.querySelector('textarea')?.focus()
+  }, [focusRequest])
   const maxWidth = (): number =>
     Math.max(
       SIDE_PANEL_MIN_WIDTH,
@@ -479,6 +602,8 @@ export function ChatPanel({ hidden }: { hidden: boolean }): React.JSX.Element {
         hidden={hidden}
         aria-label="Chat panel"
         data-own-keys
+        data-chat-panel
+        onFocus={(event) => rememberFocusBeforeChat(event.relatedTarget)}
         style={{ width, maxWidth: `calc(50% - ${SIDE_PANEL_HANDLE_WIDTH}px)` }}
         className="flex min-w-0 flex-col overflow-hidden rounded-island bg-island"
         onKeyDown={(event) => {
@@ -488,7 +613,10 @@ export function ChatPanel({ hidden }: { hidden: boolean }): React.JSX.Element {
         }}
       >
         <div className="flex h-panel-header shrink-0 items-center gap-0.5 pr-2 pl-4">
-          <h2 className="type-panel-title flex-1 truncate">Chat</h2>
+          <h2 className="type-panel-title shrink-0">Chat</h2>
+          <div className="flex min-w-0 flex-1">
+            <FolderPicker />
+          </div>
           <IconButton
             label="Generate Workspace Map"
             onClick={generateMap}
@@ -499,7 +627,7 @@ export function ChatPanel({ hidden }: { hidden: boolean }): React.JSX.Element {
           <IconButton label="Edit Workspace Map" onClick={editMap}>
             <FilePen className="size-4" aria-hidden />
           </IconButton>
-          <IconButton label={newChatLabel} onClick={newChat}>
+          <IconButton label={newChatLabel} onClick={requestNewChat}>
             <Plus className="size-4.5" aria-hidden />
           </IconButton>
           <IconButton label="Close Chat" onClick={close}>
@@ -534,6 +662,7 @@ export function ChatPanel({ hidden }: { hidden: boolean }): React.JSX.Element {
         )}
         <Composer key={start} />
       </aside>
+      <PendingChangeDialog focusComposer={focusComposer} />
     </>
   )
 }
