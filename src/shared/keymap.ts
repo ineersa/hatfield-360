@@ -484,6 +484,20 @@ const TERMINAL_KEYMAP: Record<TerminalCommand, ShellAction> = {
     mac: 'Command+[',
     other: 'Ctrl+Shift+['
   },
+  'toggle-zoom': {
+    id: 'hatfield.terminal.toggleZoom',
+    label: 'Toggle Pane Zoom',
+    mac: 'Command+Shift+Enter',
+    other: 'Ctrl+Shift+Enter'
+  },
+  // Takes Ctrl+F (forward-char) from the shell on purpose, as other IDE terminals do: Ctrl+Shift+F
+  // is Find in Files. keybindings.json can rebind or unbind hatfield.terminal.find.
+  find: {
+    id: 'hatfield.terminal.find',
+    label: 'Find in Terminal',
+    mac: 'Command+F',
+    other: 'Ctrl+F'
+  },
   'next-tab': {
     id: 'hatfield.terminal.nextTab',
     label: 'Next Terminal Tab',
@@ -511,6 +525,7 @@ export const APP_COMMANDS = [
   'copy-relative-path',
   'select-opened-file',
   'find-in-files',
+  'replace-in-files',
   'search-everywhere',
   'go-to-file',
   'go-to-class',
@@ -595,6 +610,13 @@ const APP_KEYMAP: Record<AppCommand, ShellAction> = {
     label: 'Find in Files',
     mac: 'Command+Shift+F',
     other: 'Ctrl+Shift+F'
+  },
+  // JetBrains' Ctrl+Shift+R is the menu's Force Reload here; VS Code's key instead.
+  'replace-in-files': {
+    id: 'hatfield.search.replaceInFiles',
+    label: 'Replace in Files',
+    mac: 'Command+Shift+H',
+    other: 'Ctrl+Shift+H'
   },
   // Shift pressed twice opens it too, as in JetBrains; that isn't a key keybindings.json can name.
   'search-everywhere': {

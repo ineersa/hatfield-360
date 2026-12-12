@@ -4,7 +4,7 @@ import { conversationKey } from '../../../../shared/recent-conversation'
 import type { PaneLeaf } from '../../../../shared/terminal-workspace-api'
 import type { ManagedPane } from '@/lib/pane-manager/pane-manager-types'
 import type { AgentLaunch, AgentSession } from '../../../../shared/agent-api'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PaneManager } from '@/lib/pane-manager/pane-manager'
 import { terminalShortcutLabel } from '@/lib/keymap-match'
 import { useKeymapStore } from '@/state/keymap-store'
@@ -18,6 +18,7 @@ import {
 } from './terminal-appearance'
 import { bindClipboardKeys, bindProgramCopy } from './terminal-clipboard'
 import { TerminalContextMenu } from './TerminalContextMenu'
+import { TerminalFindBar } from './TerminalFindBar'
 import { openTerminalLink } from './terminal-link'
 import { terminalTabControllers } from './terminal-tab-controllers'
 
@@ -38,6 +39,9 @@ export function TerminalTabBody({
   // Chosen when the tab mounted: its restored Hatfield sessions start ahead of other tabs'.
   const mountedActive = useRef(active)
   const manager = useRef<PaneManager | null>(null)
+  // The pane the find bar searches (Find in Terminal), and its input.
+  const [findPane, setFindPane] = useState<ManagedPane | null>(null)
+  const findInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     const element = root.current
@@ -186,10 +190,12 @@ export function TerminalTabBody({
         onPaneClosed: (paneId) => {
           shells.get(paneId)?.dispose()
           shells.delete(paneId)
+          setFindPane((open) => (open?.id === paneId ? null : open))
           if (panes.getPanes().length === 0) closeTab(tab.id)
           else checkpoint()
         },
         closePaneTitle: `Close Pane (${terminalShortcutLabel(useKeymapStore.getState().shell, 'close-pane')})`,
+        zoomPaneTitle: `Toggle Pane Zoom (${terminalShortcutLabel(useKeymapStore.getState().shell, 'toggle-zoom')})`,
         requestClosePane: (paneId) => requestClosePane(paneId),
         onLinkClick: openTerminalLink
       },
@@ -217,7 +223,15 @@ export function TerminalTabBody({
         else if (!activePane) return
         else if (command === 'split-right') panes.splitPane(activePane.id, 'vertical')
         else if (command === 'split-down') panes.splitPane(activePane.id, 'horizontal')
-        else requestClosePane(activePane.id)
+        else if (command === 'toggle-zoom') panes.toggleZoom()
+        else if (command === 'find') {
+          // Pressed again while the bar is open in this pane: back to its text, selected to retype.
+          const input = findInput.current
+          if (input && activePane.container.contains(input)) {
+            input.focus()
+            input.select()
+          } else setFindPane(activePane)
+        } else requestClosePane(activePane.id)
       },
       closeTerminal: (id, ask) => {
         const pane = findTerminal(id)
@@ -275,6 +289,7 @@ export function TerminalTabBody({
     })
     return () => {
       terminalTabControllers.delete(tab.id)
+      setFindPane(null)
       stopNoting()
       for (const shell of shells.values()) shell.dispose()
       shells.clear()
@@ -295,25 +310,39 @@ export function TerminalTabBody({
   }, [shown, tab.id])
 
   return (
-    <TerminalContextMenu
-      activeTerminal={() => manager.current?.getActivePane()?.terminal ?? null}
-      launchSplit={(provider) => terminalTabControllers.get(tab.id)?.launchSplit(provider)}
-      canLaunch={() => {
-        const pane = manager.current?.getActivePane()
-        return Boolean(pane?.container.dataset.terminalId && !pane.container.dataset.exited)
-      }}
-      runCommand={(command) => terminalTabControllers.get(tab.id)?.run(command)}
-      rearrangePanes={() => manager.current?.startRearrange()}
-      canRearrange={() => (manager.current?.getPanes().length ?? 0) > 1}
-    >
-      <div
-        ref={root}
-        role="tabpanel"
-        aria-label={tab.title}
-        data-testid="terminal-tab-panel"
-        className="min-h-0 flex-1 rounded-b-island"
-        hidden={!active}
-      />
-    </TerminalContextMenu>
+    <>
+      <TerminalContextMenu
+        activeTerminal={() => manager.current?.getActivePane()?.terminal ?? null}
+        launchSplit={(provider) => terminalTabControllers.get(tab.id)?.launchSplit(provider)}
+        canLaunch={() => {
+          const pane = manager.current?.getActivePane()
+          return Boolean(pane?.container.dataset.terminalId && !pane.container.dataset.exited)
+        }}
+        runCommand={(command) => terminalTabControllers.get(tab.id)?.run(command)}
+        rearrangePanes={() => manager.current?.startRearrange()}
+        canRearrange={() => (manager.current?.getPanes().length ?? 0) > 1}
+        zoomed={() => manager.current?.isZoomed() ?? false}
+      >
+        <div
+          ref={root}
+          role="tabpanel"
+          aria-label={tab.title}
+          data-testid="terminal-tab-panel"
+          className="min-h-0 flex-1 rounded-b-island"
+          hidden={!active}
+        />
+      </TerminalContextMenu>
+      {findPane ? (
+        <TerminalFindBar
+          key={findPane.id}
+          pane={findPane}
+          inputRef={findInput}
+          onClose={() => {
+            setFindPane(null)
+            findPane.terminal.focus()
+          }}
+        />
+      ) : null}
+    </>
   )
 }

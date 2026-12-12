@@ -9,7 +9,8 @@ import {
   disposePane,
   disposeWebgl,
   openTerminal,
-  safeFit
+  safeFit,
+  setZoomButton
 } from './managed-pane'
 import type {
   DropZone,
@@ -28,10 +29,11 @@ import {
 } from './pane-tree'
 import { isPaneDropNoOp, startPaneRearrange, type PaneRearrange } from './pane-rearrange'
 
-const toPublic = ({ id, terminal, container }: ManagedPaneInternal): ManagedPane => ({
+const toPublic = ({ id, terminal, container, search }: ManagedPaneInternal): ManagedPane => ({
   id,
   terminal,
-  container
+  container,
+  search
 })
 
 /**
@@ -44,6 +46,8 @@ export class PaneManager {
   private nextPaneId = 1
   private destroyed = false
   private rearrange: PaneRearrange | null = null
+  /** The split pane filling its tab (tmux zoom); the others stay in the tree, hidden. */
+  private zoomedPaneId: number | null = null
 
   constructor(
     private readonly root: HTMLElement,
@@ -133,6 +137,7 @@ export class PaneManager {
     const existing = this.panes.get(paneId)
     if (!existing?.container.parentElement) return null
     this.stopRearrange()
+    this.unzoom()
     const pane = this.createPane()
     const isVertical = direction === 'vertical'
     const divider = this.divider(isVertical)
@@ -157,6 +162,7 @@ export class PaneManager {
     const pane = this.panes.get(paneId)
     if (!pane) return
     this.stopRearrange()
+    this.unzoom()
     const successor =
       this.activePaneId === paneId ? findClosedPaneSuccessor(pane.container, this.panes) : null
     disposePane(pane)
@@ -176,6 +182,7 @@ export class PaneManager {
     const source = this.panes.get(sourceId)
     const target = this.panes.get(targetId)
     if (!source || !target || isPaneDropNoOp(source.container, target.container, zone)) return
+    this.unzoom()
     // Reparenting can silently invalidate a WebGL canvas; it is rebuilt once the layout settles.
     const hadWebgl = [source, target].filter((pane) => pane.webglAddon)
     for (const pane of hadWebgl) disposeWebgl(pane)
@@ -200,6 +207,7 @@ export class PaneManager {
   /** Lays a drag handle over every pane until one is dropped onto another, or Esc. */
   startRearrange(): void {
     if (this.rearrange || this.panes.size < 2) return
+    this.unzoom()
     this.rearrange = startPaneRearrange({
       root: this.root,
       paneElements: () => Array.from(this.panes.values(), (pane) => pane.container),
@@ -212,6 +220,32 @@ export class PaneManager {
 
   stopRearrange(): void {
     this.rearrange?.stop()
+  }
+
+  /**
+   * Fills the tab with the active pane, or brings back the splits as they were. Hidden panes keep
+   * their shells and their size in the tree, so unzooming restores every divider's ratio.
+   */
+  toggleZoom(): void {
+    if (this.zoomedPaneId !== null) {
+      this.unzoom()
+      return
+    }
+    const pane = this.activePaneId === null ? undefined : this.panes.get(this.activePaneId)
+    if (!pane || this.panes.size < 2) return
+    this.stopRearrange()
+    this.zoomedPaneId = pane.id
+    for (let el = pane.container; el !== this.root;) {
+      el.classList.add('is-zoom-path')
+      if (!el.parentElement) break
+      el = el.parentElement
+    }
+    this.root.classList.add('is-zoomed')
+    setZoomButton(pane.zoomButton, true)
+  }
+
+  isZoomed(): boolean {
+    return this.zoomedPaneId !== null
   }
 
   getPanes(): ManagedPane[] {
@@ -265,6 +299,7 @@ export class PaneManager {
     disposeDividersIn(this.root)
     this.root.replaceChildren()
     this.activePaneId = null
+    this.zoomedPaneId = null
   }
 
   private createPane(): ManagedPaneInternal {
@@ -272,7 +307,14 @@ export class PaneManager {
       this.nextPaneId++,
       this.options,
       (id) => this.setActivePane(id, false),
-      (id) => (this.options.requestClosePane ?? ((paneId) => this.closePane(paneId)))(id)
+      (id) => (this.options.requestClosePane ?? ((paneId) => this.closePane(paneId)))(id),
+      (id) => {
+        const clicked = this.panes.get(id)
+        if (!clicked) return
+        this.activate(clicked, false)
+        this.toggleZoom()
+        clicked.terminal.focus()
+      }
     )
     this.panes.set(pane.id, pane)
     this.updateMultiPaneState()
@@ -292,8 +334,20 @@ export class PaneManager {
     }
   }
 
+  /** Back to the split layout, before anything changes it or another pane takes focus. */
+  private unzoom(): void {
+    if (this.zoomedPaneId === null) return
+    const pane = this.panes.get(this.zoomedPaneId)
+    this.zoomedPaneId = null
+    this.root.classList.remove('is-zoomed')
+    for (const el of this.root.querySelectorAll('.is-zoom-path'))
+      el.classList.remove('is-zoom-path')
+    if (pane) setZoomButton(pane.zoomButton, false)
+  }
+
   private activate(pane: ManagedPaneInternal, focus: boolean): void {
     const changed = this.activePaneId !== pane.id
+    if (pane.id !== this.zoomedPaneId) this.unzoom()
     this.activePaneId = pane.id
     for (const other of this.panes.values()) {
       other.container.classList.toggle('is-active', other.id === pane.id)

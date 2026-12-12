@@ -80,7 +80,8 @@ describe('parseRipgrepLine', () => {
     expect(parseRipgrepLine(match('héllo wörld needle\n', [{ start: 14, end: 20 }]))).toEqual({
       kind: 'match',
       path: '/w/a.ts',
-      matches: [{ line: 3, start: 12, end: 18, text: 'héllo wörld needle', textStart: 0 }]
+      matches: [{ line: 3, start: 12, end: 18, text: 'héllo wörld needle', textStart: 0 }],
+      replacements: [null]
     })
   })
 
@@ -88,7 +89,8 @@ describe('parseRipgrepLine', () => {
     expect(parseRipgrepLine(match('a needle\r\n', [{ start: 2, end: 9 }]))).toEqual({
       kind: 'match',
       path: '/w/a.ts',
-      matches: [{ line: 3, start: 2, end: 8, text: 'a needle', textStart: 0 }]
+      matches: [{ line: 3, start: 2, end: 8, text: 'a needle', textStart: 0 }],
+      replacements: [null]
     })
   })
 
