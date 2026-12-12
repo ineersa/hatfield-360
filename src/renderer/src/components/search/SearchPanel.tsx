@@ -107,15 +107,29 @@ export function SearchPanel(): React.JSX.Element {
   // Files whose matches are folded away, for this search only.
   const [folded, setFolded] = useState({ generation: 0, paths: new Set<string>() })
   const collapsed = folded.generation === generation ? folded.paths : new Set<string>()
-  const toggleFile = (path: string): void => {
-    const paths = new Set(collapsed)
-    if (!paths.delete(path)) paths.add(path)
-    setFolded({ generation, paths })
-  }
+  const shownIn = (paths: ReadonlySet<string>) =>
+    files.flatMap((file) =>
+      paths.has(file.path) ? [] : file.matches.map((match) => ({ file, match }))
+    )
   const shownMatches = (file: SearchFileResult): SearchMatch[] =>
     collapsed.has(file.path) ? [] : file.matches
   /** Every shown match in list order, with the file it is in. */
-  const matches = files.flatMap((file) => shownMatches(file).map((match) => ({ file, match })))
+  const matches = shownIn(collapsed)
+  // The selected match stays selected; folded away, the next shown match after its file takes over.
+  const toggleFile = (path: string): void => {
+    const paths = new Set(collapsed)
+    if (!paths.delete(path)) paths.add(path)
+    const current = matches[active]
+    const shown = shownIn(paths)
+    let index = current ? shown.findIndex((entry) => entry.match === current.match) : 0
+    if (index < 0 && current) {
+      const after = files.indexOf(current.file)
+      index = shown.findIndex((entry) => files.indexOf(entry.file) > after)
+      if (index < 0) index = shown.length - 1
+    }
+    setFolded({ generation, paths })
+    setChosen({ generation, index: Math.max(0, index) })
+  }
   /** Where each file's first shown match is in `matches`. */
   const firstIndex: number[] = []
   let shownSoFar = 0
@@ -164,10 +178,10 @@ export function SearchPanel(): React.JSX.Element {
         input.current?.focus()
         return
       }
-      setActive(Math.min(Math.max(active + step, 0), matches.length - 1))
+      setActive(Math.max(0, Math.min(active + step, matches.length - 1)))
     } else if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault()
-      setActive(event.key === 'Home' ? 0 : matches.length - 1)
+      setActive(event.key === 'Home' ? 0 : Math.max(0, matches.length - 1))
     } else if (event.key === 'Enter') {
       event.preventDefault()
       open(active, true)

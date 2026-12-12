@@ -292,7 +292,7 @@ test('keys switch views, hide and show the side panel, and toggle Notifications'
     git: mac ? 'Meta+Digit9' : 'Alt+Digit9',
     agents: 'Alt+F12',
     sidePanel: 'ControlOrMeta+Shift+F12',
-    notifications: 'Alt+Shift+KeyN'
+    notifications: mac ? 'Meta+Alt+KeyN' : 'Alt+Shift+KeyN'
   }
   await withApp(async (_app, page) => {
     await expect(sidePanel(page, 'Agents')).toBeVisible()

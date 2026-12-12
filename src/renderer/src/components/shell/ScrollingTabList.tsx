@@ -77,7 +77,10 @@ export function ScrollingTabList({
         // Roving focus, as in a WAI-ARIA tablist: the arrows, Home and End move between tabs; Enter selects.
         onKeyDown={(event) => {
           const strip = list.current
-          if (!strip || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+          // With a modifier the key is someone else's (Alt+Right selects the next editor tab).
+          const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+          if (!strip || modified || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
+            return
           const tabs = [...strip.querySelectorAll<HTMLElement>('[role="tab"]')]
           const index = tabs.findIndex((tab) => tab === document.activeElement)
           if (index < 0) return

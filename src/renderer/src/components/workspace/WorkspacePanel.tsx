@@ -103,7 +103,10 @@ function WorktreeRow({
                 tabIndex={0}
                 aria-label={`Open terminal in ${label}`}
                 aria-disabled={worktree.prunable || undefined}
-                onClick={open}
+                // A double click is one request, not two terminals.
+                onClick={(event) => {
+                  if (event.detail <= 1) open()
+                }}
                 onKeyDown={(event) => {
                   if (event.key !== 'Enter' && event.key !== ' ') return
                   event.preventDefault()

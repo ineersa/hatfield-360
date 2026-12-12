@@ -183,7 +183,12 @@ test('the Settings page applies each change as it is made and writes it into set
         await settingsPage
           .getByRole('button', { name: 'Terminal font family', exact: true })
           .click()
-        await expect(page.getByRole('combobox', { name: 'Search fonts' })).toBeFocused()
+        const search = page.getByRole('combobox', { name: 'Search fonts' })
+        await expect(search).toBeFocused()
+        // The arrows move the active option, which the box names for assistive technology.
+        await page.keyboard.press('ArrowDown')
+        const activeId = await search.getAttribute('aria-activedescendant')
+        await expect(fonts.locator(`[id="${activeId}"]`)).toHaveAttribute('data-active', 'true')
         await page.keyboard.press('Escape')
         await expect(fonts).toHaveCount(0)
         await expect(settingsPage).toBeVisible()

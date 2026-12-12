@@ -58,9 +58,15 @@ test('Find in Files searches the workspace and opens a result at its match', asy
         await expect(summary(page)).toHaveText('2 matches in 2 files')
         await saveScreenshot(page, 'find-in-files')
 
-        // A file's matches fold away under its name and come back.
+        // A file's matches fold away under its name and come back; the selected match stays selected.
+        await results(page)
+          .getByRole('option', { name: /^b\.ts line 3:/ })
+          .click()
         await results(page).getByRole('button', { name: 'Collapse a.ts' }).click()
         await expect(results(page).getByRole('option')).toHaveText([/export const needle = 3/])
+        await expect(results(page).getByRole('option', { selected: true })).toHaveAccessibleName(
+          /^b\.ts line 3:/
+        )
         await results(page).getByRole('button', { name: 'Expand a.ts' }).click()
         await expect(results(page).getByRole('option')).toHaveCount(2)
 

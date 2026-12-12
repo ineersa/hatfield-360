@@ -662,11 +662,11 @@ const APP_KEYMAP: Record<AppCommand, ShellAction> = {
     mac: 'Command+Shift+F12',
     other: 'Ctrl+Shift+F12'
   },
-  // JetBrains has no key for it.
+  // JetBrains has no key for it. Option+Shift+N types a character on macOS, so Command joins there.
   'toggle-notifications': {
     id: 'hatfield.view.toggleNotifications',
     label: 'Toggle Notifications',
-    mac: 'Alt+Shift+N',
+    mac: 'Command+Alt+N',
     other: 'Alt+Shift+N'
   }
 }
