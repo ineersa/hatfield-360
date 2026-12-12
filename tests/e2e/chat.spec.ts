@@ -455,6 +455,15 @@ test('New Chat asks before it stops a running turn, and Cancel keeps the turn ru
         await expect(confirm).toHaveCount(0)
         await expect(chat.getByRole('button', { name: 'Stop (Esc)' })).toBeVisible()
         await expect(chat.getByLabel('Your message')).toHaveCount(1)
+        // Cancel gives the keys back to the prompt box, where the draft goes on.
+        await expect(message).toBeFocused()
+        // Escape cancels it the same way, without stopping the turn.
+        await newChatKey(page)
+        await expect(confirm).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(confirm).toHaveCount(0)
+        await expect(message).toBeFocused()
+        await expect(chat.getByRole('button', { name: 'Stop (Esc)' })).toBeVisible()
 
         // The panel's New Chat asks the same; yes starts over.
         await chat.getByRole('button', { name: /^New Chat/ }).click()

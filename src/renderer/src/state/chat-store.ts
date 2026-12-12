@@ -8,6 +8,7 @@ import type {
 } from '../../../shared/chat-agent-api'
 import type { ChatProvider } from '../../../shared/settings-api'
 import { expandPromptReferences } from '../../../shared/chat-references'
+import { rememberFocusBeforeQuestion } from '@/components/chat/chat-focus'
 import { terminalTabControllers } from '@/components/terminal/terminal-tab-controllers'
 import { chatFolderHolding, chatFolders, type ChatFolder } from './chat-folders'
 import { editorPromptContext } from './editor-selection'
@@ -217,13 +218,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
     // The question takes the keys; the prompt box gets them back once it is answered.
     closeNotifications()
+    rememberFocusBeforeQuestion()
     set({ visible: true, pending: { kind: 'new-chat' } })
   },
   chooseFolder: (folder) => {
     const state = get()
     if (folder === state.folder) return
-    if (conversationStarted(state)) set({ pending: { kind: 'folder', folder } })
-    else {
+    if (conversationStarted(state)) {
+      rememberFocusBeforeQuestion()
+      set({ pending: { kind: 'folder', folder } })
+    } else {
       set({ chosen: folder })
       state.newChat({ keepDraft: true })
     }

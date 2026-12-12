@@ -78,7 +78,7 @@ import {
   type ChatToolStatus
 } from '../../../../shared/chat-agent-api'
 import { ChatMarkdown } from './ChatMarkdown'
-import { rememberFocusBeforeChat } from './chat-focus'
+import { rememberFocusBeforeChat, takeFocusBeforeQuestion } from './chat-focus'
 
 function IconButton({
   label,
@@ -280,11 +280,13 @@ function PendingChangeDialog({ focusComposer }: { focusComposer: () => void }): 
     >
       <AlertDialogContent
         onCloseAutoFocus={(event) => {
-          // The new chat's prompt takes the keys; a cancel gives them back where they were.
-          if (!confirmed.current) return
-          confirmed.current = false
+          // No trigger to go back to: the new chat's prompt takes the keys, and a cancel gives them
+          // back where they were, else to the prompt.
           event.preventDefault()
-          focusComposer()
+          const before = takeFocusBeforeQuestion()
+          if (confirmed.current || before === null) focusComposer()
+          else before.focus()
+          confirmed.current = false
         }}
       >
         <AlertDialogTitle>

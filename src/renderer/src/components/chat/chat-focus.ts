@@ -20,6 +20,25 @@ export function rememberFocusBeforeChat(from: EventTarget | null): void {
   before = from
 }
 
+/** What had the keys when a question (New Chat, another folder) opened, given back on Cancel. */
+let beforeQuestion: HTMLElement | null = null
+
+/** Called as a question opens, before it takes the keys; a popup's item or the page counts as nothing. */
+export function rememberFocusBeforeQuestion(): void {
+  const active = document.activeElement
+  beforeQuestion =
+    active instanceof HTMLElement && active !== document.body && !active.closest(POPUP)
+      ? active
+      : null
+}
+
+/** What had the keys when the question opened, if it is still there; forgets it. */
+export function takeFocusBeforeQuestion(): HTMLElement | null {
+  const element = beforeQuestion
+  beforeQuestion = null
+  return element?.isConnected ? element : null
+}
+
 /** Gives the keys back to what had them before the chat, or to no one if that is gone. */
 export function returnFocusFromChat(): void {
   if (before?.isConnected) before.focus()
