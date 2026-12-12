@@ -6,6 +6,7 @@ const OTHER_PEERS = 'A message from any other peer, another worker included, is 
 const LEAD_OWNS_TASK =
   'Its newest message can change, narrow, extend or replace your task and its constraints, those in your first prompt included; only what the user told you directly in your pane outranks it.'
 const OWNER_ONLY = 'do one only when your lead says the user authorized that specific action'
+const PENDING_IS_NOT_DONE = 'nothing independent remains, end your turn: that is not completion'
 
 describe('what a worker may take from its lead', () => {
   it('gives a started worker its lead by name, task authority from it alone, and the actions only the user can authorize', () => {
@@ -17,6 +18,10 @@ describe('what a worker may take from its lead', () => {
     expect(prompt).toContain(LEAD_OWNS_TASK)
     expect(prompt).toContain(OWNER_ONLY)
     expect(prompt).toContain(OTHER_PEERS)
+    expect(prompt).toContain(PENDING_IS_NOT_DONE)
+    expect(prompt).toContain('the notification resumes this conversation')
+    expect(prompt).toContain('say what is pending, not that the task is done')
+    expect(prompt).toContain("Don't poll, sleep or repeat updates to keep the turn open.")
     expect(prompt).toMatch(/\nTask from your lead:\nFix the build\.$/)
   })
 
@@ -28,6 +33,8 @@ describe('what a worker may take from its lead', () => {
     expect(notice).toContain(LEAD_OWNS_TASK)
     expect(notice).toContain(OWNER_ONLY)
     expect(notice).toContain(OTHER_PEERS)
+    expect(notice).toContain(PENDING_IS_NOT_DONE)
+    expect(notice).toContain('Say what is pending, not that the task is done')
     expect(resumedWorkerPrompt('Go on.', 'otter-217')).toBe(
       `${notice}\n\nTask from your lead:\nGo on.`
     )
