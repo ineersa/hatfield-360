@@ -238,6 +238,17 @@ function MarkdownModeSwitch({
   )
 }
 
+/**
+ * A field has the keys (the file tree's rename box, the editor's Find): not the editor's text, whose
+ * input Monaco keeps right in its overflow guard, nor the preview.
+ */
+function typingInField(): boolean {
+  const element = document.activeElement
+  if (!(element instanceof HTMLElement)) return false
+  if (!element.isContentEditable && !element.matches('input, textarea')) return false
+  return !element.parentElement?.matches('.monaco-editor .overflow-guard')
+}
+
 /** Show in Files, then the path items, for a tab's file. */
 function TabFileItems({
   path,
@@ -334,8 +345,11 @@ export function EditorTabs({ hidden }: { hidden: boolean }): React.JSX.Element {
         requestClose([tab.path])
       } else if (command === 'toggle-markdown-preview') {
         const shown = tab.load.status === 'ready' && tab.load.file !== 'binary'
-        if (!shown || !isMarkdown(tab.path) || keysTakenElsewhere()) return
-        state.setMarkdownMode(tab.path, nextMarkdownMode(tab.markdownMode))
+        if (!shown || !isMarkdown(tab.path) || keysTakenElsewhere() || typingInField()) return
+        const mode = nextMarkdownMode(tab.markdownMode)
+        state.setMarkdownMode(tab.path, mode)
+        // The editor, shown again, takes the keys back from the page.
+        if (mode !== 'preview') setFocusRequest((count) => count + 1)
       } else if (command === 'next-editor-tab' || command === 'previous-editor-tab') {
         const step = command === 'next-editor-tab' ? 1 : -1
         const next = state.tabs.at((index + step) % state.tabs.length)
@@ -384,7 +398,10 @@ export function EditorTabs({ hidden }: { hidden: boolean }): React.JSX.Element {
         {canPreview ? (
           <MarkdownModeSwitch
             mode={markdownMode}
-            onChange={(mode) => setMarkdownMode(active.path, mode)}
+            onChange={(mode) => {
+              setMarkdownMode(active.path, mode)
+              if (mode !== 'preview') setFocusRequest((count) => count + 1)
+            }}
           />
         ) : null}
       </div>

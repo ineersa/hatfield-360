@@ -44,8 +44,10 @@ export async function readWorkspaceImage(
 ): Promise<EditorImage | null> {
   const real = await resolveInsideRoots(path, roots)
   if (real === null || EXTENSIONS[extname(real).toLowerCase()] === undefined) return null
-  // Opened without following a link, so the file read is the one checked to be inside the roots.
-  const file = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => null)
+  // Opened without following a link, so the file read is the one checked to be inside the roots, and
+  // without blocking, so a named pipe is turned away rather than waited on.
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+  const file = await open(real, flags).catch(() => null)
   if (!file) return null
   try {
     const info = await file.stat()

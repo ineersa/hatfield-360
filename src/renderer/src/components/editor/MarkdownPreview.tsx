@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore
@@ -44,11 +45,16 @@ function scrollToHeading(container: HTMLElement | null, slug: string): boolean {
   return false
 }
 
+type TreeRoots = ReturnType<typeof useFileTreeStore.getState>['roots']
+
 /** The workspace folder or linked worktree the file is in. */
-const rootOf = (path: string): string | null =>
+const rootOf = (
+  path: string,
+  roots: TreeRoots = useFileTreeStore.getState().roots
+): string | null =>
   innermostRoot(
     path,
-    useFileTreeStore.getState().roots.flatMap((root) => [root.path, ...root.worktrees])
+    roots.flatMap((root) => [root.path, ...root.worktrees])
   )
 
 /** Follows a link: a web page opens in the browser, a heading or a file in the app. */
@@ -77,8 +83,59 @@ function follow(href: string, from: string, container: HTMLElement | null): void
   }
 }
 
-/** The Markdown file whose preview an image is in. */
-const MarkdownFile = createContext('')
+/**
+ * The images one preview shows, each file read once however often the text names it or re-renders
+ * it, as `blob:` URLs revoked once the preview closes.
+ */
+class PreviewImages {
+  private readonly loads = new Map<string, Promise<string | null>>()
+  private readonly urls = new Map<string, string>()
+  /** Bumped when the images are let go: loads still under way then revoke what they make. */
+  private generation = 0
+
+  /** The image's URL, if it is loaded. */
+  url(path: string): string | undefined {
+    return this.urls.get(path)
+  }
+
+  load(path: string): Promise<string | null> {
+    const started = this.loads.get(path)
+    if (started) return started
+    const generation = this.generation
+    const load = window.desktop.readImage(path).then(
+      (image) => {
+        if (image === null) return null
+        const url = URL.createObjectURL(new Blob([image.bytes], { type: image.type }))
+        if (generation !== this.generation) {
+          URL.revokeObjectURL(url)
+          return null
+        }
+        this.urls.set(path, url)
+        return url
+      },
+      (error: unknown) => {
+        console.error('Reading the image failed:', error)
+        return null
+      }
+    )
+    this.loads.set(path, load)
+    return load
+  }
+
+  release(): void {
+    this.generation += 1
+    for (const url of this.urls.values()) URL.revokeObjectURL(url)
+    this.urls.clear()
+    this.loads.clear()
+  }
+}
+
+/** The Markdown file a preview shows, its root folder and its images. */
+const MarkdownFile = createContext<{ from: string; root: string | null; images: PreviewImages }>({
+  from: '',
+  root: null,
+  images: new PreviewImages()
+})
 
 /**
  * An image of the workspace, read through main as bytes shown from a `blob:` URL; anything else
@@ -91,35 +148,28 @@ function MarkdownImage({
   src: string | undefined
   alt: string | undefined
 }): React.JSX.Element {
-  const from = useContext(MarkdownFile)
-  const path = src ? markdownImagePath(src, from, rootOf(from)) : null
-  const [shown, setShown] = useState<{ path: string; url: string } | null>(null)
+  const { from, root, images } = useContext(MarkdownFile)
+  const path = src ? markdownImagePath(src, from, root) : null
+  const [loaded, setLoaded] = useState<{ path: string; url: string } | null>(null)
 
   useEffect(() => {
-    if (path === null) return undefined
+    if (path === null || images.url(path) !== undefined) return undefined
     let current = true
-    let url: string | null = null
-    window.desktop
-      .readImage(path)
-      .then((image) => {
-        if (!current || image === null) return
-        url = URL.createObjectURL(new Blob([image.bytes], { type: image.type }))
-        setShown({ path, url })
-      })
-      .catch((error: unknown) => console.error('Reading the image failed:', error))
+    void images.load(path).then((url) => {
+      if (current && url !== null) setLoaded({ path, url })
+    })
     return () => {
       current = false
-      if (url === null) return
-      const revoked = url
-      URL.revokeObjectURL(revoked)
-      setShown((previous) => (previous?.url === revoked ? null : previous))
     }
-  }, [path])
+  }, [path, images])
 
-  if (path === null || shown?.path !== path) {
-    return <span className="markdown-image">[{alt || 'image'}]</span>
-  }
-  return <img src={shown.url} alt={alt ?? ''} />
+  // Already loaded for this preview, it shows at once, even when the text re-renders it anew.
+  const url =
+    path === null
+      ? undefined
+      : (images.url(path) ?? (loaded?.path === path ? loaded.url : undefined))
+  if (url === undefined) return <span className="markdown-image">[{alt || 'image'}]</span>
+  return <img src={url} alt={alt ?? ''} />
 }
 
 const COMPONENTS: Components = {
@@ -154,6 +204,11 @@ export function MarkdownPreview({
   beside: boolean
 }): React.JSX.Element {
   const fontFamily = useSettingsStore((state) => state.values['editor.fontFamily'])
+  const roots = useFileTreeStore((state) => state.roots)
+  const root = useMemo(() => rootOf(path, roots), [path, roots])
+  const [images] = useState(() => new PreviewImages())
+  useEffect(() => () => images.release(), [images])
+  const file = useMemo(() => ({ from: path, root, images }), [path, root, images])
   const container = useRef<HTMLDivElement>(null)
   const subscribe = useCallback(
     (onChange: () => void) => {
@@ -169,11 +224,11 @@ export function MarkdownPreview({
     container.current?.style.setProperty('--editor-font-family', cssFontFamily(fontFamily))
   }, [fontFamily])
 
-  /** Where the preview is being put back to, until it gets there or the reader scrolls. */
+  /** Where the preview is being put back to, until the reader scrolls it. */
   const restoring = useRef<number | null>(null)
 
   // Opened from a link to one of its headings, or else back where it was last scrolled to: again as
-  // its images load and lengthen it.
+  // its images load and lengthen it, until the reader scrolls it.
   useLayoutEffect(() => {
     const element = container.current
     const content = element?.firstElementChild
@@ -213,11 +268,8 @@ export function MarkdownPreview({
         data-markdown-path={path}
         onScroll={(event) => {
           const { scrollTop } = event.currentTarget
-          // Short of the place being restored, the preview is still waiting for its images.
-          if (restoring.current !== null) {
-            if (Math.abs(scrollTop - restoring.current) >= 1) return
-            restoring.current = null
-          }
+          // Elsewhere than the place being restored, the preview is still waiting for its images.
+          if (restoring.current !== null && Math.abs(scrollTop - restoring.current) >= 1) return
           setMarkdownPreviewScroll(path, scrollTop)
         }}
         className={cn(
@@ -226,7 +278,7 @@ export function MarkdownPreview({
         )}
       >
         <div data-text-scope className="markdown-preview">
-          <MarkdownFile.Provider value={path}>
+          <MarkdownFile.Provider value={file}>
             <Markdown remarkPlugins={[remarkGfm]} skipHtml components={COMPONENTS}>
               {text}
             </Markdown>

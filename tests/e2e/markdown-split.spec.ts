@@ -1,15 +1,36 @@
 import { expect, test, type Page } from '@playwright/test'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { crc32, deflateSync } from 'node:zlib'
 import { editor, openFile, showView, tab, typeAtEnd } from './editor-page'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
 
-/** A 2×2 red PNG. */
-const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==',
-  'base64'
-)
+/** A PNG chunk: its length, type, data and checksum. */
+function chunk(type: string, data: Buffer): Buffer {
+  const typed = Buffer.concat([Buffer.from(type, 'latin1'), data])
+  const length = Buffer.alloc(4)
+  length.writeUInt32BE(data.length)
+  const check = Buffer.alloc(4)
+  check.writeUInt32BE(crc32(typed))
+  return Buffer.concat([length, typed, check])
+}
+
+/** A red PNG of that size. */
+function png(width: number, height: number): Buffer {
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header.set([8, 2, 0, 0, 0], 8)
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from('ff0000'.repeat(width), 'hex')])
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))),
+    chunk('IEND', Buffer.alloc(0))
+  ])
+}
+const PNG = png(2, 2)
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg"><script>window.ranFromSvg = 1</script></svg>'
 
 const preview = (page: Page) => page.getByLabel('Markdown preview')
@@ -71,7 +92,8 @@ test('Markdown tabs show the source, the source beside its live preview, or the 
     {
       'docs/README.md': readme,
       'img/shot.png': PNG,
-      'img/my pic.png': PNG,
+      // Tall, so the preview's length changes as it loads.
+      'img/my pic.png': png(2, 600),
       'img/logo.svg': SVG,
       'img/fake.png': SVG,
       'notes.txt': 'notes\n'
@@ -122,25 +144,40 @@ test('Markdown tabs show the source, the source beside its live preview, or the 
       await expect(modeButton(page, 'Source')).toHaveAttribute('aria-pressed', 'true')
       await expect(preview(page)).toBeHidden()
       await expect(editor(page)).toBeVisible()
+      // The editor, shown again, has the keys.
+      await expect(editor(page)).toHaveClass(/\bfocused\b/)
       await page.keyboard.press('ControlOrMeta+Shift+KeyV')
       await expect(modeButton(page, 'Split')).toHaveAttribute('aria-pressed', 'true')
+      // In the editor's Find field the key is left to the field.
+      await page.keyboard.press('ControlOrMeta+F')
+      await expect(editor(page).getByRole('textbox', { name: 'Find' })).toBeFocused()
+      await page.keyboard.press('ControlOrMeta+Shift+KeyV')
+      await expect(modeButton(page, 'Split')).toHaveAttribute('aria-pressed', 'true')
+      await page.keyboard.press('Escape')
 
-      // The preview stays where it was scrolled, past the Source mode and another tab.
+      // The preview stays where it was scrolled, past the Source mode and another tab, though its
+      // images load again above that place.
       await modeButton(page, 'Preview').click()
       const end = preview(page).getByRole('heading', { name: 'End' })
       const top = preview(page).getByRole('heading', { name: 'Top' })
+      const images = preview(page).locator('img')
       await end.scrollIntoViewIfNeeded()
       await expect(top).not.toBeInViewport()
+      const scrolled = Number(
+        await page.evaluate('document.querySelector(\'[aria-label="Markdown preview"]\').scrollTop')
+      )
+      expect(scrolled).toBeGreaterThan(0)
       await modeButton(page, 'Source').click()
       await expect(preview(page)).toBeHidden()
       await modeButton(page, 'Preview').click()
-      await expect(end).toBeInViewport()
-      await expect(top).not.toBeInViewport()
+      await expect(images).toHaveCount(2)
+      await expect(preview(page)).toHaveJSProperty('scrollTop', scrolled)
       await openFile(page, 'app', 'notes.txt')
       await expect(preview(page)).toBeHidden()
       await tab(page, 'README.md').click()
+      await expect(images).toHaveCount(2)
+      await expect(preview(page)).toHaveJSProperty('scrollTop', scrolled)
       await expect(end).toBeInViewport()
-      await expect(top).not.toBeInViewport()
 
       expect(await page.evaluate<unknown>('window.ranFromSvg')).toBeUndefined()
       expect(remote).toEqual([])
