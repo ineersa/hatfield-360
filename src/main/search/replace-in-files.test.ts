@@ -41,6 +41,24 @@ describe.skipIf(process.platform === 'win32')('replaceInText', () => {
     expect(result.text).toBe('12_keya [key-12] $5 rest')
   })
 
+  it('takes a dollar sign that names no group as itself', async () => {
+    const result = await replaceInText(
+      'key',
+      [{ line: 1, start: 0, end: 3 }],
+      plain(String.raw`(\w+)`, '$this->value ${PATH} $$ $$1 $1 $&', { regex: true })
+    )
+    expect(result.text).toBe('$this->value ${PATH} $ $1 key key')
+  })
+
+  it("leaves a CRLF line's \\r out of what a group captures", async () => {
+    const result = await replaceInText(
+      'needle\r\nend\r\n',
+      [{ line: 1, start: 0, end: 6 }],
+      plain('(needle.*)', '[$1]', { regex: true })
+    )
+    expect(result).toEqual({ text: '[needle]\r\nend\r\n', count: 1 })
+  })
+
   it('matches as ripgrep does, Unicode words included', async () => {
     const result = await replaceInText(
       'Größe = 1',

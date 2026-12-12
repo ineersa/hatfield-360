@@ -240,6 +240,9 @@ export function SearchPanel(): React.JSX.Element {
   }
 
   const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    // A row's focused button takes its own Enter and Space.
+    if (event.target instanceof HTMLButtonElement && (event.key === 'Enter' || event.key === ' '))
+      return
     const step =
       event.key === 'ArrowDown'
         ? 1

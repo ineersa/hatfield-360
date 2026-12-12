@@ -264,7 +264,10 @@ export function unsavedText(path: string): string | null {
 export function replaceUnsavedText(path: string, before: string, after: string): boolean {
   const document = documents.get(path)
   if (!document || !isEdited(document) || document.model.getValue() !== before) return false
+  // Its own step in the undo history, apart from the typing before and the next replace.
+  document.model.pushStackElement()
   replaceText(document.model, after)
+  document.model.pushStackElement()
   return true
 }
 

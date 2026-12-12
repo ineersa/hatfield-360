@@ -13,7 +13,7 @@ import type {
 import { unpackedPath } from '../asar-unpacked-path'
 import { writeFileInRoots } from '../files/guarded-file'
 import { resolveInsideRoots } from '../files/path-containment'
-import { parseRipgrepLine, ripgrepArgs, ripgrepError } from './ripgrep-search'
+import { MAX_FILE_BYTES, parseRipgrepLine, ripgrepArgs, ripgrepError } from './ripgrep-search'
 
 /** `replacement` in the case `matched` was written in: all capitals, all lower case, or capitalised. */
 function withCaseOf(matched: string, replacement: string): string {
@@ -32,11 +32,11 @@ function withCaseOf(matched: string, replacement: string): string {
 
 /**
  * A replacement written as in JavaScript (`$1`, `$&`, `$$`) in ripgrep's syntax, where `$1a` would
- * name a group `1a`.
+ * name a group `1a`. Any other dollar sign is itself: `$this` and `${PATH}` name no group here.
  */
 function ripgrepReplacement(replacement: string): string {
-  return replacement.replace(/\$(\$|&|\d+)/g, (_token, name: string) =>
-    name === '$' ? '$$' : `\${${name === '&' ? '0' : name}}`
+  return replacement.replace(/\$(\$|&|\d+)?/g, (_token, name: string | undefined) =>
+    name === undefined || name === '$' ? '$$' : `\${${name === '&' ? '0' : name}}`
   )
 }
 
@@ -108,7 +108,8 @@ export async function replaceInText(
   // ripgrep leaves a byte order mark out of its columns.
   const bom = text.startsWith('﻿') ? '﻿' : ''
   const body = text.slice(bom.length)
-  const found = await ripgrepMatches(body, options)
+  // Without the \r of CRLF, which the search's columns leave out and `.` would take into a group.
+  const found = await ripgrepMatches(body.replaceAll('\r\n', '\n'), options)
   const wanted = new Map<number, Map<string, ReplaceMatch>>()
   for (const position of positions) {
     const onLine = wanted.get(position.line) ?? new Map<string, ReplaceMatch>()
@@ -174,6 +175,8 @@ export async function replaceInFile(
     }
     const before = await stat(real)
     if (!before.isFile()) return failed(path, 'Not a file.')
+    // The search never looks in larger files, so never reports matches in them.
+    if (before.size > MAX_FILE_BYTES) return failed(path, 'It is too large to replace in.')
     const writable = await access(real, constants.W_OK).then(
       () => true,
       () => false

@@ -18,7 +18,7 @@ const LINE_TEXT_LIMIT = 400
 /** Characters kept before the match on a cut line. */
 const LINE_TEXT_BEFORE = 80
 /** Generated and data files this big are skipped, as JetBrains skips files too large to index. */
-const MAX_FILE_SIZE = '20M'
+export const MAX_FILE_BYTES = 20 * 1024 * 1024
 /** Results are sent in batches at most this far apart, so a fast search isn't one message per file. */
 const BATCH_INTERVAL_MS = 50
 
@@ -43,7 +43,7 @@ export function ripgrepArgs(
     // Dotfiles (`.github`, `.env.example`) are searched, as JetBrains does; git's own folder never.
     '--hidden',
     '--glob=!.git',
-    `--max-filesize=${MAX_FILE_SIZE}`,
+    `--max-filesize=${MAX_FILE_BYTES}`,
     query.matchCase ? '--case-sensitive' : '--ignore-case'
   ]
   if (!query.regex) args.push('--fixed-strings')

@@ -231,7 +231,7 @@ test('Replace in Files replaces a match, a file and every file, editing unsaved 
   const disk = (name: string) => readFile(join(src, name), 'utf8')
   try {
     await withApp(
-      async (_app, page) => {
+      async (electronApp, page) => {
         await expect(page.getByRole('complementary', { name: 'Agents panel' })).toBeVisible()
         // With nothing to search for yet, the key opens Replace with the search box taking the keys.
         await page.keyboard.press('ControlOrMeta+Shift+KeyH')
@@ -247,7 +247,9 @@ test('Replace in Files replaces a match, a file and every file, editing unsaved 
         await page.keyboard.type('pin')
         await option(page, 'Preserve Case').click()
 
-        await results(page).getByRole('button', { name: 'Replace a.ts line 1' }).click()
+        // Enter on a row's focused button replaces, rather than opening the result.
+        await results(page).getByRole('button', { name: 'Replace a.ts line 1' }).focus()
+        await page.keyboard.press('Enter')
         await expect(replaceReport(page)).toHaveText('Replaced 1 occurrence in 1 file')
         expect(await disk('a.ts')).toBe('export const pin = 1\n')
         // A row's button replaces without opening the file.
@@ -285,10 +287,21 @@ test('Replace in Files replaces a match, a file and every file, editing unsaved 
         // What is left on disk: the unsaved tab's file and the read-only one.
         await expect(searchSummary(page)).toHaveText('2 matches in 2 files')
         await saveScreenshot(page, 'replace-in-files')
-        // Saved, the tab writes the replacement with its own edits.
+        // The replacement is its own undo step, apart from the typing before it.
         await lines(page).click()
-        await page.keyboard.press('ControlOrMeta+S')
-        await expect(tab(page, 'd.ts')).toBeVisible()
+        await page.keyboard.press('ControlOrMeta+Z')
+        await expect(lines(page)).toContainText('export const needle = 5')
+        await expect(lines(page)).toContainText('// mine')
+        await page.keyboard.press('ControlOrMeta+Shift+Z')
+        await expect(lines(page)).toContainText('export const pin = 5')
+        // Quitting asks for the unsaved tab; Save writes the replacement with its own edits.
+        const closed = electronApp.waitForEvent('close')
+        await electronApp.evaluate(({ app: electron }) => electron.quit())
+        await page
+          .getByRole('alertdialog', { name: 'Save changes to d.ts before closing?' })
+          .getByRole('button', { name: 'Save', exact: true })
+          .click()
+        await closed
         expect(await disk('d.ts')).toBe('export const pin = 5\n// mine')
       },
       { userDataDir: userData }
