@@ -17,6 +17,7 @@ import {
   type MailAgent,
   type MailError,
   type MailMessage,
+  type MailProvider,
   type MailRecentSession,
   type MailReply,
   type MailRequest
@@ -28,8 +29,12 @@ import type { PeerNamesStore } from './peer-names-file'
 import type { WorkerHost } from './worker-host'
 import { COPY_NOTE } from './worker-notices'
 import { Workers, type LaunchStatus, type Result } from './workers'
-import { matchesDeliveredText } from './worker-observation'
-import { scalarLength, scalarSlice } from './worker-reading'
+import {
+  deliveredPrompt,
+  isHarnessPrompt,
+  matchesDeliveredText,
+  type DeliveredPrompt
+} from './worker-observation'
 
 const MAX_PENDING = 100
 const EXPIRY_SWEEP_MS = 60_000
@@ -61,7 +66,7 @@ export class AgentMailServer {
   /** Each launch's authenticated connections, receiving or send-only, closed together when it closes. */
   readonly #launchSockets = new Map<string, Set<Socket>>()
   readonly #pending = new Map<string, Pending[]>()
-  readonly #delivered = new Map<string, { text: string; totalLength: number }[]>()
+  readonly #delivered = new Map<string, DeliveredPrompt[]>()
   readonly #history = new MailboxHistory()
   readonly #namesErrorNotified = new Set<string>()
   #namesLoadError: string | undefined
@@ -137,13 +142,18 @@ export class AgentMailServer {
         this.#observeConversation(change.launchId)
         if (
           change.event.kind === 'prompt.submitted' &&
-          this.#delivered
-            .get(change.launchId)
-            ?.some(
-              (delivered) =>
-                change.event.kind === 'prompt.submitted' &&
-                matchesDeliveredText(change.event.text, delivered)
-            )
+          (isHarnessPrompt(
+            this.#provider(change.launchId),
+            change.event.origin,
+            change.event.text
+          ) ||
+            this.#delivered
+              .get(change.launchId)
+              ?.some(
+                (delivered) =>
+                  change.event.kind === 'prompt.submitted' &&
+                  matchesDeliveredText(change.event.text, delivered)
+              ))
         )
           return
         this.#workers.observe(change.launchId, change.event)
@@ -218,6 +228,11 @@ export class AgentMailServer {
     return live
       .filter((launch) => caller === undefined || this.#workers.sees(caller, launch, live))
       .map((launch) => this.#describe(launch, caller, live))
+  }
+
+  #provider(launchId: string): MailProvider | null {
+    const launch = this.#status.snapshot().find((entry) => entry.launchId === launchId)
+    return launch?.agent?.provider ?? launch?.session?.provider ?? null
   }
 
   #live(): LaunchStatus[] {
@@ -316,12 +331,11 @@ export class AgentMailServer {
     this.#deliver(fromLaunch, this.#appMail(text, message.id), null)
   }
 
-  #rememberDelivery(launchId: string, text: string): void {
-    const delivered = {
-      text: scalarSlice(text, 0, 4000)?.text ?? '',
-      totalLength: scalarLength(text)
-    }
-    this.#delivered.set(launchId, [...(this.#delivered.get(launchId) ?? []), delivered].slice(-100))
+  #rememberDelivery(launchId: string, delivery: string | MailMessage): void {
+    this.#delivered.set(
+      launchId,
+      [...(this.#delivered.get(launchId) ?? []), deliveredPrompt(delivery)].slice(-100)
+    )
   }
 
   /** `shown` is the text its mailbox keeps, when the agent is given more than the message (a lead's copy). */
@@ -350,7 +364,7 @@ export class AgentMailServer {
       delivery: { state: delivered ? 'delivered' : 'queued' }
     })
     if (delivered) {
-      this.#rememberDelivery(launchId, message.text)
+      this.#rememberDelivery(launchId, message)
       receiver.write(`${JSON.stringify({ type: 'mail', message } satisfies MailReply)}\n`)
       return true
     }
@@ -431,7 +445,7 @@ export class AgentMailServer {
       const queue = this.#pending.get(request.launchId) ?? []
       this.#pending.delete(request.launchId)
       for (const entry of queue) {
-        this.#rememberDelivery(request.launchId, entry.message.text)
+        this.#rememberDelivery(request.launchId, entry.message)
         reply({ type: 'mail', message: entry.message })
         this.#settle(entry, { state: 'delivered' })
       }

@@ -436,7 +436,10 @@ test('--new-workspace opens a generated workspace, keeps it once used, and Close
         generatedName = (await page.title()).replace(/ — Hatfield 360$/, '')
 
         await recentList(page).getByRole('button', { name: 'api', exact: true }).click()
-        await expect(folderList(page).getByRole('listitem')).toHaveText(['api'])
+        await expect(folderList(page).getByRole('listitem')).toHaveCount(1)
+        await expect(
+          folderList(page).getByRole('listitem', { name: 'api', exact: true })
+        ).toBeVisible()
 
         await clickMenuItem(app, 'close-workspace')
         await expect(page).toHaveTitle('Default Workspace — Hatfield 360')
