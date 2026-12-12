@@ -1,3 +1,4 @@
+import { mainErrorMessage } from '@/lib/main-error-message'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { useSettingsStore } from '@/state/settings-store'
 import {
@@ -64,19 +65,30 @@ function SettingPicker({
 function HatfieldChoices(): React.JSX.Element {
   const model = useSettingsStore((state) => state.values['git.commitMessage.hatfield.model'])
   const effort = useSettingsStore((state) => state.values['git.commitMessage.hatfield.effort'])
-  const [read, setRead] = useState<{ model: string; outcome: HatfieldOptionsOutcome } | null>(null)
+  // Read again when the Hatfield profile changes too: another Hatfield may offer other models.
+  const profile = useSettingsStore((state) => JSON.stringify(state.values['agents.hatfield']))
+  const request = JSON.stringify([model, profile])
+  const [read, setRead] = useState<{ request: string; outcome: HatfieldOptionsOutcome } | null>(
+    null
+  )
   useEffect(() => {
     let current = true
-    void window.desktop.hatfieldCommitMessageOptions(model).then((outcome) => {
-      if (current) setRead({ model, outcome })
-    })
+    void window.desktop
+      .hatfieldCommitMessageOptions(model)
+      .catch((error: unknown): HatfieldOptionsOutcome => ({
+        ok: false,
+        error: mainErrorMessage(error)
+      }))
+      .then((outcome) => {
+        if (current) setRead({ request, outcome })
+      })
     return () => {
       current = false
     }
-  }, [model])
+  }, [model, request])
   const outcome = read?.outcome ?? null
   // Still reading for the model now chosen: the last list stays up, its efforts aren't this model's.
-  const reading = read?.model !== model
+  const reading = read?.request !== request
   const offered = (id: 'model' | 'effort') =>
     outcome?.ok === true ? (outcome.options.find((option) => option.id === id)?.options ?? []) : []
   const efforts = offered('effort')

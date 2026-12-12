@@ -95,7 +95,8 @@ export function NumberStepper({
             setDraft(shown(clamp(value + by)))
           }
           if (event.key === 'Escape') {
-            // Escape here only undoes the typing; it doesn't close the page.
+            // Escape here only undoes the typing; it doesn't close the page (which skips handled keys).
+            event.preventDefault()
             event.stopPropagation()
             cancelPending()
             discard.current = true

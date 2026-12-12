@@ -581,11 +581,18 @@ export const useSourceControlStore = create<SourceControlState>((set, get, store
         unversionedOpen: new Set(gitGroups(state.groups).map((group) => group.root))
       })),
     collapseAll: () =>
-      set((state) => ({
-        collapsed: new Set((state.groups ?? []).map((group) => group.root)),
-        unversionedOpen: new Set(),
-        openFolders: new Map()
-      })),
+      set((state) => {
+        const openFolders = new Map<string, FolderListing>()
+        return {
+          collapsed: new Set((state.groups ?? []).map((group) => group.root)),
+          unversionedOpen: new Set(),
+          openFolders,
+          // Files checked inside a folder now folded go with it, as when that folder is folded.
+          toAdd: keepListedChecks(state.toAdd, gitGroups(state.groups), (each) =>
+            addableUntracked(each, openFolders)
+          )
+        }
+      }),
     select: (key, root) => set({ selected: { key, root } }),
     setMessage: (message) => set({ message }),
     setAmend: async (amend) => {

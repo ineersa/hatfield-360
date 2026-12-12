@@ -9,7 +9,11 @@ import { ButtonLabel } from '@/components/ui/ButtonLabel'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { rendererPlatform } from '@/lib/shortcut-keys'
 import { COMMIT_MESSAGE_MIN_HEIGHT, useShellLayoutStore } from '@/state/shell-layout-store'
-import { actionRunning, useSourceControlStore } from '@/state/source-control-store'
+import {
+  actionRunning,
+  type SourceControlAction,
+  useSourceControlStore
+} from '@/state/source-control-store'
 import {
   amendTarget,
   commitLabel,
@@ -70,6 +74,26 @@ function CommitButton({
   )
 }
 
+/** Whether Cancel shows: a git action other than reading the changes or ignoring a file runs. */
+export const cancellable = (running: SourceControlAction | null): boolean =>
+  running !== null && running !== 'refresh' && running !== 'ignore'
+
+/** Stops the running git action, with its hooks and ssh. */
+export function CancelGitAction(): React.JSX.Element {
+  const cancelling = useSourceControlStore((state) => state.cancelling)
+  const cancel = useSourceControlStore((state) => state.cancel)
+  return (
+    <CommitButton
+      label={cancelling ? 'Cancelling…' : 'Cancel'}
+      className={SECONDARY_BUTTON}
+      busy={false}
+      blocked={cancelling ? 'Stopping git and everything it started' : null}
+      tip="Stop the running git command, its hooks and ssh"
+      onClick={() => void cancel()}
+    />
+  )
+}
+
 /** The commit message, Amend, and Commit / Commit and Push, at the bottom of the Commit panel. */
 export function CommitBox(): React.JSX.Element {
   const groups = useSourceControlStore((state) => state.groups)
@@ -78,8 +102,6 @@ export function CommitBox(): React.JSX.Element {
   const message = useSourceControlStore((state) => state.message)
   const amend = useSourceControlStore((state) => state.amend)
   const running = useSourceControlStore((state) => state.running)
-  const cancelling = useSourceControlStore((state) => state.cancelling)
-  const cancel = useSourceControlStore((state) => state.cancel)
   const setMessage = useSourceControlStore((state) => state.setMessage)
   const setAmend = useSourceControlStore((state) => state.setAmend)
   const commit = useSourceControlStore((state) => state.commit)
@@ -228,16 +250,7 @@ export function CommitBox(): React.JSX.Element {
             tip={`${what}, then push`}
             onClick={() => void commit(true)}
           />
-          {running === null || running === 'refresh' || running === 'ignore' ? null : (
-            <CommitButton
-              label={cancelling ? 'Cancelling…' : 'Cancel'}
-              className={SECONDARY_BUTTON}
-              busy={false}
-              blocked={cancelling ? 'Stopping git and everything it started' : null}
-              tip="Stop the running git command, its hooks and ssh"
-              onClick={() => void cancel()}
-            />
-          )}
+          {cancellable(running) ? <CancelGitAction /> : null}
         </div>
       </div>
     </>
