@@ -134,7 +134,13 @@ export const useEditorTabStore = create<EditorTabState>((set) => ({
       const tabs = state.tabs.some((tab) => tab.path === to)
         ? state.tabs.filter((tab) => tab !== moved)
         : state.tabs.map((tab) => (tab === moved ? { ...newTab(to), preview: moved.preview } : tab))
-      return { tabs, activePath: state.activePath === from ? to : state.activePath }
+      return {
+        tabs,
+        activePath: state.activePath === from ? to : state.activePath,
+        // The file is recent under its new path, and open there.
+        recentFiles: [...new Set(state.recentFiles.map((path) => (path === from ? to : path)))],
+        recentlyClosed: state.recentlyClosed.filter((closed) => closed.path !== to)
+      }
     }),
   close: (path) =>
     set((state) => {

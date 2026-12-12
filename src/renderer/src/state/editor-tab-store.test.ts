@@ -28,6 +28,18 @@ test('a closed file opened again is no longer on the closed tab stack', () => {
   expect(store().recentlyClosed).toEqual([{ path: '/w/b.ts', preview: false }])
 })
 
+test('a renamed tab is recent and closed under its new path only', () => {
+  store().open('/w/new.ts')
+  store().close('/w/new.ts')
+  store().open('/w/old.ts')
+  store().open('/w/b.ts')
+  store().retarget('/w/old.ts', '/w/new.ts')
+  expect(store().recentFiles).toEqual(['/w/b.ts', '/w/new.ts'])
+  expect(store().recentlyClosed).toEqual([])
+  store().close('/w/new.ts')
+  expect(store().recentlyClosed).toEqual([{ path: '/w/new.ts', preview: false }])
+})
+
 test('the closed tab stack keeps the latest 20', () => {
   for (let index = 1; index <= 25; index += 1) {
     store().open(`/w/${index}.ts`)
