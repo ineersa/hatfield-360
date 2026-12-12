@@ -134,3 +134,9 @@ export const useShellLayoutStore = create<ShellLayoutState>((set, get) => ({
   setCommitMessageHeight: (height) =>
     set({ commitMessageHeight: clamp(height, COMMIT_MESSAGE_HEIGHT_RANGE) })
 }))
+
+/** The view the editor tabs show in is on screen (Files or Search), without Settings over it. */
+export function editorViewShown(): boolean {
+  const { activeView, settingsOpen } = useShellLayoutStore.getState()
+  return !settingsOpen && (activeView === 'files' || activeView === 'search')
+}

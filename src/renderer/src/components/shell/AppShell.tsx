@@ -20,6 +20,7 @@ import { TextContextMenu } from '@/components/text-menu/TextContextMenu'
 import { SearchEverywhere } from '@/components/search/SearchEverywhere'
 import { useFindInFiles } from '@/components/search/use-find-in-files'
 import { useSearchEverywhere } from '@/components/search/use-search-everywhere'
+import { useReopenClosedTab } from '@/components/editor/use-reopen-closed-tab'
 import { useTerminalCommands } from '@/components/terminal/use-terminal-commands'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { WelcomeScreen } from '@/components/workspace/WelcomeScreen'
@@ -100,6 +101,7 @@ export function AppShell(): React.JSX.Element {
   useFindInFiles()
   useChatShortcut()
   useSearchEverywhere()
+  useReopenClosedTab()
   useViewShortcuts()
   useEffect(() => {
     document.title = workspaceName ? `${workspaceName} — Hatfield 360` : 'Hatfield 360'

@@ -518,6 +518,7 @@ export const APP_COMMANDS = [
   'settings',
   'close-window',
   'close-editor-tab',
+  'reopen-closed-tab',
   'next-editor-tab',
   'previous-editor-tab',
   'copy-absolute-path',
@@ -565,6 +566,13 @@ const APP_KEYMAP: Record<AppCommand, ShellAction> = {
     label: 'Close Tab',
     mac: 'Command+W',
     other: 'Ctrl+F4'
+  },
+  // New Terminal's key on Linux too: there it reopens a tab only while the editor is on screen.
+  'reopen-closed-tab': {
+    id: 'hatfield.editor.reopenClosedTab',
+    label: 'Reopen Closed Tab',
+    mac: 'Command+Shift+T',
+    other: 'Ctrl+Shift+T'
   },
   'next-editor-tab': {
     id: 'hatfield.editor.nextTab',

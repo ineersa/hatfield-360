@@ -2,7 +2,14 @@ import { isPlainObject } from '../../shared/plain-object'
 import type { EditorTabSession, FilesSession } from '../../shared/files-session-api'
 
 /** Bounds on what the renderer may store, so a bad or hostile page can't grow the file without end. */
-const LIMITS = { expanded: 10_000, tabs: 500, viewCharacters: 100_000, sessions: 50 } as const
+const LIMITS = {
+  expanded: 10_000,
+  tabs: 500,
+  viewCharacters: 100_000,
+  sessions: 50,
+  recentlyClosed: 20,
+  recentFiles: 30
+} as const
 
 const isPath = (value: unknown): value is string => typeof value === 'string' && value !== ''
 
@@ -31,7 +38,18 @@ export function parseFilesSession(value: unknown): FilesSession | null {
     expanded: value.expanded.slice(0, LIMITS.expanded).filter(isPath),
     hideIgnored: value.hideIgnored === true,
     tabs,
-    activePath
+    activePath,
+    // Missing in sessions saved before they were kept.
+    recentlyClosed: (Array.isArray(value.recentlyClosed) ? value.recentlyClosed : [])
+      .slice(0, LIMITS.recentlyClosed)
+      .flatMap((closed: unknown) =>
+        isPlainObject(closed) && isPath(closed.path)
+          ? [{ path: closed.path, preview: closed.preview === true }]
+          : []
+      ),
+    recentFiles: (Array.isArray(value.recentFiles) ? value.recentFiles : [])
+      .slice(0, LIMITS.recentFiles)
+      .filter(isPath)
   }
 }
 

@@ -132,3 +132,68 @@ test('Go to File opens the popup on Files, and Tab moves between the kinds', asy
     await cleanProject()
   }
 })
+
+test('with nothing typed, Search Everywhere lists the recent files, the one in view last, and Enter switches', async () => {
+  const [app, cleanProject] = await makeProject()
+  const [userData, cleanUserData] = await seedWorkspace([{ path: app, kind: 'project' }])
+  try {
+    await withApp(
+      async (_app, page) => {
+        await showView(page, 'Files')
+        for (const [query, file] of [
+          ['mproc', /^MessageProcessor\.php/],
+          ['RunMessProcTest', /^RunMessageProcessorTest\.php/]
+        ] as const) {
+          await goToFile(page)
+          await searchBox(page).fill(query)
+          await expect(results(page).first()).toHaveText(file)
+          await page.keyboard.press('Enter')
+        }
+        await expect(tab(page, 'RunMessageProcessorTest.php')).toHaveAttribute(
+          'aria-selected',
+          'true'
+        )
+
+        await goToFile(page)
+        await searchBox(page).fill('')
+        await expect(popup(page).getByText('Recent Files', { exact: true })).toBeVisible()
+        await expect(results(page)).toHaveText([
+          /^MessageProcessor\.phpsrc\/AgentCore\/Application\/Pipeline$/,
+          /^RunMessageProcessorTest\.phptests\/Unit\/Pipeline$/
+        ])
+        // All lists them too.
+        await popup(page).getByRole('tab', { name: 'All' }).click()
+        await expect(results(page)).toHaveText([
+          /^MessageProcessor\.php/,
+          /^RunMessageProcessorTest\.php/
+        ])
+        const selected = popup(page).getByRole('option', { selected: true })
+        await expect(selected).toHaveText(/^MessageProcessor\.php/)
+        await page.keyboard.press('ArrowDown')
+        await expect(selected).toHaveText(/^RunMessageProcessorTest\.php/)
+        await page.keyboard.press('ArrowUp')
+        await expect(selected).toHaveText(/^MessageProcessor\.php/)
+
+        // Typing searches as before; clearing the box brings the recent files back.
+        await searchBox(page).fill('RunMessProc')
+        await expect(popup(page).getByText('Recent Files', { exact: true })).toBeHidden()
+        await expect(results(page).first()).toHaveText(/^RunMessageProcessor\.phpsrc/)
+        await searchBox(page).fill('')
+        await expect(results(page)).toHaveText([
+          /^MessageProcessor\.php/,
+          /^RunMessageProcessorTest\.php/
+        ])
+        await saveScreenshot(page, 'search-everywhere-recent-files')
+
+        await page.keyboard.press('Enter')
+        await expect(popup(page)).toBeHidden()
+        await expect(tab(page, 'MessageProcessor.php')).toHaveAttribute('aria-selected', 'true')
+        await expect(editor(page)).toHaveClass(/\bfocused\b/)
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanProject()
+  }
+})

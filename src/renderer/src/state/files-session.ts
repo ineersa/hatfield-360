@@ -14,12 +14,14 @@ const SAVE_DELAY_MS = 200
 
 function currentSession(): FilesSession {
   const tree = useFileTreeStore.getState()
-  const { tabs, activePath } = useEditorTabStore.getState()
+  const { tabs, activePath, recentlyClosed, recentFiles } = useEditorTabStore.getState()
   return {
     expanded: Object.keys(tree.expanded).filter((path) => tree.expanded[path]),
     hideIgnored: tree.hideIgnored,
     tabs: tabs.map(({ path }) => ({ path, view: editorViewState(path) ?? null })),
-    activePath
+    activePath,
+    recentlyClosed,
+    recentFiles
   }
 }
 
@@ -29,7 +31,8 @@ function restore(session: FilesSession): void {
   }
   useEditorTabStore.getState().restore(
     session.tabs.map((tab) => tab.path),
-    session.activePath
+    session.activePath,
+    session
   )
   useFileTreeStore.getState().restore(session.expanded, session.hideIgnored)
 }

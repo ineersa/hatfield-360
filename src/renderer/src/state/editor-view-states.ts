@@ -27,9 +27,10 @@ export function subscribeEditorViewStates(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-// A view state lives as long as its tab.
+// A view state lives as long as its tab, or until Reopen Closed Tab can no longer bring it back.
 useEditorTabStore.subscribe((state) => {
   for (const path of viewStates.keys()) {
-    if (!state.tabs.some((tab) => tab.path === path)) viewStates.delete(path)
+    const kept = [...state.tabs, ...state.recentlyClosed].some((tab) => tab.path === path)
+    if (!kept) viewStates.delete(path)
   }
 })

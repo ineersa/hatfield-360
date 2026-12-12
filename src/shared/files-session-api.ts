@@ -12,13 +12,19 @@ export type FilesSession = {
   /** In tab-bar order. */
   tabs: EditorTabSession[]
   activePath: string | null
+  /** Closed tabs Reopen Closed Tab brings back, the latest first. */
+  recentlyClosed: { path: string; preview: boolean }[]
+  /** Files Search Everywhere lists before anything is typed, the latest first. */
+  recentFiles: string[]
 }
 
 export const EMPTY_FILES_SESSION: FilesSession = {
   expanded: [],
   hideIgnored: false,
   tabs: [],
-  activePath: null
+  activePath: null,
+  recentlyClosed: [],
+  recentFiles: []
 }
 
 export const FILES_SESSION_CHANNELS = {
