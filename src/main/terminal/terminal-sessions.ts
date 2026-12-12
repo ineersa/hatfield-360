@@ -206,7 +206,11 @@ class TerminalSessions {
   }
 
   write(owner: WebContents, id: string, data: string): void {
-    this.owned(owner, id)?.pty.write(data)
+    try {
+      this.owned(owner, id)?.pty.write(data)
+    } catch {
+      // The shell exited between the keypress and this call.
+    }
   }
 
   resize(owner: WebContents, id: string, cols: number, rows: number): void {
@@ -308,9 +312,11 @@ class TerminalSessions {
     if (this.trackedOwners.has(owner)) return
     this.trackedOwners.add(owner)
     const endOwned = () => {
-      for (const session of this.sessions.values()) {
+      for (const [id, session] of this.sessions) {
         if (session.owner !== owner) continue
         session.detached = true
+        // Its pane is gone with the page: nothing it reported outlives it.
+        for (const listener of this.paneClosedListeners) listener(owner, id)
         void this.end(session)
       }
     }

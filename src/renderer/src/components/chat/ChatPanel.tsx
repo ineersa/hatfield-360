@@ -473,6 +473,7 @@ export function ChatPanel(): React.JSX.Element {
       <aside
         ref={aside}
         aria-label="Chat panel"
+        data-own-keys
         style={{ width, maxWidth: `calc(50% - ${SIDE_PANEL_HANDLE_WIDTH}px)` }}
         className="flex min-w-0 flex-col overflow-hidden rounded-island bg-island"
         onKeyDown={(event) => {

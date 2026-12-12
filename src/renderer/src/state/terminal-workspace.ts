@@ -1,12 +1,18 @@
-import type { SavedTerminalTab } from '../../../shared/terminal-workspace-api'
+import type { PaneLayout, SavedTerminalTab } from '../../../shared/terminal-workspace-api'
+import type { AgentProvider } from '../../../shared/agent-api'
 import type { WorkspaceView } from '../../../shared/workspace-api'
 import { mainErrorMessage } from '@/lib/main-error-message'
 import { notify } from './notification-store'
-import { useTerminalStore } from './terminal-store'
+import { tabTitle, useTerminalStore } from './terminal-store'
 
 let generation: number | undefined
 const tabs = new Map<string, SavedTerminalTab>()
 let queued = false
+
+/** The agent in the tab's first pane, which the tab was opened with. */
+function firstPaneProvider(layout: PaneLayout): AgentProvider | undefined {
+  return layout.kind === 'pane' ? layout.agent?.provider : firstPaneProvider(layout.first)
+}
 
 export function hydrateTerminals(workspace: WorkspaceView): void {
   if (generation === workspace.terminalGeneration) return
@@ -14,14 +20,18 @@ export function hydrateTerminals(workspace: WorkspaceView): void {
   tabs.clear()
   for (const tab of workspace.terminals?.tabs ?? []) tabs.set(tab.id, tab)
   useTerminalStore.setState({
-    tabs: [...tabs.values()].map((tab) => ({
-      id: tab.id,
-      label: tab.label,
-      cwd: tab.cwd,
-      title: tab.label,
-      saved: tab,
-      generation: workspace.terminalGeneration
-    })),
+    tabs: [...tabs.values()].map((tab) => {
+      const provider = firstPaneProvider(tab.layout)
+      return {
+        id: tab.id,
+        label: tab.label,
+        cwd: tab.cwd,
+        title: tabTitle(tab.label, provider),
+        ...(provider ? { provider } : {}),
+        saved: tab,
+        generation: workspace.terminalGeneration
+      }
+    }),
     paneByTab: {},
     tabTerminals: {},
     pinned: workspace.terminals?.pinned ?? [],

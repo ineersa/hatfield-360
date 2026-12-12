@@ -194,3 +194,65 @@ describe('WorkspaceStore default workspace lock across all open paths', () => {
     })
   })
 })
+
+describe('WorkspaceStore named workspace lock', () => {
+  it('keeps a named workspace to the one window that has it open, until it lets go', async () => {
+    await withTempDir(async (dir) => {
+      const userData = join(dir, 'user-data')
+      const team = join(dir, 'team.hatfield-workspace')
+      const linked = join(dir, 'linked.hatfield-workspace')
+      const first = new WorkspaceStore(
+        () => userData,
+        () => true
+      )
+      const second = new WorkspaceStore(
+        () => userData,
+        () => true
+      )
+      try {
+        await first.view()
+        await first.saveWorkspaceAs(team)
+        // Saving over the workspace it holds itself is still allowed.
+        await first.saveWorkspaceAs(team)
+        await symlink(team, linked)
+        await second.view()
+        await expect(second.openWorkspaceFile(team)).rejects.toThrow(
+          'team is already open in another Hatfield 360 window.'
+        )
+        await expect(second.openWorkspaceFile(linked)).rejects.toThrow(
+          'linked is already open in another Hatfield 360 window.'
+        )
+        await expect(second.saveWorkspaceAs(team)).rejects.toThrow(
+          'team is already open in another Hatfield 360 window.'
+        )
+        expect((await readdir(dir)).toSorted()).toEqual([
+          'linked.hatfield-workspace',
+          'team.hatfield-workspace',
+          'user-data'
+        ])
+
+        // A window reopening the last workspace while another has it opens a new one instead.
+        const third = new WorkspaceStore(() => userData)
+        try {
+          const view = await third.view()
+          expect(view.file).not.toBe(team)
+          expect(view.notice?.message).toBe(
+            'team is open in another Hatfield 360 window, so a new workspace was opened instead.'
+          )
+        } finally {
+          await third.shutdown()
+        }
+      } finally {
+        await second.shutdown()
+        await first.shutdown()
+      }
+
+      const fourth = new WorkspaceStore(() => userData)
+      try {
+        expect((await fourth.view()).file).toBe(team)
+      } finally {
+        await fourth.shutdown()
+      }
+    })
+  })
+})

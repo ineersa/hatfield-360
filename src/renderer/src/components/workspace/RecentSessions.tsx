@@ -1,3 +1,4 @@
+import { useAfterMenu } from '@/components/tree/use-after-menu'
 import { ChevronRight, Columns2, Copy, GitBranch, Play, Search } from 'lucide-react'
 import { useId, useState } from 'react'
 import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
@@ -51,6 +52,7 @@ function RecentRow({
   const { title, displayName, providerIdentity: identity } = agentSessionIdentity(session)
   const name = title ?? displayName
   const resume = () => resumeRecentConversation(session, generation, false, live)
+  const afterMenu = useAfterMenu()
   return (
     <li>
       <ContextMenu>
@@ -88,13 +90,15 @@ function RecentRow({
             {identity} · last active {agoText(session.lastModified, now)}
           </TooltipContent>
         </Tooltip>
-        <ContextMenuContent>
-          <ContextMenuItem onSelect={resume}>
+        <ContextMenuContent onCloseAutoFocus={afterMenu.onCloseAutoFocus}>
+          <ContextMenuItem onSelect={() => afterMenu.choose(resume)}>
             <Play aria-hidden />
             Resume
           </ContextMenuItem>
           <ContextMenuItem
-            onSelect={() => resumeRecentConversation(session, generation, true, live)}
+            onSelect={() =>
+              afterMenu.choose(() => resumeRecentConversation(session, generation, true, live))
+            }
           >
             <Columns2 aria-hidden />
             Resume in Split

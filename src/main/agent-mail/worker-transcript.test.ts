@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -85,6 +85,18 @@ it('refuses a Claude transcript outside the trusted project directory', async ()
       )
     )?.content
   ).toBe('Transcript location does not match the worker session.')
+})
+
+it('reads a Claude transcript named after the resolved folder of a worker in a symlinked one', async () => {
+  const { cwd, config, path } = await transcript('claude', claudeText)
+  const link = join(dirname(cwd), 'linked')
+  await symlink(cwd, link)
+  expect(
+    (await readWorkerTranscript(path, 'claude', '42', link, false, undefined, 4000, config))
+      ?.content
+  ).toBe(
+    '{"role":"assistant","text":"Fixed it","turn":null}\n{"role":"user","text":"Fix it","turn":null}\n'
+  )
 })
 
 it('reads committed history before an incomplete UTF-8 tail and marks it incomplete', async () => {

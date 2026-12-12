@@ -57,10 +57,13 @@ export const workerConversationReopened: Reopened = (launchId, conversation, amb
   reopened?.(launchId, conversation, ambiguous, saved)
 
 // Only folders shown in Projects: the Agents list groups by them, so a worker is listed under its own.
+// A lead names the folder it starts a worker in: two with one name go by their paths instead.
 function projectFolders(folders: WorkspaceView['folders']) {
-  return folders
-    .filter((folder) => folder.kind === 'project' && !folder.missing)
-    .map(({ name, path }) => ({ name, path }))
+  const projects = folders.filter((folder) => folder.kind === 'project' && !folder.missing)
+  return projects.map(({ name, path }) => ({
+    name: projects.filter((other) => other.name === name).length > 1 ? path : name,
+    path
+  }))
 }
 
 function send(owner: WebContents, request: AgentWorkerRequest): void {
