@@ -403,3 +403,75 @@ test('with Hatfield chosen, the chat runs its profile, shows its model and effor
     await cleanup()
   }
 })
+
+test("typing / offers the commands the chat's agent advertises, and choosing one only fills the prompt", async () => {
+  const [, userData, cleanup] = await recordedProject()
+  try {
+    // The replay of Hatfield advertising two prompt templates, one with an input hint.
+    await writeFile(
+      join(userData, 'settings.json'),
+      JSON.stringify({
+        'chat.provider': 'hatfield',
+        'agents.hatfield': {
+          executable: process.execPath,
+          args: [join(fixtures, 'acp-replayer.mjs')],
+          env: { HATFIELD_CHAT_CASSETTE: join(fixtures, 'hatfield', 'commands.jsonl') }
+        }
+      })
+    )
+    await withApp(
+      async (_app, page) => {
+        await expect(page.getByRole('main')).toBeVisible()
+        await newChatKey(page)
+        const chat = panel(page)
+        const message = chat.getByRole('textbox', { name: 'Message' })
+        const menu = chat.getByRole('listbox', { name: 'Commands' })
+        const options = menu.getByRole('option')
+        await expect(chat.getByRole('button', { name: 'Send (Enter)' })).toBeEnabled()
+        await message.pressSequentially('/')
+        await expect(options).toHaveText([
+          '/explainExplain the code around the cursor',
+          '/review <focus>Review the staged changes'
+        ])
+        await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+        await expect(message).toHaveAttribute('aria-controls', /.+/)
+        await saveScreenshot(page, 'chat-commands')
+        // Down moves the selection; Enter takes it into the prompt and sends nothing.
+        await message.press('ArrowDown')
+        await expect(options.last()).toHaveAttribute('aria-selected', 'true')
+        await message.press('Enter')
+        await expect(message).toHaveValue('/review ')
+        await expect(menu).toHaveCount(0)
+        await expect(chat.getByLabel('Your message')).toHaveCount(0)
+
+        // Filtered by what follows the `/`, whatever its case; Escape closes it and keeps the text.
+        await message.fill('')
+        await message.pressSequentially('/E')
+        await expect(options).toHaveText(['/explainExplain the code around the cursor'])
+        await message.press('Escape')
+        await expect(menu).toHaveCount(0)
+        await expect(message).toHaveValue('/E')
+        // Typing on opens it again; Tab chooses too.
+        await message.pressSequentially('x')
+        await expect(options).toHaveCount(1)
+        await message.press('Tab')
+        await expect(message).toHaveValue('/explain ')
+        await expect(menu).toHaveCount(0)
+        // No match, or a space after the name: no menu.
+        await message.fill('/zzz')
+        await expect(menu).toHaveCount(0)
+        await message.fill('/review x')
+        await expect(menu).toHaveCount(0)
+        // A click chooses a row.
+        await message.fill('/')
+        await options.last().click()
+        await expect(message).toHaveValue('/review ')
+        await expect(message).toBeFocused()
+        await expect(chat.getByLabel('Your message')).toHaveCount(0)
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanup()
+  }
+})

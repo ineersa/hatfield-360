@@ -57,9 +57,20 @@ export type ChatStopReason =
   | 'error'
 
 /** What happens in a chat, in order; the renderer builds the conversation from these. */
+/** A command the chat's agent advertises; the prompt `/<name> …` runs it. */
+export type ChatCommand = { name: string; description: string; hint: string | null }
+
+/** The most commands one chat keeps; an agent that advertises more has the rest left out. */
+export const CHAT_COMMAND_CAP = 200
+
 export type ChatEventBody =
   /** `images`: whether the agent takes images in a prompt. */
-  | { kind: 'ready'; configOptions: ChatConfigOption[]; images: boolean }
+  | {
+      kind: 'ready'
+      configOptions: ChatConfigOption[]
+      images: boolean
+      commands: ChatCommand[]
+    }
   | { kind: 'text'; text: string }
   | { kind: 'thought'; text: string }
   /** A tool call appears, or changes: fields left out keep their last value. */
@@ -80,6 +91,8 @@ export type ChatEventBody =
     }
   | { kind: 'permission-settled'; requestId: string }
   | { kind: 'config'; configOptions: ChatConfigOption[] }
+  /** The agent's commands now, replacing the ones it advertised before. */
+  | { kind: 'commands'; commands: ChatCommand[] }
   | { kind: 'turn-end'; stopReason: ChatStopReason }
   /** The workspace map turn wrote its block into the map file. */
   | { kind: 'map-written'; file: string }

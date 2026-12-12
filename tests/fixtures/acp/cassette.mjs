@@ -13,11 +13,12 @@ const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g
 const DROPPED_METHODS = new Set(['_auth/status_update', 'auth/status_update'])
 const DROPPED_UPDATES = new Set(['available_commands_update', 'usage_update'])
 
-const dropped = ({ from, message }) =>
+const dropped = ({ from, message }, kept) =>
   from === 'agent' &&
   (DROPPED_METHODS.has(message.method) ||
     (message.method === 'session/update' &&
-      DROPPED_UPDATES.has(message.params?.update?.sessionUpdate)))
+      DROPPED_UPDATES.has(message.params?.update?.sessionUpdate) &&
+      !kept.includes(message.params.update.sessionUpdate)))
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -89,8 +90,11 @@ function joinSplitPaths(entries, paths) {
   return joined
 }
 
-/** Replaces run-specific values in recorded messages with placeholders. */
-export function normalize(entries, { cwd, home }) {
+/**
+ * Replaces run-specific values in recorded messages with placeholders. `keep` names dropped
+ * session updates a recording is about (`available_commands_update` for the commands menu).
+ */
+export function normalize(entries, { cwd, home, keep = [] }) {
   const ids = new Map()
   const replace = (text) =>
     text
@@ -106,7 +110,7 @@ export function normalize(entries, { cwd, home }) {
       .replace(ISO_TIME, '<time>')
       .replace(EMAIL, 'user@example.com')
   return joinSplitPaths(
-    entries.filter((entry) => !dropped(entry)),
+    entries.filter((entry) => !dropped(entry, keep)),
     [cwd, home].filter((path) => path !== '')
   ).map((entry) => ({ from: entry.from, message: mapStrings(entry.message, replace) }))
 }

@@ -1,5 +1,6 @@
 // Re-records every workspace chat cassette from real Claude Code (`pnpm record:chat-cassettes`).
-// Needs a logged-in `claude` on your shell's PATH; `hatfield` records the Hatfield chat (`hatfield acp`).
+// Needs a logged-in `claude` on your shell's PATH; `hatfield` records the Hatfield chat (`hatfield acp`,
+// or HATFIELD_EXECUTABLE).
 // Each session runs through the app's own ACP client, with the agent behind acp-tee.mjs.
 import { execFileSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -215,7 +216,8 @@ const HATFIELD_PROJECT_SETTINGS = [
   ''
 ].join('\n')
 
-const HATFIELD = { executable: 'hatfield', args: [], env: {} }
+/** `hatfield` on your shell's PATH, or HATFIELD_EXECUTABLE (such as a source checkout's launcher). */
+const HATFIELD = { executable: process.env.HATFIELD_EXECUTABLE ?? 'hatfield', args: [], env: {} }
 /** The model the commit-message recordings choose, so the options show its own efforts. */
 const HATFIELD_COMMIT_MODEL = 'zai/glm-5.3-flash'
 
@@ -270,7 +272,8 @@ async function hatfieldCommitOptions(cwd: string, log: string): Promise<void> {
 /** A Hatfield recording, from `hatfield` on your shell's PATH, into hatfield/<name>.jsonl. */
 async function recordHatfield(
   name: string,
-  run: (cwd: string, log: string, work: string) => Promise<void>
+  run: (cwd: string, log: string, work: string) => Promise<void>,
+  keep: string[] = []
 ): Promise<void> {
   const work = await mkdtemp(join(tmpdir(), `chat-cassette-hatfield-${name}-`))
   try {
@@ -288,10 +291,12 @@ async function recordHatfield(
     const version = execFileSync(HATFIELD.executable, ['--version'], { encoding: 'utf8' }).trim()
     const cassette = serializeCassette(
       { cassette: `hatfield-${name}`, adapter: version },
-      normalize(entries, { cwd, home: homedir() })
+      normalize(entries, { cwd, home: homedir(), keep })
     )
     for (const path of [work, homedir()])
       if (cassette.includes(path)) throw new Error(`hatfield: the cassette still holds ${path}`)
+    for (const update of keep)
+      if (!cassette.includes(`"${update}"`)) throw new Error(`hatfield: no ${update} was recorded`)
     await writeFile(join(fixtures, 'hatfield', `${name}.jsonl`), cassette)
     process.stdout.write(`Recorded hatfield/${name}.jsonl (${entries.length} messages)\n`)
   } finally {
@@ -360,6 +365,27 @@ async function chatSession(
   await chat.exited()
 }
 
+/** Prompt templates Hatfield advertises as commands: one takes an argument, one doesn't. */
+const HATFIELD_PROMPT_TEMPLATES = {
+  'review.md':
+    '---\ndescription: Review the staged changes\nargument-hint: <focus>\n---\nReview `git diff --cached`. Focus on $1.\n',
+  'explain.md': '---\ndescription: Explain the code around the cursor\n---\nExplain this code.\n'
+}
+
+/** A chat that only opens: Hatfield advertises the project's prompt templates, then it ends. */
+async function hatfieldCommands(cwd: string, log: string, work: string): Promise<void> {
+  await mkdir(join(cwd, '.hatfield', 'prompts'))
+  for (const [file, text] of Object.entries(HATFIELD_PROMPT_TEMPLATES))
+    await writeFile(join(cwd, '.hatfield', 'prompts', file), text)
+  await chatSession(
+    () => teed(hatfieldAgentCommand(HATFIELD, cwd, 'cassette'), log),
+    'hatfield',
+    cwd,
+    work,
+    async () => undefined
+  )
+}
+
 const only = process.argv.slice(2)
 const HATFIELD_RECORDINGS: Record<
   string,
@@ -374,12 +400,13 @@ const HATFIELD_RECORDINGS: Record<
       hatfieldChat
     ),
   'commit-message': (cwd, log) => hatfieldCommitMessage(cwd, log),
-  'commit-message-options': (cwd, log) => hatfieldCommitOptions(cwd, log)
+  'commit-message-options': (cwd, log) => hatfieldCommitOptions(cwd, log),
+  commands: hatfieldCommands
 }
 // `hatfield` records them all; `hatfield/<name>` one of them.
 for (const [name, run] of Object.entries(HATFIELD_RECORDINGS))
   if (only.includes('hatfield') || only.includes(`hatfield/${name}`))
-    await recordHatfield(name, run)
+    await recordHatfield(name, run, name === 'commands' ? ['available_commands_update'] : [])
 const all: [string, Script | 'commit-message'][] = [
   ...Object.entries(SCRIPTS),
   ['commit-message', 'commit-message']
