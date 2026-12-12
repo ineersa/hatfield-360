@@ -356,7 +356,7 @@ test('the editor follows the editor theme and font settings as they change', asy
           join(userData, 'settings.json'),
           JSON.stringify({
             'workbench.colorTheme': 'islands-light',
-            'editor.colorTheme': 'light',
+            'editor.colorTheme': 'islands-light',
             'editor.fontSize': 16
           })
         )
