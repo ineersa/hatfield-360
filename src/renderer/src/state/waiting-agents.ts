@@ -5,7 +5,9 @@ import { pinKey } from '../../../shared/pinned-session'
 function isWaiting(session: AgentSession, muted: readonly string[]): boolean {
   if (session.process !== 'running' || session.wait === null) return false
   const key = pinKey(session)
-  return key === null || !muted.includes(key)
+  // A pane its lead started muted is muted once its conversation is reported.
+  if (key === null) return session.initiallyMuted !== true
+  return !muted.includes(key)
 }
 
 /** The unmuted agents waiting for input, in the order the panel lists them (newest first). */
@@ -31,15 +33,15 @@ export function agentSummary(
 }
 
 /**
- * The waiting agent to show next: the one after `current` (the pane on screen), so repeated jumps
- * visit each in turn, else the first. Null when none waits.
+ * The waiting agents in the order a jump tries them: from the one after `current` (the pane on
+ * screen), so repeated jumps visit each in turn, else from the first.
  */
-export function nextWaitingAgent(
+export function waitingCycle(
   sessions: readonly AgentSession[],
   muted: readonly string[],
   current: string | null
-): AgentSession | null {
+): AgentSession[] {
   const waiting = waitingAgents(sessions, muted)
-  const index = waiting.findIndex((session) => session.terminalId === current)
-  return waiting[(index + 1) % waiting.length] ?? null
+  const start = waiting.findIndex((session) => session.terminalId === current) + 1
+  return [...waiting.slice(start), ...waiting.slice(0, start)]
 }

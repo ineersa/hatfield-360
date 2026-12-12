@@ -15,6 +15,9 @@ import { workspaceStore } from '../workspace/workspace-store'
 import { launchNewWorkspaceInstance } from '../workspace/launch-instance'
 import { handleTrusted } from './trusted-ipc'
 
+/** How often the window may start another app instance on a new workspace. */
+const NEW_WORKSPACE_INTERVAL_MS = 3_000
+
 function parseRecentTarget(value: unknown): RecentTarget {
   if (
     isPlainObject(value) &&
@@ -108,7 +111,15 @@ export function registerWorkspaceIpc(): void {
     pickAndOpenWorkspaceFile(BrowserWindow.fromWebContents(event.sender))
   )
 
-  handleTrusted(WORKSPACE_CHANNELS.newWorkspace, () => launchNewWorkspaceInstance())
+  // The renderer is untrusted: it may start an app instance now and then, not a flood of them.
+  let lastNewWorkspace = -Infinity
+  handleTrusted(WORKSPACE_CHANNELS.newWorkspace, () => {
+    const now = Date.now()
+    if (now - lastNewWorkspace < NEW_WORKSPACE_INTERVAL_MS)
+      throw new Error('A new workspace is already starting.')
+    lastNewWorkspace = now
+    return launchNewWorkspaceInstance()
+  })
 
   handleTrusted(WORKSPACE_CHANNELS.openRecent, (event, target) =>
     openRecentOrOfferRemoval(BrowserWindow.fromWebContents(event.sender), parseRecentTarget(target))
