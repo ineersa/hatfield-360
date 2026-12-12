@@ -71,9 +71,16 @@ test('app, editor and terminal themes come from settings.json and switch live fr
             .first()
         ).toHaveCSS('background-color', 'rgb(25, 26, 28)')
         await expect.poll(() => windowBackground(app)).toBe('#26282c')
-        // These are the three defaults, so their keys leave settings.json.
+        // These are the three defaults, so their keys leave settings.json, apart from the agent
+        // isolation the launcher adds.
         await expect
-          .poll(async (): Promise<unknown> => parse(await readFile(settings, 'utf8')))
+          .poll(async (): Promise<unknown> => {
+            const parsed: unknown = parse(await readFile(settings, 'utf8'))
+            if (typeof parsed !== 'object' || parsed === null) return parsed
+            return Object.fromEntries(
+              Object.entries(parsed).filter(([key]) => !key.startsWith('agents.'))
+            )
+          })
           .toEqual({ 'terminal.gpuAcceleration': false })
         await saveScreenshot(page, 'theme-islands-dark-settings')
 

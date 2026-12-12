@@ -1218,9 +1218,11 @@ test('a linked worktree launches into its own tab and publishes only public sess
     const { userDataDir, cleanup } = await seed(repo)
     try {
       const settingsFile = join(userDataDir, 'settings.json')
-      const beforeSettings = await readFile(settingsFile, 'utf8')
+      let beforeSettings: string | undefined
       await withApp(
         async (_app, page) => {
+          // As launched: the launcher adds its agent isolation to the settings this test wrote.
+          beforeSettings = await readFile(settingsFile, 'utf8')
           const reports = await page.evaluateHandle(() => {
             const updates: AgentSnapshot[] = []
             const stop = globalThis.desktop.subscribeAgentSessions((snapshot) =>

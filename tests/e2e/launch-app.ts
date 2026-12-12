@@ -4,9 +4,10 @@ import {
   type ElectronApplication,
   type Page
 } from '@playwright/test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { parseTree, type ParseError } from 'jsonc-parser'
 
 const root = resolve(__dirname, '../..')
 // The release workflow points E2E_EXECUTABLE at the packaged app to smoke-test the installable build.
@@ -19,21 +20,52 @@ export async function makeTempDir(prefix: string): Promise<[string, () => Promis
   return [dir, () => rm(dir, { recursive: true, force: true })]
 }
 
-/**
- * A Hatfield command no machine has, as on the release runners. Otherwise the app runs the user's
- * own `hatfield session:list` in every test project, which writes a `.hatfield` folder into it.
- */
-const NO_AGENT_SETTINGS = {
-  'agents.hatfield': { executable: 'hatfield-360-e2e-no-agent', args: [] }
-}
+/** A command no machine has, as on the release runners. */
+const noAgent = { executable: 'hatfield-360-e2e-no-agent', args: [] }
 
-/** Settings for a launch whose test wrote none; a test's own settings.json is left as it is. */
-async function isolateAgents(userDataDir: string): Promise<void> {
-  await writeFile(join(userDataDir, 'settings.json'), JSON.stringify(NO_AGENT_SETTINGS), {
-    flag: 'wx'
-  }).catch((error: unknown) => {
-    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
-  })
+/**
+ * Keeps a launch away from the runner's own agents, through the settings the app already has. Without
+ * the Hatfield profile the app runs the user's own `hatfield session:list` in every test project, which
+ * writes a `.hatfield` folder into it. AGY's conversation catalog is read under the home folder of its
+ * profile, so that home is an empty one.
+ */
+const isolatedAgents = (home: string) => ({
+  'agents.hatfield': noAgent,
+  'agents.agy': { ...noAgent, env: { HOME: home } }
+})
+
+/**
+ * Puts them into the launch's settings.json. A test's own keeps its text: what it lacks goes right
+ * after the opening brace, so a profile the test sets is the one that runs. One the app can't read as
+ * a JSON object (a folder the test made unreadable on purpose, a broken document) is left as it is.
+ */
+async function isolateAgents(userDataDir: string, home: string): Promise<void> {
+  const file = join(userDataDir, 'settings.json')
+  const settings = isolatedAgents(home)
+  const own = await readFile(file, 'utf8').catch(() => undefined)
+  if (own === undefined) {
+    await writeFile(file, JSON.stringify(settings), { flag: 'wx' }).catch((error: unknown) => {
+      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
+    })
+    return
+  }
+  // Read as the app does, comments and trailing commas included.
+  const document = own.trim() === '' ? '{}' : own
+  const errors: ParseError[] = []
+  const tree = parseTree(document, errors, { allowTrailingComma: true })
+  if (errors.length > 0 || tree?.type !== 'object') return
+  const present = new Set(
+    (tree.children ?? []).map((property) => {
+      const key: unknown = property.children?.[0]?.value
+      return typeof key === 'string' ? key : undefined
+    })
+  )
+  const missing = Object.entries(settings).filter(([key]) => !present.has(key))
+  if (missing.length === 0) return
+  const added = JSON.stringify(Object.fromEntries(missing)).slice(1, -1)
+  const head = document.slice(0, tree.offset + 1)
+  const rest = document.slice(tree.offset + 1)
+  await writeFile(file, `${head}${added}${tree.children?.length ? ',' : ' '}${rest}`)
 }
 
 /** Whether the app under test is the packaged executable (release smoke tests) rather than the build. */
@@ -57,7 +89,9 @@ export async function withApp(
     options.userDataDir === undefined
       ? await makeTempDir('user-data')
       : [options.userDataDir, async () => {}]
-  if (ownDir !== null) await isolateAgents(ownDir)
+  // An empty home for the launch: AGY's catalog is read under its profile's HOME, Claude's under the app's CLAUDE_CONFIG_DIR.
+  const [agentHome, cleanAgentHome] = await makeTempDir('agent-home')
+  if (ownDir !== null) await isolateAgents(ownDir, agentHome)
   // Test terminals run the user's real shell: keep what they type out of the user's history.
   const [historyDir, cleanHistory] = await makeTempDir('shell-history')
   const app = await electron.launch({
@@ -71,6 +105,7 @@ export async function withApp(
     ],
     env: {
       ...process.env,
+      CLAUDE_CONFIG_DIR: agentHome,
       HISTFILE: join(historyDir, 'history'),
       fish_private_mode: '1',
       ...options.env,
@@ -83,6 +118,7 @@ export async function withApp(
     await app.close()
     await cleanup()
     await cleanHistory()
+    await cleanAgentHome()
   }
 }
 
