@@ -10,13 +10,21 @@ describe('parseFilesSession', () => {
       parseFilesSession({
         expanded: ['/app', '', 7, '/app/src'],
         hideIgnored: true,
-        tabs: [{ path: '/app/a.ts', view }, { path: '' }, 'b', { path: '/app/b.ts', view: [1] }],
+        tabs: [
+          { path: '/app/a.ts', view },
+          { path: '' },
+          'b',
+          { path: '/app/b.ts', view: [1] },
+          { path: '/app/f.md', view, markdownMode: 'split' },
+          { path: '/app/g.md', view: null, markdownMode: 'sideways' }
+        ],
         activePath: '/app/b.ts',
         recentlyClosed: [
           { path: '/app/c.md', preview: true },
           { path: '' },
           'd',
-          { path: '/app/e.ts' }
+          { path: '/app/e.ts' },
+          { path: '/app/h.md', markdownMode: 'split' }
         ],
         recentFiles: ['/app/b.ts', 3, '', '/app/c.md']
       })
@@ -24,13 +32,16 @@ describe('parseFilesSession', () => {
       expanded: ['/app', '/app/src'],
       hideIgnored: true,
       tabs: [
-        { path: '/app/a.ts', view },
-        { path: '/app/b.ts', view: null }
+        { path: '/app/a.ts', view, markdownMode: 'source' },
+        { path: '/app/b.ts', view: null, markdownMode: 'source' },
+        { path: '/app/f.md', view, markdownMode: 'split' },
+        { path: '/app/g.md', view: null, markdownMode: 'source' }
       ],
       activePath: '/app/b.ts',
       recentlyClosed: [
-        { path: '/app/c.md', preview: true },
-        { path: '/app/e.ts', preview: false }
+        { path: '/app/c.md', markdownMode: 'preview' },
+        { path: '/app/e.ts', markdownMode: 'source' },
+        { path: '/app/h.md', markdownMode: 'split' }
       ],
       recentFiles: ['/app/b.ts', '/app/c.md']
     })
@@ -44,7 +55,10 @@ describe('parseFilesSession', () => {
         tabs: [{ path: '/app/a.ts', view: huge }],
         activePath: '/app/gone.ts'
       })
-    ).toEqual({ ...EMPTY_FILES_SESSION, tabs: [{ path: '/app/a.ts', view: null }] })
+    ).toEqual({
+      ...EMPTY_FILES_SESSION,
+      tabs: [{ path: '/app/a.ts', view: null, markdownMode: 'source' }]
+    })
   })
 
   it('refuses data that is not a session', () => {

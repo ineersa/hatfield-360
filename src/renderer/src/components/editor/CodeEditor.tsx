@@ -263,7 +263,7 @@ export function CodeEditor({
       hidden={hidden || !ready || !themed}
       // Monaco's theme colours are set on `.monaco-component`; its context menu, drawn in a shadow root
       // beside the editor, inherits them only from here.
-      className="monaco-component min-h-0 flex-1"
+      className="monaco-component min-h-0 min-w-0 flex-1"
     />
   )
 }

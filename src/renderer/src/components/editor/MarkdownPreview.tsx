@@ -1,14 +1,30 @@
-import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
 import { markdownMenuItems } from '@/components/text-menu/markdown-menu-items'
 import { TextContextMenu } from '@/components/text-menu/TextContextMenu'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { cn } from '@/lib/class-names'
 import { cssFontFamily } from '@/lib/css-font-family'
 import { useEditorTabStore } from '@/state/editor-tab-store'
 import { useFileTreeStore } from '@/state/file-tree-store'
 import { useSettingsStore } from '@/state/settings-store'
+import { markdownPreviewScroll, setMarkdownPreviewScroll } from '@/state/editor-view-states'
 import { editorDocument } from './editor-documents'
-import { headingSlug, innermostRoot, markdownLinkTarget } from './markdown-link-target'
+import {
+  headingSlug,
+  innermostRoot,
+  markdownImagePath,
+  markdownLinkTarget
+} from './markdown-link-target'
 
 export const isMarkdown = (path: string): boolean => /\.(md|markdown)$/i.test(path)
 
@@ -49,12 +65,61 @@ function follow(href: string, from: string, container: HTMLElement | null): void
     if (target.slug !== null) scrollToHeading(container, target.slug)
     return
   }
-  const { open, togglePreview } = useEditorTabStore.getState()
+  const { open, setMarkdownMode, tabs } = useEditorTabStore.getState()
+  const mode = tabs.find((each) => each.path === from)?.markdownMode
   open(target.path)
   if (!isMarkdown(target.path)) return
   if (target.slug !== null) pendingHeadings.set(target.path, target.slug)
+  // Shown rendered, beside its source when the linking file is.
   const tab = useEditorTabStore.getState().tabs.find((each) => each.path === target.path)
-  if (tab && !tab.preview) togglePreview(target.path)
+  if (tab?.markdownMode === 'source') {
+    setMarkdownMode(target.path, mode === 'split' ? 'split' : 'preview')
+  }
+}
+
+/** The Markdown file whose preview an image is in. */
+const MarkdownFile = createContext('')
+
+/**
+ * An image of the workspace, read through main as bytes shown from a `blob:` URL; anything else
+ * (web images could track the reader, SVG can run script) shows its description instead.
+ */
+function MarkdownImage({
+  src,
+  alt
+}: {
+  src: string | undefined
+  alt: string | undefined
+}): React.JSX.Element {
+  const from = useContext(MarkdownFile)
+  const path = src ? markdownImagePath(src, from, rootOf(from)) : null
+  const [shown, setShown] = useState<{ path: string; url: string } | null>(null)
+
+  useEffect(() => {
+    if (path === null) return undefined
+    let current = true
+    let url: string | null = null
+    window.desktop
+      .readImage(path)
+      .then((image) => {
+        if (!current || image === null) return
+        url = URL.createObjectURL(new Blob([image.bytes], { type: image.type }))
+        setShown({ path, url })
+      })
+      .catch((error: unknown) => console.error('Reading the image failed:', error))
+    return () => {
+      current = false
+      if (url === null) return
+      const revoked = url
+      URL.revokeObjectURL(revoked)
+      setShown((previous) => (previous?.url === revoked ? null : previous))
+    }
+  }, [path])
+
+  if (path === null || shown?.path !== path) {
+    return <span className="markdown-image">[{alt || 'image'}]</span>
+  }
+  return <img src={shown.url} alt={alt ?? ''} />
 }
 
 const COMPONENTS: Components = {
@@ -73,15 +138,21 @@ const COMPONENTS: Components = {
       {children}
     </a>
   ),
-  // Images aren't loaded (remote ones could track the reader); their description stands in.
-  img: ({ alt }) => <span className="markdown-image">[{alt || 'image'}]</span>
+  img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} />
 }
 
 /**
  * The rendered preview of a Markdown tab, following its text as it is edited. Raw HTML in the file
  * is skipped, so nothing in it becomes a script, a frame or a remote load.
  */
-export function MarkdownPreview({ path }: { path: string }): React.JSX.Element {
+export function MarkdownPreview({
+  path,
+  beside
+}: {
+  path: string
+  /** Shown beside the source, in a Markdown tab's split mode. */
+  beside: boolean
+}): React.JSX.Element {
   const fontFamily = useSettingsStore((state) => state.values['editor.fontFamily'])
   const container = useRef<HTMLDivElement>(null)
   const subscribe = useCallback(
@@ -98,12 +169,40 @@ export function MarkdownPreview({ path }: { path: string }): React.JSX.Element {
     container.current?.style.setProperty('--editor-font-family', cssFontFamily(fontFamily))
   }, [fontFamily])
 
-  // Opened from a link to one of its headings.
+  /** Where the preview is being put back to, until it gets there or the reader scrolls. */
+  const restoring = useRef<number | null>(null)
+
+  // Opened from a link to one of its headings, or else back where it was last scrolled to: again as
+  // its images load and lengthen it.
   useLayoutEffect(() => {
+    const element = container.current
+    const content = element?.firstElementChild
+    if (!element || !content) return undefined
     const slug = pendingHeadings.get(path)
-    if (slug === undefined) return
-    pendingHeadings.delete(path)
-    scrollToHeading(container.current, slug)
+    if (slug !== undefined) {
+      pendingHeadings.delete(path)
+      scrollToHeading(element, slug)
+      return undefined
+    }
+    const top = markdownPreviewScroll(path)
+    if (top === undefined) return undefined
+    restoring.current = top
+    const restore = (): void => {
+      if (restoring.current !== null) element.scrollTop = restoring.current
+    }
+    restore()
+    const observer = new ResizeObserver(restore)
+    observer.observe(content)
+    const stop = (): void => {
+      restoring.current = null
+    }
+    const events = ['wheel', 'pointerdown', 'keydown'] as const
+    for (const event of events) element.addEventListener(event, stop, { passive: true })
+    return () => {
+      stop()
+      observer.disconnect()
+      for (const event of events) element.removeEventListener(event, stop)
+    }
   }, [path])
 
   return (
@@ -112,12 +211,26 @@ export function MarkdownPreview({ path }: { path: string }): React.JSX.Element {
         ref={container}
         aria-label="Markdown preview"
         data-markdown-path={path}
-        className="min-h-0 flex-1 overflow-y-auto px-8 py-6"
+        onScroll={(event) => {
+          const { scrollTop } = event.currentTarget
+          // Short of the place being restored, the preview is still waiting for its images.
+          if (restoring.current !== null) {
+            if (Math.abs(scrollTop - restoring.current) >= 1) return
+            restoring.current = null
+          }
+          setMarkdownPreviewScroll(path, scrollTop)
+        }}
+        className={cn(
+          'min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6',
+          beside && 'border-l border-separator'
+        )}
       >
         <div data-text-scope className="markdown-preview">
-          <Markdown remarkPlugins={[remarkGfm]} skipHtml components={COMPONENTS}>
-            {text}
-          </Markdown>
+          <MarkdownFile.Provider value={path}>
+            <Markdown remarkPlugins={[remarkGfm]} skipHtml components={COMPONENTS}>
+              {text}
+            </Markdown>
+          </MarkdownFile.Provider>
         </div>
       </div>
     </TextContextMenu>
