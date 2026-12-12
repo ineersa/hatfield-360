@@ -19,6 +19,15 @@ test('closed tabs stack latest first, each path once, with their Markdown previe
   ])
 })
 
+test('a closed file opened again is no longer on the closed tab stack', () => {
+  store().open('/w/a.ts')
+  store().open('/w/b.ts')
+  store().close('/w/a.ts')
+  store().close('/w/b.ts')
+  store().open('/w/a.ts')
+  expect(store().recentlyClosed).toEqual([{ path: '/w/b.ts', preview: false }])
+})
+
 test('the closed tab stack keeps the latest 20', () => {
   for (let index = 1; index <= 25; index += 1) {
     store().open(`/w/${index}.ts`)

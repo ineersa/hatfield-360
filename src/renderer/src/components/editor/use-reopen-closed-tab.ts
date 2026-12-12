@@ -29,6 +29,9 @@ async function reopenClosedTab(): Promise<void> {
   }
 }
 
+/** Presses are handled one after another, so quick ones each bring back a tab of their own. */
+let reopening: Promise<void> = Promise.resolve()
+
 /** Reopen Closed Tab's key, while the editor's view is on screen, with or without tabs open. */
 export function useReopenClosedTab(): void {
   useEffect(() => {
@@ -37,7 +40,9 @@ export function useReopenClosedTab(): void {
       if (event.defaultPrevented || !editorViewShown() || keysTakenElsewhere()) return
       if (appCommandForKey(event, useKeymapStore.getState().shell) !== 'reopen-closed-tab') return
       event.preventDefault()
-      void reopenClosedTab()
+      reopening = reopening
+        .then(reopenClosedTab)
+        .catch((error: unknown) => console.error('Reopening a closed tab failed:', error))
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)

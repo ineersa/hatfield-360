@@ -123,7 +123,9 @@ export const useSearchEverywhereStore = create<SearchEverywhereState>((set, get)
         focusedBefore =
           document.activeElement instanceof HTMLElement ? document.activeElement : null
       const selected = focusedEditorSelection()?.trim()
-      set({ open: true, kind, ...(selected ? { query: selected } : {}) })
+      // Files opened or deleted since the last check show once checked again.
+      const recent = get().open ? {} : { recent: new Set<string>() }
+      set({ open: true, kind, ...recent, ...(selected ? { query: selected } : {}) })
       run()
     },
     close: () => {

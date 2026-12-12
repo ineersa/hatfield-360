@@ -109,6 +109,8 @@ export const useEditorTabStore = create<EditorTabState>((set) => ({
         ? state.tabs
         : [...state.tabs, newTab(path)],
       activePath: path,
+      // Open again, it is no longer a closed tab to bring back.
+      recentlyClosed: state.recentlyClosed.filter((closed) => closed.path !== path),
       recentFiles: touched(state.recentFiles, path),
       reveal: at ? { ...at, path } : null
     })),
