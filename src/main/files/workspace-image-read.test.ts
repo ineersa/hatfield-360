@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -64,10 +65,13 @@ describe('readWorkspaceImage', () => {
     expect(await readWorkspaceImage('docs/shot.png', [root])).toBeNull()
   })
 
-  it('refuses an image over the size limit, a folder and a missing file', async () => {
+  it('refuses an image over the size limit, a folder, a named pipe and a missing file', async () => {
     await writeFile(join(root, 'huge.png'), PNG)
     await truncate(join(root, 'huge.png'), EDITOR_IMAGE_LIMIT + 1)
     await mkdir(join(root, 'folder.png'))
+    // Nothing ever writes to it: opening it to read must not wait for a writer.
+    execFileSync('mkfifo', [join(root, 'pipe.png')])
+    expect(await readWorkspaceImage(join(root, 'pipe.png'), [root])).toBeNull()
     expect(await readWorkspaceImage(join(root, 'huge.png'), [root])).toBeNull()
     expect(await readWorkspaceImage(join(root, 'folder.png'), [root])).toBeNull()
     expect(await readWorkspaceImage(join(root, 'gone.png'), [root])).toBeNull()

@@ -158,10 +158,11 @@ test('Markdown tabs show the source, the source beside its live preview, or the 
       // The preview stays where it was scrolled, past the Source mode and another tab, though its
       // images load again above that place.
       await modeButton(page, 'Preview').click()
-      const end = preview(page).getByRole('heading', { name: 'End' })
+      // Midway, a place the preview reaches before the tall image above it has loaded.
+      const middle = preview(page).getByText('Paragraph 40.', { exact: true })
       const top = preview(page).getByRole('heading', { name: 'Top' })
       const images = preview(page).locator('img')
-      await end.scrollIntoViewIfNeeded()
+      await middle.scrollIntoViewIfNeeded()
       await expect(top).not.toBeInViewport()
       const scrolled = Number(
         await page.evaluate('document.querySelector(\'[aria-label="Markdown preview"]\').scrollTop')
@@ -177,7 +178,7 @@ test('Markdown tabs show the source, the source beside its live preview, or the 
       await tab(page, 'README.md').click()
       await expect(images).toHaveCount(2)
       await expect(preview(page)).toHaveJSProperty('scrollTop', scrolled)
-      await expect(end).toBeInViewport()
+      await expect(middle).toBeInViewport()
 
       expect(await page.evaluate<unknown>('window.ranFromSvg')).toBeUndefined()
       expect(remote).toEqual([])
