@@ -548,6 +548,13 @@ function ComposerForm(): React.JSX.Element {
   )
 }
 
+/** The panel itself takes the keys when its prompt box can't (no agent), so Toggle Chat can hide it. */
+function focusPromptBox(panel: HTMLElement | null): void {
+  const textarea = panel?.querySelector('textarea')
+  if (textarea && !textarea.disabled) textarea.focus()
+  else panel?.focus()
+}
+
 /** The chat's agent in the workspace, on the right: shown with Toggle Chat (Ctrl/Cmd+Shift+L), resized from its left edge. */
 /** `hidden` keeps the conversation and its draft while hidden or while the Notifications panel takes the place. */
 export function ChatPanel({ hidden }: { hidden: boolean }): React.JSX.Element {
@@ -574,10 +581,10 @@ export function ChatPanel({ hidden }: { hidden: boolean }): React.JSX.Element {
   useLayoutEffect(() => {
     aside.current?.style.setProperty('--editor-font-family', cssFontFamily(fontFamily))
   }, [fontFamily])
-  const focusComposer = (): void => aside.current?.querySelector('textarea')?.focus()
+  const focusComposer = (): void => focusPromptBox(aside.current)
   useEffect(() => {
     // Toggle Chat shows the panel in the same render, so its prompt box can take the keys.
-    if (focusRequest > 0) aside.current?.querySelector('textarea')?.focus()
+    if (focusRequest > 0) focusPromptBox(aside.current)
   }, [focusRequest])
   const maxWidth = (): number =>
     Math.max(
@@ -603,9 +610,10 @@ export function ChatPanel({ hidden }: { hidden: boolean }): React.JSX.Element {
         aria-label="Chat panel"
         data-own-keys
         data-chat-panel
+        tabIndex={-1}
         onFocus={(event) => rememberFocusBeforeChat(event.relatedTarget)}
         style={{ width, maxWidth: `calc(50% - ${SIDE_PANEL_HANDLE_WIDTH}px)` }}
-        className="flex min-w-0 flex-col overflow-hidden rounded-island bg-island"
+        className="flex min-w-0 flex-col overflow-hidden rounded-island bg-island outline-none"
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || !busy) return
           event.preventDefault()

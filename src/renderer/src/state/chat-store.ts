@@ -210,10 +210,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
   hide: () => set({ visible: false }),
   requestNewChat: () => {
     const { open, status } = get()
-    get().show()
-    if (!open) return
-    if (status === 'busy') set({ pending: { kind: 'new-chat' } })
-    else get().newChat()
+    if (!open || status !== 'busy') {
+      get().show()
+      if (open) get().newChat()
+      return
+    }
+    // The question takes the keys; the prompt box gets them back once it is answered.
+    closeNotifications()
+    set({ visible: true, pending: { kind: 'new-chat' } })
   },
   chooseFolder: (folder) => {
     const state = get()

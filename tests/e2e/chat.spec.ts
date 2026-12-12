@@ -112,7 +112,11 @@ test('Ctrl/Cmd+Shift+L opens a chat on Haiku whose answer links to the code it f
         await toggleChatKey(page)
         await expect(message).toBeFocused()
         await expect(reply).toContainText('src/main.js:3 prints it')
-        // Pressed in the chat, it hides it and gives the keys back; shown again, the draft is there.
+        // Pressed in the chat, it hides it and gives the keys back, even after a picker had them;
+        // shown again, the draft is there.
+        await picker(chat, 'Effort').click()
+        await page.getByRole('option', { name: 'Medium' }).click()
+        await expect(picker(chat, 'Effort')).toBeFocused()
         await message.fill('a draft')
         await toggleChatKey(page)
         await expect(chat).toBeHidden()
@@ -336,6 +340,13 @@ test('the chat shows why the agent stopped when it fails', async () => {
         await expect(chat.getByRole('alert').first()).toContainText("doesn't match the client")
         await expect(chat).toContainText('The chat ended.')
         await expect(message).toBeDisabled()
+        // With no prompt box to take the keys, the panel takes them, so Toggle Chat still hides it.
+        await toggleChatKey(page)
+        await expect(chat).toBeFocused()
+        await toggleChatKey(page)
+        await expect(chat).toBeHidden()
+        await toggleChatKey(page)
+        await expect(chat).toContainText('The chat ended.')
       },
       { userDataDir: userData, env: replaying('answer') }
     )
@@ -365,6 +376,16 @@ test('a permission request waits for the user, and Yes lets the tool run', async
         const request = chat.getByRole('region', { name: 'Permission request' })
         await expect(request).toContainText('notes.txt')
         await saveScreenshot(page, 'chat-permission')
+        // Hidden, the chat's Chat button says a request waits; shown again, the request is there.
+        const chatButton = page
+          .getByRole('navigation', { name: 'Tool windows' })
+          .getByRole('button', { name: /^Chat/ })
+        await expect(chatButton).toHaveAccessibleName('Chat')
+        await chatButton.click()
+        await expect(chat).toBeHidden()
+        await expect(chatButton).toHaveAccessibleName('Chat (a request waits for you)')
+        await chatButton.click()
+        await expect(chatButton).toHaveAccessibleName('Chat')
         await expect(request.getByRole('button')).toHaveText([
           'Yes',
           'Yes, allow all edits during this session',

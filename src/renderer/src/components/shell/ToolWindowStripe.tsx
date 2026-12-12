@@ -57,6 +57,11 @@ export function ToolWindowStripe(): React.JSX.Element {
   const toggleNotifications = useNotificationStore((state) => state.togglePanel)
   const chatShown = useChatStore((state) => state.open && state.visible) && !notificationsOpen
   const chatShortcut = useKeymapStore((state) => appShortcutLabel(state.shell, 'toggle-chat'))
+  // A hidden chat's turn can stop on a question only the panel shows.
+  const chatWaiting =
+    useChatStore((state) =>
+      state.items.some((item) => item.kind === 'permission' && item.answer === null)
+    ) && !chatShown
   const notificationsShortcut = useKeymapStore((state) =>
     appShortcutLabel(state.shell, 'toggle-notifications')
   )
@@ -81,7 +86,7 @@ export function ToolWindowStripe(): React.JSX.Element {
         ) : null}
       </StripeButton>
       <StripeButton
-        label="Chat"
+        label={chatWaiting ? 'Chat (a request waits for you)' : 'Chat'}
         title="Chat"
         shortcut={chatShortcut}
         pressed={chatShown}
@@ -93,6 +98,12 @@ export function ToolWindowStripe(): React.JSX.Element {
         }}
       >
         <MessagesSquare className="size-5.5" strokeWidth={1.75} aria-hidden />
+        {chatWaiting ? (
+          <span
+            aria-hidden
+            className="absolute top-1 right-1 size-2.5 rounded-full bg-primary ring-2 ring-frame"
+          />
+        ) : null}
       </StripeButton>
     </nav>
   )
