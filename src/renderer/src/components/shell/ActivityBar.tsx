@@ -1,8 +1,18 @@
 import { Settings } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
+import { appShortcutLabel } from '@/lib/keymap-match'
+import { useKeymapStore } from '@/state/keymap-store'
 import { useShellLayoutStore } from '@/state/shell-layout-store'
 import { SHELL_VIEWS } from './shell-views'
+import type { AppCommand } from '../../../../shared/keymap'
+import type { ShellViewId } from '../../../../shared/shell-layout-api'
+
+const VIEW_COMMANDS: Partial<Record<ShellViewId, AppCommand>> = {
+  agents: 'show-agents',
+  files: 'show-files',
+  git: 'show-git'
+}
 
 export function ActivityBar(): React.JSX.Element {
   const activeView = useShellLayoutStore((state) => state.activeView)
@@ -11,6 +21,7 @@ export function ActivityBar(): React.JSX.Element {
   const settingsOpen = useShellLayoutStore((state) => state.settingsOpen)
   const openSettings = useShellLayoutStore((state) => state.openSettings)
   const closeSettings = useShellLayoutStore((state) => state.closeSettings)
+  const keymap = useKeymapStore((state) => state.shell)
 
   return (
     <nav
@@ -20,6 +31,8 @@ export function ActivityBar(): React.JSX.Element {
       {SHELL_VIEWS.map((view) => {
         const active = view.id === activeView && !settingsOpen
         const open = active && !panels[view.id].collapsed
+        const command = VIEW_COMMANDS[view.id]
+        const shortcut = command ? appShortcutLabel(keymap, command) : ''
         return (
           <Tooltip key={view.id}>
             <TooltipTrigger asChild>
@@ -42,6 +55,9 @@ export function ActivityBar(): React.JSX.Element {
             <TooltipContent side="right">
               <span className="type-tooltip-title">{view.label}</span>
               <span className="text-tooltip-muted-foreground"> · {view.description}</span>
+              {shortcut === '' ? null : (
+                <span className="text-tooltip-muted-foreground"> {shortcut}</span>
+              )}
             </TooltipContent>
           </Tooltip>
         )

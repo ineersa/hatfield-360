@@ -15,16 +15,36 @@ export type PaneShell = {
   dispose: () => void
 }
 
-function showExited(pane: ManagedPane, exit: TerminalExit): void {
+function showExited(pane: ManagedPane, text: string, onRestart?: () => void): void {
   pane.container.dataset.exited = 'true'
   const badge = document.createElement('div')
   badge.className = 'pane-exit-badge'
-  badge.setAttribute('role', 'status')
-  badge.textContent = exit.signal
-    ? `Process ended by signal ${exit.signal}`
-    : `Process exited with code ${exit.exitCode}`
+  const status = document.createElement('span')
+  status.setAttribute('role', 'status')
+  status.textContent = text
+  badge.appendChild(status)
+  if (onRestart) {
+    const restart = document.createElement('button')
+    restart.type = 'button'
+    restart.className = 'pane-restart'
+    restart.textContent = 'Restart'
+    restart.addEventListener('click', onRestart)
+    badge.appendChild(restart)
+  }
   pane.container.appendChild(badge)
   pane.terminal.options.cursorBlink = false
+}
+
+/** Takes away what an ended program left on its pane, so another can start there. */
+export function clearExited(pane: ManagedPane): void {
+  for (const badge of pane.container.querySelectorAll('.pane-exit-badge')) badge.remove()
+  const { dataset } = pane.container
+  delete dataset.exited
+  delete dataset.terminalId
+  delete dataset.pid
+  delete dataset.pendingConversation
+  pane.terminal.reset()
+  pane.terminal.options.cursorBlink = true
 }
 
 type TerminalSize = { cols: number; rows: number }
@@ -46,6 +66,8 @@ type PaneProgram = {
   /** It ended with an error, a signal, or a code that keeps the pane open. */
   onFailedExit?: (exit: TerminalExit) => void
   onStartFailed?: (error: unknown) => void
+  /** Offered on the pane once it ended without closing: runs the program again there. */
+  onRestart?: () => void
 }
 
 /**
@@ -104,7 +126,13 @@ export function startPaneProgram(pane: ManagedPane, program: PaneProgram): PaneS
             if (!exit.error && !exit.signal && (program.endsOnAnyExitCode || exit.exitCode === 0))
               program.onEnded()
             else {
-              showExited(pane, exit)
+              showExited(
+                pane,
+                exit.signal
+                  ? `Process ended by signal ${exit.signal}`
+                  : `Process exited with code ${exit.exitCode}`,
+                program.onRestart
+              )
               program.onFailedExit?.(exit)
             }
           }
@@ -122,7 +150,7 @@ export function startPaneProgram(pane: ManagedPane, program: PaneProgram): PaneS
       .catch((error: unknown) => {
         if (disposed) return
         exited = true
-        pane.container.dataset.exited = 'true'
+        showExited(pane, `The ${program.name} couldn't start`, program.onRestart)
         program.onStartFailed?.(error)
         terminal.write(
           `\x1b[31mThe ${program.name} couldn't start: ${mainErrorMessage(error)}\x1b[0m\r\n`
@@ -160,7 +188,8 @@ export function startPaneShell(
   agent?: AgentLaunch,
   onStarted?: () => void,
   restoring = false,
-  queued?: { first: boolean }
+  queued?: { first: boolean },
+  onRestart?: () => void
 ): PaneShell {
   const closed = new AbortController()
   // Waits for a queued agent's turn; the returned `done` lets the next one go once this launch settles.
@@ -194,6 +223,7 @@ export function startPaneShell(
     endsOnAnyExitCode: !agent,
     onEnded: onShellEnded,
     ...(onStarted ? { onStarted } : {}),
+    ...(onRestart ? { onRestart } : {}),
     onFailedExit: (exit) => {
       if (restoring && agent)
         notify({

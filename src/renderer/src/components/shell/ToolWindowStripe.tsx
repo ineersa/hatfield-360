@@ -57,6 +57,9 @@ export function ToolWindowStripe(): React.JSX.Element {
   const toggleNotifications = useNotificationStore((state) => state.togglePanel)
   const chatOpen = useChatStore((state) => state.open)
   const newChatShortcut = useKeymapStore((state) => appShortcutLabel(state.shell, 'new-chat'))
+  const notificationsShortcut = useKeymapStore((state) =>
+    appShortcutLabel(state.shell, 'toggle-notifications')
+  )
   return (
     <nav
       aria-label="Tool windows"
@@ -65,7 +68,7 @@ export function ToolWindowStripe(): React.JSX.Element {
       <StripeButton
         label={count > 0 ? `Notifications (${count})` : 'Notifications'}
         title="Notifications"
-        shortcut=""
+        shortcut={notificationsShortcut}
         pressed={notificationsOpen}
         onClick={toggleNotifications}
       >

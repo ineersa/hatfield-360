@@ -9,7 +9,9 @@ import { PaneManager } from '@/lib/pane-manager/pane-manager'
 import { terminalShortcutLabel } from '@/lib/keymap-match'
 import { useKeymapStore } from '@/state/keymap-store'
 import { useTerminalStore, type TerminalTab } from '@/state/terminal-store'
-import { startPaneShell, type PaneShell } from './pane-shell'
+import { clearExited, startPaneShell, type PaneShell } from './pane-shell'
+import { useAgentSessionStore } from '@/state/agent-session-store'
+import { useWorkspaceStore } from '@/state/workspace-store'
 import {
   currentGpuAcceleration,
   currentTerminalOptions,
@@ -103,10 +105,45 @@ export function TerminalTabBody({
           agent,
           publishActivePane,
           Boolean(saved) || Boolean(agent && 'recent' in agent.target),
-          saved?.agent?.provider === 'hatfield' ? { first: mountedActive.current } : undefined
+          saved?.agent?.provider === 'hatfield' ? { first: mountedActive.current } : undefined,
+          () => restart(pane, leaf.cwd, agent)
         )
       )
       checkpoint()
+    }
+    // Runs an ended pane's program again in place: an agent resumes the conversation it reported.
+    const restart = (pane: ManagedPane, cwd: string | null, launched?: AgentLaunch) => {
+      const terminalId = pane.container.dataset.terminalId
+      const ended = useAgentSessionStore
+        .getState()
+        .sessions.find((session) => session.terminalId === terminalId)
+      const key = ended ? conversationKey(ended) : null
+      const generation = useWorkspaceStore.getState().workspace?.terminalGeneration
+      const agent: AgentLaunch | undefined =
+        launched && key && generation !== undefined
+          ? { provider: launched.provider, target: { recent: { generation, key } } }
+          : launched && ended?.project && ended.cwd
+            ? { provider: launched.provider, target: { project: ended.project, cwd: ended.cwd } }
+            : launched
+      shells.get(pane.id)?.dispose()
+      clearExited(pane)
+      if (agent && 'recent' in agent.target)
+        pane.container.dataset.pendingConversation = agent.target.recent.key
+      shells.set(
+        pane.id,
+        startPaneShell(
+          pane,
+          cwd,
+          () => panes.closePane(pane.id),
+          agent,
+          publishActivePane,
+          false,
+          undefined,
+          () => restart(pane, cwd, agent)
+        )
+      )
+      checkpoint()
+      pane.terminal.focus()
     }
     const panes = new PaneManager(
       element,

@@ -132,6 +132,8 @@ export function FontPicker({
           aria-controls={listId}
           role="combobox"
           aria-expanded
+          aria-autocomplete="list"
+          aria-activedescendant={choices[active] ? `${listId}-${active}` : undefined}
           placeholder="Search fonts, or type a font stack"
           value={search}
           spellCheck={false}
@@ -171,6 +173,7 @@ export function FontPicker({
             return (
               <li
                 key={`${choice.kind}:${family}`}
+                id={`${listId}-${index}`}
                 role="option"
                 aria-selected={selected}
                 data-active={index === active}

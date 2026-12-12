@@ -82,9 +82,13 @@ test("an agent's mailbox shows its workers' notices and the mail it sends, updat
         const all = correspondents.getByRole('button', { name: /^All mail / })
         await expect(all).toHaveAttribute('aria-current', 'true')
         await page.keyboard.press('ArrowDown')
-        await expect(
-          correspondents.getByRole('button', { name: new RegExp(`^${worker} `) })
-        ).toHaveAttribute('aria-current', 'true')
+        const workerButton = correspondents.getByRole('button', { name: new RegExp(`^${worker} `) })
+        await expect(workerButton).toHaveAttribute('aria-current', 'true')
+        // In the list itself, focus follows the selection.
+        await workerButton.focus()
+        await page.keyboard.press('ArrowUp')
+        await expect(all).toHaveAttribute('aria-current', 'true')
+        await expect(all).toBeFocused()
 
         // Enough mail to scroll, all returned when the worker closes: each return notice links its message.
         await page.evaluate(
@@ -113,7 +117,7 @@ test("an agent's mailbox shows its workers' notices and the mail it sends, updat
         await quote.click()
         await expect(sentMail.first()).toBeInViewport()
 
-        await page.keyboard.press('Escape')
+        await dialog.getByRole('button', { name: 'Close mailbox' }).click()
         await expect(dialog).toBeHidden()
         await expect(tab).toBeFocused()
       },

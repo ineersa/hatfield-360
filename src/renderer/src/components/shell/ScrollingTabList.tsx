@@ -74,6 +74,23 @@ export function ScrollingTabList({
         role="tablist"
         aria-label={label}
         onScroll={measure}
+        // Roving focus, as in a WAI-ARIA tablist: the arrows, Home and End move between tabs; Enter selects.
+        onKeyDown={(event) => {
+          const strip = list.current
+          if (!strip || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+          const tabs = [...strip.querySelectorAll<HTMLElement>('[role="tab"]')]
+          const index = tabs.findIndex((tab) => tab === document.activeElement)
+          if (index < 0) return
+          const next =
+            event.key === 'Home'
+              ? tabs[0]
+              : event.key === 'End'
+                ? tabs.at(-1)
+                : tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]
+          event.preventDefault()
+          next?.focus()
+          next?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }}
         onWheel={(event) => {
           if (event.deltaX === 0 && list.current) list.current.scrollLeft += event.deltaY
         }}

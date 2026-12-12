@@ -64,8 +64,10 @@ test('folders added from the empty state and the File menu are listed and saved 
   const [projects, cleanProjects] = await makeTempDir('projects')
   const api = join(projects, 'api')
   const web = join(projects, 'web')
+  const notes = join(projects, 'notes')
   // Repositories, so they are added as projects.
   for (const folder of [api, web]) execFileSync('git', ['init', '-q', '-b', 'main', folder])
+  await mkdir(notes)
   try {
     await withApp(
       async (app, page) => {
@@ -96,6 +98,24 @@ test('folders added from the empty state and the File menu are listed and saved 
         await folderList(page).getByRole('listitem', { name: 'web' }).hover()
         await expect(page.getByRole('tooltip')).toHaveText(web)
         await saveScreenshot(page, 'workspace-folders')
+        await page.mouse.move(0, 0)
+
+        // A folder without git joins the Files view only, and the Agents view says so.
+        await answerFolderPicker(app, notes)
+        await page.getByRole('button', { name: 'Add Folder to Workspace' }).click()
+        const added = page
+          .getByRole('region', { name: 'Notification toasts' })
+          .getByRole('status', { name: 'Added to Files' })
+        await expect(added).toContainText("notes isn't a git repository")
+        await expect(folderList(page).getByRole('listitem')).toHaveText(['apimain', 'webmain'])
+        // Taking a toast's action closes it.
+        await added.getByRole('button', { name: 'Show in Files' }).click()
+        await expect(added).toHaveCount(0)
+        await expect(
+          page
+            .getByRole('navigation', { name: 'Views' })
+            .getByRole('button', { name: 'Files', exact: true })
+        ).toHaveAttribute('aria-pressed', 'true')
       },
       { userDataDir: userData }
     )

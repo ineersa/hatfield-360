@@ -517,7 +517,12 @@ export const APP_COMMANDS = [
   'new-chat',
   'search-memory',
   'hunk-ask-agent',
-  'hunk-copy-session-id'
+  'hunk-copy-session-id',
+  'show-agents',
+  'show-files',
+  'show-git',
+  'toggle-side-panel',
+  'toggle-notifications'
 ] as const
 export type AppCommand = (typeof APP_COMMANDS)[number]
 
@@ -634,6 +639,35 @@ const APP_KEYMAP: Record<AppCommand, ShellAction> = {
     label: 'Copy Hunk Session ID',
     mac: 'Command+Alt+C',
     other: 'Ctrl+Alt+C'
+  },
+  // JetBrains' tool window keys (Terminal, Project, Git), taken from a focused terminal as JetBrains does.
+  // Pressed again on the shown view they hide or show its panel, like clicking its activity bar button.
+  'show-agents': {
+    id: 'hatfield.view.agents',
+    label: 'Show Agents',
+    mac: 'Alt+F12',
+    other: 'Alt+F12'
+  },
+  'show-files': {
+    id: 'hatfield.view.files',
+    label: 'Show Files',
+    mac: 'Command+1',
+    other: 'Alt+1'
+  },
+  'show-git': { id: 'hatfield.view.git', label: 'Show Git', mac: 'Command+9', other: 'Alt+9' },
+  // JetBrains' Hide All Tool Windows.
+  'toggle-side-panel': {
+    id: 'hatfield.view.toggleSidePanel',
+    label: 'Toggle Side Panel',
+    mac: 'Command+Shift+F12',
+    other: 'Ctrl+Shift+F12'
+  },
+  // JetBrains has no key for it.
+  'toggle-notifications': {
+    id: 'hatfield.view.toggleNotifications',
+    label: 'Toggle Notifications',
+    mac: 'Alt+Shift+N',
+    other: 'Alt+Shift+N'
   }
 }
 

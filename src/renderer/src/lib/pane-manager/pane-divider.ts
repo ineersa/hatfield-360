@@ -4,6 +4,7 @@ const MIN_PANE_SIZE = 50
 const DIVIDER_THICKNESS = 1
 /** A wide transparent hit target; CSS ::after paints only the thin visible line. */
 const DIVIDER_HIT_SIZE = 8
+const KEYBOARD_STEP = 16
 
 export type DividerCallbacks = {
   /** Fits the terminals under a split side after its size changed. */
@@ -166,12 +167,57 @@ function attachDividerDrag(
     callbacks.onResize()
   }
 
+  const sizeOf = (el: HTMLElement): number =>
+    isVertical ? el.getBoundingClientRect().width : el.getBoundingClientRect().height
+  const showShare = (prev: number, total: number): void =>
+    divider.setAttribute('aria-valuenow', String(Math.round((prev / total) * 100)))
+  const onFocus = (): void => {
+    const previous = divider.previousElementSibling
+    const next = divider.nextElementSibling
+    if (!(previous instanceof HTMLElement) || !(next instanceof HTMLElement)) return
+    const total = sizeOf(previous) + sizeOf(next)
+    if (total > 0) showShare(sizeOf(previous), total)
+  }
+  // The arrow keys along the split move the divider a step; Enter shares the space equally, as double-click.
+  const onKeyDown = (event: KeyboardEvent): void => {
+    const step = {
+      less: isVertical ? 'ArrowLeft' : 'ArrowUp',
+      more: isVertical ? 'ArrowRight' : 'ArrowDown'
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      onDoubleClick()
+      return
+    }
+    if (event.key !== step.less && event.key !== step.more) return
+    event.preventDefault()
+    const previous = divider.previousElementSibling
+    const next = divider.nextElementSibling
+    if (!(previous instanceof HTMLElement) || !(next instanceof HTMLElement)) return
+    const prevSize = sizeOf(previous)
+    const total = prevSize + sizeOf(next)
+    if (!(total > 0)) return
+    const minSize = Math.min(MIN_PANE_SIZE, total / 2)
+    const delta = event.key === step.more ? KEYBOARD_STEP : -KEYBOARD_STEP
+    const prev = Math.min(Math.max(prevSize + delta, minSize), total - minSize)
+    previous.style.flex = `${prev} 1 0%`
+    next.style.flex = `${total - prev} 1 0%`
+    showShare(prev, total)
+    callbacks.refitPanesUnder(previous)
+    callbacks.refitPanesUnder(next)
+    callbacks.onResize()
+  }
+
   divider.addEventListener('pointerdown', onPointerDown)
   divider.addEventListener('dblclick', onDoubleClick)
+  divider.addEventListener('keydown', onKeyDown)
+  divider.addEventListener('focus', onFocus)
   dividerCleanups.set(divider, () => {
     finish(false)
     divider.removeEventListener('pointerdown', onPointerDown)
     divider.removeEventListener('dblclick', onDoubleClick)
+    divider.removeEventListener('keydown', onKeyDown)
+    divider.removeEventListener('focus', onFocus)
   })
 }
 
@@ -184,6 +230,10 @@ export function createDivider(isVertical: boolean, callbacks: DividerCallbacks):
     'aria-label',
     isVertical ? 'Resize panes left and right' : 'Resize panes above and below'
   )
+  divider.tabIndex = 0
+  // The first pane's share of the split, in percent.
+  divider.setAttribute('aria-valuemin', '0')
+  divider.setAttribute('aria-valuemax', '100')
   if (isVertical) {
     divider.style.width = `${DIVIDER_HIT_SIZE}px`
     divider.style.cursor = 'col-resize'

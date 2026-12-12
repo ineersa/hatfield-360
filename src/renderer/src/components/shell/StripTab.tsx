@@ -34,6 +34,10 @@ export function StripTab({
   return (
     <TabContextMenu id={id} menu={menu}>
       <div
+        // Middle click closes, as in IDEs and browsers.
+        onAuxClick={(event) => {
+          if (event.button === 1) onClose?.()
+        }}
         className={cn(
           'type-tab group flex max-w-60 min-w-0 shrink-0 items-stretch border-r border-separator select-none',
           active
@@ -48,6 +52,8 @@ export function StripTab({
               role="tab"
               aria-label={title}
               aria-selected={active}
+              // One tab stop for the strip: the arrow keys move between its tabs.
+              tabIndex={active ? 0 : -1}
               onClick={onActivate}
               className={cn(
                 'flex min-w-0 flex-1 items-center gap-2 leading-none outline-none focus-visible:underline',
@@ -64,6 +70,7 @@ export function StripTab({
           <button
             type="button"
             aria-label={`Close ${title}`}
+            tabIndex={active ? 0 : -1}
             onClick={onClose}
             className={cn(
               'group/close flex shrink-0 items-center pr-2 text-muted-foreground hover:text-foreground focus-visible:opacity-100',

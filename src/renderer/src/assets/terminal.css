@@ -59,7 +59,12 @@
   height: var(--divider-thickness, 1px);
 }
 
+.pane-divider:focus-visible {
+  outline: none;
+}
+
 .pane-divider:hover::after,
+.pane-divider:focus-visible::after,
 .pane-divider.is-dragging::after {
   background: var(--primary);
 }
@@ -118,6 +123,10 @@
   position: absolute;
   top: 8px;
   right: 16px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 2px 8px;
   border-radius: var(--component-radius);
   background: var(--hover);
@@ -125,6 +134,21 @@
   font-family: var(--font-sans);
   font-size: var(--type-hint-size);
   pointer-events: none;
+}
+
+/* Runs the pane's program again in place; the badge itself lets clicks through to the terminal. */
+.pane-restart {
+  pointer-events: auto;
+  border-radius: var(--component-radius);
+  color: var(--link);
+}
+
+.pane-restart:hover {
+  text-decoration: underline;
+}
+
+.pane-restart:focus-visible {
+  outline: 2px solid var(--ring);
 }
 
 .has-multiple-panes .pane-exit-badge {

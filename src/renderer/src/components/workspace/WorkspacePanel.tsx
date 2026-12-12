@@ -47,11 +47,14 @@ import { useMemorySearchStore } from '@/state/memory-search-store'
 import { focusMemorySearch } from '@/components/memory/MemorySearchDialog'
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { OpenTerminalMenuContent } from '@/components/terminal/OpenTerminalMenuContent'
+import { focusActiveTerminal } from '@/components/terminal/use-terminal-commands'
 import {
   OpenFolderEmptyState,
   WorkspaceProblemBanner
 } from '@/components/workspace/WorkspaceNotices'
 import { useWorkspaceStore } from '@/state/workspace-store'
+import { notify } from '@/state/notification-store'
+import { useShellLayoutStore } from '@/state/shell-layout-store'
 import { useWorktreeStore } from '@/state/worktree-store'
 import type { WorkspaceFolder } from '../../../../shared/workspace-api'
 import type {
@@ -82,6 +85,13 @@ function WorktreeRow({
   const label = worktreeLabel(worktree)
   const pathTip = usePointerTooltip()
   const pruneMissing = useWorktreeStore((state) => state.pruneMissing)
+  const openTerminal = useTerminalStore((state) => state.openTerminal)
+  // As Open Terminal Here does; a missing worktree has no folder to open in.
+  const open = (): void => {
+    if (worktree.prunable) return
+    openTerminal(worktree.path)
+    setTimeout(focusActiveTerminal, 0)
+  }
   return (
     <li aria-label={`${label} worktree${worktree.prunable ? ' (missing)' : ''}`}>
       <ContextMenu>
@@ -89,7 +99,16 @@ function WorktreeRow({
           <ContextMenuTrigger asChild>
             <TooltipTrigger asChild onPointerMove={pathTip.track}>
               <div
+                role="button"
                 tabIndex={0}
+                aria-label={`Open terminal in ${label}`}
+                aria-disabled={worktree.prunable || undefined}
+                onClick={open}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  open()
+                }}
                 className="type-tree-row flex h-tree-row cursor-default items-center gap-2 rounded-component pr-2.5 pl-1 text-muted-foreground outline-none select-none hover:bg-row-hover focus-visible:bg-selection-inactive data-[state=open]:bg-selection-inactive"
               >
                 <GitBranch className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -398,14 +417,19 @@ function ProjectRow({
                 if (foldable) toggleCollapsed(folder.path)
               }}
               onKeyDown={(event) => {
-                if (!foldable) return
-                if (event.key === 'ArrowLeft' && !collapsed) toggleCollapsed(folder.path)
+                if (!foldable || event.target !== event.currentTarget) return
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  toggleCollapsed(folder.path)
+                } else if (event.key === 'ArrowLeft' && !collapsed) toggleCollapsed(folder.path)
                 else if (event.key === 'ArrowRight' && collapsed) toggleCollapsed(folder.path)
               }}
             >
               {foldable ? (
                 <button
                   type="button"
+                  // The row takes the keys: one tab stop per project.
+                  tabIndex={-1}
                   aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${folder.name}`}
                   aria-expanded={!collapsed}
                   className="flex size-5 shrink-0 items-center justify-center rounded-button text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -439,6 +463,8 @@ function ProjectRow({
               ) : (
                 <button
                   type="button"
+                  // The row's menu has Search Memory… for the keyboard.
+                  tabIndex={-1}
                   aria-label={`Search memory in ${folder.name}`}
                   onClick={(event) => {
                     event.stopPropagation()
@@ -535,10 +561,8 @@ export function WorkspacePanel(): React.JSX.Element {
   const [project, setProject] = useState('')
   const [filter, setFilter] = useState<SessionFilter | null>(null)
   const scope = folders.some((folder) => folder.path === project) ? project : ''
-  const visible = sessions.filter(
-    (session) =>
-      (!scope || session.project === scope) && (!filter || matchesStatus(session, filter))
-  )
+  const inScope = sessions.filter((session) => !scope || session.project === scope)
+  const visible = inScope.filter((session) => !filter || matchesStatus(session, filter))
   const pinned = useTerminalStore((state) => state.pinned)
   // Pinned sessions lead in their own section, across projects, and aren't repeated below.
   const pinnedRows = visible.filter((session) => isPinned(session, pinned))
@@ -546,6 +570,22 @@ export function WorkspacePanel(): React.JSX.Element {
   const ungrouped = listed.filter(
     (session) => !folders.some((folder) => !folder.missing && folder.path === session.project)
   )
+  // A folder without git joins the Files view only: say so, instead of it seeming to vanish.
+  const addFolderFromAgents = async (): Promise<void> => {
+    const before = new Set(allFolders.map((folder) => folder.path))
+    await addFolder()
+    const added = (useWorkspaceStore.getState().workspace?.folders ?? []).filter(
+      (folder) => !before.has(folder.path) && folder.kind === 'folder'
+    )
+    for (const folder of added) {
+      notify({
+        severity: 'info',
+        title: 'Added to Files',
+        body: `${folder.name} isn't a git repository, so it's in the Files view rather than in Projects.`,
+        action: { label: 'Show in Files', run: () => useShellLayoutStore.getState().showFiles() }
+      })
+    }
+  }
   // Action errors and notices show in the shell's workspace message; the panel shows why the workspace is read-only.
   const problem = workspace?.problem ?? null
 
@@ -576,7 +616,7 @@ export function WorkspacePanel(): React.JSX.Element {
             <button
               type="button"
               aria-label="Add Folder to Workspace"
-              onClick={() => void addFolder()}
+              onClick={() => void addFolderFromAgents()}
               className="flex size-icon-button items-center justify-center rounded-button text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <FolderPlus className="size-4.5" strokeWidth={1.75} aria-hidden />
@@ -625,21 +665,26 @@ export function WorkspacePanel(): React.JSX.Element {
               {(['working', 'attention', 'idle', 'stopped'] as const).map((key) => {
                 const { icon: Icon, label, color } = statuses[key]
                 const pressed = filter === key
+                const count = inScope.filter((session) => matchesStatus(session, key)).length
                 return (
                   <Tooltip key={key}>
                     <TooltipTrigger asChild>
                       <button
                         type="button"
                         aria-label={label}
+                        aria-description={`${count} ${count === 1 ? 'session' : 'sessions'}`}
                         aria-pressed={pressed}
                         onClick={() => setFilter((current) => (current === key ? null : key))}
                         className={cn(filterClass, color, pressed && 'border-ring bg-hover')}
                       >
                         <Icon aria-hidden className="size-3" />
                         <span className="hidden @min-[360px]:inline">{label}</span>
+                        <span className="text-muted-foreground tabular-nums">{count}</span>
                       </button>
                     </TooltipTrigger>
-                    <TooltipContent>{label}</TooltipContent>
+                    <TooltipContent>
+                      {label}: {count} {count === 1 ? 'session' : 'sessions'}
+                    </TooltipContent>
                   </Tooltip>
                 )
               })}
@@ -672,6 +717,10 @@ export function WorkspacePanel(): React.JSX.Element {
           <ul aria-label="Workspace folders" className="flex min-h-0 flex-col gap-0.5 px-2">
             {folders
               .filter((folder) => !scope || folder.path === scope)
+              // A status filter shows only the projects with a session it matches.
+              .filter(
+                (folder) => !filter || visible.some((session) => session.project === folder.path)
+              )
               .map((folder) => (
                 <Fragment key={folder.path}>
                   <ProjectRow
@@ -698,12 +747,12 @@ export function WorkspacePanel(): React.JSX.Element {
           {sessions.length > 0 && visible.length === 0 && (
             <p className="type-hint px-2 pt-2">No sessions match this filter.</p>
           )}
-          {(ungrouped.length > 0 || (!scope && otherRecent.length > 0)) && (
+          {(ungrouped.length > 0 || (!scope && !filter && otherRecent.length > 0)) && (
             <div className="px-2 py-2">
               <h3 className="type-section-title px-2">Other terminals</h3>
               <ul aria-label="Other terminal sessions">
                 <AgentSessionRows sessions={ungrouped} />
-                {!scope && (
+                {!scope && !filter && (
                   <RecentSessions
                     key={generation}
                     project={null}

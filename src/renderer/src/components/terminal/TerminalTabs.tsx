@@ -28,6 +28,7 @@ import {
   statuses
 } from '@/components/workspace/AgentSessionRows'
 import { cn } from '@/lib/class-names'
+import { tabLabels } from '@/components/editor/editor-tab-labels'
 import type { AgentSession } from '../../../../shared/agent-api'
 import { pinKey } from '../../../../shared/pinned-session'
 import type { TerminalCommand } from '../../../../shared/terminal-api'
@@ -76,8 +77,8 @@ const dots = {
   stopped: 'bg-error'
 } as const
 
-/** A pinned tab's icon: its session's provider, with a dot in the session's status colour. */
-function PinnedIcon({ session }: { session: AgentSession }): React.JSX.Element {
+/** An agent tab's icon: its session's provider, with a dot in the session's status colour. */
+function SessionIcon({ session }: { session: AgentSession }): React.JSX.Element {
   const state = sessionState(session)
   return (
     <span className="relative flex shrink-0">
@@ -146,6 +147,11 @@ export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element
     [tabTerminals, sessions, pinned]
   )
   const ordered = stripOrder(tabs, pinnedTabs)
+  // Tabs in different folders of the same name show the parent folders that tell them apart.
+  const folderLabels = useMemo(
+    () => tabLabels([...new Set(tabs.flatMap((tab) => (tab.cwd ? [tab.cwd] : [])))]),
+    [tabs]
+  )
   const tabIds = ordered.map((tab) => tab.id)
   const [confirming, setConfirming] = useState<string[] | null>(null)
   // One tab closes as its close button does, asking first for a pinned one; several leave pinned
@@ -174,6 +180,9 @@ export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element
             const targetKey = target ? pinKey(target) : null
             const targetPinned = target !== undefined && isPinned(target, pinned)
             const mailPeer = mailboxPeer(terminals, paneByTab[tab.id] ?? null, sessions)
+            // An unpinned agent tab shows its live session's status too.
+            const live = lead ?? target
+            const folder = tab.cwd ? folderLabels.get(tab.cwd)?.folder : undefined
             return (
               <StripTab
                 key={tab.id}
@@ -209,12 +218,14 @@ export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element
                   )
                 }}
                 title={lead ? `${tab.title} · pinned` : tab.title}
-                label={tab.label}
+                label={folder ? `${tab.label} · ${folder}` : tab.label}
                 active={tab.id === activeTabId}
                 compact={lead !== undefined}
                 icon={
                   lead ? (
-                    <PinnedIcon session={lead} />
+                    <SessionIcon session={lead} />
+                  ) : live ? (
+                    <SessionIcon session={live} />
                   ) : tab.agent ? (
                     <AgentProviderIcon provider={tab.agent.provider} className="size-4" />
                   ) : (
@@ -223,7 +234,7 @@ export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element
                 }
                 tip={
                   <>
-                    {held.map((session) => {
+                    {(held.length > 0 ? held : live ? [live] : []).map((session) => {
                       const state = sessionState(session)
                       const relation = peerRelation(session, sessions)
                       return (

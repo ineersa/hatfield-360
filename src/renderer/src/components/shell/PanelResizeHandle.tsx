@@ -77,6 +77,7 @@ export function PanelResizeHandle({
       aria-orientation={across ? 'vertical' : 'horizontal'}
       aria-valuenow={size}
       aria-valuemin={minSize}
+      aria-valuemax={Math.round(maxSize())}
       tabIndex={0}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
