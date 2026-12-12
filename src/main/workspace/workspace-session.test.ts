@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -252,6 +252,40 @@ describe('WorkspaceStore named workspace lock', () => {
         expect((await fourth.view()).file).toBe(team)
       } finally {
         await fourth.shutdown()
+      }
+    })
+  })
+
+  it('keeps a workspace opened through a symlink locked, and the symlink one, after a save', async () => {
+    await withTempDir(async (dir) => {
+      const userData = join(dir, 'user-data')
+      const team = join(dir, 'team.hatfield-workspace')
+      const linked = join(dir, 'linked.hatfield-workspace')
+      const project = join(dir, 'project')
+      await mkdir(project)
+      const first = new WorkspaceStore(
+        () => userData,
+        () => true
+      )
+      const second = new WorkspaceStore(
+        () => userData,
+        () => true
+      )
+      try {
+        await first.view()
+        await first.saveWorkspaceAs(team)
+        await symlink(team, linked)
+        await first.openWorkspaceFile(linked)
+        expect(await first.addFolder(project)).toBe(true)
+        expect((await lstat(linked)).isSymbolicLink()).toBe(true)
+        expect(await readFile(team, 'utf8')).toContain('project')
+        await second.view()
+        await expect(second.openWorkspaceFile(linked)).rejects.toThrow(
+          'linked is already open in another Hatfield 360 window.'
+        )
+      } finally {
+        await second.shutdown()
+        await first.shutdown()
       }
     })
   })

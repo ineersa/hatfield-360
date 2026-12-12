@@ -183,6 +183,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => {
   }
   /** Open tabs and expanded folders follow an entry the tree renamed or moved. */
   const followMove = (from: string, to: string): void => {
+    if (from === to) return
     const under = (path: string): boolean =>
       path === from || path.startsWith(from + separatorOf(from))
     set((state) => ({
@@ -347,6 +348,8 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => {
               for (const path of paths) {
                 // One inside another moved entry went along with it.
                 if (refused.has(path) || isInsideAny(path, paths)) continue
+                // An entry pasted into its own folder stays where it is.
+                if (parentOf(path) === folder) continue
                 const name = path.slice(parentOf(path).length + 1)
                 followMove(path, `${folder}${separatorOf(folder)}${name}`)
               }

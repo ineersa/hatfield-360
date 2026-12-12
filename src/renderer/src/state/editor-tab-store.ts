@@ -100,7 +100,7 @@ export const useEditorTabStore = create<EditorTabState>((set) => ({
   retarget: (from, to) =>
     set((state) => {
       const moved = state.tabs.find((tab) => tab.path === from)
-      if (!moved) return state
+      if (!moved || from === to) return state
       const tabs = state.tabs.some((tab) => tab.path === to)
         ? state.tabs.filter((tab) => tab !== moved)
         : state.tabs.map((tab) => (tab === moved ? { ...newTab(to), preview: moved.preview } : tab))

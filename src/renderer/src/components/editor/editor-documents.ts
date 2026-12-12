@@ -66,6 +66,7 @@ export function followMovedFile(from: string, to: string): void {
 }
 
 function followMove(from: URI, to: URI): void {
+  if (from.toString() === to.toString()) return
   for (const tab of useEditorTabStore.getState().tabs) {
     const uri = URI.file(tab.path)
     const inside = isEqualOrParent(uri, from) ? relativePath(from, uri) : undefined
@@ -184,7 +185,17 @@ export async function saveAllDocuments(): Promise<boolean> {
 async function writeDocument(path: string): Promise<boolean> {
   const document = documents.get(path)
   if (!document) return false
-  if (document.readOnly || document.locked) return true
+  if (document.readOnly) return true
+  if (document.locked) {
+    if (!isEdited(document)) return true
+    // Changes carried into a dependency folder or outside the workspace are kept, never dropped.
+    notify({
+      severity: 'error',
+      title: `Couldn't save ${fileName(path)}`,
+      body: 'It is read-only here: outside the workspace or in a dependency folder.'
+    })
+    return false
+  }
   const { model } = document
   const version = model.getAlternativeVersionId()
   const { setConflict, setDeleted, setDirty } = useEditorTabStore.getState()

@@ -43,3 +43,33 @@ it("moves a pin saved by a Hatfield session's project to the key of the folder i
   expect(layout?.pinned).toEqual(['["hatfield","3","/work/app/api"]'])
   expect(layout?.muted).toEqual(['["hatfield","3","/work/app/api"]'])
 })
+
+it("keeps a pin that is a pane's own key when an inner repository runs the same Hatfield session", () => {
+  const agent = { provider: 'hatfield', providerSessionId: '3', title: null, project: '/work/app' }
+  const outer = '["hatfield","3","/work/app"]'
+  const layout = parseTerminalLayout({
+    tabs: [
+      {
+        id: tab,
+        cwd: '/work/app',
+        label: 'app',
+        layout: {
+          kind: 'split',
+          direction: 'vertical',
+          ratio: 0.5,
+          first: { kind: 'pane', id: pane, cwd: '/work/app', agent },
+          second: {
+            kind: 'pane',
+            id: '33333333-3333-4333-8333-333333333333',
+            cwd: '/work/app/api',
+            agent
+          }
+        },
+        activePane: pane
+      }
+    ],
+    activeTabId: tab,
+    pinned: [outer]
+  })
+  expect(layout?.pinned).toEqual([outer])
+})

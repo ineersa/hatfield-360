@@ -122,10 +122,12 @@ export function parseTerminalLayout(
 
 /**
  * Pins and mutes saved before Hatfield's were scoped by folder named its project instead: each
- * saved pane's old key, to its key now.
+ * saved pane's old key, to its key now. A key that is still some pane's own, or that two panes'
+ * old keys share, is left as it is.
  */
 function legacyPinKeys(tabs: TerminalLayout['tabs']): Map<string, string> {
-  const keys = new Map<string, string>()
+  const current = new Set<string>()
+  const moves = new Map<string, string | null>()
   const visit = (node: PaneLayout): void => {
     if (node.kind === 'split') {
       visit(node.first)
@@ -133,10 +135,16 @@ function legacyPinKeys(tabs: TerminalLayout['tabs']): Map<string, string> {
       return
     }
     const agent = node.agent
-    if (agent?.provider !== 'hatfield' || !agent.providerSessionId) return
+    if (!agent) return
     const key = pinKey({ ...agent, cwd: node.cwd })
-    if (key) keys.set(JSON.stringify(['hatfield', agent.providerSessionId, agent.project]), key)
+    if (key) current.add(key)
+    if (agent.provider !== 'hatfield' || !agent.providerSessionId || !key) return
+    const legacy = JSON.stringify(['hatfield', agent.providerSessionId, agent.project])
+    if (legacy === key) return
+    moves.set(legacy, moves.has(legacy) && moves.get(legacy) !== key ? null : key)
   }
   for (const tab of tabs) visit(tab.layout)
+  const keys = new Map<string, string>()
+  for (const [legacy, key] of moves) if (key !== null && !current.has(legacy)) keys.set(legacy, key)
   return keys
 }
