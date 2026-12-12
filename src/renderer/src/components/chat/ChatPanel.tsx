@@ -286,6 +286,7 @@ function useCommandMenu() {
   // The text Escape closed the menu on; typing on opens it again.
   const [dismissed, setDismissed] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
+  if (dismissed !== null && textInput.value !== dismissed) setDismissed(null)
   const listId = useId()
   const query = /^\/(\S*)$/.exec(textInput.value)?.[1]?.toLowerCase()
   const matches =
@@ -447,7 +448,7 @@ export function ChatPanel(): React.JSX.Element {
   const fontFamily = useSettingsStore((state) => state.values['editor.fontFamily'])
   const newChatShortcut = useKeymapStore((state) => appShortcutLabel(state.shell, 'new-chat'))
   const newChatLabel = newChatShortcut === '' ? 'New Chat' : `New Chat (${newChatShortcut})`
-  const { chatId, agent, status, items, error, newChat, close, stop, generateMap, editMap } =
+  const { start, agent, status, items, error, newChat, close, stop, generateMap, editMap } =
     useChatStore()
   const aside = useRef<HTMLElement>(null)
   const busy = status === 'busy'
@@ -527,7 +528,7 @@ export function ChatPanel(): React.JSX.Element {
             {error}
           </p>
         )}
-        <Composer key={chatId ?? 'none'} />
+        <Composer key={start} />
       </aside>
     </>
   )

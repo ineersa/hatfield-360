@@ -26,6 +26,8 @@ type ChatStatus = 'none' | 'starting' | 'ready' | 'busy' | 'ended'
 
 type ChatState = {
   open: boolean
+  /** Counts the chats asked for: the prompt box starts empty for each, not when one's start answers. */
+  start: number
   chatId: string | null
   /** The running chat's agent, as it was started; null until its start answers. */
   agent: string | null
@@ -81,9 +83,47 @@ const report =
 
 /** Counts chat starts, so only the latest one's chat is kept. */
 let starts = 0
+/** Events that came before the start they belong to answered: an agent can fail at once. */
+let early: ChatEvent[] = []
+
+function receive(event: ChatEvent): void {
+  const state = useChatStore.getState()
+  if (event.chatId !== state.chatId) {
+    if (state.chatId === null && state.status === 'starting') early.push(event)
+    return
+  }
+  const set = useChatStore.setState
+  const items = applyChatEvent(state.items, event, state.agent ?? 'The agent')
+  switch (event.kind) {
+    case 'ready':
+      set({
+        items,
+        status: 'ready',
+        configOptions: event.configOptions,
+        images: event.images,
+        commands: event.commands
+      })
+      return
+    case 'config':
+      set({ items, configOptions: event.configOptions })
+      return
+    case 'commands':
+      set({ items, commands: event.commands })
+      return
+    case 'turn-end':
+      set({ items, status: 'ready' })
+      return
+    case 'ended':
+      set({ items, status: 'ended' })
+      return
+    default:
+      set({ items })
+  }
+}
 
 export const useChatStore = create<ChatState>((set, get) => ({
   open: false,
+  start: 0,
   chatId: null,
   agent: null,
   status: 'none',
@@ -92,46 +132,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
   commands: [],
   images: false,
   error: null,
-  connect: () =>
-    window.desktop.subscribeChatEvents((event: ChatEvent) => {
-      const state = get()
-      if (event.chatId !== state.chatId) return
-      const items = applyChatEvent(state.items, event, state.agent ?? 'The agent')
-      switch (event.kind) {
-        case 'ready':
-          set({
-            items,
-            status: 'ready',
-            configOptions: event.configOptions,
-            images: event.images,
-            commands: event.commands
-          })
-          return
-        case 'config':
-          set({ items, configOptions: event.configOptions })
-          return
-        case 'commands':
-          set({ items, commands: event.commands })
-          return
-        case 'turn-end':
-          set({ items, status: 'ready' })
-          return
-        case 'ended':
-          set({ items, status: 'ended' })
-          return
-        default:
-          set({ items })
-      }
-    }),
+  connect: () => window.desktop.subscribeChatEvents(receive),
   openNewChat: () => {
     set({ open: true })
     get().newChat()
   },
   close: () => {
-    starts++
+    const start = ++starts
+    early = []
     const { chatId } = get()
     set({
       open: false,
+      start,
       chatId: null,
       agent: null,
       status: 'none',
@@ -146,7 +158,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
   newChat: () => {
     const previous = get().chatId
     const start = ++starts
+    early = []
     set({
+      start,
       chatId: null,
       agent: null,
       status: 'starting',
@@ -161,8 +175,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
       .startChat(null)
       .then(({ chatId, provider }) => {
         // Closed, or a newer chat asked for, while this one started.
-        if (start === starts && get().open) set({ chatId, agent: AGENT_NAMES[provider] })
-        else window.desktop.endChat(chatId).catch(() => undefined)
+        if (start === starts && get().open) {
+          set({ chatId, agent: AGENT_NAMES[provider] })
+          for (const event of early.splice(0)) receive(event)
+        } else window.desktop.endChat(chatId).catch(() => undefined)
       })
       .catch((error: unknown) => {
         if (start !== starts) return

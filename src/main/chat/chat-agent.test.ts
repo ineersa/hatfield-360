@@ -133,6 +133,24 @@ describe('ChatAgentSession against recorded Claude Code', () => {
     await chat.exited()
   })
 
+  it('never runs a map turn stopped while its session was being made', async () => {
+    const { chat, events } = replay(
+      'map-stopped',
+      (session, event) => {
+        if (event.kind !== 'ready') return
+        session.generateMap()
+        session.stop()
+      },
+      (event) => event.kind === 'turn-end'
+    )
+    const seen = await events
+    expect(seen.at(-1)).toMatchObject({ kind: 'turn-end', stopReason: 'cancelled' })
+    expect(kinds(seen)).not.toContain('error')
+    await expect(readFile(mapPath, 'utf8')).rejects.toThrow('ENOENT')
+    chat.end()
+    await chat.exited()
+  })
+
   it('answers a permission request only with an option the agent offered', async () => {
     const refused: unknown[] = []
     const { chat, events } = replay(
