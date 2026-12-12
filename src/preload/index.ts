@@ -143,6 +143,9 @@ const desktopApi: DesktopApi = {
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.hunkNotesInFile, path, terminalIds),
   addHunkNote: (path, lines, text, terminalIds) =>
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.addHunkNote, path, lines, text, terminalIds),
+  showFileInHunk: (terminalId, path) =>
+    ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.showFileInHunk, terminalId, path),
+  getChangeDiff: (root, path) => ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.changeDiff, root, path),
   abortGitOperation: (root, operation) =>
     ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.abortOperation, root, operation),
   cancelSourceControlAction: () => ipcRenderer.invoke(SOURCE_CONTROL_CHANNELS.cancel),

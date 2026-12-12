@@ -41,7 +41,9 @@ import { PaneManager } from '@/lib/pane-manager/pane-manager'
 import {
   type HunkTab,
   hunkTerminalOf,
+  requestedFileOf,
   type TabGitHub,
+  takeQuietShow,
   useHunkTabStore
 } from '@/state/hunk-tab-store'
 import { notify } from '@/state/notification-store'
@@ -96,10 +98,12 @@ function HunkTabBody({
           bindProgramCopy(pane.terminal)
           program = startPaneProgram(pane, {
             start: async (size) => {
+              const file = requestedFileOf(tab.id)
               const launch = await window.desktop.launchHunk({
                 kind: tab.kind,
                 root: tab.root,
                 ...(tab.target === null ? {} : { target: tab.target }),
+                ...(file === undefined ? {} : { file }),
                 ...size
               })
               if (launch.status === 'missing') {
@@ -133,10 +137,11 @@ function HunkTabBody({
     }
   }, [tab])
 
-  // Showing the tab (chosen, or back from another view) gives hunk the keys.
+  // Showing the tab (chosen, or back from another view) gives hunk the keys, unless a file chosen
+  // in the Commit panel showed it: the keys stay in the list.
   useEffect(() => {
-    if (shown) manager.current?.getActivePane()?.terminal.focus()
-  }, [shown])
+    if (shown && !takeQuietShow(tab.id)) manager.current?.getActivePane()?.terminal.focus()
+  }, [shown, tab.id])
 
   return (
     <div

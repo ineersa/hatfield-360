@@ -45,8 +45,10 @@ const ENTER_LABEL = rendererPlatform === 'darwin' ? '↩' : 'Enter'
 export type RowMenuRequests = {
   onRollback: (targets: FileTargets) => void
   onTrash: (group: GitGroup, files: ChangedFile[]) => void
-  /** Opens the file in the editor, as Enter and a double click do. */
+  /** Opens the file in the editor, as F4 and a double click do. */
   onOpen: (file: ChangedFile) => void
+  /** Shows the file's diff in the Git view, as a click and Enter do. */
+  onShowChange: (group: GitGroup, file: ChangedFile) => void
   /** Puts focus in the commit message box. */
   onFocusMessage: () => void
 }
@@ -109,7 +111,6 @@ export function FileRowMenu({
   const checkOnly = useSourceControlStore((state) => state.checkOnly)
   const addToVcs = useSourceControlStore((state) => state.addToVcs)
   const ignore = useSourceControlStore((state) => state.ignore)
-  const openHunk = useHunkTabStore((state) => state.open)
   const afterMenu = useAfterMenu()
   const untracked = isUntracked(file)
   const deleted = file.kind === 'deleted'
@@ -145,15 +146,16 @@ export function FileRowMenu({
       <Item
         icon={<FileCode aria-hidden />}
         label="Jump to Source"
-        shortcut={ENTER_LABEL}
+        shortcut="F4"
         unavailable={(deleted && 'Deleted') || ((nested || file.folder) && 'Folder')}
         onSelect={() => requests.onOpen(file)}
       />
-      {untracked ? null : (
+      {file.folder || nested ? null : (
         <Item
           icon={<GitCompareArrows aria-hidden />}
           label="Review Changes"
-          onSelect={() => openHunk('review', group.root, group.name)}
+          shortcut={ENTER_LABEL}
+          onSelect={() => requests.onShowChange(group, file)}
         />
       )}
       {deleted ? null : (

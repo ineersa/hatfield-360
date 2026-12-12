@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef } from 'react'
 import { cssFontFamily } from '@/lib/css-font-family'
-import { useEditorScheme } from '@/lib/editor-scheme'
 import { useEditorTabStore } from '@/state/editor-tab-store'
 import { useFileTreeStore } from '@/state/file-tree-store'
 import { useSettingsStore } from '@/state/settings-store'
@@ -12,40 +11,18 @@ import {
 import { editorViewState, setEditorViewState } from '@/state/editor-view-states'
 import { watchChangeMarkers } from './change-markers'
 import { editorDocument, saveDocument } from './editor-documents'
-import { editorColorTheme, type MenuColors } from './editor-color-theme'
 import { installEditorKeymap } from './editor-keymap'
 import { attachGitBlame, refreshGitBlame, setGitBlame } from './git-blame-editor'
 import { attachHunkReview, refreshHunkNotes } from './hunk-review-editor'
 import { revealJumpTarget } from './editor-navigation'
 import type { LineRange } from '../../../../shared/file-tree-api'
-import { monaco, setColorTheme } from './monaco-environment'
+import { monaco } from './monaco-environment'
+import { useEditorTheme } from './use-editor-theme'
 
 installEditorKeymap(() => {
   const active = useEditorTabStore.getState().activePath
   if (active) void saveDocument(active)
 })
-
-/** The page's app theme (`data-theme`), which changes after the editor's own effects run. */
-function subscribeAppTheme(onChange: () => void): () => void {
-  const observer = new MutationObserver(onChange)
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
-  return () => observer.disconnect()
-}
-const appThemeId = (): string | undefined => document.documentElement.dataset.theme
-
-/** The current app theme's popup colours, read from its stylesheet. */
-function menuColors(): MenuColors {
-  const style = getComputedStyle(document.documentElement)
-  const role = (name: string): string => style.getPropertyValue(`--${name}`).trim()
-  return {
-    background: role('popover'),
-    foreground: role('popover-foreground'),
-    border: role('popover-border'),
-    selection: role('popover-selection'),
-    selectionForeground: role('popover-selection-foreground'),
-    separator: role('separator')
-  }
-}
 
 const indentLabel = ({
   insertSpaces,
@@ -97,34 +74,17 @@ export function CodeEditor({
   const container = useRef<HTMLDivElement>(null)
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const shownPath = useRef<string | null>(null)
-  const themeId = useSettingsStore((state) => state.values['editor.colorTheme'])
   const fontFamily = useSettingsStore((state) => state.values['editor.fontFamily'])
   const fontSize = useSettingsStore((state) => state.values['editor.fontSize'])
   const lineHeight = useSettingsStore((state) => state.values['editor.lineHeight'])
   const gitBlame = useSettingsStore((state) => state.values['editor.gitBlame'])
   const reveal = useEditorTabStore((state) => state.reveal)
-  const scheme = useEditorScheme(themeId)
-  const appTheme = useSyncExternalStore(subscribeAppTheme, appThemeId)
 
   useEffect(() => setGitBlame(gitBlame), [gitBlame])
   useEffect(watchChangeMarkers, [])
 
   // One theme for all editors, set before the editor is first shown with it.
-  const [themed, setThemed] = useState(false)
-  useEffect(() => {
-    if (!scheme) return undefined
-    let current = true
-    setColorTheme(
-      `${themeId} (${appTheme ?? 'default'})`,
-      editorColorTheme(scheme, menuColors())
-    ).then(
-      () => current && setThemed(true),
-      (error: unknown) => console.error('Setting the editor theme failed:', error)
-    )
-    return () => {
-      current = false
-    }
-  }, [scheme, themeId, appTheme])
+  const themed = useEditorTheme()
 
   useEffect(() => {
     const element = container.current

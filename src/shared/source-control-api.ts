@@ -120,12 +120,25 @@ type HunkLaunchRequest = {
    * branch, or the pull request's number.
    */
   target?: string
+  /** A review's file (`ChangedFile.path`) hunk shows first, once it has read the changes. */
+  file?: string
   cols: number
   rows: number
 }
 
 /** A terminal running hunk in the root, or `missing` when no `hunk` is on the user's shell PATH. */
 export type HunkLaunch = { status: 'started'; terminal: TerminalSession } | { status: 'missing' }
+
+/**
+ * A changed file's two sides, as the Git view's own diff shows it without hunk: HEAD's text (empty
+ * for an added or untracked file) and the working tree's (empty for a deleted one). A binary or
+ * too large file, or one that isn't a file, is said instead.
+ */
+export type ChangeDiff =
+  | { status: 'text'; original: string; modified: string }
+  | { status: 'binary' }
+  | { status: 'too-large'; size: number }
+  | { status: 'unavailable'; reason: string }
 
 /** A pull request tab's GitHub discussion, as loaded into its hunk. */
 export type PullRequestComments =
@@ -216,6 +229,8 @@ export const SOURCE_CONTROL_CHANNELS = {
   openHunkSelection: 'source-control:open-hunk-selection',
   hunkNotesInFile: 'source-control:hunk-notes-in-file',
   addHunkNote: 'source-control:add-hunk-note',
+  showFileInHunk: 'source-control:show-file-in-hunk',
+  changeDiff: 'source-control:change-diff',
   cancel: 'source-control:cancel'
 } as const
 
@@ -304,6 +319,13 @@ export type SourceControlApi = {
     text: string,
     terminalIds: string[]
   ) => Promise<HunkNoteAdd>
+  /**
+   * Moves that terminal's hunk to a changed file of its repository (`ChangedFile.path`), at its
+   * first hunk, as `hunk session navigate` does.
+   */
+  showFileInHunk: (terminalId: string, path: string) => Promise<HunkShow>
+  /** A changed file of the working tree at `root` (`ChangedFile.path`), HEAD's text against the file's. */
+  getChangeDiff: (root: string, path: string) => Promise<ChangeDiff>
   /** `o` (Open in Hatfield) in a hunk tab: the file and line it asks the editor to show. */
   subscribeHunkOpen: (callback: (target: HunkOpenTarget) => void) => () => void
 }

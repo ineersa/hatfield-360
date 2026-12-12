@@ -56,7 +56,17 @@ test('an open file follows its changes on disk, and unsaved edits ask which vers
     await expect(tab(page, 'notes.txt, unsaved')).toBeVisible()
     await writeFile(notes, 'theirs\n')
     await expect(changedDialog(page)).toContainText('notes.txt changed on disk')
+    // What differs shows first: the file on disk against the tab's text.
+    const versions = changedDialog(page).getByRole('group', {
+      name: 'Disk version and Your version'
+    })
+    await expect(versions).toContainText('theirs')
+    await expect(versions).toContainText('mine')
     await saveScreenshot(page, 'editor-changed-on-disk')
+    // A change seen on disk needs an answer: Escape in the diff leaves the question open.
+    await versions.click()
+    await page.keyboard.press('Escape')
+    await expect(changedDialog(page)).toBeVisible()
     await changedDialog(page).getByRole('button', { name: 'Keep My Version' }).click()
     await expect(changedDialog(page)).toBeHidden()
     await expect(lines(page)).toContainText('mine')
@@ -70,6 +80,7 @@ test('an open file follows its changes on disk, and unsaved edits ask which vers
     // Load Disk Version: the edits go, the tab shows the file.
     await typeAtEnd(page, ' again')
     await writeFile(notes, 'theirs again\n')
+    await expect(versions).toContainText('theirs again')
     await changedDialog(page).getByRole('button', { name: 'Load Disk Version' }).click()
     await expect(lines(page)).toHaveText('theirs again')
     await expect(tab(page, 'notes.txt')).toBeVisible()

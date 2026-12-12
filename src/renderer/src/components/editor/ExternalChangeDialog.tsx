@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -8,13 +9,41 @@ import {
   AlertDialogTitle
 } from '@/components/ui/alert-dialog'
 import { useEditorTabStore } from '@/state/editor-tab-store'
-import { cancelConflict, keepEdits, loadDiskVersion } from './editor-documents'
+import {
+  cancelConflict,
+  conflictVersions,
+  conflictVersionsChanged,
+  keepEdits,
+  loadDiskVersion,
+  subscribeConflictVersions
+} from './editor-documents'
 import { fileName } from './editor-tab-labels'
+import { ReadOnlyDiff } from './ReadOnlyDiff'
+
+/** The file on disk against the tab's text, read again whenever the file changes during the question. */
+function ConflictPreview({ path }: { path: string }): React.JSX.Element | null {
+  // Renders again when the file on disk changes; the diff is made again only if a text differs.
+  useSyncExternalStore(subscribeConflictVersions, conflictVersionsChanged)
+  const versions = conflictVersions(path)
+  if (versions === null) return null
+  if (versions.disk.status === 'none')
+    return <p className="type-description">{versions.disk.reason}</p>
+  return (
+    <ReadOnlyDiff
+      path={path}
+      original={versions.disk.text}
+      modified={versions.yours}
+      labels={{ original: 'Disk version', modified: 'Your version' }}
+      className="h-diff-preview"
+    />
+  )
+}
 
 /**
  * Asks which version stays when a tab with unsaved edits finds its file changed on disk: seen
  * there, or found by a save, which then wrote nothing. The active tab is asked about first, and only
- * while the Files view shows (`hidden` otherwise); the question waits until then.
+ * while the Files view shows (`hidden` otherwise); the question waits until then. It shows what
+ * differs between the two.
  */
 export function ExternalChangeDialog({ hidden }: { hidden: boolean }): React.JSX.Element {
   const tabs = useEditorTabStore((state) => state.tabs)
@@ -33,6 +62,7 @@ export function ExternalChangeDialog({ hidden }: { hidden: boolean }): React.JSX
       }}
     >
       <AlertDialogContent
+        className="sm:max-w-4xl"
         onEscapeKeyDown={(event) => {
           if (!onSave) event.preventDefault()
         }}
@@ -43,6 +73,7 @@ export function ExternalChangeDialog({ hidden }: { hidden: boolean }): React.JSX
             ? `It changed since it was opened, so it wasn't saved. Overwrite it with your version, or load the version on disk and lose your changes?`
             : `Keep your unsaved changes (saving will overwrite the file), or load the version on disk and lose them?`}
         </AlertDialogDescription>
+        {tab ? <ConflictPreview path={tab.path} /> : null}
         <AlertDialogFooter>
           <AlertDialogAction
             className="mr-auto"

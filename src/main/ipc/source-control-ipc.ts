@@ -25,8 +25,10 @@ import {
   listUntrackedFolder,
   pullBranch,
   pushBranch,
+  repositoryPaths,
   rollbackChanges
 } from '../git/source-control'
+import { changeDiff } from '../git/change-diff'
 import { dropStash, listStashes, listStashFiles, stashChanges, unstash } from '../git/stash'
 import { STASH_CHANNELS } from '../../shared/stash-api'
 import { REVIEW_CHANNELS } from '../../shared/review-api'
@@ -38,6 +40,7 @@ import {
   hunkSessionIn,
   openHunkSelection,
   launchHunk,
+  showFileInHunk,
   loadPullRequestComments,
   publishPullRequestNotes
 } from '../terminal/hunk-terminal'
@@ -267,7 +270,11 @@ export function registerSourceControlIpc(): void {
     if (!size) throw new Error('Invalid hunk terminal size.')
     const place = await workingTree(request.root)
     await existingDirectory(place.root)
-    return launchHunk(event.sender, place, { kind, target: request.target }, size)
+    const [file = null] =
+      kind === 'review' && request.file !== undefined
+        ? repositoryPaths(place.root, [request.file])
+        : []
+    return launchHunk(event.sender, place, { kind, target: request.target, file }, size)
   })
 
   handleTrusted(SOURCE_CONTROL_CHANNELS.hunkNoteCount, (event, terminalId) => {
@@ -294,6 +301,15 @@ export function registerSourceControlIpc(): void {
     if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
     return openHunkSelection(event.sender, terminalId)
   })
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.showFileInHunk, (event, terminalId, path) => {
+    if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')
+    return showFileInHunk(event.sender, terminalId, path)
+  })
+
+  handleTrusted(SOURCE_CONTROL_CHANNELS.changeDiff, async (_event, root, path) =>
+    changeDiff((await workingTree(root)).root, path)
+  )
 
   handleTrusted(SOURCE_CONTROL_CHANNELS.answerHunkQuestions, (event, terminalId) => {
     if (typeof terminalId !== 'string') throw new Error('Invalid terminal.')

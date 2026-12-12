@@ -34,6 +34,49 @@ type EditorDocument = {
 }
 
 const documents = new Map<string, EditorDocument>()
+
+/** Told whenever a document's `disk` changes: the external change question compares it. */
+const diskListeners = new Set<() => void>()
+/** Counts `disk` changes, as a snapshot for `useSyncExternalStore`. */
+let diskChanges = 0
+
+function setDisk(document: EditorDocument, disk: EditorFile | null): void {
+  document.disk = disk
+  diskChanges += 1
+  for (const listener of diskListeners) listener()
+}
+
+export function subscribeConflictVersions(listener: () => void): () => void {
+  diskListeners.add(listener)
+  return () => diskListeners.delete(listener)
+}
+
+export const conflictVersionsChanged = (): number => diskChanges
+
+/** What the external change question compares: the file on disk, or why it can't, and the tab's text. */
+export type ConflictVersions = {
+  disk: { status: 'text'; text: string } | { status: 'none'; reason: string }
+  yours: string
+}
+
+/**
+ * A tab whose file changed on disk under unsaved edits: the file as last read from disk (what
+ * Keep My Version saves over) and the tab's text. Null while there is no such question.
+ */
+export function conflictVersions(path: string): ConflictVersions | null {
+  const document = documents.get(path)
+  if (!document?.disk) return null
+  const { disk } = document
+  const yours = document.model.getValue()
+  if (disk.kind === 'text') return { disk: { status: 'text', text: disk.text }, yours }
+  const reason =
+    disk.kind === 'missing'
+      ? 'The file is no longer on disk.'
+      : disk.kind === 'binary'
+        ? 'The file on disk is binary now: there is no text to compare.'
+        : `The file on disk is too large to compare here (${(disk.size / 1024 / 1024).toFixed(1)} MB).`
+  return { disk: { status: 'none', reason }, yours }
+}
 const loading = new Set<string>()
 /** Files main holds for a tab (it watches them and lets them be saved), with or without a model. */
 const held = new Set<string>()
@@ -204,7 +247,7 @@ async function writeDocument(path: string): Promise<boolean> {
     // Closed (and maybe reopened as a new document) during the write: there is nothing to update.
     if (documents.get(path) !== document) return false
     if (result.status === 'changed') {
-      document.disk = await window.desktop.readTextFile(path)
+      setDisk(document, await window.desktop.readTextFile(path))
       if (documents.get(path) === document) setConflict(path, 'save')
       return false
     }
@@ -274,7 +317,7 @@ export function replaceUnsavedText(path: string, before: string, after: string):
 /** The tab shows the file as it is on disk, with no unsaved edits left. */
 async function showDisk(path: string, document: EditorDocument, file: EditorFile): Promise<void> {
   const { setConflict, setDirty, setLoad } = useEditorTabStore.getState()
-  document.disk = null
+  setDisk(document, null)
   setConflict(path, null)
   if (file.kind === 'missing') return
   if (file.kind === 'binary' || (file.kind === 'large') !== document.readOnly) {
@@ -310,7 +353,7 @@ async function refreshDocument(path: string): Promise<void> {
   // The app's own save, only touched, or changed back before the user answered: nothing to ask.
   if (file.kind === 'missing' || file.version === document.base) {
     if (conflict === 'disk') {
-      document.disk = null
+      setDisk(document, null)
       setConflict(path, null)
     }
     return
@@ -319,7 +362,7 @@ async function refreshDocument(path: string): Promise<void> {
     await showDisk(path, document, file)
     return
   }
-  document.disk = file
+  setDisk(document, file)
   setConflict(path, conflict ?? 'disk')
 }
 
@@ -338,7 +381,7 @@ export function keepEdits(path: string): void {
   const conflict = tabOf(path)?.conflict
   if (!document || !conflict) return
   if (document.disk && document.disk.kind !== 'missing') document.base = document.disk.version
-  document.disk = null
+  setDisk(document, null)
   useEditorTabStore.getState().setConflict(path, null)
   if (conflict === 'save') void saveDocument(path)
 }
@@ -364,7 +407,7 @@ export function loadDiskVersion(path: string): void {
 /** A save found the file changed on disk, and the user wants neither version yet. */
 export function cancelConflict(path: string): void {
   const document = documents.get(path)
-  if (document) document.disk = null
+  if (document) setDisk(document, null)
   useEditorTabStore.getState().setConflict(path, null)
 }
 

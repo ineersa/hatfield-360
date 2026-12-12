@@ -9,10 +9,11 @@ import {
   type HunkKind,
   type HunkLaunch,
   type HunkSessionView,
+  type HunkShow,
   type PullRequestComments,
   type PullRequestPublish
 } from '../../shared/source-control-api'
-import { diffBase } from '../git/source-control'
+import { diffBase, repositoryPaths } from '../git/source-control'
 import {
   gitHubTokenEnv,
   pullRequestRepository,
@@ -24,7 +25,7 @@ import { UnsupportedAgentShell } from './agent-shell-command'
 import { answerHunkQuestions, hunkSessionView } from './hunk-ask'
 import { newLineForOld } from './hunk-line'
 import { selectedHunk } from './hunk-questions'
-import { hunkNoteCount, hunkSessionIn as sessionOf, runHunk } from './hunk-notes'
+import { hunkNoteCount, hunkSessionIn as sessionOf, runHunk, runHunkReporting } from './hunk-notes'
 import { HunkOpenServer, type HunkOpenRequest } from './hunk-open-server'
 import { PullRequestNotes } from './hunk-pull-request'
 import { findOnShellPath } from './shell-lookup'
@@ -111,6 +112,33 @@ export async function openHunkSelection(
   })
 }
 
+/**
+ * A changed file of the window's hunk tab's repository (relative, as git and hunk name it, so a
+ * deleted one needs nothing on disk), shown in its hunk at its first hunk.
+ */
+export async function showFileInHunk(
+  owner: WebContents,
+  terminalId: string,
+  requested: unknown
+): Promise<HunkShow> {
+  const terminal = running.get(terminalId)
+  if (terminal?.owner !== owner) return { status: 'none', reason: 'This hunk tab has closed.' }
+  const [file] = repositoryPaths(terminal.root, [requested])
+  if (file === undefined) throw new Error('Invalid file path.')
+  const session = await sessionOf(terminal.hunk, terminal.pid)
+  if (session === null) return { status: 'none', reason: 'hunk isn’t running yet.' }
+  const shown = await runHunkReporting(terminal.hunk, [
+    'session',
+    'navigate',
+    session,
+    '--file',
+    file,
+    '--hunk',
+    '1'
+  ])
+  return shown.ok ? { status: 'shown', terminalId } : { status: 'none', reason: shown.error }
+}
+
 /** The window's hunk tabs among `terminalIds`, in that order. */
 export const hunkTabsOf = (
   owner: WebContents,
@@ -183,7 +211,7 @@ export const publishPullRequestNotes = (
 export async function launchHunk(
   owner: WebContents,
   place: { root: string; project: string },
-  view: { kind: HunkKind; target: unknown },
+  view: { kind: HunkKind; target: unknown; file: string | null },
   size: { cols: number; rows: number }
 ): Promise<HunkLaunch> {
   const hunk = await findOnShellPath('hunk', place.root)
@@ -206,6 +234,8 @@ export async function launchHunk(
         ],
         env: {
           ...open,
+          // The extension shows it once hunk has read the changes.
+          ...(view.file === null ? {} : { HATFIELD_HUNK_FILE: view.file }),
           // hunk reads a token only from its environment; a private repository needs one.
           ...(view.kind === 'pull-request' ? await gitHubTokenEnv(place.root) : {})
         },
