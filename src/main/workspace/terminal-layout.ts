@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path'
 import { isAgentProvider } from '../../shared/agent-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type { PaneLayout, TerminalLayout } from '../../shared/terminal-workspace-api'
+import { pinKey } from '../../shared/pinned-session'
 import { isTerminalId } from '../terminal/terminal-request'
 
 function string(value: unknown, limit: number): value is string {
@@ -105,8 +106,9 @@ export function parseTerminalLayout(
           : null
     })
   }
-  const pinned = sessionKeys(value.pinned)
-  const muted = sessionKeys(value.muted)
+  const legacy = legacyPinKeys(tabs)
+  const pinned = sessionKeys(value.pinned).map((key) => legacy.get(key) ?? key)
+  const muted = sessionKeys(value.muted).map((key) => legacy.get(key) ?? key)
   return {
     tabs,
     activeTabId:
@@ -116,4 +118,25 @@ export function parseTerminalLayout(
     ...(pinned.length ? { pinned } : {}),
     ...(muted.length ? { muted } : {})
   }
+}
+
+/**
+ * Pins and mutes saved before Hatfield's were scoped by folder named its project instead: each
+ * saved pane's old key, to its key now.
+ */
+function legacyPinKeys(tabs: TerminalLayout['tabs']): Map<string, string> {
+  const keys = new Map<string, string>()
+  const visit = (node: PaneLayout): void => {
+    if (node.kind === 'split') {
+      visit(node.first)
+      visit(node.second)
+      return
+    }
+    const agent = node.agent
+    if (agent?.provider !== 'hatfield' || !agent.providerSessionId) return
+    const key = pinKey({ ...agent, cwd: node.cwd })
+    if (key) keys.set(JSON.stringify(['hatfield', agent.providerSessionId, agent.project]), key)
+  }
+  for (const tab of tabs) visit(tab.layout)
+  return keys
 }

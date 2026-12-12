@@ -67,7 +67,11 @@ export function TerminalTabBody({
           layout
         })
     }
+    // The folder of the pane focused last: a split makes its new pane active before creating it.
+    let splitCwd = tab.cwd
     const publishActivePane = () => {
+      const id = panes.getActivePane()?.container.dataset.layoutId
+      if (id !== undefined) splitCwd = leaves.get(id)?.cwd ?? tab.cwd
       useTerminalStore
         .getState()
         .setActivePane(tab.id, panes.getActivePane()?.container.dataset.terminalId ?? null)
@@ -84,10 +88,11 @@ export function TerminalTabBody({
       const leaf = saved ?? {
         kind: 'pane',
         id: crypto.randomUUID(),
-        cwd: nextCwd === undefined ? activeCwd() : nextCwd
+        cwd: nextCwd === undefined ? splitCwd : nextCwd
       }
       pane.container.dataset.layoutId = leaf.id
       leaves.set(leaf.id, leaf)
+      if (panes.getActivePane()?.id === pane.id) splitCwd = leaf.cwd ?? tab.cwd
       const agent: AgentLaunch | undefined =
         saved?.agent && owner !== undefined
           ? {
