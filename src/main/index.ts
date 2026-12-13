@@ -20,6 +20,7 @@ import { filesSessionStore } from './files/files-session-store'
 import { registerEditorIpc } from './ipc/editor-ipc'
 import { registerFilesSessionIpc } from './ipc/files-session-ipc'
 import { registerFileTreeIpc } from './ipc/file-tree-ipc'
+import { registerGitHubAttentionIpc } from './ipc/github-attention-ipc'
 import { registerKeybindingsIpc } from './ipc/keybindings-ipc'
 import { registerMemorySearchIpc } from './ipc/memory-search-ipc'
 import { registerMailboxIpc } from './ipc/mailbox-ipc'
@@ -68,6 +69,7 @@ void app.whenReady().then(async () => {
   registerShellLayoutIpc()
   registerTerminalIpc()
   registerWebLinkIpc()
+  registerGitHubAttentionIpc()
   registerAgentIpc()
   registerMemorySearchIpc()
   registerMailboxIpc()

@@ -1,0 +1,121 @@
+import {
+  ATTENTION_REASONS,
+  type AttentionGroup,
+  type AttentionItem,
+  type AttentionMarks,
+  type AttentionSource,
+  type AttentionTriage
+} from './github-attention-api'
+
+/** Queue order within a group: the more pressing reason, then the latest activity, then the key. */
+export function compareAttention(a: AttentionItem, b: AttentionItem): number {
+  return (
+    ATTENTION_REASONS.indexOf(a.reason) - ATTENTION_REASONS.indexOf(b.reason) ||
+    b.activityAt.localeCompare(a.activityAt) ||
+    a.key.localeCompare(b.key)
+  )
+}
+
+/**
+ * Whether an item set aside with `seen` has something new: a newer response from another person, a
+ * new request for changes, a check failing that wasn't failing then (a re-run is a new run), or a
+ * conflict. Checks turning green or a request being withdrawn don't bring it back.
+ */
+function resurfaced(seen: AttentionMarks, current: AttentionMarks): boolean {
+  return (
+    (current.responseAt !== null &&
+      (seen.responseAt === null || current.responseAt > seen.responseAt)) ||
+    current.changeRequests.some((id) => !seen.changeRequests.includes(id)) ||
+    current.failingChecks.some((id) => !seen.failingChecks.includes(id)) ||
+    (current.conflicting && !seen.conflicting)
+  )
+}
+
+/** Whether triage keeps the item out of the queue at `now`: set aside, not expired, nothing new since. */
+export function setAside(
+  triage: AttentionTriage | undefined,
+  item: AttentionItem,
+  now: number
+): boolean {
+  if (triage === undefined) return false
+  if (triage.until !== null && Date.parse(triage.until) <= now) return false
+  return !resurfaced(triage.marks, item.marks)
+}
+
+const SNOOZE_HOUR = 9
+
+/** When a snooze chosen at `now` ends: 9:00 the next morning, or a week later at 9:00, local time. */
+export function snoozeUntil(choice: 'tomorrow' | 'week', now: Date): string {
+  const until = new Date(now)
+  until.setDate(until.getDate() + (choice === 'tomorrow' ? 1 : 7))
+  until.setHours(SNOOZE_HOUR, 0, 0, 0)
+  return until.toISOString()
+}
+
+/** Which part of the queue is shown: everything, the workspace's repositories or one repository. */
+export type QueueScope =
+  | { kind: 'all' }
+  | { kind: 'workspace' }
+  /** `host/owner/repo`. */
+  | { kind: 'repository'; repository: string }
+
+/** `host/owner/repo` of an item, as workspace repositories and repository filters name it. */
+export const repositoryOf = (item: AttentionItem): string => `${item.host}/${item.repository}`
+
+function inScope(
+  item: AttentionItem,
+  scope: QueueScope,
+  workspaceRepositories: readonly string[]
+): boolean {
+  if (scope.kind === 'all') return true
+  if (scope.kind === 'workspace') return workspaceRepositories.includes(repositoryOf(item))
+  return repositoryOf(item) === scope.repository
+}
+
+/** Matches the title, the repository, `#number` or `repo#number`, ignoring case. */
+function matchesQuery(item: AttentionItem, query: string): boolean {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const text =
+    `${item.title} ${item.repository} #${item.number} ${item.repository.split('/')[1] ?? ''}#${item.number}`.toLowerCase()
+  return words.every((word) => text.includes(word))
+}
+
+export type QueueEntry = { item: AttentionItem; account: AttentionSource['account'] }
+
+export type QueueGroups = Record<AttentionGroup | 'set-aside', QueueEntry[]>
+
+/** Every account's items in the scope that match the query, by group, set-aside ones apart, most pressing first. */
+export function queueGroups(
+  sources: readonly AttentionSource[],
+  scope: QueueScope,
+  query: string,
+  workspaceRepositories: readonly string[],
+  now: number
+): QueueGroups {
+  const groups: QueueGroups = { 'needs-you': [], waiting: [], quiet: [], 'set-aside': [] }
+  for (const source of sources)
+    for (const item of source.items) {
+      if (!inScope(item, scope, workspaceRepositories) || !matchesQuery(item, query)) continue
+      const group = setAside(source.triage[item.key], item, now) ? 'set-aside' : item.group
+      groups[group].push({ item, account: source.account })
+    }
+  for (const entries of Object.values(groups))
+    entries.sort((a, b) => compareAttention(a.item, b.item))
+  return groups
+}
+
+/** How many items need the user, by `host/owner/repo`: what the side panel counts. */
+export function needsYouByRepository(
+  sources: readonly AttentionSource[],
+  now: number
+): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const source of sources)
+    for (const item of source.items) {
+      const repository = repositoryOf(item)
+      const needed =
+        item.group === 'needs-you' && !setAside(source.triage[item.key], item, now) ? 1 : 0
+      counts.set(repository, (counts.get(repository) ?? 0) + needed)
+    }
+  return counts
+}

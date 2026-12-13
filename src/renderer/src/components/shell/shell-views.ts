@@ -1,12 +1,15 @@
 import {
   FolderTree,
   GitCommitHorizontal,
+  GitPullRequest,
   Search,
   TerminalSquare,
   type LucideIcon
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { FilesPanel } from '@/components/files/FilesPanel'
+import { AttentionQueue } from '@/components/github/AttentionQueue'
+import { GitHubPanel } from '@/components/github/GitHubPanel'
 import { GitMainEmpty } from '@/components/git/GitMainEmpty'
 import { GitPanel } from '@/components/git/GitPanel'
 import { SearchPanel } from '@/components/search/SearchPanel'
@@ -22,6 +25,8 @@ export type ShellView = {
   mainPlaceholder: string
   /** Replaces the placeholder text when the view has something to start with. */
   MainEmpty?: ComponentType
+  /** Fills the main area whenever the view shows, with or without workspace folders. */
+  Main?: ComponentType
   Panel: ComponentType
 }
 
@@ -60,5 +65,14 @@ export const SHELL_VIEWS: readonly ShellView[] = [
     Panel: GitPanel,
     MainEmpty: GitMainEmpty,
     mainPlaceholder: 'hunk Review and Log tabs open here.'
+  },
+  {
+    id: 'github',
+    label: 'GitHub',
+    description: 'Your open pull requests and who has to act',
+    Icon: GitPullRequest,
+    Panel: GitHubPanel,
+    Main: AttentionQueue,
+    mainPlaceholder: ''
   }
 ]

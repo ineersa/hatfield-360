@@ -1,0 +1,270 @@
+import { describe, expect, it } from 'vitest'
+import { attentionItems, redactedText } from './pull-request-attention'
+
+const account = { host: 'github.com', login: 'ada' }
+const NOW = Date.parse('2026-12-13T12:00:00Z')
+
+const person = (login: string) => ({ __typename: 'User', login })
+const bot = (login: string) => ({ __typename: 'Bot', login })
+const comment = (databaseId: number, author: unknown, createdAt: string, body = 'A comment') => ({
+  databaseId,
+  author,
+  body,
+  createdAt
+})
+const review = (
+  databaseId: number,
+  author: unknown,
+  state: string,
+  submittedAt: string,
+  body = ''
+) => ({ databaseId, author, state, body, submittedAt })
+
+/** A search node shaped as `gh api graphql` returns it for the attention query. */
+function pullRequest(fields: {
+  number?: number
+  repository?: string
+  url?: string
+  isDraft?: boolean
+  reviewDecision?: string | null
+  mergeable?: string
+  committedDate?: string
+  rollup?: unknown
+  opinions?: unknown[]
+  comments?: unknown[]
+  reviews?: unknown[]
+  threads?: unknown[][]
+}) {
+  const number = fields.number ?? 7
+  const repository = fields.repository ?? 'acme/widgets'
+  return {
+    number,
+    title: `Change ${number}`,
+    url: fields.url ?? `https://github.com/${repository}/pull/${number}`,
+    isDraft: fields.isDraft ?? false,
+    createdAt: '2026-10-01T09:00:00Z',
+    repository: { nameWithOwner: repository },
+    reviewDecision: fields.reviewDecision ?? null,
+    mergeable: fields.mergeable ?? 'MERGEABLE',
+    commits: {
+      nodes: [
+        {
+          commit: {
+            oid: 'abc123',
+            committedDate: fields.committedDate ?? '2026-12-10T09:00:00Z',
+            statusCheckRollup:
+              fields.rollup === undefined
+                ? {
+                    state: 'SUCCESS',
+                    contexts: {
+                      totalCount: 1,
+                      nodes: [
+                        {
+                          __typename: 'CheckRun',
+                          databaseId: 1,
+                          name: 'test',
+                          conclusion: 'SUCCESS'
+                        }
+                      ]
+                    }
+                  }
+                : fields.rollup
+          }
+        }
+      ]
+    },
+    latestOpinionatedReviews: { nodes: fields.opinions ?? [] },
+    comments: { totalCount: fields.comments?.length ?? 0, nodes: fields.comments ?? [] },
+    reviews: { totalCount: fields.reviews?.length ?? 0, nodes: fields.reviews ?? [] },
+    reviewThreads: {
+      totalCount: fields.threads?.length ?? 0,
+      nodes: (fields.threads ?? []).map((nodes) => ({
+        comments: { totalCount: nodes.length, nodes }
+      }))
+    }
+  }
+}
+
+const page = (nodes: unknown[], options: { viewer?: string; total?: number } = {}) =>
+  JSON.stringify({
+    data: {
+      viewer: { login: options.viewer ?? 'ada' },
+      search: {
+        issueCount: options.total ?? nodes.length,
+        pageInfo: { hasNextPage: false, endCursor: null },
+        nodes
+      }
+    }
+  })
+
+const only = (node: unknown) => {
+  const read = attentionItems([page([node])], account, NOW)
+  const item = read?.items[0]
+  if (!item) throw new Error('No item read')
+  return item
+}
+
+describe('attentionItems', () => {
+  it('keeps a current request for changes on the author even after they reply and push', () => {
+    const item = only(
+      pullRequest({
+        reviewDecision: 'CHANGES_REQUESTED',
+        committedDate: '2026-12-12T09:00:00Z',
+        opinions: [{ databaseId: 41, state: 'CHANGES_REQUESTED', author: person('lin') }],
+        reviews: [
+          review(41, person('lin'), 'CHANGES_REQUESTED', '2026-12-11T09:00:00Z', 'Add a test')
+        ],
+        comments: [comment(5, person('ada'), '2026-12-12T10:00:00Z', 'Done, have a look')]
+      })
+    )
+    expect(item).toMatchObject({
+      group: 'needs-you',
+      reason: 'changes-requested',
+      changesRequestedBy: ['lin'],
+      marks: { changeRequests: ['review:41'] }
+    })
+    // Nothing of theirs is newer than the author's reply: the row quotes the request.
+    expect(item.quote?.id).toBe('review:41')
+  })
+
+  it('treats an inline comment from another person after the author’s last push as a new reply', () => {
+    const item = only(
+      pullRequest({
+        comments: [comment(5, person('ada'), '2026-12-10T10:00:00Z')],
+        threads: [[comment(90, person('lin'), '2026-12-12T08:00:00Z', 'Why this default?')]]
+      })
+    )
+    expect(item).toMatchObject({
+      group: 'needs-you',
+      reason: 'new-reply',
+      quote: { id: 'inline:90', actor: { login: 'lin', kind: 'human' }, source: 'inline' },
+      marks: { responseAt: '2026-12-12T08:00:00Z' }
+    })
+  })
+
+  it('does not count an approval, a bot or the author’s own comment as a reply waiting for them', () => {
+    const item = only(
+      pullRequest({
+        reviewDecision: 'APPROVED',
+        opinions: [{ databaseId: 42, state: 'APPROVED', author: person('lin') }],
+        reviews: [review(42, person('lin'), 'APPROVED', '2026-12-12T09:00:00Z', 'Looks good')],
+        comments: [
+          comment(6, bot('codecov'), '2026-12-12T10:00:00Z', 'Coverage report'),
+          comment(7, person('dependabot[bot]'), '2026-12-12T11:00:00Z', 'Bump'),
+          comment(8, person('ada'), '2026-12-12T11:30:00Z', 'Thanks')
+        ]
+      })
+    )
+    expect(item).toMatchObject({
+      group: 'waiting',
+      reason: 'approved',
+      approvedBy: ['lin'],
+      marks: { responseAt: null }
+    })
+    expect(item.quote?.actor).toEqual({ login: 'ada', kind: 'self' })
+  })
+
+  it('names failing checks and marks them by run, and claims nothing it was not told', () => {
+    const failing = only(
+      pullRequest({
+        rollup: {
+          state: 'FAILURE',
+          contexts: {
+            totalCount: 60,
+            nodes: [
+              { __typename: 'CheckRun', databaseId: 11, name: 'lint', conclusion: 'FAILURE' },
+              { __typename: 'CheckRun', databaseId: 12, name: 'unit', conclusion: null },
+              {
+                __typename: 'StatusContext',
+                id: 'S1',
+                context: 'ci/legacy',
+                state: 'ERROR',
+                createdAt: '2026-12-10T09:30:00Z'
+              }
+            ]
+          }
+        }
+      })
+    )
+    expect(failing).toMatchObject({
+      reason: 'checks-failing',
+      checks: { state: 'failing', failing: ['lint', 'ci/legacy'], total: 60, partial: true },
+      marks: { failingChecks: ['run:11', 'status:S1:2026-12-10T09:30:00Z'] }
+    })
+    const unknown = only(pullRequest({ rollup: null, mergeable: 'UNKNOWN' }))
+    expect(unknown).toMatchObject({
+      group: 'waiting',
+      reason: 'awaiting-review',
+      mergeable: 'unknown',
+      checks: { state: 'none' },
+      marks: { failingChecks: [], conflicting: false }
+    })
+  })
+
+  it('moves waiting work untouched for 14 days to Quiet, but never something that needs the author', () => {
+    const old = { committedDate: '2026-11-01T09:00:00Z' }
+    expect(only(pullRequest({ ...old, isDraft: true }))).toMatchObject({
+      group: 'quiet',
+      reason: 'draft'
+    })
+    expect(only(pullRequest({ ...old, mergeable: 'CONFLICTING' }))).toMatchObject({
+      group: 'needs-you',
+      reason: 'conflicts',
+      marks: { conflicting: true }
+    })
+  })
+
+  it('orders the queue by reason, then latest activity, whatever order GitHub listed it in', () => {
+    const read = attentionItems(
+      [
+        page(
+          [
+            pullRequest({ number: 1 }),
+            pullRequest({ number: 2, mergeable: 'CONFLICTING' }),
+            pullRequest({
+              number: 3,
+              comments: [comment(9, person('lin'), '2026-12-11T09:00:00Z')]
+            }),
+            pullRequest({
+              number: 4,
+              mergeable: 'CONFLICTING',
+              committedDate: '2026-12-12T09:00:00Z'
+            })
+          ],
+          { total: 9 }
+        )
+      ],
+      account,
+      NOW
+    )
+    expect(read?.items.map((item) => item.number)).toEqual([3, 4, 2, 1])
+    expect(read?.total).toBe(9)
+  })
+
+  it('reads nothing from pages answered for another login or linking off the account’s host', () => {
+    expect(attentionItems([page([pullRequest({})], { viewer: 'lin' })], account, NOW)).toBe(null)
+    expect(
+      attentionItems(
+        [page([pullRequest({ url: 'https://example.com/acme/widgets/pull/7' })])],
+        account,
+        NOW
+      )
+    ).toBe(null)
+  })
+})
+
+describe('redactedText', () => {
+  it('drops credentials and query strings from links and token-shaped words', () => {
+    expect(
+      redactedText(
+        'See https://ada:hunter2@example.com/build?token=abc#frag and ' +
+          '![log](https://files.example.com/a.png?X-Signature=1) with ' +
+          // Built here, so no token-shaped string sits in the repository.
+          ['ghp', 'a'.repeat(30)].join('_') +
+          '.'
+      )
+    ).toBe(
+      'See https://example.com/build and ![log](https://files.example.com/a.png) with [redacted].'
+    )
+  })
+})

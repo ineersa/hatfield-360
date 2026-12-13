@@ -1,0 +1,320 @@
+import {
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  Clock,
+  ExternalLink,
+  FileDiff,
+  GitMerge,
+  GitPullRequest,
+  GitPullRequestDraft,
+  MessageSquareReply,
+  type LucideIcon
+} from 'lucide-react'
+import { forwardRef } from 'react'
+import { NotificationMarkdown } from '@/components/notifications/NotificationMarkdown'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
+import { cn } from '@/lib/class-names'
+import { countedNoun } from '@/lib/counted-noun'
+import { agoText, elapsedSince } from '@/lib/elapsed-time'
+import type {
+  AttentionItem,
+  AttentionReason,
+  AttentionResponse,
+  TriageAction
+} from '../../../../shared/github-attention-api'
+
+const REASONS: Record<AttentionReason, { label: string; Icon: LucideIcon; tone: string }> = {
+  'changes-requested': { label: 'Changes requested', Icon: FileDiff, tone: 'text-error' },
+  'new-reply': { label: 'New reply', Icon: MessageSquareReply, tone: 'text-link' },
+  'checks-failing': { label: 'Checks failing', Icon: CircleX, tone: 'text-error' },
+  conflicts: { label: 'Merge conflicts', Icon: GitMerge, tone: 'text-warning' },
+  'checks-running': { label: 'Checks running', Icon: CircleDashed, tone: 'text-muted-foreground' },
+  approved: { label: 'Approved', Icon: CircleCheck, tone: 'text-success' },
+  'awaiting-review': {
+    label: 'Awaiting review',
+    Icon: GitPullRequest,
+    tone: 'text-muted-foreground'
+  },
+  draft: { label: 'Draft', Icon: GitPullRequestDraft, tone: 'text-muted-foreground' }
+}
+
+const DAY = 24 * 60 * 60_000
+
+/** A response's text as one plain line: no quoted replies, code blocks, markup or links' targets. */
+function plainLine(body: string): string {
+  return body
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/```[\s\S]*?(```|$)/g, ' ')
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('>'))
+    .join(' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[*_`#~|]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+const actorName = (response: AttentionResponse): string =>
+  response.actor.kind === 'self'
+    ? 'You'
+    : response.actor.kind === 'bot'
+      ? `${response.actor.login} (bot)`
+      : `@${response.actor.login}`
+
+/** What the response says in a line: its text, or its verdict when it has none. */
+function responseLine(response: AttentionResponse): string {
+  const text = plainLine(response.body)
+  const verdict =
+    response.verdict === 'approved'
+      ? 'Approved'
+      : response.verdict === 'changes-requested'
+        ? 'Requested changes'
+        : response.source === 'inline'
+          ? 'Commented on the code'
+          : 'Commented'
+  return `${actorName(response)} · ${text === '' ? verdict : text}`
+}
+
+function checksLine(item: AttentionItem): string {
+  const { checks } = item
+  if (checks.state === 'none') return 'No checks'
+  if (checks.state === 'running') return 'Checks running'
+  if (checks.state === 'passing') return `${countedNoun(checks.total, 'check')} passing`
+  if (checks.failing.length === 0) return 'Checks failing'
+  const names = checks.failing.slice(0, 2).join(', ')
+  const more = checks.failing.length > 2 ? ` and ${checks.failing.length - 2} more` : ''
+  // Only the first checks are read: more of the rest may fail too.
+  return `${checks.partial ? 'At least ' : ''}${checks.failing.length} of ${checks.total} failing: ${names}${more}`
+}
+
+/** The row's second line: the update it is there for, else its latest, else where it stands. */
+function summaryLine(item: AttentionItem): string {
+  if (item.reason === 'checks-failing') return checksLine(item)
+  if (item.reason === 'conflicts') return 'Conflicts with the base branch'
+  if (item.quote !== null) return responseLine(item.quote)
+  if (item.reason === 'changes-requested')
+    return `Changes requested by ${item.changesRequestedBy.map((login) => `@${login}`).join(', ')}`
+  if (item.reason === 'approved')
+    return `Approved by ${item.approvedBy.map((login) => `@${login}`).join(', ')}`
+  return `${item.draft ? 'Draft · ' : ''}No responses yet · ${checksLine(item)}`
+}
+
+type RowProps = {
+  item: AttentionItem
+  quiet: boolean
+  setAside: boolean
+  selected: boolean
+  expanded: boolean
+  now: number
+  onToggle: () => void
+  onTriage: (action: TriageAction) => void
+}
+
+/** One pull request of the queue, and its details below it when expanded. */
+export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function AttentionRow(
+  { item, quiet, setAside, selected, expanded, now, onToggle, onTriage },
+  ref
+) {
+  const reason = REASONS[item.reason]
+  const days = Math.floor((now - Date.parse(item.activityAt)) / DAY)
+  const { label, Icon, tone } = quiet
+    ? { label: `Quiet for ${days} days`, Icon: Clock, tone: 'text-muted-foreground' }
+    : reason
+  const detailsId = `attention-details-${item.key}`
+  const Chevron = expanded ? ChevronDown : ChevronRight
+  return (
+    <li className="border-b border-separator last:border-b-0">
+      <button
+        ref={ref}
+        type="button"
+        data-key={item.key}
+        aria-expanded={expanded}
+        aria-controls={expanded ? detailsId : undefined}
+        aria-current={selected || undefined}
+        onClick={onToggle}
+        className={cn(
+          'grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-component px-3 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @3xl:grid-cols-[13rem_minmax(0,1fr)_14rem_3rem_auto]',
+          selected ? 'bg-selection-inactive' : 'hover:bg-row-hover'
+        )}
+      >
+        <span className={cn('flex min-w-0 items-center gap-2', tone)}>
+          <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+          <span className="truncate @max-3xl:hidden">{label}</span>
+        </span>
+        <span className="min-w-0">
+          <span className="type-section-title line-clamp-2 @3xl:block @3xl:truncate">
+            {item.title}
+          </span>
+          <span className="type-description block truncate">
+            <span className={cn('@3xl:hidden', tone)}>{label} · </span>
+            {summaryLine(item)}
+          </span>
+        </span>
+        <span className="type-description hidden truncate @3xl:block">
+          {item.repository} #{item.number}
+        </span>
+        <span className="type-description text-right @max-3xl:hidden">
+          {elapsedSince(Date.parse(item.activityAt), now)}
+        </span>
+        <span className="flex items-center gap-2">
+          <span className="type-hint @3xl:hidden">
+            {elapsedSince(Date.parse(item.activityAt), now)}
+          </span>
+          <Chevron className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+        </span>
+      </button>
+      {expanded ? (
+        <AttentionDetails
+          id={detailsId}
+          item={item}
+          setAside={setAside}
+          now={now}
+          onTriage={onTriage}
+        />
+      ) : null}
+    </li>
+  )
+})
+
+const ACTIONS: Record<AttentionResponse['source'], string> = {
+  comment: 'commented',
+  review: 'reviewed',
+  inline: 'commented on the code'
+}
+
+function ResponseView({
+  response,
+  now
+}: {
+  response: AttentionResponse
+  now: number
+}): React.JSX.Element {
+  const action =
+    response.verdict === 'approved'
+      ? 'approved'
+      : response.verdict === 'changes-requested'
+        ? 'requested changes'
+        : ACTIONS[response.source]
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <p className="type-description">
+        <span className="text-foreground">{actorName(response)}</span> · {action} ·{' '}
+        {agoText(Date.parse(response.at), now)}
+      </p>
+      {response.body.trim() === '' ? null : <NotificationMarkdown text={response.body} />}
+    </div>
+  )
+}
+
+function AttentionDetails({
+  id,
+  item,
+  setAside,
+  now,
+  onTriage
+}: {
+  id: string
+  item: AttentionItem
+  setAside: boolean
+  now: number
+  onTriage: (action: TriageAction) => void
+}): React.JSX.Element {
+  // The update the row is there for comes first; the rest, newest first, on request.
+  const lead = item.quote ?? item.responses.at(-1) ?? null
+  const earlier = item.responses.filter((response) => response.id !== lead?.id).toReversed()
+  return (
+    <section
+      id={id}
+      aria-label={`Details of ${item.title}`}
+      className="mx-3 mb-3 flex flex-col gap-3 rounded-component border border-separator px-4 py-3"
+    >
+      <p className="type-description">
+        {item.host}/{item.repository} #{item.number}
+        {item.draft ? ' · Draft' : ''} · {checksLine(item)} ·{' '}
+        {item.mergeable === 'conflicting'
+          ? 'Conflicts with the base branch'
+          : item.mergeable === 'clean'
+            ? 'No conflicts'
+            : 'GitHub hasn’t worked out conflicts yet'}
+        {item.approvedBy.length > 0
+          ? ` · Approved by ${item.approvedBy.map((login) => `@${login}`).join(', ')}`
+          : ''}
+        {item.changesRequestedBy.length > 0
+          ? ` · Changes requested by ${item.changesRequestedBy.map((login) => `@${login}`).join(', ')}`
+          : ''}
+      </p>
+      {lead === null ? (
+        <p className="type-description">No comments or reviews yet.</p>
+      ) : (
+        <ResponseView response={lead} now={now} />
+      )}
+      {earlier.length > 0 ? (
+        <details className="type-description">
+          <summary className="cursor-default rounded-component focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+            {countedNoun(earlier.length, 'other response')}
+            {item.responsesPartial ? '; earlier ones are on GitHub' : ''}
+          </summary>
+          <ol aria-label="Other responses" className="mt-2 flex flex-col gap-3">
+            {earlier.map((response) => (
+              <li key={response.id}>
+                <ResponseView response={response} now={now} />
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : item.responsesPartial ? (
+        <p className="type-hint">Earlier responses are on GitHub.</p>
+      ) : null}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button
+          size="sm"
+          onClick={() =>
+            void window.desktop
+              .openWebLink(item.url)
+              .catch((error: unknown) => console.error('Opening the pull request failed:', error))
+          }
+        >
+          Open PR
+          <ExternalLink aria-hidden />
+        </Button>
+        {setAside ? (
+          <Button size="sm" variant="outline" onClick={() => onTriage('clear')}>
+            Return to queue
+          </Button>
+        ) : (
+          <>
+            <Button size="sm" variant="outline" onClick={() => onTriage('reviewed')}>
+              Reviewed
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="outline">
+                  Snooze
+                  <ChevronDown aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => onTriage('snooze-tomorrow')}>
+                  Until tomorrow
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => onTriage('snooze-week')}>
+                  For a week
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        )}
+      </div>
+    </section>
+  )
+}

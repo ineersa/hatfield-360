@@ -22,6 +22,7 @@ import { SHELL_LAYOUT_CHANNELS } from '../shared/shell-layout-api'
 import { BRANCH_CHANNELS } from '../shared/branch-api'
 import { STASH_CHANNELS } from '../shared/stash-api'
 import { REVIEW_CHANNELS } from '../shared/review-api'
+import { GITHUB_ATTENTION_CHANNELS } from '../shared/github-attention-api'
 import { COMMIT_MESSAGE_CHANNELS } from '../shared/commit-message-api'
 import { DIAGNOSTICS_CHANNELS } from '../shared/diagnostics-api'
 import { SOURCE_CONTROL_CHANNELS, type HunkOpenTarget } from '../shared/source-control-api'
@@ -160,6 +161,9 @@ const desktopApi: DesktopApi = {
   dropStash: (root, id) => ipcRenderer.invoke(STASH_CHANNELS.drop, root, id),
   repositoryReview: (root) => ipcRenderer.invoke(REVIEW_CHANNELS.repository, root),
   listPullRequests: (root) => ipcRenderer.invoke(REVIEW_CHANNELS.pullRequests, root),
+  readAttention: () => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.read),
+  refreshAttention: () => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.refresh),
+  triageAttention: (request) => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.triage, request),
   listBranches: (root) => ipcRenderer.invoke(BRANCH_CHANNELS.list, root),
   previewSwitch: (root, branch) => ipcRenderer.invoke(BRANCH_CHANNELS.preview, root, branch),
   switchBranch: (root, branch) => ipcRenderer.invoke(BRANCH_CHANNELS.switch, root, branch),

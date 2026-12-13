@@ -1,0 +1,143 @@
+import { FolderGit2, Inbox, RefreshCw } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { HidePanelButton } from '@/components/shell/HidePanelButton'
+import { PanelHeaderButton } from '@/components/shell/PanelHeaderButton'
+import { cn } from '@/lib/class-names'
+import { agoText } from '@/lib/elapsed-time'
+import { useGitHubAttentionStore } from '@/state/github-attention-store'
+import { needsYouByRepository, type QueueScope } from '../../../../shared/github-attention'
+
+const sameScope = (a: QueueScope, b: QueueScope): boolean =>
+  a.kind === b.kind &&
+  (a.kind !== 'repository' || (b.kind === 'repository' && a.repository === b.repository))
+
+function ScopeRow({
+  scope,
+  label,
+  count,
+  icon
+}: {
+  scope: QueueScope
+  label: string
+  count: number
+  icon: ReactNode
+}): React.JSX.Element {
+  const current = useGitHubAttentionStore((state) => state.scope)
+  const setScope = useGitHubAttentionStore((state) => state.setScope)
+  const active = sameScope(current, scope)
+  return (
+    <li>
+      <button
+        type="button"
+        aria-pressed={active}
+        aria-description={count > 0 ? `${count} need you` : undefined}
+        onClick={() => setScope(scope)}
+        className={cn(
+          'flex h-tree-row w-full min-w-0 items-center gap-2 rounded-component px-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+          active ? 'bg-selection-inactive text-foreground' : 'hover:bg-hover'
+        )}
+      >
+        {icon}
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {count > 0 ? (
+          <span aria-hidden className="type-hint text-foreground">
+            {count}
+          </span>
+        ) : null}
+      </button>
+    </li>
+  )
+}
+
+/**
+ * The GitHub side panel: which part of the Attention queue shows (every contribution, the
+ * workspace's repositories, or one repository), counting only what needs the user.
+ */
+export function GitHubPanel(): React.JSX.Element {
+  const view = useGitHubAttentionStore((state) => state.view)
+  const now = useGitHubAttentionStore((state) => state.now)
+  const refreshing = useGitHubAttentionStore((state) => state.refreshing)
+  const refresh = useGitHubAttentionStore((state) => state.refresh)
+  const sources = view?.status === 'ready' ? view.sources : []
+  const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
+  const counts = needsYouByRepository(sources, now)
+  const total = [...counts.values()].reduce((sum, count) => sum + count, 0)
+  const inWorkspace = [...counts]
+    .filter(([repository]) => workspace.includes(repository))
+    .reduce((sum, [, count]) => sum + count, 0)
+  const repositories = [...counts].toSorted(
+    ([a, countA], [b, countB]) => countB - countA || a.localeCompare(b)
+  )
+  const multipleHosts = new Set(sources.map((source) => source.account.host)).size > 1
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-panel-header shrink-0 items-center gap-1 pt-1 pr-2 pl-3">
+        <h2 className="type-panel-title min-w-0 flex-1 truncate">GitHub</h2>
+        <PanelHeaderButton
+          label="Refresh"
+          tip="Read your pull requests from GitHub again"
+          busy={refreshing}
+          onClick={() => void refresh()}
+        >
+          <RefreshCw className="size-4.5" strokeWidth={1.75} aria-hidden />
+        </PanelHeaderButton>
+        <HidePanelButton view="github" />
+      </div>
+      <nav aria-label="Attention scope" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        <h3 className="type-group-label px-2 pt-2 pb-1">Attention</h3>
+        <ul>
+          <ScopeRow
+            scope={{ kind: 'all' }}
+            label="All contributions"
+            count={total}
+            icon={<Inbox className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />}
+          />
+          <ScopeRow
+            scope={{ kind: 'workspace' }}
+            label="Current workspace"
+            count={inWorkspace}
+            icon={<FolderGit2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />}
+          />
+        </ul>
+        {repositories.length > 0 ? (
+          <>
+            <h3 className="type-group-label px-2 pt-3 pb-1">Repositories</h3>
+            <ul>
+              {repositories.map(([repository, count]) => (
+                <ScopeRow
+                  key={repository}
+                  scope={{ kind: 'repository', repository }}
+                  // The host only tells repositories apart when there is more than one.
+                  label={multipleHosts ? repository : repository.slice(repository.indexOf('/') + 1)}
+                  count={count}
+                  icon={
+                    <span
+                      aria-hidden
+                      className={cn(
+                        'size-2 shrink-0 rounded-full',
+                        workspace.includes(repository) ? 'bg-link' : 'bg-separator'
+                      )}
+                    />
+                  }
+                />
+              ))}
+            </ul>
+          </>
+        ) : null}
+      </nav>
+      {sources.length > 0 ? (
+        <ul className="type-hint shrink-0 border-t border-separator px-4 py-2">
+          {sources.map((source) => (
+            <li key={`${source.account.host} ${source.account.login}`} className="truncate">
+              {source.account.login} · {source.account.host}
+              {source.syncedAt === null
+                ? ' · not read yet'
+                : ` · synced ${agoText(Date.parse(source.syncedAt), now)}`}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}

@@ -1,0 +1,93 @@
+import { expect, test, type Page } from '@playwright/test'
+import { readFile, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+
+const viewButton = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name, exact: true })
+const sidePanel = (page: Page, view: string) =>
+  page.getByRole('complementary', { name: `${view} panel` })
+const resizeHandle = (page: Page, view: string) =>
+  page.getByRole('separator', { name: `Resize ${view} panel` })
+
+test('the GitHub view opens beside the others, keeps an older layout, and without gh says how to set it up', async () => {
+  const [userData, cleanUserData] = await makeTempDir('user-data')
+  const [home, cleanHome] = await makeTempDir('home')
+  // git and sh, nothing else: no gh (on usrmerged systems /bin is /usr/bin, which may have one).
+  const [bin, cleanBin] = await makeTempDir('bin')
+  await symlink('/usr/bin/git', join(bin, 'git'))
+  await symlink('/bin/sh', join(bin, 'sh'))
+  // A layout saved before the GitHub view existed.
+  await writeFile(
+    join(userData, 'window-state.json'),
+    JSON.stringify({
+      version: 1,
+      layout: {
+        activeView: 'git',
+        panels: {
+          agents: { width: 300, collapsed: false },
+          files: { width: 420, collapsed: false },
+          search: { width: 300, collapsed: true },
+          git: { width: 360, collapsed: false }
+        },
+        notificationsWidth: 380,
+        chatWidth: 440,
+        commitMessageHeight: 80
+      }
+    })
+  )
+  try {
+    await withApp(
+      async (_app, page) => {
+        await expect(viewButton(page, 'Git')).toHaveAttribute('aria-pressed', 'true')
+        await expect(resizeHandle(page, 'Git')).toHaveAttribute('aria-valuenow', '360')
+
+        await viewButton(page, 'GitHub').click()
+        await expect(viewButton(page, 'GitHub')).toHaveAttribute('aria-pressed', 'true')
+        await expect(
+          sidePanel(page, 'GitHub').getByRole('heading', { name: 'GitHub', exact: true })
+        ).toBeVisible()
+        await expect(resizeHandle(page, 'GitHub')).toHaveAttribute('aria-valuenow', '300')
+        const main = page.getByRole('main', { name: 'GitHub' })
+        await expect(main.getByRole('heading', { name: 'Attention', level: 1 })).toBeVisible()
+        // Your pull requests are account-wide: the queue shows with no workspace folders too.
+        await expect(main).toContainText(
+          'Attention lists your pull requests through the GitHub CLI, gh, on your shell’s PATH.'
+        )
+        await expect(main).toContainText('gh auth login')
+        await expect(main).not.toContainText('has no folders yet')
+        // Everything is in scope, and without an account there is nothing to count.
+        const all = sidePanel(page, 'GitHub').getByRole('button', { name: 'All contributions' })
+        await expect(all).toHaveAttribute('aria-pressed', 'true')
+        await expect(all).not.toHaveAttribute('aria-description')
+        await saveScreenshot(page, 'github-attention-no-gh')
+
+        // The panel collapses on its own; the queue stays.
+        await viewButton(page, 'GitHub').click()
+        await expect(sidePanel(page, 'GitHub')).toHaveCount(0)
+        await expect(main.getByRole('heading', { name: 'Attention', level: 1 })).toBeVisible()
+        await viewButton(page, 'Git').click()
+        await expect(resizeHandle(page, 'Git')).toHaveAttribute('aria-valuenow', '360')
+        await viewButton(page, 'Files').click()
+        await expect(resizeHandle(page, 'Files')).toHaveAttribute('aria-valuenow', '420')
+      },
+      { userDataDir: userData, env: { PATH: bin, HOME: home, SHELL: '/bin/bash' } }
+    )
+    const saved: unknown = JSON.parse(await readFile(join(userData, 'window-state.json'), 'utf8'))
+    expect(saved).toMatchObject({
+      layout: {
+        activeView: 'files',
+        panels: {
+          files: { width: 420, collapsed: false },
+          search: { width: 300, collapsed: true },
+          git: { width: 360, collapsed: false },
+          github: { width: 300, collapsed: true }
+        }
+      }
+    })
+  } finally {
+    await cleanBin()
+    await cleanHome()
+    await cleanUserData()
+  }
+})
