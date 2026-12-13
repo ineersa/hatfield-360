@@ -63,7 +63,8 @@ test('the window size, position and layout come back after a restart', async () 
           files: { width: 332, collapsed: false },
           search: { width: 300, collapsed: false },
           git: { width: 300, collapsed: false },
-          tasks: { width: 300, collapsed: false }
+          tasks: { width: 300, collapsed: false },
+          github: { width: 300, collapsed: false }
         },
         notificationsWidth: 380,
         chatWidth: 440,

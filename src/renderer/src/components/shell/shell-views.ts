@@ -1,6 +1,7 @@
 import {
   FolderTree,
   GitCommitHorizontal,
+  GitPullRequest,
   Search,
   SquareKanban,
   TerminalSquare,
@@ -8,6 +9,8 @@ import {
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { FilesPanel } from '@/components/files/FilesPanel'
+import { AttentionQueue } from '@/components/github/AttentionQueue'
+import { GitHubPanel } from '@/components/github/GitHubPanel'
 import { GitMainEmpty } from '@/components/git/GitMainEmpty'
 import { GitPanel } from '@/components/git/GitPanel'
 import { SearchPanel } from '@/components/search/SearchPanel'
@@ -25,6 +28,8 @@ export type ShellView = {
   mainPlaceholder: string
   /** Replaces the placeholder text when the view has something to start with. */
   MainEmpty?: ComponentType
+  /** Fills the main area whenever the view shows, with or without workspace folders. */
+  Main?: ComponentType
   Panel: ComponentType
 }
 
@@ -72,5 +77,14 @@ export const SHELL_VIEWS: readonly ShellView[] = [
     Panel: TasksPanel,
     MainEmpty: TaskBoard,
     mainPlaceholder: 'The workspace’s tasks show here by stage.'
+  },
+  {
+    id: 'github',
+    label: 'GitHub',
+    description: 'Your open pull requests and who has to act',
+    Icon: GitPullRequest,
+    Panel: GitHubPanel,
+    Main: AttentionQueue,
+    mainPlaceholder: ''
   }
 ]

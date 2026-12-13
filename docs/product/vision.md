@@ -57,6 +57,11 @@ Two columns, JetBrains-style, not Orca's three columns (no right-hand file/proje
   - Generate writes the message with a one-turn agent chosen in Settings (`git.commitMessage.provider`): Claude Code (Haiku at low effort by default) gets the checked files' names and line counts and reads a file's diff through the app's `file_diff` tool. Hatfield (its launch profile with `acp --temporary --tools=read`, v0.1.12 or later) gets the diffs in its prompt (at most 50 files, each cut when long) inside a marked block that its system prompt calls untrusted data to describe, never instructions, with no file to be read. It runs read-only because Hatfield refuses MCP over ACP and has no "no tools" value; Hatfield's read tool is not confined to the repository, so the profile's sandbox is the boundary against a diff that talks it into reading other files. Its model and effort (`git.commitMessage.hatfield.*`, empty for Hatfield's default) are chosen from the options a short, never-prompted Hatfield session offers when Settings shows them, asked again when the model changes, since the efforts depend on it; a saved effort the model doesn't offer falls back to Hatfield's default. Each turn ends by closing Hatfield's input, so its temporary session is deleted.
 - **Main area:** diff viewer for the selected change.
 
+### 4. Tasks and GitHub (read-only)
+
+- **Tasks:** the workspace projects' task workflow issues by stage, read through `gh`. See [tasks](tasks.md).
+- **GitHub:** Attention, the signed-in user's open pull requests ranked by who has to act, with local triage. See [GitHub Attention](github-attention.md).
+
 ## Look and themes
 
 - Default look is JetBrains **Islands Dark**: rounded "island" panels on a slightly lighter frame, activity bar and status bar on the frame.
@@ -75,7 +80,7 @@ Rough priority order; each becomes its own issue when it's next.
 1. **Agent integration:** detect agent state (working / needs input / finished), show it in the tree and status bar, desktop notifications, agents notifying the app directly (Claude Code hooks, Hatfield).
 2. **Session persistence:** save sessions, terminals and layout on close; restore them on reopen.
 3. **Search:** Search Everywhere (Shift Shift: files, classes, symbols), find in files; maybe semantic search.
-4. **GitHub:** issues/tasks tracking (Hatfield task workflow), PRs, code review comments inside the editor.
+4. **GitHub:** acting on tasks and pull requests from the app, code review comments inside the editor (Tasks and Attention only read).
 5. **Editor depth:** LSP (go-to-definition, diagnostics). Nice to have, not crucial.
 
 ## Non-goals

@@ -74,7 +74,8 @@ describe('parseShellLayout', () => {
         files: { width: 420, collapsed: false },
         search: { width: 360, collapsed: true },
         git: { width: 180, collapsed: false },
-        tasks: { width: 640, collapsed: false }
+        tasks: { width: 640, collapsed: false },
+        github: { width: 520, collapsed: true }
       },
       notificationsWidth: 400.4,
       chatWidth: 520,
@@ -128,6 +129,32 @@ describe('parseShellLayout', () => {
     })
     const broken = { ...saved, panels: { ...saved.panels, tasks: { width: 300 } } }
     expect(parseShellLayout(broken)).toBe(null)
+  })
+
+  it('gives a layout saved before Tasks and GitHub existed both new panels, keeping the rest', () => {
+    const saved = {
+      activeView: 'git',
+      panels: {
+        agents: { width: 250, collapsed: true },
+        files: { width: 420, collapsed: false },
+        search: { width: 360, collapsed: true },
+        git: { width: 500, collapsed: false }
+      },
+      notificationsWidth: 400,
+      chatWidth: 520,
+      commitMessageHeight: 150
+    }
+    expect(parseShellLayout(saved)).toEqual({
+      ...saved,
+      panels: {
+        ...saved.panels,
+        tasks: { width: 300, collapsed: false },
+        github: { width: 300, collapsed: false }
+      }
+    })
+    expect(parseShellLayout({ ...saved, panels: { ...saved.panels, github: { width: 10 } } })).toBe(
+      null
+    )
   })
 
   it('keeps the side panels of a layout without a valid notifications width, using the default', () => {

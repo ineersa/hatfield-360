@@ -6,6 +6,7 @@ import type { DiagnosticsApi } from './diagnostics-api'
 import type { EditorApi } from './editor-api'
 import type { FilesSessionApi } from './files-session-api'
 import type { FileTreeApi } from './file-tree-api'
+import type { GitHubAttentionApi } from './github-attention-api'
 import type { KeybindingsApi } from './keybindings-api'
 import type { LanguageServerApi } from './language-server-api'
 import type { LanguageServerSettingsApi } from './language-server-settings-api'
@@ -52,6 +53,7 @@ export type DesktopApi = WorkspaceApi &
   BranchApi &
   StashApi &
   ReviewApi &
+  GitHubAttentionApi &
   CommitMessageApi &
   FileTreeApi &
   SearchApi &

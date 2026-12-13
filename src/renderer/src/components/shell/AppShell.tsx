@@ -198,6 +198,8 @@ export function AppShell(): React.JSX.Element {
                   <LazyChangeDiff view={changeDiff} />
                 ) : settingsOpen ? (
                   <SettingsPage />
+                ) : view.Main ? (
+                  <view.Main />
                 ) : workspaceEmpty ? (
                   <WelcomeScreen />
                 ) : view.MainEmpty ? (
