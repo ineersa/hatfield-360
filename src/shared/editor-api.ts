@@ -53,8 +53,18 @@ export type EditorBlame =
   | { status: 'blame'; commits: Record<string, BlameCommit>; lines: (string | null)[] }
   | { status: 'none' }
 
+/** The raster image formats a Markdown preview shows from the workspace; never SVG, which can run script. */
+export type EditorImageType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
+
+/** An image a Markdown preview shows, at most this many bytes. */
+export const EDITOR_IMAGE_LIMIT = 10 * 1024 * 1024
+
+/** An image file's bytes, checked to be the type its extension names. */
+export type EditorImage = { bytes: Uint8Array<ArrayBuffer>; type: EditorImageType }
+
 export const EDITOR_CHANNELS = {
   read: 'editor:read-file',
+  readImage: 'editor:read-image',
   baseText: 'editor:base-text',
   blame: 'editor:blame',
   write: 'editor:write-file',
@@ -72,6 +82,11 @@ export type EditorApi = {
    * read it. `missing` only for a path it holds or one whose folder is in the workspace.
    */
   readTextFile: (path: string) => Promise<EditorFile>
+  /**
+   * Reads a PNG, JPEG, GIF or WebP image inside the workspace's folders or worktrees, up to
+   * `EDITOR_IMAGE_LIMIT`; null for any other file, or one that is missing or outside them.
+   */
+  readImage: (path: string) => Promise<EditorImage | null>
   /**
    * Replaces a text file atomically, keeping its permissions: one inside the workspace, or one this
    * page read and hasn't released, as long as the path still leads to the same file.

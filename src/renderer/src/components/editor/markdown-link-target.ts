@@ -52,6 +52,16 @@ export function markdownLinkTarget(
   return { kind: 'file', path: resolved(base, file.split('/')), slug: slug || null }
 }
 
+/**
+ * The file an image in the preview of the file at `from` shows, as a link to it would lead: relative
+ * to its folder or, starting with `/`, to `root`. Null for web, `data:` and other URLs, which aren't
+ * loaded.
+ */
+export function markdownImagePath(src: string, from: string, root: string | null): string | null {
+  const target = markdownLinkTarget(src, from, root)
+  return target?.kind === 'file' ? target.path : null
+}
+
 /** The innermost of `roots` (workspace folders and their linked worktrees) holding the file. */
 export function innermostRoot(path: string, roots: readonly string[]): string | null {
   const holding = roots.filter(

@@ -110,6 +110,12 @@
   background: var(--frame);
 }
 
+/* A workspace image, never wider than the preview. */
+.markdown-preview img {
+  max-width: 100%;
+  height: auto;
+}
+
 /* An image the preview doesn't load: its description, marked as standing in for it. */
 .markdown-preview .markdown-image {
   color: var(--muted-foreground);

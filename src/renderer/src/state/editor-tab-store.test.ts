@@ -5,17 +5,17 @@ const store = useEditorTabStore.getState
 
 beforeEach(() => useEditorTabStore.setState(useEditorTabStore.getInitialState()))
 
-test('closed tabs stack latest first, each path once, with their Markdown preview', () => {
+test('closed tabs stack latest first, each path once, with their Markdown mode', () => {
   store().open('/w/a.ts')
   store().open('/w/b.md')
-  store().togglePreview('/w/b.md')
+  store().setMarkdownMode('/w/b.md', 'split')
   store().close('/w/a.ts')
   store().close('/w/b.md')
   store().open('/w/a.ts')
   store().close('/w/a.ts')
   expect(store().recentlyClosed).toEqual([
-    { path: '/w/a.ts', preview: false },
-    { path: '/w/b.md', preview: true }
+    { path: '/w/a.ts', markdownMode: 'source' },
+    { path: '/w/b.md', markdownMode: 'split' }
   ])
 })
 
@@ -25,7 +25,7 @@ test('a closed file opened again is no longer on the closed tab stack', () => {
   store().close('/w/a.ts')
   store().close('/w/b.ts')
   store().open('/w/a.ts')
-  expect(store().recentlyClosed).toEqual([{ path: '/w/b.ts', preview: false }])
+  expect(store().recentlyClosed).toEqual([{ path: '/w/b.ts', markdownMode: 'source' }])
 })
 
 test('a renamed tab is recent and closed under its new path only', () => {
@@ -37,7 +37,7 @@ test('a renamed tab is recent and closed under its new path only', () => {
   expect(store().recentFiles).toEqual(['/w/b.ts', '/w/new.ts'])
   expect(store().recentlyClosed).toEqual([])
   store().close('/w/new.ts')
-  expect(store().recentlyClosed).toEqual([{ path: '/w/new.ts', preview: false }])
+  expect(store().recentlyClosed).toEqual([{ path: '/w/new.ts', markdownMode: 'source' }])
 })
 
 test('the closed tab stack keeps the latest 20', () => {
@@ -54,7 +54,7 @@ test('the closed tab stack keeps the latest 20', () => {
 test('a reopened tab comes back active, as it was, and leaves the stack; a dropped one only leaves', () => {
   store().open('/w/a.ts')
   store().open('/w/b.md')
-  store().togglePreview('/w/b.md')
+  store().setMarkdownMode('/w/b.md', 'preview')
   store().close('/w/b.md')
   store().close('/w/a.ts')
   const [a, b] = store().recentlyClosed
@@ -62,8 +62,8 @@ test('a reopened tab comes back active, as it was, and leaves the stack; a dropp
   store().takeClosed(a, false)
   expect(store().tabs).toEqual([])
   store().takeClosed(b, true)
-  expect(store().tabs.map(({ path, preview }) => ({ path, preview }))).toEqual([
-    { path: '/w/b.md', preview: true }
+  expect(store().tabs.map(({ path, markdownMode }) => ({ path, markdownMode }))).toEqual([
+    { path: '/w/b.md', markdownMode: 'preview' }
   ])
   expect(store().activePath).toBe('/w/b.md')
   expect(store().recentlyClosed).toEqual([])
@@ -77,13 +77,16 @@ test('recent files are the files last opened or shown, latest first, each once, 
   expect(store().recentFiles.at(-1)).toBe('/w/3.ts')
 })
 
-test("another workspace's tabs bring its own closed tabs and recent files, none of this one's", () => {
+test("another workspace's tabs come in their Markdown modes, with their own closed tabs and recent files", () => {
   store().open('/one/a.ts')
   store().close('/one/a.ts')
-  store().restore(['/two/b.ts'], '/two/b.ts', {
-    recentlyClosed: [{ path: '/two/c.ts', preview: false }],
-    recentFiles: ['/two/b.ts', '/two/c.ts']
+  store().restore([{ path: '/two/b.md', markdownMode: 'split' }], '/two/b.md', {
+    recentlyClosed: [{ path: '/two/c.ts', markdownMode: 'source' }],
+    recentFiles: ['/two/b.md', '/two/c.ts']
   })
-  expect(store().recentlyClosed).toEqual([{ path: '/two/c.ts', preview: false }])
-  expect(store().recentFiles).toEqual(['/two/b.ts', '/two/c.ts'])
+  expect(store().tabs.map(({ path, markdownMode }) => ({ path, markdownMode }))).toEqual([
+    { path: '/two/b.md', markdownMode: 'split' }
+  ])
+  expect(store().recentlyClosed).toEqual([{ path: '/two/c.ts', markdownMode: 'source' }])
+  expect(store().recentFiles).toEqual(['/two/b.md', '/two/c.ts'])
 })

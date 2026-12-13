@@ -1,5 +1,5 @@
 import { isPlainObject } from '../../shared/plain-object'
-import type { EditorTabSession, FilesSession } from '../../shared/files-session-api'
+import type { EditorTabSession, FilesSession, MarkdownMode } from '../../shared/files-session-api'
 
 /** Bounds on what the renderer may store, so a bad or hostile page can't grow the file without end. */
 const LIMITS = {
@@ -13,13 +13,17 @@ const LIMITS = {
 
 const isPath = (value: unknown): value is string => typeof value === 'string' && value !== ''
 
+/** A tab's Markdown mode; `source` when missing, as in sessions saved before tabs had one. */
+const markdownMode = (value: unknown): MarkdownMode =>
+  value === 'split' || value === 'preview' ? value : 'source'
+
 function parseTab(value: unknown): EditorTabSession | null {
   if (!isPlainObject(value) || !isPath(value.path)) return null
   const view =
     isPlainObject(value.view) && JSON.stringify(value.view).length <= LIMITS.viewCharacters
       ? value.view
       : null
-  return { path: value.path, view }
+  return { path: value.path, view, markdownMode: markdownMode(value.markdownMode) }
 }
 
 /** A Files session from untrusted data, or null; damaged entries inside it are dropped. */
@@ -44,7 +48,14 @@ export function parseFilesSession(value: unknown): FilesSession | null {
       .slice(0, LIMITS.recentlyClosed)
       .flatMap((closed: unknown) =>
         isPlainObject(closed) && isPath(closed.path)
-          ? [{ path: closed.path, preview: closed.preview === true }]
+          ? [
+              {
+                path: closed.path,
+                // Older sessions kept only whether the tab showed its preview.
+                markdownMode:
+                  closed.preview === true ? 'preview' : markdownMode(closed.markdownMode)
+              }
+            ]
           : []
       ),
     recentFiles: (Array.isArray(value.recentFiles) ? value.recentFiles : [])
