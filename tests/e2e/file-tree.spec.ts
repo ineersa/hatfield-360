@@ -544,7 +544,8 @@ test('the renderer can list only inside the workspace folders', async () => {
       async (_app, page) => {
         const list = (path: string) =>
           page.evaluate<DirectoryListing>(`window.desktop.listDirectory(${JSON.stringify(path)})`)
-        await expect.poll(async () => (await list(root)).status).toBe('ok')
+        // Main answers once it has loaded the workspace, so the first answer already knows root.
+        expect((await list(root)).status).toBe('ok')
         expect(await list(join(root, 'inner'))).toEqual({
           path: join(root, 'inner'),
           status: 'ok',

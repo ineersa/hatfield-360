@@ -1,6 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
@@ -36,17 +35,11 @@ type KeyTarget = {
   ) => void
 }
 
-/** A loopback port with nothing listening on it, so a connection is refused at once. */
-async function closedPort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address()
-  await new Promise<void>((resolve, reject) =>
-    server.close((error) => (error ? reject(error) : resolve()))
-  )
-  if (address === null || typeof address === 'string') throw new Error('Expected a TCP port')
-  return address.port
-}
+/**
+ * A loopback port with nothing listening on it, so a connection is refused at once. A port freed
+ * after listen(0) could be handed straight to a parallel test's server; one below 1024 never is.
+ */
+const closedPort = 1023
 
 test('Search Memory opens over a focused terminal, keeps its keys from the shell and explains a missing Librarian', async () => {
   const { userDataDir, cleanup } = await seed({ 'memory.librarianUrl': '' })
@@ -131,7 +124,7 @@ test('Search Memory opens over a focused terminal, keeps its keys from the shell
 })
 
 test('an unreachable Librarian shows the connection error in the popup', async () => {
-  const port = await closedPort()
+  const port = closedPort
   const { userDataDir, cleanup } = await seed({
     'memory.librarianUrl': `http://127.0.0.1:${port}/_mcp`
   })

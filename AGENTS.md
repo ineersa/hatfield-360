@@ -79,7 +79,7 @@ Who is a worker, who leads whom and who may see whom are decided by the mail ser
 - Launch the app with `APP_BACKGROUND_LAUNCH=1`: the window stays hidden and never takes focus.
 - Never call `show()`, `focus()`, `moveTop()`, `app.focus()` or anything that activates a window in test or agent-launched runs.
 - Verify rendered UI with Playwright against the hidden window (screenshots work hidden). Use the `electron-ui-validation` skill. Don't use computer-use / desktop screenshots.
-- Screenshots saved by E2E and `capture.mjs` are visual evidence for a human or agent to inspect, not regression tests: nothing compares them to a baseline.
+- Screenshots saved by E2E and `capture.mjs` are visual evidence for a human or agent to inspect, not regression tests: nothing compares them to a baseline. E2E specs save theirs (`saveScreenshot`) only with `E2E_SCREENSHOTS=1` (or `E2E_AGENT_DEMO=1`), e.g. `E2E_SCREENSHOTS=1 pnpm exec playwright test --config config/playwright.config.mts tests/e2e/<spec>`.
 - Rebuild (`pnpm build`) before launching the built app; `out/` may be stale.
 
 # Code Style

@@ -3,7 +3,8 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parse } from 'jsonc-parser'
 import { clickMenuItem, submenuLabels } from './app-menu'
-import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+import { makeTempDir, saveScreenshot, withApp, writeSettings } from './launch-app'
+import { settingsWritten } from './settings-file'
 
 const settingsMain = (page: Page) => page.getByRole('main', { name: 'Settings' })
 /** A toast in the bottom-right corner, named by its title. */
@@ -52,12 +53,12 @@ test('settings.json sets the app font and icon set at launch and applies every s
         await expect(message(page)).toHaveCount(0)
         await saveScreenshot(page, 'settings-font-17-lucide')
 
-        await writeFile(settings, '{ "app.fontSize": 12, "workbench.iconTheme": "catppuccin" }')
+        await writeSettings(userData, '{ "app.fontSize": 12, "workbench.iconTheme": "catppuccin" }')
         await expectAppFont(page, /^"Inter Variable"/, '12px', '10px')
         await expect(projectIcon(page, folderName)).toHaveAttribute('data-icon-theme', 'catppuccin')
 
         // A half-typed edit: the last good settings stay and the problem is named.
-        await writeFile(settings, '{ "app.fontSize": 20, "workbench.iconTheme": "lucide"')
+        await writeSettings(userData, '{ "app.fontSize": 20, "workbench.iconTheme": "lucide"')
         await expect(message(page)).toContainText('settings.json is not valid JSON')
         await expectAppFont(page, /^"Inter Variable"/, '12px', '10px')
         await expect(projectIcon(page, folderName)).toHaveAttribute('data-icon-theme', 'catppuccin')
@@ -66,7 +67,7 @@ test('settings.json sets the app font and icon set at launch and applies every s
         await expect(message(page)).toHaveCount(0)
 
         // Bad values are ignored one by one; the good ones apply.
-        await writeFile(settings, '{ "app.fontSize": "big", "workbench.iconTheme": "lucide" }')
+        await writeSettings(userData, '{ "app.fontSize": "big", "workbench.iconTheme": "lucide" }')
         await expect(
           message(page).getByText('"app.fontSize" must be a number.', { exact: true })
         ).toBeVisible()
@@ -129,21 +130,28 @@ test('the Settings page applies each change as it is made and writes it into set
         // Sizes apply while typing, without Enter or leaving the field.
         await settingsPage.getByLabel('App font size', { exact: true }).fill('16')
         await expect(page.locator('body')).toHaveCSS('font-size', '16px')
-        // Escape drops what was typed, even before it would have applied.
-        await settingsPage.getByLabel('App font size', { exact: true }).fill('20')
-        await page.keyboard.press('Escape')
+        // Escape drops what was typed, even before it would have applied. Typed and dropped in one
+        // task of the page, so the typing delay can't apply 20 first however slow the run is.
+        await settingsPage.getByLabel('App font size', { exact: true }).focus()
+        await page.evaluate(`(() => {
+          const input = document.activeElement
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '20')
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+          input.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+          )
+        })()`)
         await expect(settingsPage.getByLabel('App font size', { exact: true })).toHaveValue('16')
         await expect(settingsPage).toBeVisible()
         await settingsPage.getByRole('button', { name: 'Increase Terminal font size' }).click()
         await expect(settingsPage.getByLabel('Terminal font size', { exact: true })).toHaveValue(
           '16'
         )
+        await settingsWritten(page, 'app.fontFamily', 'Noto Sans')
         // The first line is the agent isolation the launcher adds to this test's settings.
-        await expect
-          .poll(async () => (await readFile(settings, 'utf8')).split('\n').slice(1).join('\n'))
-          .toBe(
-            '  // my terminal\n  "terminal.fontSize": 16,\n  "app.fontFamily": "Noto Sans",\n  "app.fontSize": 16\n}\n'
-          )
+        expect((await readFile(settings, 'utf8')).split('\n').slice(1).join('\n')).toBe(
+          '  // my terminal\n  "terminal.fontSize": 16,\n  "app.fontFamily": "Noto Sans",\n  "app.fontSize": 16\n}\n'
+        )
 
         // Line height steps by 0.1 and shows on the font preview: 1.3 × 13px.
         await settingsPage.getByRole('button', { name: 'Increase Editor line height' }).click()
@@ -154,12 +162,14 @@ test('the Settings page applies each change as it is made and writes it into set
           'line-height',
           '16.9px'
         )
-        await expect.poll(readSettings).toMatchObject({ 'editor.lineHeight': 1.3 })
+        await settingsWritten(page, 'app.fontFamily', 'Noto Sans')
+        expect(await readSettings()).toMatchObject({ 'editor.lineHeight': 1.3 })
         await settingsPage.getByRole('button', { name: 'Reset Editor line height' }).click()
         await expect(settingsPage.getByLabel('Editor line height', { exact: true })).toHaveValue(
           '1.2'
         )
-        await expect.poll(readSettings).not.toHaveProperty(['editor.lineHeight'])
+        await settingsWritten(page, 'app.fontFamily', 'Noto Sans')
+        expect(await readSettings()).not.toHaveProperty(['editor.lineHeight'])
 
         await settingsPage.getByText('Lucide', { exact: true }).click()
         await expect(projectIcon(page, folderName)).toHaveAttribute('data-icon-theme', 'lucide')
@@ -179,14 +189,16 @@ test('the Settings page applies each change as it is made and writes it into set
           'font-family',
           new RegExp(`^"?${name}"?, "Inter Variable", system-ui, sans-serif$`)
         )
-        await expect.poll(readSettings).toMatchObject({ 'app.fontFamily': family })
+        await settingsWritten(page, 'terminal.fontSize', 16)
+        expect(await readSettings()).toMatchObject({ 'app.fontFamily': family })
         await saveScreenshot(page, 'settings-page')
 
         // Anything typed in the search can be used, e.g. a font stack; Escape there closes only the picker.
         await settingsPage.getByRole('button', { name: 'Editor font family', exact: true }).click()
         await page.getByRole('combobox', { name: 'Search fonts' }).fill('My Mono, monospace')
         await page.getByRole('option', { name: 'Use “My Mono, monospace”' }).click()
-        await expect.poll(readSettings).toMatchObject({ 'editor.fontFamily': 'My Mono, monospace' })
+        await settingsWritten(page, 'terminal.fontSize', 16)
+        expect(await readSettings()).toMatchObject({ 'editor.fontFamily': 'My Mono, monospace' })
         await settingsPage
           .getByRole('button', { name: 'Terminal font family', exact: true })
           .click()
@@ -203,7 +215,8 @@ test('the Settings page applies each change as it is made and writes it into set
 
         await settingsPage.getByRole('button', { name: 'Reset App font family' }).click()
         await expect(page.locator('body')).toHaveCSS('font-family', /^"Inter Variable"/)
-        await expect.poll(readSettings).toEqual({
+        await settingsWritten(page, 'terminal.fontSize', 16)
+        expect(await readSettings()).toEqual({
           'terminal.fontSize': 16,
           'app.fontSize': 16,
           'workbench.iconTheme': 'lucide',
@@ -222,18 +235,19 @@ test('the Settings page applies each change as it is made and writes it into set
           .click()
         await expect(projectIcon(page, folderName)).toHaveAttribute('data-icon-theme', 'catppuccin')
         await expect(page.locator('body')).toHaveCSS('font-size', '14px')
-        await expect.poll(readSettings).toEqual({})
+        // Main reports nothing customized only after writing the last reset.
         await expect(
           settingsPage.getByRole('button', { name: 'Reset all to defaults' })
         ).toHaveCount(0)
+        expect(await readSettings()).toEqual({})
 
         // Edits to the file show up on the open page; a broken file locks it.
-        await writeFile(settings, '{ "terminal.fontSize": 18 }')
+        await writeSettings(userData, '{ "terminal.fontSize": 18 }')
         await expect(settingsPage.getByLabel('Terminal font size', { exact: true })).toHaveValue(
           '18'
         )
         await expect(settingsPage.getByLabel('App font size', { exact: true })).toHaveValue('14')
-        await writeFile(settings, '{ "terminal.fontSize": ')
+        await writeSettings(userData, '{ "terminal.fontSize": ')
         await expect(
           settingsPage.getByRole('status', { name: 'Settings file errors' })
         ).toContainText('settings.json has errors')
@@ -274,7 +288,7 @@ test('a settings.json that could not be read at launch is read again once it is 
       async (_app, page) => {
         await expect(message(page)).toContainText('EISDIR')
         await rm(settings, { recursive: true })
-        await writeFile(settings, '{ "app.fontSize": 20 }')
+        await writeSettings(userData, '{ "app.fontSize": 20 }')
         await expect(page.locator('body')).toHaveCSS('font-size', '20px')
         // A fresh page asks main again and must get the fixed file, not the first failure.
         await page.reload()
@@ -322,10 +336,7 @@ test('the largest app font in the smallest window keeps the status bar and Setti
           Number(await page.evaluate('window.innerHeight')) + 1
         )
         // A toast narrows to fit beside the activity bar instead of running off the window.
-        await writeFile(
-          join(userData, 'settings.json'),
-          '{ "app.fontSize": 32, "editor.lineHeight": 5 }'
-        )
+        await writeSettings(userData, '{ "app.fontSize": 32, "editor.lineHeight": 5 }')
         await expect(message(page)).toBeVisible()
         const toastBox = await message(page).boundingBox()
         if (!toastBox) throw new Error('toast is not rendered')

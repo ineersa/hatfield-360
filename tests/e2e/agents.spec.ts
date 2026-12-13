@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { git, makeRepo } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+import { CLIPBOARD_TAG, keepUserClipboard } from './user-clipboard'
 
 declare global {
   var desktop: DesktopApi
@@ -52,7 +53,9 @@ async function seed(repo?: string) {
 }
 
 async function command(page: Page, pane: Locator, text: string, reply = 'accepted') {
-  await pane.click()
+  // Its top corner: a notification toast covers the window's bottom right, and would take a click
+  // there until it went away on its own.
+  await pane.locator('.xterm-screen').click({ position: { x: 4, y: 4 } })
   await page.keyboard.type(text)
   await page.keyboard.press('Enter')
   await expect(output(pane)).toContainText(`ACK ${text}: ${reply}`)
@@ -76,349 +79,365 @@ async function capture(page: Page, name: string) {
   await delay(1_650)
 }
 
-test('agent launches report through the real socket and sidebar rows select exact panes', async () => {
-  test.setTimeout(45_000)
-  const { project, userDataDir, cleanup } = await seed()
-  try {
-    await withApp(
-      async (_app, page) => {
-        const treeTop = async () => (await projectRow(page).boundingBox())?.y
-        await expect(projectRow(page)).toBeVisible()
-        const originalTop = await treeTop()
-        if (originalTop === undefined) throw new Error('Project row not on screen')
-        await launch(page, 'Hatfield')
-        const panes = page.getByTestId('terminal-pane')
-        const first = panes.first()
-        const second = panes.nth(1)
-        const projectList = page.getByRole('list', { name: 'Workspace folders' })
-        const hatfield = projectList.getByRole('button', { name: /^Hatfield (?:#|·)/ })
-        const claude = projectList.getByRole('button', { name: /^Claude / })
-        const orderedRows = projectList.getByRole('button', {
-          name: /^(?:Hatfield (?:#|·)|Claude )/
-        })
-        const expectLaunchOrder = () =>
-          expect(orderedRows).toHaveText([/^a3f91c2d|^Triage/, /^#hatfield-e2e/])
-        await expect(output(first)).toContainText('Scenario ready: literal $HOME; *')
-        await expect(output(first)).toContainText(`Directory: ${project}`)
-        await expect(hatfield).toHaveText('ID not reportedNo session yet')
-        await expect(hatfield).toHaveAttribute('aria-description', /Activity not reported/)
-        await expect(hatfield).not.toContainText(/unknown|unavailable|working|idle/i)
-        const filter = page.getByRole('group', { name: 'Filter sessions by status' })
-        await expect(
-          filter.getByRole('button', {
-            name: /unknown|unavailable|failed|cancelled|exited|completed/i
-          })
-        ).toHaveCount(0)
-        expect(await treeTop()).toBe(originalTop)
+// It copies a session ID: the system clipboard is one per display (see the Playwright config).
+test(
+  'agent launches report through the real socket and sidebar rows select exact panes',
+  { tag: CLIPBOARD_TAG },
+  async () => {
+    const { project, userDataDir, cleanup } = await seed()
+    try {
+      await withApp(
+        async (app, page) => {
+          const restoreClipboard = await keepUserClipboard(app)
+          try {
+            const treeTop = async () => (await projectRow(page).boundingBox())?.y
+            await expect(projectRow(page)).toBeVisible()
+            const originalTop = await treeTop()
+            if (originalTop === undefined) throw new Error('Project row not on screen')
+            await launch(page, 'Hatfield')
+            const panes = page.getByTestId('terminal-pane')
+            const first = panes.first()
+            const second = panes.nth(1)
+            const projectList = page.getByRole('list', { name: 'Workspace folders' })
+            const hatfield = projectList.getByRole('button', { name: /^Hatfield (?:#|·)/ })
+            const claude = projectList.getByRole('button', { name: /^Claude / })
+            const orderedRows = projectList.getByRole('button', {
+              name: /^(?:Hatfield (?:#|·)|Claude )/
+            })
+            const expectLaunchOrder = () =>
+              expect(orderedRows).toHaveText([/^a3f91c2d|^Triage/, /^#hatfield-e2e/])
+            await expect(output(first)).toContainText('Scenario ready: literal $HOME; *')
+            await expect(output(first)).toContainText(`Directory: ${project}`)
+            await expect(hatfield).toHaveText('ID not reportedNo session yet')
+            await expect(hatfield).toHaveAttribute('aria-description', /Activity not reported/)
+            await expect(hatfield).not.toContainText(/unknown|unavailable|working|idle/i)
+            const filter = page.getByRole('group', { name: 'Filter sessions by status' })
+            await expect(
+              filter.getByRole('button', {
+                name: /unknown|unavailable|failed|cancelled|exited|completed/i
+              })
+            ).toHaveCount(0)
+            expect(await treeTop()).toBe(originalTop)
 
-        await startFocusedScenario(page, first)
-        await expect(hatfield).toContainText('hatfield-e2e')
-        await expect(hatfield).toContainText('Working')
-        await command(page, first, 'tool')
-        await expect(hatfield).toHaveAttribute('aria-description', /Working · Read/)
+            await startFocusedScenario(page, first)
+            await expect(hatfield).toContainText('hatfield-e2e')
+            await expect(hatfield).toContainText('Working')
+            await command(page, first, 'tool')
+            await expect(hatfield).toHaveAttribute('aria-description', /Working · Read/)
 
-        await first.click({ button: 'right' })
-        await page.getByRole('menuitem', { name: 'Launch Claude in New Split' }).click()
-        await expect(output(second)).toContainText('Scenario ready: split')
-        await expect(output(second)).toContainText(`Directory: ${project}`)
-        await expect(claude).toHaveText('ID not reportedNo session yet')
-        await expect(hatfield).toHaveAttribute('aria-description', /Working · Read/)
-        const sideProject = projectList.getByRole('listitem', { name: 'side-project', exact: true })
-        await expect(sideProject).toBeVisible()
-        await expect(filter.getByRole('button', { name: 'Working', exact: true })).toHaveAttribute(
-          'aria-description',
-          '1 session'
-        )
-        await filter.getByRole('button', { name: 'Working', exact: true }).click()
-        await expect(claude).toHaveCount(0)
-        // A project without a matching session leaves the list while the filter holds.
-        await expect(sideProject).toHaveCount(0)
-        await filter.getByRole('button', { name: 'All', exact: true }).click()
-        await expect(sideProject).toBeVisible()
-        await expect(claude).toHaveText('ID not reportedNo session yet')
-        await command(page, second, 'start')
-        await expect(claude).toHaveText('a3f91c2dWorking')
-        await command(page, first, 'title')
-        await expect(hatfield).toHaveText('#hatfield-e2e — Review <draft>Working')
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Hatfield #hatfield-e2e · Review <draft>/
-        )
-        await expectLaunchOrder()
-        await command(page, second, 'title')
-        await expect(claude).toHaveText('Triage <draft>Working')
-        await expect(claude).toHaveAttribute(
-          'aria-description',
-          /Claude a3f91c2d-3691-4c2f-b54f-e4db8704bbc1 · Triage <draft>/
-        )
-        await claude.click()
-        await expect(second).toHaveClass(/is-active/)
-        await expect(
-          projectList.getByRole('button', { name: /^(?:Hatfield (?:#|·)|Claude )/ }).first()
-        ).toHaveAccessibleName(
-          'Claude a3f91c2d-3691-4c2f-b54f-e4db8704bbc1 · Triage <draft> · Working'
-        )
-        const firstId = await first.getAttribute('data-terminal-id')
-        if (!firstId) throw new Error('Hatfield terminal missing')
-        const originalRow = await hatfield.elementHandle()
-        const originalPane = await first.elementHandle()
-        await page.evaluate((id) => globalThis.desktop.writeTerminal(id, 'wait\r'), firstId)
-        await expect(hatfield).toHaveAttribute('aria-description', /Needs input: permission/)
-        await expect(
-          projectList
-            .getByRole('button', { name: /^(?:Hatfield #|Claude [a-f0-9])/ })
-            .filter({ hasText: 'Needs input' })
-        ).toHaveCount(1)
-        expect(await treeTop()).toBeGreaterThan(originalTop)
-        expect(await hatfield.evaluate((node, original) => node === original, originalRow)).toBe(
-          true
-        )
-        expect(await first.evaluate((node, original) => node === original, originalPane)).toBe(true)
-        await expect(first).toHaveAttribute('data-terminal-id', firstId)
-        await originalRow.dispose()
-        await originalPane.dispose()
-        await expect(
-          projectList.getByRole('button', { name: /^(?:Hatfield (?:#|·)|Claude )/ }).first()
-        ).toHaveAccessibleName(
-          'Claude a3f91c2d-3691-4c2f-b54f-e4db8704bbc1 · Triage <draft> · Working'
-        )
-        await expect(second).toHaveClass(/is-active/)
-        await command(page, second, 'wait')
-        await expect(
-          projectList
-            .getByRole('button', { name: /^(?:Hatfield #|Claude [a-f0-9])/ })
-            .filter({ hasText: 'Needs input' })
-        ).toHaveCount(2)
-        expect(await treeTop()).toBeGreaterThan(originalTop)
-        const attentionActions = page
-          .getByRole('region', { name: 'Agents needing attention' })
-          .getByRole('button', { name: /^Open terminal for/ })
-        await expect(attentionActions).toHaveCount(2)
-        await expect(attentionActions.first()).toHaveAccessibleName(
-          'Open terminal for Triage <draft>'
-        )
-        await command(page, first, 'tool')
-        await expect(hatfield).toHaveAttribute('aria-description', /Needs input: permission/)
-        await command(page, first, 'reselect')
-        await expectLaunchOrder()
-        await expect(attentionActions.first()).toHaveAccessibleName(
-          'Open terminal for Triage <draft>'
-        )
-        await command(page, second, 'reselect')
-        await expectLaunchOrder()
-        await command(page, second, 'resolve')
-        await expect(
-          projectList
-            .getByRole('button', { name: /^(?:Hatfield #|Claude [a-f0-9])/ })
-            .filter({ hasText: 'Needs input' })
-        ).toHaveCount(1)
-        const attentionStrip = page.getByRole('region', { name: 'Agents needing attention' })
-        await expect(attentionStrip).toContainText('Approval needed · agent-project')
-        await expect(attentionStrip).toContainText('#hatfield-e2e — Review <draft>')
-        const attentionItem = attentionStrip.getByRole('button', {
-          name: 'Open terminal for #hatfield-e2e — Review <draft>',
-          exact: true
-        })
-        await attentionItem.getByText('Approval needed · agent-project', { exact: true }).click()
-        await expect(first).toHaveClass(/is-active/)
-        await second.click()
-        await attentionItem.press('Enter')
-        await expect(first).toHaveClass(/is-active/)
-        await expect(first.locator('textarea')).toBeFocused()
-        await expect(panes).toHaveCount(2)
-        await filter.getByRole('button', { name: 'Needs input' }).click()
-        await expect(claude).toHaveCount(0)
-        const working = filter.getByRole('button', { name: 'Working', exact: true })
-        await working.click()
-        await expect(attentionStrip).toBeVisible()
-        await expect(working).toHaveAttribute('aria-pressed', 'true')
-        await expect(filter.getByRole('button', { name: 'Needs input' })).toHaveAttribute(
-          'aria-pressed',
-          'false'
-        )
-        await working.click()
-        await expect(working).toHaveAttribute('aria-pressed', 'false')
-        await expect(filter.getByRole('button', { name: 'All', exact: true })).toHaveAttribute(
-          'aria-pressed',
-          'true'
-        )
-        await expect(claude).toContainText('Working')
-        await expect(hatfield).toHaveAttribute('aria-description', /Needs input: permission/)
-        await filter.getByRole('button', { name: 'All', exact: true }).click()
-        await command(page, first, 'resolve')
-        await expect(attentionStrip).toBeVisible()
-        await expect(attentionStrip).toContainText('No requests')
-        await expect(attentionActions).toHaveCount(0)
-        await expect(
-          projectList
-            .getByRole('button', { name: /^(?:Hatfield #|Claude [a-f0-9])/ })
-            .filter({ hasText: 'Needs input' })
-        ).toHaveCount(0)
-        expect(await treeTop()).toBe(originalTop)
-        await command(page, first, 'child')
-        await command(page, first, 'completed')
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Needs input: question · Last foreground response: completed/
-        )
-        await command(page, first, 'duplicate', 'duplicate')
-        await command(page, first, 'stale', 'stale')
-        await expect(
-          projectList
-            .getByRole('button', { name: /^(?:Hatfield #|Claude [a-f0-9])/ })
-            .filter({ hasText: 'Needs input' })
-        ).toHaveCount(1)
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Needs input: question · Last foreground response: completed/
-        )
-        await command(page, first, 'child-done')
-        await expectLaunchOrder()
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Idle · Last foreground response: completed/
-        )
-        await command(page, first, 'again')
-        const rowHeight = (await hatfield.boundingBox())?.height
-        expect(rowHeight).toBeDefined()
-        await command(page, first, 'child-working')
-        await command(page, first, 'script')
-        await command(page, first, 'wait')
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Active agents: 1 · Background scripts: 1/
-        )
-        expect((await hatfield.boundingBox())?.height).toBe(rowHeight)
-        // A session waiting on the user counts under Needs input only, not under Working too.
-        await filter.getByRole('button', { name: 'Working', exact: true }).click()
-        await expect(hatfield).toHaveCount(0)
-        await filter.getByRole('button', { name: 'Needs input' }).click()
-        await expect(hatfield).toHaveAttribute('aria-description', /Needs input: permission/)
-        await expect(claude).toHaveCount(0)
-        await filter.getByRole('button', { name: 'All', exact: true }).click()
-        await command(page, first, 'resolve')
-        await command(page, first, 'completed')
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Working · Last foreground response: completed/
-        )
-        await expect(hatfield).toHaveAttribute('aria-current', 'true')
-        await filter.getByRole('button', { name: 'All', exact: true }).click()
-        const idle = filter.getByRole('button', { name: 'Idle', exact: true })
-        await idle.click()
-        await expect(hatfield).toHaveCount(0)
-        await filter.getByRole('button', { name: 'All', exact: true }).click()
-        await command(page, first, 'child-done')
-        await expect(hatfield).toHaveAttribute('aria-description', /Active agents: 0/)
-        await expect(hatfield).toHaveAttribute('aria-description', /Background scripts: 1/)
-        await idle.click()
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Idle · Last foreground response: completed/
-        )
-        await expect(hatfield.getByRole('img', { name: 'Background scripts' })).toBeVisible()
-        await command(page, first, 'script-done')
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Idle · Last foreground response: completed/
-        )
-        expect((await hatfield.boundingBox())?.height).toBe(rowHeight)
-        await filter.getByRole('button', { name: 'All', exact: true }).click()
-        await command(page, first, 'again')
-        await command(page, first, 'failed')
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Stopped · Last foreground response: failed/
-        )
-        await command(page, second, 'cancelled')
-        await expect(claude).toHaveAttribute(
-          'aria-description',
-          /Stopped · Last foreground response: cancelled/
-        )
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Stopped · Last foreground response: failed/
-        )
-        const stopped = filter.getByRole('button', { name: 'Stopped', exact: true })
-        const all = filter.getByRole('button', { name: 'All', exact: true })
-        await stopped.click()
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Stopped · Last foreground response: failed/
-        )
-        await expect(claude).toHaveAttribute(
-          'aria-description',
-          /Stopped · Last foreground response: cancelled/
-        )
-        await all.click()
-        await command(page, first, 'child-working')
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Working · Last foreground response: failed/
-        )
-        await command(page, second, 'child')
-        await expect(claude).toHaveAttribute(
-          'aria-description',
-          /Needs input: question · Last foreground response: cancelled/
-        )
-        await stopped.click()
-        await expect(hatfield).toHaveCount(0)
-        await expect(claude).toHaveCount(0)
-        await all.click()
-        await command(page, first, 'child-done')
-        await expect(hatfield).toHaveAttribute(
-          'aria-description',
-          /Stopped · Last foreground response: failed/
-        )
-        await command(page, second, 'end-reporting')
-        await expect(claude).toHaveAttribute(
-          'aria-description',
-          /Activity not reported · Last foreground response: cancelled/
-        )
-        await stopped.click()
-        await expect(claude).toHaveCount(0)
-        await all.click()
-        await command(page, first, 'again')
-        await command(page, first, 'wait')
-        await first.click()
-        await page.keyboard.type('quit')
-        await page.keyboard.press('Enter')
-        await expect(hatfield).toHaveCount(0)
-        await stopped.click()
-        await expect(hatfield).toHaveCount(0)
-        await expect(claude).toHaveCount(0)
-        await all.click()
-        await idle.click()
-        await expect(hatfield).toHaveCount(0)
-        await all.click()
-        await expect(
-          projectList
-            .getByRole('button', { name: /^(?:Hatfield #|Claude [a-f0-9])/ })
-            .filter({ hasText: 'Needs input' })
-        ).toHaveCount(0)
-        await expect(claude).toHaveAttribute(
-          'aria-description',
-          /Activity not reported · Last foreground response: cancelled/
-        )
-        await claude.click({ button: 'right' })
-        await page.getByRole('menuitem', { name: 'Copy session ID' }).click()
-        expect(await page.evaluate(() => globalThis.desktop.readTerminalClipboard())).toBe(
-          'a3f91c2d-3691-4c2f-b54f-e4db8704bbc1'
-        )
-        await claude.click({ button: 'right' })
-        await page.getByRole('menuitem', { name: 'Close terminal' }).click()
-        await expect(claude).toHaveCount(0)
-      },
-      { userDataDir }
-    )
-  } finally {
-    await cleanup()
+            await first.click({ button: 'right' })
+            await page.getByRole('menuitem', { name: 'Launch Claude in New Split' }).click()
+            await expect(output(second)).toContainText('Scenario ready: split')
+            await expect(output(second)).toContainText(`Directory: ${project}`)
+            await expect(claude).toHaveText('ID not reportedNo session yet')
+            await expect(hatfield).toHaveAttribute('aria-description', /Working · Read/)
+            const sideProject = projectList.getByRole('listitem', {
+              name: 'side-project',
+              exact: true
+            })
+            await expect(sideProject).toBeVisible()
+            await expect(
+              filter.getByRole('button', { name: 'Working', exact: true })
+            ).toHaveAttribute('aria-description', '1 session')
+            await filter.getByRole('button', { name: 'Working', exact: true }).click()
+            await expect(claude).toHaveCount(0)
+            // A project without a matching session leaves the list while the filter holds.
+            await expect(sideProject).toHaveCount(0)
+            await filter.getByRole('button', { name: 'All', exact: true }).click()
+            await expect(sideProject).toBeVisible()
+            await expect(claude).toHaveText('ID not reportedNo session yet')
+            await command(page, second, 'start')
+            await expect(claude).toHaveText('a3f91c2dWorking')
+            await command(page, first, 'title')
+            await expect(hatfield).toHaveText('#hatfield-e2e — Review <draft>Working')
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Hatfield #hatfield-e2e · Review <draft>/
+            )
+            await expectLaunchOrder()
+            await command(page, second, 'title')
+            await expect(claude).toHaveText('Triage <draft>Working')
+            await expect(claude).toHaveAttribute(
+              'aria-description',
+              /Claude a3f91c2d-3691-4c2f-b54f-e4db8704bbc1 · Triage <draft>/
+            )
+            await claude.click()
+            await expect(second).toHaveClass(/is-active/)
+            await expect(
+              projectList.getByRole('button', { name: /^(?:Hatfield (?:#|·)|Claude )/ }).first()
+            ).toHaveAccessibleName(
+              'Claude a3f91c2d-3691-4c2f-b54f-e4db8704bbc1 · Triage <draft> · Working'
+            )
+            const firstId = await first.getAttribute('data-terminal-id')
+            if (!firstId) throw new Error('Hatfield terminal missing')
+            const originalRow = await hatfield.elementHandle()
+            const originalPane = await first.elementHandle()
+            await page.evaluate((id) => globalThis.desktop.writeTerminal(id, 'wait\r'), firstId)
+            await expect(hatfield).toHaveAttribute('aria-description', /Needs input: permission/)
+            await expect(
+              projectList
+                .getByRole('button', { name: /^(?:Hatfield #|Claude [a-f0-9])/ })
+                .filter({ hasText: 'Needs input' })
+            ).toHaveCount(1)
+            expect(await treeTop()).toBeGreaterThan(originalTop)
+            expect(
+              await hatfield.evaluate((node, original) => node === original, originalRow)
+            ).toBe(true)
+            expect(await first.evaluate((node, original) => node === original, originalPane)).toBe(
+              true
+            )
+            await expect(first).toHaveAttribute('data-terminal-id', firstId)
+            await originalRow.dispose()
+            await originalPane.dispose()
+            await expect(
+              projectList.getByRole('button', { name: /^(?:Hatfield (?:#|·)|Claude )/ }).first()
+            ).toHaveAccessibleName(
+              'Claude a3f91c2d-3691-4c2f-b54f-e4db8704bbc1 · Triage <draft> · Working'
+            )
+            await expect(second).toHaveClass(/is-active/)
+            await command(page, second, 'wait')
+            await expect(
+              projectList
+                .getByRole('button', { name: /^(?:Hatfield #|Claude [a-f0-9])/ })
+                .filter({ hasText: 'Needs input' })
+            ).toHaveCount(2)
+            expect(await treeTop()).toBeGreaterThan(originalTop)
+            const attentionActions = page
+              .getByRole('region', { name: 'Agents needing attention' })
+              .getByRole('button', { name: /^Open terminal for/ })
+            await expect(attentionActions).toHaveCount(2)
+            await expect(attentionActions.first()).toHaveAccessibleName(
+              'Open terminal for Triage <draft>'
+            )
+            await command(page, first, 'tool')
+            await expect(hatfield).toHaveAttribute('aria-description', /Needs input: permission/)
+            await command(page, first, 'reselect')
+            await expectLaunchOrder()
+            await expect(attentionActions.first()).toHaveAccessibleName(
+              'Open terminal for Triage <draft>'
+            )
+            await command(page, second, 'reselect')
+            await expectLaunchOrder()
+            await command(page, second, 'resolve')
+            await expect(
+              projectList
+                .getByRole('button', { name: /^(?:Hatfield #|Claude [a-f0-9])/ })
+                .filter({ hasText: 'Needs input' })
+            ).toHaveCount(1)
+            const attentionStrip = page.getByRole('region', { name: 'Agents needing attention' })
+            await expect(attentionStrip).toContainText('Approval needed · agent-project')
+            await expect(attentionStrip).toContainText('#hatfield-e2e — Review <draft>')
+            const attentionItem = attentionStrip.getByRole('button', {
+              name: 'Open terminal for #hatfield-e2e — Review <draft>',
+              exact: true
+            })
+            await attentionItem
+              .getByText('Approval needed · agent-project', { exact: true })
+              .click()
+            await expect(first).toHaveClass(/is-active/)
+            await second.click()
+            await attentionItem.press('Enter')
+            await expect(first).toHaveClass(/is-active/)
+            await expect(first.locator('textarea')).toBeFocused()
+            await expect(panes).toHaveCount(2)
+            await filter.getByRole('button', { name: 'Needs input' }).click()
+            await expect(claude).toHaveCount(0)
+            const working = filter.getByRole('button', { name: 'Working', exact: true })
+            await working.click()
+            await expect(attentionStrip).toBeVisible()
+            await expect(working).toHaveAttribute('aria-pressed', 'true')
+            await expect(filter.getByRole('button', { name: 'Needs input' })).toHaveAttribute(
+              'aria-pressed',
+              'false'
+            )
+            await working.click()
+            await expect(working).toHaveAttribute('aria-pressed', 'false')
+            await expect(filter.getByRole('button', { name: 'All', exact: true })).toHaveAttribute(
+              'aria-pressed',
+              'true'
+            )
+            await expect(claude).toContainText('Working')
+            await expect(hatfield).toHaveAttribute('aria-description', /Needs input: permission/)
+            await filter.getByRole('button', { name: 'All', exact: true }).click()
+            await command(page, first, 'resolve')
+            await expect(attentionStrip).toBeVisible()
+            await expect(attentionStrip).toContainText('No requests')
+            await expect(attentionActions).toHaveCount(0)
+            await expect(
+              projectList
+                .getByRole('button', { name: /^(?:Hatfield #|Claude [a-f0-9])/ })
+                .filter({ hasText: 'Needs input' })
+            ).toHaveCount(0)
+            expect(await treeTop()).toBe(originalTop)
+            await command(page, first, 'child')
+            await command(page, first, 'completed')
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Needs input: question · Last foreground response: completed/
+            )
+            await command(page, first, 'duplicate', 'duplicate')
+            await command(page, first, 'stale', 'stale')
+            await expect(
+              projectList
+                .getByRole('button', { name: /^(?:Hatfield #|Claude [a-f0-9])/ })
+                .filter({ hasText: 'Needs input' })
+            ).toHaveCount(1)
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Needs input: question · Last foreground response: completed/
+            )
+            await command(page, first, 'child-done')
+            await expectLaunchOrder()
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Idle · Last foreground response: completed/
+            )
+            await command(page, first, 'again')
+            const rowHeight = (await hatfield.boundingBox())?.height
+            expect(rowHeight).toBeDefined()
+            await command(page, first, 'child-working')
+            await command(page, first, 'script')
+            await command(page, first, 'wait')
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Active agents: 1 · Background scripts: 1/
+            )
+            expect((await hatfield.boundingBox())?.height).toBe(rowHeight)
+            // A session waiting on the user counts under Needs input only, not under Working too.
+            await filter.getByRole('button', { name: 'Working', exact: true }).click()
+            await expect(hatfield).toHaveCount(0)
+            await filter.getByRole('button', { name: 'Needs input' }).click()
+            await expect(hatfield).toHaveAttribute('aria-description', /Needs input: permission/)
+            await expect(claude).toHaveCount(0)
+            await filter.getByRole('button', { name: 'All', exact: true }).click()
+            await command(page, first, 'resolve')
+            await command(page, first, 'completed')
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Working · Last foreground response: completed/
+            )
+            await expect(hatfield).toHaveAttribute('aria-current', 'true')
+            await filter.getByRole('button', { name: 'All', exact: true }).click()
+            const idle = filter.getByRole('button', { name: 'Idle', exact: true })
+            await idle.click()
+            await expect(hatfield).toHaveCount(0)
+            await filter.getByRole('button', { name: 'All', exact: true }).click()
+            await command(page, first, 'child-done')
+            await expect(hatfield).toHaveAttribute('aria-description', /Active agents: 0/)
+            await expect(hatfield).toHaveAttribute('aria-description', /Background scripts: 1/)
+            await idle.click()
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Idle · Last foreground response: completed/
+            )
+            await expect(hatfield.getByRole('img', { name: 'Background scripts' })).toBeVisible()
+            await command(page, first, 'script-done')
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Idle · Last foreground response: completed/
+            )
+            expect((await hatfield.boundingBox())?.height).toBe(rowHeight)
+            await filter.getByRole('button', { name: 'All', exact: true }).click()
+            await command(page, first, 'again')
+            await command(page, first, 'failed')
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Stopped · Last foreground response: failed/
+            )
+            await command(page, second, 'cancelled')
+            await expect(claude).toHaveAttribute(
+              'aria-description',
+              /Stopped · Last foreground response: cancelled/
+            )
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Stopped · Last foreground response: failed/
+            )
+            const stopped = filter.getByRole('button', { name: 'Stopped', exact: true })
+            const all = filter.getByRole('button', { name: 'All', exact: true })
+            await stopped.click()
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Stopped · Last foreground response: failed/
+            )
+            await expect(claude).toHaveAttribute(
+              'aria-description',
+              /Stopped · Last foreground response: cancelled/
+            )
+            await all.click()
+            await command(page, first, 'child-working')
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Working · Last foreground response: failed/
+            )
+            await command(page, second, 'child')
+            await expect(claude).toHaveAttribute(
+              'aria-description',
+              /Needs input: question · Last foreground response: cancelled/
+            )
+            await stopped.click()
+            await expect(hatfield).toHaveCount(0)
+            await expect(claude).toHaveCount(0)
+            await all.click()
+            await command(page, first, 'child-done')
+            await expect(hatfield).toHaveAttribute(
+              'aria-description',
+              /Stopped · Last foreground response: failed/
+            )
+            await command(page, second, 'end-reporting')
+            await expect(claude).toHaveAttribute(
+              'aria-description',
+              /Activity not reported · Last foreground response: cancelled/
+            )
+            await stopped.click()
+            await expect(claude).toHaveCount(0)
+            await all.click()
+            await command(page, first, 'again')
+            await command(page, first, 'wait')
+            await first.click()
+            await page.keyboard.type('quit')
+            await page.keyboard.press('Enter')
+            await expect(hatfield).toHaveCount(0)
+            await stopped.click()
+            await expect(hatfield).toHaveCount(0)
+            await expect(claude).toHaveCount(0)
+            await all.click()
+            await idle.click()
+            await expect(hatfield).toHaveCount(0)
+            await all.click()
+            await expect(
+              projectList
+                .getByRole('button', { name: /^(?:Hatfield #|Claude [a-f0-9])/ })
+                .filter({ hasText: 'Needs input' })
+            ).toHaveCount(0)
+            await expect(claude).toHaveAttribute(
+              'aria-description',
+              /Activity not reported · Last foreground response: cancelled/
+            )
+            await claude.click({ button: 'right' })
+            await page.getByRole('menuitem', { name: 'Copy session ID' }).click()
+            expect(await page.evaluate(() => globalThis.desktop.readTerminalClipboard())).toBe(
+              'a3f91c2d-3691-4c2f-b54f-e4db8704bbc1'
+            )
+            await claude.click({ button: 'right' })
+            await page.getByRole('menuitem', { name: 'Close terminal' }).click()
+            await expect(claude).toHaveCount(0)
+          } finally {
+            await restoreClipboard()
+          }
+        },
+        { userDataDir }
+      )
+    } finally {
+      await cleanup()
+    }
   }
-})
+)
 
 // With E2E_AGENT_DEMO=1 the same run is recorded as a demonstration (docs/agents/agent-launches.md).
 test('two agents move through working, needs input, background work and outcomes', async () => {
-  test.setTimeout(90_000)
+  // The recording pauses on each step for the viewer; a plain run doesn't.
+  if (demo) test.setTimeout(90_000)
   const { userDataDir, cleanup } = await seed()
   const videos: Video[] = []
   try {

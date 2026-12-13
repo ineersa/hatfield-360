@@ -270,10 +270,24 @@ test('links in a Markdown preview open headings and files in the app', async () 
 
 /** Collects the paths main reports changed on disk, as the page hears of them. */
 const recordChanges = (page: Page) =>
-  page.evaluate(
-    `window.reportedChanges = []; window.desktop.subscribeFileChanges((paths) => window.reportedChanges.push(...paths))`
-  )
+  page.evaluate(`(() => {
+    window.reportedChanges = []
+    window.changeListeners = []
+    window.desktop.subscribeFileChanges((paths) => {
+      window.reportedChanges.push(...paths)
+      for (const listener of window.changeListeners.splice(0)) listener()
+    })
+  })()`)
 const reportedChanges = (page: Page) => page.evaluate<string[]>('window.reportedChanges')
+/** Resolves once main has reported `path` changed, on the report itself. */
+const reported = (page: Page, path: string) =>
+  page.evaluate(`new Promise((resolve) => {
+    const check = () =>
+      window.reportedChanges.includes(${JSON.stringify(path)})
+        ? resolve()
+        : window.changeListeners.push(check)
+    check()
+  })`)
 /** Resolves once main has answered every read the page sent before it (they are answered in order). */
 const settled = (page: Page, path: string) =>
   page.evaluate(`window.desktop.readTextFile(${JSON.stringify(path)}).then(() => undefined)`)
@@ -293,7 +307,7 @@ test('closing a binary tab stops main watching its file', async () => {
     // Main reports in order, so once the open file is reported an earlier change would be too.
     await writeFile(join(app, 'image.png'), Buffer.from([0x00, 0x09]))
     await writeFile(join(app, 'notes.txt'), 'marker\n')
-    await expect.poll(() => reportedChanges(page)).toContain(join(app, 'notes.txt'))
+    await reported(page, join(app, 'notes.txt'))
     expect(await reportedChanges(page)).not.toContain(join(app, 'image.png'))
   })
 })
@@ -326,7 +340,7 @@ test('a change on disk asks only once the Files view shows again', async () => {
     await expect(tab(page, 'notes.txt, unsaved')).toBeVisible()
     await showView(page, 'Agents')
     await writeFile(notes, 'theirs\n')
-    await expect.poll(() => reportedChanges(page)).toContain(notes)
+    await reported(page, notes)
     // The tab's own re-read was sent before this one, so it has been answered too.
     await settled(page, notes)
     await expect(changedDialog(page)).toHaveCount(0)

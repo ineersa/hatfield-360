@@ -11,8 +11,9 @@ export default defineConfig({
   forbidOnly: true,
   reporter: process.env.CI ? 'github' : 'list',
   projects: [
-    { name: 'app', grepInvert: /@clipboard/ },
-    // The system clipboard is one per display: tests that use it take turns.
-    { name: 'clipboard', grep: /@clipboard/, workers: 1 }
+    // The system clipboard is one per display: tests that use it take turns. Listed first, so they
+    // take turns beside the other tests from the start instead of one by one after them.
+    { name: 'clipboard', grep: /@clipboard/, workers: 1 },
+    { name: 'app', grepInvert: /@clipboard/ }
   ]
 })
