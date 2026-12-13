@@ -2,6 +2,8 @@ import {
   ChevronDown,
   ChevronRight,
   CircleCheck,
+  CircleDot,
+  CircleHelp,
   CircleDashed,
   CircleX,
   Clock,
@@ -13,7 +15,7 @@ import {
   MessageSquareReply,
   type LucideIcon
 } from 'lucide-react'
-import { forwardRef } from 'react'
+import { forwardRef, useEffect } from 'react'
 import { NotificationMarkdown } from '@/components/notifications/NotificationMarkdown'
 import { Button } from '@/components/ui/button'
 import {
@@ -25,16 +27,22 @@ import {
 import { cn } from '@/lib/class-names'
 import { countedNoun } from '@/lib/counted-noun'
 import { agoText, elapsedSince } from '@/lib/elapsed-time'
+import { detailsKey, useGitHubAttentionStore } from '@/state/github-attention-store'
 import type {
   AttentionItem,
   AttentionReason,
   AttentionResponse,
+  GitHubAccount,
+  IssueItem,
+  PullRequestItem,
   TriageAction
 } from '../../../../shared/github-attention-api'
 
 const REASONS: Record<AttentionReason, { label: string; Icon: LucideIcon; tone: string }> = {
   'changes-requested': { label: 'Changes requested', Icon: FileDiff, tone: 'text-error' },
   'new-reply': { label: 'New reply', Icon: MessageSquareReply, tone: 'text-link' },
+  'new-issue': { label: 'New issue', Icon: CircleDot, tone: 'text-link' },
+  'recent-issue': { label: 'Recent issue', Icon: CircleDot, tone: 'text-muted-foreground' },
   'checks-failing': { label: 'Checks failing', Icon: CircleX, tone: 'text-error' },
   conflicts: { label: 'Merge conflicts', Icon: GitMerge, tone: 'text-warning' },
   'checks-running': { label: 'Checks running', Icon: CircleDashed, tone: 'text-muted-foreground' },
@@ -88,7 +96,7 @@ function responseLine(response: AttentionResponse): string {
   return `${actorName(response)} · ${text === '' ? verdict : text}`
 }
 
-function checksLine(item: AttentionItem): string {
+function checksLine(item: PullRequestItem): string {
   const { checks } = item
   if (checks.state === 'none') return 'No checks'
   if (checks.state === 'running') return 'Checks running'
@@ -100,8 +108,22 @@ function checksLine(item: AttentionItem): string {
   return `${checks.partial ? 'At least ' : ''}${checks.failing.length} of ${checks.total} failing: ${names}${more}`
 }
 
+/** An issue's second line: who opened it, how many comments, and how it begins. */
+function issueLine(item: IssueItem): string {
+  const opener = item.author === null ? 'A deleted account' : `@${item.author}`
+  const start = plainLine(item.excerpt)
+  return [
+    item.confirmed ? null : 'Not confirmed by the latest read',
+    `${opener} · ${countedNoun(item.comments, 'comment')}`,
+    start === '' ? null : start
+  ]
+    .filter((part) => part !== null)
+    .join(' · ')
+}
+
 /** The row's second line: the update it is there for, else its latest, else where it stands. */
 function summaryLine(item: AttentionItem): string {
+  if (item.kind === 'issue') return issueLine(item)
   if (item.reason === 'checks-failing') return checksLine(item)
   if (item.reason === 'conflicts') return 'Conflicts with the base branch'
   if (item.quote !== null) return responseLine(item.quote)
@@ -115,6 +137,7 @@ function summaryLine(item: AttentionItem): string {
 }
 
 type RowProps = {
+  account: GitHubAccount
   item: AttentionItem
   quiet: boolean
   setAside: boolean
@@ -127,16 +150,21 @@ type RowProps = {
   onTriage: (action: TriageAction) => void
 }
 
-/** One pull request of the queue, and its details below it when expanded. */
+/** One pull request or issue of the queue, and its details below it when expanded. */
 export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function AttentionRow(
-  { item, quiet, setAside, selected, expanded, now, onSelect, onToggle, onTriage },
+  { account, item, quiet, setAside, selected, expanded, now, onSelect, onToggle, onTriage },
   ref
 ) {
-  const reason = REASONS[item.reason]
   const days = Math.floor((now - Date.parse(item.activityAt)) / DAY)
-  const { label, Icon, tone } = quiet
-    ? { label: `Quiet for ${days} days`, Icon: Clock, tone: 'text-muted-foreground' }
-    : reason
+  const { label, Icon, tone } =
+    item.kind === 'issue' && item.workflow === 'uncertain'
+      ? { label: 'May be a task', Icon: CircleHelp, tone: 'text-warning' }
+      : item.kind === 'issue' && !item.confirmed
+        ? // Not claimed new: the latest read didn't see it.
+          { label: 'Unconfirmed issue', Icon: CircleDot, tone: 'text-muted-foreground' }
+        : quiet
+          ? { label: `Quiet for ${days} days`, Icon: Clock, tone: 'text-muted-foreground' }
+          : REASONS[item.reason]
   const detailsId = `attention-details-${item.key}`
   const Chevron = expanded ? ChevronDown : ChevronRight
   return (
@@ -185,13 +213,24 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
         </span>
       </button>
       {expanded ? (
-        <AttentionDetails
-          id={detailsId}
-          item={item}
-          setAside={setAside}
-          now={now}
-          onTriage={onTriage}
-        />
+        item.kind === 'issue' ? (
+          <IssueDetailsView
+            id={detailsId}
+            account={account}
+            item={item}
+            setAside={setAside}
+            now={now}
+            onTriage={onTriage}
+          />
+        ) : (
+          <AttentionDetails
+            id={detailsId}
+            item={item}
+            setAside={setAside}
+            now={now}
+            onTriage={onTriage}
+          />
+        )
       ) : null}
     </li>
   )
@@ -235,7 +274,7 @@ function AttentionDetails({
   onTriage
 }: {
   id: string
-  item: AttentionItem
+  item: PullRequestItem
   setAside: boolean
   now: number
   onTriage: (action: TriageAction) => void
@@ -287,46 +326,143 @@ function AttentionDetails({
       ) : item.responsesPartial ? (
         <p className="type-hint">Earlier responses are on GitHub.</p>
       ) : null}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button
-          size="sm"
-          onClick={() =>
-            void window.desktop
-              .openWebLink(item.url)
-              .catch(() => console.error('Opening the pull request failed.'))
-          }
-        >
-          Open PR
-          <ExternalLink aria-hidden />
+      <DetailActions item={item} setAside={setAside} onTriage={onTriage} />
+    </section>
+  )
+}
+
+/** Open on GitHub, and Reviewed or Snooze, or Return to queue for one set aside. */
+function DetailActions({
+  item,
+  setAside,
+  onTriage
+}: {
+  item: AttentionItem
+  setAside: boolean
+  onTriage: (action: TriageAction) => void
+}): React.JSX.Element {
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <Button
+        size="sm"
+        onClick={() =>
+          void window.desktop
+            .openWebLink(item.url)
+            .catch(() => console.error('Opening the link failed.'))
+        }
+      >
+        {item.kind === 'issue' ? 'Open issue' : 'Open PR'}
+        <ExternalLink aria-hidden />
+      </Button>
+      {setAside ? (
+        <Button size="sm" variant="outline" onClick={() => onTriage('clear')}>
+          Return to queue
         </Button>
-        {setAside ? (
-          <Button size="sm" variant="outline" onClick={() => onTriage('clear')}>
-            Return to queue
+      ) : (
+        <>
+          <Button size="sm" variant="outline" onClick={() => onTriage('reviewed')}>
+            Reviewed
           </Button>
-        ) : (
-          <>
-            <Button size="sm" variant="outline" onClick={() => onTriage('reviewed')}>
-              Reviewed
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="sm" variant="outline">
-                  Snooze
-                  <ChevronDown aria-hidden />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => onTriage('snooze-tomorrow')}>
-                  Until tomorrow
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => onTriage('snooze-week')}>
-                  For a week
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </>
-        )}
-      </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline">
+                Snooze
+                <ChevronDown aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => onTriage('snooze-tomorrow')}>
+                Until tomorrow
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onTriage('snooze-week')}>
+                For a week
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
+      )}
+    </div>
+  )
+}
+
+/**
+ * An incoming issue's details: the excerpt read with the queue at once, then its whole body and
+ * latest comments, read for this issue alone when it opens.
+ */
+function IssueDetailsView({
+  id,
+  account,
+  item,
+  setAside,
+  now,
+  onTriage
+}: {
+  id: string
+  account: GitHubAccount
+  item: IssueItem
+  setAside: boolean
+  now: number
+  onTriage: (action: TriageAction) => void
+}): React.JSX.Element {
+  const details = useGitHubAttentionStore((state) => state.details[detailsKey(account, item.key)])
+  const readDetails = useGitHubAttentionStore((state) => state.readDetails)
+  // Each view applied drops the details: they are read again, as they may be gone or changed.
+  const missing = details === undefined
+  useEffect(() => {
+    if (missing) void readDetails(account, item.key)
+  }, [account, item.key, readDetails, missing])
+  const read = details !== undefined && details !== 'reading' && details.status === 'read'
+  const body = read ? details.details.body : item.excerpt
+  const responses = read ? details.details.responses.toReversed() : []
+  return (
+    <section
+      id={id}
+      aria-label={`Details of ${item.title}`}
+      className="mx-3 mb-3 flex flex-col gap-3 rounded-component border border-separator px-4 py-3"
+    >
+      <p className="type-description">
+        {item.host}/{item.repository} #{item.number} · Opened by{' '}
+        {item.author === null ? 'a deleted account' : `@${item.author}`}{' '}
+        {agoText(Date.parse(item.createdAt), now)} · {countedNoun(item.comments, 'comment')}
+        {item.confirmed
+          ? ''
+          : ' · Not confirmed by the latest read: it may be closed or a task now'}
+      </p>
+      {item.workflow === 'uncertain' ? (
+        <p className="type-description text-warning">
+          This may be a workflow task: its repository’s fields couldn’t tell. Name the repository’s
+          workflow field under Manage sources to sort its issues.
+        </p>
+      ) : null}
+      {body.trim() === '' ? (
+        <p className="type-description">The issue has no description.</p>
+      ) : (
+        <NotificationMarkdown text={body} />
+      )}
+      {details === 'reading' ? (
+        <p className="type-hint">Reading the whole issue…</p>
+      ) : details?.status === 'failed' ? (
+        <p className="type-hint text-error">
+          The whole issue couldn’t be read: {details.message} Shown is its start.
+        </p>
+      ) : details?.status === 'unavailable' ? (
+        <p className="type-hint">
+          The whole issue can’t be read for this account now. Shown is its start.
+        </p>
+      ) : null}
+      {responses.length > 0 ? (
+        <ol aria-label="Comments" className="flex flex-col gap-3">
+          {responses.map((response) => (
+            <li key={response.id}>
+              <ResponseView response={response} now={now} />
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {read && details.details.responsesPartial ? (
+        <p className="type-hint">Earlier comments are on GitHub.</p>
+      ) : null}
+      <DetailActions item={item} setAside={setAside} onTriage={onTriage} />
     </section>
   )
 }

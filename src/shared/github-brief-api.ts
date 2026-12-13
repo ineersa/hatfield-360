@@ -1,8 +1,8 @@
-import type { QueueScope } from './github-attention'
+import type { ItemFilter, QueueScope } from './github-attention'
 import type { AttentionItem } from './github-attention-api'
 
-/** Which part of the queue to brief: the visible Needs you items of this scope and search. */
-export type BriefRequest = { scope: QueueScope; query: string }
+/** Which part of the queue to brief: the visible Needs you items of this scope, filter and search. */
+export type BriefRequest = { scope: QueueScope; filter: ItemFilter; query: string }
 
 /**
  * One item exactly as the agent gets it, after links, tokens and long text were taken out. The
@@ -28,7 +28,9 @@ export type BriefPreview = {
   items: BriefItem[]
   /** Visible Needs you items past the brief's limit: they are not sent. */
   omitted: number
-  /** The oldest time any of the briefed accounts was read. */
+  /** Visible Needs you issues the latest read didn't confirm: they are never sent. */
+  unconfirmed: number
+  /** The oldest time any of the briefed items' pull requests or issues were read. */
   readAt: string
   /** Names the queue the snapshot was taken of (see `briefBasis`). */
   basis: string

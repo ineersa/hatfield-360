@@ -1,10 +1,11 @@
 import { useEffect } from 'react'
-import { FolderGit2, Layers, Lock, TriangleAlert } from 'lucide-react'
+import { FolderGit2, Layers, Lock, Pin, TriangleAlert } from 'lucide-react'
 import { HidePanelButton } from '@/components/shell/HidePanelButton'
 import { cn } from '@/lib/class-names'
 import type { BoardRepository } from '@/state/task-board-sync'
 import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
-import { shownStages } from './visible-tasks'
+import { useWorkspaceStore } from '@/state/workspace-store'
+import { inTaskScope, shownStages, type TaskScope } from './visible-tasks'
 
 /** The tasks the board shows of a repository unfiltered: those read, Done's left out when hidden. */
 const taskCount = (repository: BoardRepository, hideDone: boolean): number =>
@@ -61,12 +62,37 @@ export function TasksPanel(): React.JSX.Element {
   const repositories = verified ? read : []
   const listedUnconfigured = useTaskBoardStore((state) => state.unconfigured)
   const unconfigured = current ? listedUnconfigured : []
-  const scope = useTaskBoardStore((state) => state.scope)
+  const workspaceEmpty = useWorkspaceStore((state) => state.workspace?.folders.length === 0)
+  const stored = useTaskBoardStore((state) => state.scope)
+  // As on the board: with no workspace folders, the pinned repositories are all there is.
+  const scope: TaskScope =
+    workspaceEmpty && stored.kind === 'workspace' ? { kind: 'tracked' } : stored
   const hideDone = useTaskBoardStore((state) => state.hideDone)
   const setScope = useTaskBoardStore((state) => state.setScope)
-  const total = verified
-    ? repositories.reduce((sum, repository) => sum + taskCount(repository, hideDone), 0)
-    : null
+  const countIn = (kind: TaskScope): number | null =>
+    verified
+      ? repositories
+          .filter((repository) => inTaskScope(repository, kind))
+          .reduce((sum, repository) => sum + taskCount(repository, hideDone), 0)
+      : null
+  const pinned = repositories.some((repository) => repository.projects.length === 0)
+  const row = (repository: BoardRepository): React.JSX.Element => (
+    <ScopeRow
+      key={repository.id}
+      label={repository.name}
+      count={verified && repository.status === 'listed' ? taskCount(repository, hideDone) : null}
+      selected={scope.kind === 'repository' && scope.id === repository.id}
+      {...(repository.status === 'problem' ? { problem: repository.message } : {})}
+      icon={
+        repository.projects.length === 0 ? (
+          <Pin className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        ) : (
+          <FolderGit2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        )
+      }
+      onSelect={() => setScope({ kind: 'repository', id: repository.id })}
+    />
+  )
 
   return (
     <>
@@ -79,36 +105,41 @@ export function TasksPanel(): React.JSX.Element {
           <h3 id="tasks-scope" className="type-group-label px-2 pb-1">
             Scope
           </h3>
-          <ScopeRow
-            label="Current workspace"
-            count={total}
-            selected={scope === null}
-            icon={<Layers className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-            onSelect={() => setScope(null)}
-          />
+          {workspaceEmpty ? null : (
+            <ScopeRow
+              label="Current workspace"
+              count={countIn({ kind: 'workspace' })}
+              selected={scope.kind === 'workspace'}
+              icon={<Layers className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+              onSelect={() => setScope({ kind: 'workspace' })}
+            />
+          )}
+          {pinned ? (
+            <ScopeRow
+              label="All tracked"
+              count={countIn({ kind: 'tracked' })}
+              selected={scope.kind === 'tracked'}
+              icon={<Layers className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+              onSelect={() => setScope({ kind: 'tracked' })}
+            />
+          ) : null}
         </div>
-        {repositories.length === 0 ? null : (
+        {repositories.some((repository) => repository.projects.length > 0) ? (
           <div role="group" aria-labelledby="tasks-projects" className="flex flex-col gap-0.5">
             <h3 id="tasks-projects" className="type-group-label px-2 pb-1">
               Projects
             </h3>
-            {repositories.map((repository) => (
-              <ScopeRow
-                key={repository.id}
-                label={repository.name}
-                count={
-                  verified && repository.status === 'listed'
-                    ? taskCount(repository, hideDone)
-                    : null
-                }
-                selected={scope === repository.id}
-                {...(repository.status === 'problem' ? { problem: repository.message } : {})}
-                icon={<FolderGit2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-                onSelect={() => setScope(repository.id)}
-              />
-            ))}
+            {repositories.filter((repository) => repository.projects.length > 0).map(row)}
           </div>
-        )}
+        ) : null}
+        {pinned ? (
+          <div role="group" aria-labelledby="tasks-pinned" className="flex flex-col gap-0.5">
+            <h3 id="tasks-pinned" className="type-group-label px-2 pb-1">
+              Pinned
+            </h3>
+            {repositories.filter((repository) => repository.projects.length === 0).map(row)}
+          </div>
+        ) : null}
         {unconfigured.length === 0 ? null : (
           <div role="group" aria-labelledby="tasks-unconfigured" className="flex flex-col gap-1">
             <h3 id="tasks-unconfigured" className="type-group-label px-2 pb-1">

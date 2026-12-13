@@ -8,7 +8,24 @@ import {
 /** A task with the repository it belongs to: numbers repeat across repositories. */
 export type BoardTask = { key: string; repository: string; task: Task }
 
-export type TaskFilter = { scope: string | null; query: string; hideDone: boolean }
+/**
+ * Which repositories the board shows: those the workspace's projects name, those and the ones
+ * pinned in the GitHub view, or one of them.
+ */
+export type TaskScope =
+  | { kind: 'workspace' }
+  | { kind: 'tracked' }
+  | { kind: 'repository'; id: string }
+
+export type TaskFilter = { scope: TaskScope; query: string; hideDone: boolean }
+
+/** Whether the board shows the repository's tasks in the scope. */
+export const inTaskScope = (
+  repository: Pick<TaskRepository, 'id' | 'projects'>,
+  scope: TaskScope
+): boolean =>
+  scope.kind === 'tracked' ||
+  (scope.kind === 'workspace' ? repository.projects.length > 0 : scope.id === repository.id)
 
 const taskKey = (repository: string, number: number): string => `${repository}#${number}`
 
@@ -50,7 +67,7 @@ export function visibleTasks(
   filter: TaskFilter
 ): { repository: string; stages: Map<WorkflowStage, BoardTask[]> }[] {
   return repositories.flatMap((repository) =>
-    repository.status === 'listed' && (filter.scope === null || filter.scope === repository.id)
+    repository.status === 'listed' && inTaskScope(repository, filter.scope)
       ? [
           {
             repository: repository.id,

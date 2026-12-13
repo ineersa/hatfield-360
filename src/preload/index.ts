@@ -166,6 +166,10 @@ const desktopApi: DesktopApi = {
   readAttention: () => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.read),
   refreshAttention: () => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.refresh),
   triageAttention: (request) => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.triage, request),
+  pinRepository: (request) => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.pin, request),
+  unpinRepository: (request) => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.unpin, request),
+  readIssueDetails: (request) =>
+    ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.issueDetails, request),
   previewAttentionBrief: (request) => ipcRenderer.invoke(GITHUB_BRIEF_CHANNELS.preview, request),
   runAttentionBrief: (previewId) => ipcRenderer.invoke(GITHUB_BRIEF_CHANNELS.run, previewId),
   cancelAttentionBrief: () => ipcRenderer.invoke(GITHUB_BRIEF_CHANNELS.cancel),

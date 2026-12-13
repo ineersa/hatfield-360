@@ -4,12 +4,16 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { snoozeUntil } from '../../shared/github-attention'
 import {
+  type AttentionItem,
   type AttentionMarks,
   type AttentionProblem,
   type AttentionSource,
   type AttentionTriage,
   type AttentionView,
   type GitHubAccount,
+  type IssueDetailsResult,
+  type PinResult,
+  type PullRequestItem,
   type TriageAction,
   type TriageResult
 } from '../../shared/github-attention-api'
@@ -17,8 +21,26 @@ import { mapWithConcurrency } from '../../shared/limited-concurrency'
 import { isPlainObject } from '../../shared/plain-object'
 import { projectRepositories } from '../../shared/project-repositories'
 import { writeFileAtomic } from '../files/atomic-write'
-import { findGh, originOnGitHub, runGh, SIGNED_OUT_EXIT } from '../git/review'
+import { findGh, originOnGitHub, runGh } from '../git/review'
 import { worktreeStore } from '../git/worktree-store'
+import type { PinnedTaskSource } from '../tasks/task-board'
+import { taskWorkflowSource } from '../tasks/task-workflow'
+import { githubText } from './github-text'
+import { ISSUE_DETAILS_QUERY, issueDetails, safeRepository } from './incoming-issues'
+import {
+  incomingComplete,
+  type IncomingState,
+  incomingStateOf,
+  incomingView,
+  NO_INCOMING,
+  type Pin,
+  PIN_LIMIT,
+  pinProblem,
+  pinsOf,
+  problemOf,
+  refreshIncoming,
+  withoutPin
+} from './incoming-sources'
 import {
   ATTENTION_MAX_PAGES,
   ATTENTION_QUERY,
@@ -43,13 +65,16 @@ type AccountState = {
   /** The `gh api graphql` answers, kept as read so a cached queue is validated like a fresh one. */
   pages: string[]
   triage: Record<string, AttentionTriage>
+  incoming: IncomingState
+  /** Repositories tracked for new issues besides the account's own. */
+  pins: Pin[]
 }
 
 const accountKey = (account: GitHubAccount): string => `${account.host} ${account.login}`
 
 let accounts: Map<string, AccountState> | null = null
 let loading: Promise<Map<string, AccountState>> | null = null
-/** Why each account's latest refresh failed; not kept across restarts. */
+/** Why each account's latest pull request read failed; not kept across restarts (issues keep theirs). */
 const problems = new Map<string, AttentionProblem>()
 /** The refresh running for each account, which another one joins instead of reading again. */
 const refreshing = new Map<string, Promise<void>>()
@@ -87,7 +112,7 @@ function triageOf(value: unknown): AttentionTriage | null {
 /** One account's saved state; a damaged entry is dropped, a damaged triage entry too. */
 function accountStateOf(value: unknown): AccountState | null {
   if (!isPlainObject(value)) return null
-  const { host, login, syncedAt, pages, triage } = value
+  const { host, login, syncedAt, pages, triage, incoming, pins } = value
   if (
     typeof host !== 'string' ||
     !knownHost(host) ||
@@ -109,9 +134,21 @@ function accountStateOf(value: unknown): AccountState | null {
     account: { host, login },
     syncedAt: safe === null ? null : syncedAt,
     pages: safe ?? [],
-    triage: Object.fromEntries(entries)
+    triage: Object.fromEntries(entries),
+    incoming: incomingStateOf(incoming),
+    pins: pinsOf(pins)
   }
 }
+
+const stateFor = (states: Map<string, AccountState>, account: GitHubAccount): AccountState =>
+  states.get(accountKey(account)) ?? {
+    account,
+    syncedAt: null,
+    pages: [],
+    triage: {},
+    incoming: NO_INCOMING,
+    pins: []
+  }
 
 function load(): Promise<Map<string, AccountState>> {
   if (accounts) return Promise.resolve(accounts)
@@ -160,6 +197,33 @@ async function signedInAccounts(gh: string): Promise<GitHubAccount[] | { failed:
 const sameAccount = (a: GitHubAccount, b: GitHubAccount): boolean =>
   a.host === b.host && a.login === b.login
 
+/** `gh`, when it confirms `account` is signed in now; null otherwise. */
+async function confirmedGh(account: GitHubAccount): Promise<string | null> {
+  const gh = await findGh(homedir())
+  const signedIn = gh === null ? [] : await signedInAccounts(gh)
+  return gh !== null &&
+    Array.isArray(signedIn) &&
+    signedIn.some((each) => sameAccount(each, account))
+    ? gh
+    : null
+}
+
+/** A request's account, when it names one on a host this app reads. */
+function requestAccount(request: unknown): GitHubAccount | null {
+  const account = isPlainObject(request) ? request['account'] : null
+  if (!isPlainObject(account)) return null
+  const { host, login } = account
+  return typeof host === 'string' && knownHost(host) && typeof login === 'string'
+    ? { host, login }
+    : null
+}
+
+/** An item of the account's queue as last read, pull request or issue. */
+const listedItem = (state: AccountState, key: string): AttentionItem | undefined => {
+  const { pullRequests, incoming } = itemsOf(state)
+  return [...(pullRequests?.items ?? []), ...incoming.items].find((each) => each.key === key)
+}
+
 /** `host/owner/repo` of every workspace repository whose origin is on GitHub. */
 async function workspaceRepositories(): Promise<string[]> {
   const folders = worktreeStore
@@ -168,43 +232,129 @@ async function workspaceRepositories(): Promise<string[]> {
     .filter((repository) => repository.status === 'git')
     .map((repository) => repository.folder)
   const remotes = await mapWithConcurrency(folders, 4, originOnGitHub)
+  // A name shaped like a credential is never passed on.
   const names = remotes.flatMap((remote) =>
-    remote === null ? [] : [`${remote.host}/${remote.owner}/${remote.repo}`]
+    remote === null || !safeRepository(`${remote.owner}/${remote.repo}`)
+      ? []
+      : [`${remote.host}/${remote.owner}/${remote.repo}`]
   )
   return [...new Set(names)]
 }
 
-function sourceOf(account: GitHubAccount, state: AccountState | undefined): AttentionSource {
-  const read = state ? attentionItems(state.pages, account) : null
+/** The account's pull requests and incoming issues as last read. */
+function itemsOf(state: AccountState): {
+  pullRequests: { items: PullRequestItem[]; total: number } | null
+  incoming: ReturnType<typeof incomingView>
+} {
+  const { account } = state
+  return {
+    pullRequests: attentionItems(state.pages, account),
+    incoming: incomingView(account, state.incoming, state.pins)
+  }
+}
+
+function sourceOf(account: GitHubAccount, state: AccountState): AttentionSource {
+  const { pullRequests, incoming } = itemsOf(state)
   return {
     account,
-    syncedAt: read === null ? null : (state?.syncedAt ?? null),
+    syncedAt: pullRequests === null ? null : state.syncedAt,
     problem: problems.get(accountKey(account)) ?? null,
-    total: read?.total ?? 0,
-    items: read?.items ?? [],
-    triage: state?.triage ?? {}
+    total: pullRequests?.total ?? 0,
+    items: [...(pullRequests?.items ?? []), ...incoming.items],
+    triage: state.triage,
+    incoming: incoming.overview
   }
 }
 
 const UNKNOWN_ANSWER = 'GitHub answered for another account, or in a form this app does not know.'
 
-/** What `gh` couldn't do, in the app's words: its own output is only matched, never passed on. */
-function problemOf(run: {
-  timedOut: boolean
-  exitCode: number | null
-  stderr: string
-}): AttentionProblem {
-  const output = run.stderr.trim()
-  if (run.timedOut) return { kind: 'offline' }
-  if (/rate limit/i.test(output)) return { kind: 'rate-limited' }
-  if (/error connecting|dial tcp|no such host|network is unreachable|timeout/i.test(output))
-    return { kind: 'offline' }
-  if (run.exitCode === SIGNED_OUT_EXIT) return { kind: 'failed', message: 'gh is signed out.' }
-  return { kind: 'failed', message: `gh exited with ${run.exitCode ?? 'no code'}.` }
+/**
+ * With both the pull requests and the incoming issues read in full, triage of items that left the
+ * queue (merged, closed, converted to a task) is done with.
+ */
+function pruneTriage(state: AccountState): void {
+  const { pullRequests, incoming } = itemsOf(state)
+  if (pullRequests === null || pullRequests.items.length < pullRequests.total) return
+  if (problems.has(accountKey(state.account))) return
+  if (!incomingComplete(state.incoming, state.account)) return
+  const keys = new Set([...pullRequests.items, ...incoming.items].map((item) => item.key))
+  state.triage = Object.fromEntries(Object.entries(state.triage).filter(([key]) => keys.has(key)))
+}
+
+/** The workflow field each workspace project's task workflow settings name, by `host/owner/repo` in lower case. */
+async function workspaceWorkflowFields(): Promise<Map<string, string>> {
+  const folders = worktreeStore.view().flatMap((project) => {
+    const repositories = projectRepositories(project).map((repository) => repository.folder)
+    return repositories.length > 0 ? repositories : [project.folder]
+  })
+  const sources = await mapWithConcurrency(folders, 4, (folder) =>
+    taskWorkflowSource(folder).catch(() => null)
+  )
+  return new Map(
+    sources.flatMap((source) =>
+      source === null ||
+      !safeRepository(`${source.owner}/${source.repo}`) ||
+      githubText(source.field) !== source.field
+        ? []
+        : [[`${source.host}/${source.owner}/${source.repo}`.toLowerCase(), source.field]]
+    )
+  )
+}
+
+/** How often an issues read starts over for pins changed while it ran, before it settles for what it read. */
+const PIN_RETRIES = 3
+
+const samePins = (a: readonly Pin[], b: readonly Pin[]): boolean =>
+  a.length === b.length &&
+  a.every((pin, index) => pin.repository === b[index]?.repository && pin.field === b[index]?.field)
+
+/**
+ * Reads the account's incoming issues and keeps them; a failure keeps what was read before. Pins
+ * changed while it read (a refresh started for them joins this one) make it read again.
+ */
+async function refreshIssues(gh: string, account: GitHubAccount): Promise<void> {
+  const [states, fields] = await Promise.all([load(), workspaceWorkflowFields()])
+  const prefix = `${account.host}/`
+  const workspaceFields = new Map(
+    [...fields].flatMap(([name, field]) =>
+      name.startsWith(prefix) ? [[name.slice(prefix.length), field] as const] : []
+    )
+  )
+  for (let attempt = 0; attempt < PIN_RETRIES; attempt++) {
+    const before = stateFor(states, account)
+    const read = await refreshIncoming(
+      gh,
+      homedir(),
+      account,
+      before.incoming,
+      before.pins,
+      workspaceFields,
+      new Date().toISOString()
+    )
+    // Pins may have changed while it read: the state is taken again.
+    const state = stateFor(states, account)
+    if ('failed' in read) {
+      // Kept with what was read before, so it still says so after a restart.
+      states.set(accountKey(account), {
+        ...state,
+        incoming: { ...state.incoming, problem: read.failed }
+      })
+      return
+    }
+    // A repository unpinned meanwhile went with its pin: this read doesn't bring it back.
+    const pinned = new Set(state.pins.map((pin) => pin.repository.toLowerCase()))
+    const repositories = Object.fromEntries(
+      Object.entries(read.repositories).filter(
+        ([key, each]) => (each.owned && each.excluded === null) || pinned.has(key)
+      )
+    )
+    states.set(accountKey(account), { ...state, incoming: { ...read, repositories } })
+    if (samePins(before.pins, state.pins)) return
+  }
 }
 
 /** Reads the account's pull requests, at most {@link ATTENTION_MAX_PAGES} pages, and keeps them. */
-async function refreshAccount(gh: string, account: GitHubAccount): Promise<void> {
+async function refreshPullRequests(gh: string, account: GitHubAccount): Promise<void> {
   const pages: string[] = []
   let after: string | null = null
   do {
@@ -238,18 +388,21 @@ async function refreshAccount(gh: string, account: GitHubAccount): Promise<void>
   }
   problems.delete(accountKey(account))
   const states = await load()
-  const triage = states.get(accountKey(account))?.triage ?? {}
-  // With every open pull request read, triage of the ones that closed is done with.
-  const complete = read.items.length >= read.total
-  const keys = new Set(read.items.map((item) => item.key))
   states.set(accountKey(account), {
-    account,
+    ...stateFor(states, account),
     syncedAt: new Date().toISOString(),
-    pages,
-    triage: complete
-      ? Object.fromEntries(Object.entries(triage).filter(([key]) => keys.has(key)))
-      : triage
+    pages
   })
+}
+
+/** Reads the account's pull requests, then its incoming issues: each keeps its own failure. */
+async function refreshAccount(gh: string, account: GitHubAccount): Promise<void> {
+  await refreshPullRequests(gh, account)
+  await refreshIssues(gh, account)
+  const states = await load()
+  const state = states.get(accountKey(account))
+  if (state === undefined) return
+  pruneTriage(state)
   await save(states)
 }
 
@@ -268,7 +421,7 @@ export async function readAttention(): Promise<AttentionView> {
   return {
     status: 'ready',
     // Only accounts gh reports now: a cached queue never shows for another login.
-    sources: signedIn.map((account) => sourceOf(account, states.get(accountKey(account)))),
+    sources: signedIn.map((account) => sourceOf(account, stateFor(states, account))),
     workspaceRepositories: repositories
   }
 }
@@ -324,15 +477,10 @@ export async function triageAttention(request: unknown): Promise<TriageResult> {
   )
     throw new Error('Invalid triage request.')
   const account = { host, login }
-  const gh = await findGh(homedir())
-  const signedIn = gh === null ? [] : await signedInAccounts(gh)
-  if (!Array.isArray(signedIn) || !signedIn.some((each) => sameAccount(each, account)))
-    return { status: 'unavailable' }
+  if ((await confirmedGh(account)) === null) return { status: 'unavailable' }
   const states = await load()
   const state = states.get(accountKey(account))
-  const item = state
-    ? attentionItems(state.pages, state.account)?.items.find((each) => each.key === key)
-    : undefined
+  const item = state === undefined ? undefined : listedItem(state, key)
   if (!state || !item) return { status: 'unavailable' }
   if (seen !== null && !sameMarks(seen, item.marks)) return { status: 'changed' }
   const triage = { ...state.triage }
@@ -349,4 +497,99 @@ export async function triageAttention(request: unknown): Promise<TriageResult> {
   state.triage = triage
   await save(states)
   return { status: 'done', triage }
+}
+
+/**
+ * Tracks a repository's new issues for the account, or stops; on this machine only. Its issues are
+ * read with the next refresh. The account must be the one gh confirms now.
+ */
+export async function pinRepository(request: unknown, pinned: boolean): Promise<PinResult> {
+  const account = requestAccount(request)
+  if (account === null || !isPlainObject(request)) throw new Error('Invalid pin request.')
+  const { repository } = request
+  const field = pinned ? (request['field'] ?? null) : null
+  const problem = pinProblem(repository, field)
+  if (problem !== null || typeof repository !== 'string')
+    return { status: 'invalid', message: problem ?? 'Name the repository as owner/repo.' }
+  if ((await confirmedGh(account)) === null) return { status: 'unavailable' }
+  const states = await load()
+  const state = stateFor(states, account)
+  const others = state.pins.filter(
+    (pin) => pin.repository.toLowerCase() !== repository.toLowerCase()
+  )
+  if (pinned && others.length >= PIN_LIMIT)
+    return { status: 'invalid', message: `At most ${PIN_LIMIT} repositories can be pinned.` }
+  const pins = pinned
+    ? [...others, { repository, field: typeof field === 'string' ? field : null }]
+    : others
+  states.set(accountKey(account), {
+    ...state,
+    pins,
+    // An unpinned repository's issues go now, even if no read follows.
+    incoming: pinned ? state.incoming : withoutPin(state.incoming, repository)
+  })
+  await save(states)
+  return { status: 'done' }
+}
+
+/**
+ * The workflow task sources pinned with a field, for the Tasks view's All tracked, each with the
+ * login it was pinned for: read under another account, it shows nothing.
+ */
+export async function trackedTaskSources(): Promise<PinnedTaskSource[]> {
+  const gh = await findGh(homedir())
+  const signedIn = gh === null ? [] : await signedInAccounts(gh)
+  if (!Array.isArray(signedIn)) return []
+  const states = await load()
+  return signedIn.flatMap((account) =>
+    stateFor(states, account).pins.flatMap((pin) => {
+      const [owner, repo] = pin.repository.split('/')
+      return pin.field === null || owner === undefined || repo === undefined
+        ? []
+        : [{ source: { host: account.host, owner, repo, field: pin.field }, viewer: account.login }]
+    })
+  )
+}
+
+/** One listed issue's whole body and latest comments, read for the account gh confirms now. */
+export async function readIssueDetails(request: unknown): Promise<IssueDetailsResult> {
+  const account = requestAccount(request)
+  const key = isPlainObject(request) ? request['key'] : null
+  if (account === null || typeof key !== 'string') throw new Error('Invalid issue request.')
+  const gh = await confirmedGh(account)
+  if (gh === null) return { status: 'unavailable' }
+  const state = (await load()).get(accountKey(account))
+  const item = state === undefined ? undefined : listedItem(state, key)
+  if (item?.kind !== 'issue') return { status: 'unavailable' }
+  const [owner = '', name = ''] = item.repository.split('/')
+  const run = await runGh(gh, homedir(), [
+    'api',
+    'graphql',
+    '--hostname',
+    account.host,
+    '-f',
+    `query=${ISSUE_DETAILS_QUERY}`,
+    '-f',
+    `owner=${owner}`,
+    '-f',
+    `name=${name}`,
+    '-F',
+    `number=${item.number}`
+  ])
+  if (run.exitCode !== 0 || run.timedOut) {
+    const problem = problemOf(run)
+    return {
+      status: 'failed',
+      message:
+        problem.kind === 'failed'
+          ? problem.message
+          : problem.kind === 'offline'
+            ? 'GitHub could not be reached.'
+            : 'GitHub’s rate limit is used up.'
+    }
+  }
+  const details = issueDetails(run.stdout, account)
+  return details === null
+    ? { status: 'failed', message: UNKNOWN_ANSWER }
+    : { status: 'read', details }
 }

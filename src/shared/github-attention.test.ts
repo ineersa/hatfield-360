@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { compareAttention, queueGroups, setAside, snoozeUntil } from './github-attention'
+import {
+  attentionStale,
+  compareAttention,
+  needsYouByRepository,
+  queueGroups,
+  setAside,
+  snoozeUntil
+} from './github-attention'
 import type {
   AttentionItem,
   AttentionMarks,
   AttentionSource,
-  AttentionTriage
+  AttentionTriage,
+  IssueItem,
+  PullRequestItem
 } from './github-attention-api'
 
 const NOW = Date.parse('2026-12-13T12:00:00Z')
@@ -17,7 +26,7 @@ const marks = (changes: Partial<AttentionMarks> = {}): AttentionMarks => ({
   ...changes
 })
 
-const item = (number: number, changes: Partial<AttentionItem> = {}): AttentionItem => ({
+const item = (number: number, changes: Partial<PullRequestItem> = {}): PullRequestItem => ({
   key: `github.com/acme/widgets#${number}`,
   kind: 'pull-request',
   host: 'github.com',
@@ -88,7 +97,8 @@ const source = (
   problem: null,
   total: items.length,
   items,
-  triage
+  triage,
+  incoming: { syncedAt: null, problem: null, owned: [], ownedTotal: 0, repositories: [] }
 })
 const numbers = (entries: { item: AttentionItem }[]) => entries.map((entry) => entry.item.number)
 
@@ -105,20 +115,23 @@ describe('queueGroups', () => {
       })
     ]
     const sources = [source(items, { 'github.com/acme/widgets#2': reviewed })]
-    const all = queueGroups(sources, { kind: 'all' }, '', [], NOW)
+    const all = queueGroups(sources, { kind: 'all' }, 'all', '', [], NOW)
     expect([all['needs-you'], all.waiting, all.quiet, all['set-aside']].map(numbers)).toEqual([
       [3],
       [1],
       [4],
       [2]
     ])
-    expect(numbers(queueGroups(sources, { kind: 'all' }, 'gears#3', [], NOW)['needs-you'])).toEqual(
-      [3]
-    )
-    expect(numbers(queueGroups(sources, { kind: 'all' }, 'SEARCH', [], NOW).quiet)).toEqual([4])
+    expect(
+      numbers(queueGroups(sources, { kind: 'all' }, 'all', 'gears#3', [], NOW)['needs-you'])
+    ).toEqual([3])
+    expect(numbers(queueGroups(sources, { kind: 'all' }, 'all', 'SEARCH', [], NOW).quiet)).toEqual([
+      4
+    ])
     const workspace = queueGroups(
       sources,
       { kind: 'workspace' },
+      'all',
       '',
       // GitHub names ignore case: a clone's origin may spell them otherwise.
       ['github.com/ACME/Gears'],
@@ -139,12 +152,75 @@ describe('queueGroups', () => {
       })
     ]
     const groupsAt = (now: number) => {
-      const groups = queueGroups(sources, { kind: 'all' }, '', [], now)
+      const groups = queueGroups(sources, { kind: 'all' }, 'all', '', [], now)
       return [groups['needs-you'], groups.waiting, groups.quiet, groups['set-aside']].map(numbers)
     }
     expect(groupsAt(NOW)).toEqual([[2], [1], [], [3]])
     // Two weeks on: what waits goes quiet, the snooze is over, what needs the author still does.
     expect(groupsAt(Date.parse('2026-12-24T09:00:00Z'))).toEqual([[2], [], [1, 3], []])
+  })
+})
+
+const issue = (number: number, changes: Partial<IssueItem> = {}): IssueItem => ({
+  key: `github.com/acme/widgets#${number}`,
+  kind: 'issue',
+  host: 'github.com',
+  repository: 'acme/widgets',
+  number,
+  title: `Report ${number}`,
+  url: `https://github.com/acme/widgets/issues/${number}`,
+  reason: 'new-issue',
+  quote: null,
+  responses: [],
+  responsesPartial: false,
+  activityAt: '2026-12-12T09:00:00Z',
+  marks: { responseAt: null, changeRequests: [], failingChecks: [], conflicting: false },
+  author: 'lin',
+  createdAt: '2026-12-12T09:00:00Z',
+  excerpt: '',
+  comments: 0,
+  workflow: 'none',
+  confirmed: true,
+  ...changes
+})
+
+describe('incoming issues in the queue', () => {
+  it('puts new and recent issues in Needs you and ones that may be tasks apart, whatever their reason, counting neither those nor unconfirmed ones', () => {
+    const sources = [
+      source([
+        item(1, { reason: 'approved' }),
+        issue(20),
+        issue(21, { reason: 'recent-issue' }),
+        issue(22, { workflow: 'uncertain' }),
+        issue(23, { confirmed: false })
+      ])
+    ]
+    const all = queueGroups(sources, { kind: 'all' }, 'all', '', [], NOW)
+    // One the latest read didn't confirm still shows, marked, but isn't counted.
+    expect([all['needs-you'], all.waiting, all.uncertain].map(numbers)).toEqual([
+      [20, 23, 21],
+      [1],
+      [22]
+    ])
+    expect(needsYouByRepository(sources, NOW).get('github.com/acme/widgets')).toBe(2)
+    const issues = queueGroups(sources, { kind: 'all' }, 'issues', '', [], NOW)
+    expect(Object.values(issues).flatMap(numbers)).toEqual([20, 23, 21, 22])
+    const pullRequests = queueGroups(sources, { kind: 'all' }, 'pull-requests', '', [], NOW)
+    expect(Object.values(pullRequests).flatMap(numbers)).toEqual([1])
+  })
+})
+
+describe('attentionStale', () => {
+  it('reads again when either pull requests or issues were never read or not for 5 minutes', () => {
+    const fresh = source([])
+    const at = (syncedAt: string | null, issues: string | null) => [
+      { ...fresh, syncedAt, incoming: { ...fresh.incoming, syncedAt: issues } }
+    ]
+    const now = Date.parse('2026-12-13T11:04:00Z')
+    expect(attentionStale(at('2026-12-13T11:00:00Z', '2026-12-13T11:00:00Z'), now)).toBe(false)
+    // A cache from before issues were read: pull requests fresh, issues never.
+    expect(attentionStale(at('2026-12-13T11:00:00Z', null), now)).toBe(true)
+    expect(attentionStale(at('2026-12-13T11:00:00Z', '2026-12-13T10:58:00Z'), now)).toBe(true)
   })
 })
 

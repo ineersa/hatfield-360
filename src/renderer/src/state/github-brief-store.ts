@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { useGitHubAttentionStore } from '@/state/github-attention-store'
 import { useSettingsStore } from '@/state/settings-store'
-import type { BriefPoint, BriefPreview } from '../../../shared/github-brief-api'
+import type { BriefPoint, BriefPreview, BriefRequest } from '../../../shared/github-brief-api'
 import { briefBasis, briefEntries } from '../../../shared/github-brief'
 
 export type BriefPhase =
@@ -20,8 +20,8 @@ type GitHubBriefState = {
   owner: string | null
   /** Everything the preview was taken from: it is sent only while all of it is unchanged. */
   consent: string | null
-  /** The search the brief was asked for: whether it is out of date is judged with it. */
-  query: string
+  /** The scope, filter and search the brief was asked for: whether it is out of date is judged with them. */
+  request: BriefRequest | null
   /** Shows what a brief of the Needs you items on screen would send; sends nothing. */
   prepare: () => Promise<void>
   /** Sends what the confirmation shows, unless what it was taken from has changed. */
@@ -41,16 +41,18 @@ const STALE =
 
 /**
  * The window as a brief would take it now: the accounts and scope (`owner`), and everything a
- * preview depends on (`consent`): those, the search, whether Needs you is open, its items as sent
- * and the chat agent's settings. Read from the stores, so it is never older than they are.
+ * preview depends on (`consent`): those, the filter and search, whether Needs you is open, its
+ * items as sent, when they were read, and the chat agent's settings. Read from the stores, so it is
+ * never older than they are.
  */
-function windowNow(): { owner: string; consent: string; visible: number; query: string } {
-  const { view, scope, query, collapsed, now } = useGitHubAttentionStore.getState()
+function windowNow(): { owner: string; consent: string; visible: number; request: BriefRequest } {
+  const { view, scope, filter, query, collapsed, now } = useGitHubAttentionStore.getState()
+  const request = { scope, filter, query }
   const sources = view?.status === 'ready' ? view.sources : []
   const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
   const owner = JSON.stringify([sources.map(({ account }) => account), scope])
   const open = query.trim() !== '' || !collapsed['needs-you']
-  const entries = open ? briefEntries(sources, scope, query, workspace, now).entries : []
+  const entries = open ? briefEntries(sources, request, workspace, now).entries : []
   const { values } = useSettingsStore.getState()
   const agent = [
     values['chat.provider'],
@@ -60,9 +62,9 @@ function windowNow(): { owner: string; consent: string; visible: number; query: 
   ]
   return {
     owner,
-    consent: JSON.stringify([owner, query, open, briefBasis(sources, entries), agent]),
+    consent: JSON.stringify([owner, filter, query, open, briefBasis(sources, entries), agent]),
     visible: entries.length,
-    query
+    request
   }
 }
 
@@ -72,20 +74,19 @@ export const useGitHubBriefStore = create<GitHubBriefState>((set, get) => ({
   phase: { kind: 'closed' },
   owner: null,
   consent: null,
-  query: '',
+  request: null,
   prepare: async () => {
     get().close()
     const mine = ++generation
-    const { owner, consent, visible, query } = windowNow()
+    const { owner, consent, visible, request } = windowNow()
     if (visible === 0) {
-      set({ phase: { kind: 'empty' }, owner, query })
+      set({ phase: { kind: 'empty' }, owner, request })
       return
     }
-    set({ phase: { kind: 'preparing' }, owner, consent, query })
-    const { scope } = useGitHubAttentionStore.getState()
+    set({ phase: { kind: 'preparing' }, owner, consent, request })
     let result
     try {
-      result = await window.desktop.previewAttentionBrief({ scope, query })
+      result = await window.desktop.previewAttentionBrief(request)
     } catch {
       if (mine === generation)
         set({ phase: { kind: 'failed', message: 'The brief couldn’t be prepared.' } })

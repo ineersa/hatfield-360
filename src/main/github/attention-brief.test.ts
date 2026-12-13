@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { QueueEntry } from '../../shared/github-attention'
-import type { AttentionItem, AttentionResponse } from '../../shared/github-attention-api'
+import type { AttentionResponse, PullRequestItem } from '../../shared/github-attention-api'
 import {
   briefAgentRefusal,
   briefItems,
@@ -21,7 +21,7 @@ const response = (changes: Partial<AttentionResponse> = {}): AttentionResponse =
   ...changes
 })
 
-const entry = (number: number, changes: Partial<AttentionItem> = {}): QueueEntry => ({
+const entry = (number: number, changes: Partial<PullRequestItem> = {}): QueueEntry => ({
   account,
   item: {
     key: `github.com/acme/widgets#${number}`,
@@ -138,6 +138,42 @@ describe('briefItems', () => {
     ])
     expect(item?.title).toBe('Crash reading [path] from [link]')
     expect(item?.quote?.text).toBe('Set GH_TOKEN=[redacted] and see [path]')
+  })
+})
+
+describe('briefItems of an issue', () => {
+  it('sends it as an issue with its reason and reply, and nothing of its body, author or link', () => {
+    const [item] = briefItems([
+      {
+        account,
+        item: {
+          key: 'github.com/acme/widgets#12',
+          kind: 'issue',
+          host: 'github.com',
+          repository: 'acme/widgets',
+          number: 12,
+          title: 'Crash on start',
+          url: 'https://github.com/acme/widgets/issues/12',
+          reason: 'new-issue',
+          quote: response({ body: 'Same here' }),
+          responses: [],
+          responsesPartial: false,
+          activityAt: '2026-12-11T09:00:00Z',
+          marks: { responseAt: null, changeRequests: [], failingChecks: [], conflicting: false },
+          author: 'reporter-x',
+          createdAt: '2026-12-11T08:00:00Z',
+          excerpt: 'Body excerpt text',
+          comments: 1,
+          workflow: 'none',
+          confirmed: true
+        }
+      }
+    ])
+    expect(item).toMatchObject({ ref: 'S1', kind: 'issue', reason: 'new-issue', number: 12 })
+    const prompt = briefPrompt(item === undefined ? [] : [item])
+    expect(prompt).toContain('"type": "issue"')
+    for (const leak of ['Body excerpt', 'reporter-x', '/issues/'])
+      expect(prompt).not.toContain(leak)
   })
 })
 

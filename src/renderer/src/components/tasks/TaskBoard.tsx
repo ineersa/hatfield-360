@@ -6,12 +6,21 @@ import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { ageText } from '@/lib/elapsed-time'
 import type { BoardRepository } from '@/state/task-board-sync'
+import { WelcomeScreen } from '@/components/workspace/WelcomeScreen'
 import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
+import { useWorkspaceStore } from '@/state/workspace-store'
 import type { TaskSourceProblem, WorkflowStage } from '../../../../shared/task-board-api'
 import { TaskCard } from './TaskCard'
 import { TaskDetailsDialog } from './TaskDetailsDialog'
 import { TASK_STAGES } from './task-stages'
-import { type BoardTask, shownStages, stageTasks, visibleTasks } from './visible-tasks'
+import {
+  type BoardTask,
+  inTaskScope,
+  shownStages,
+  stageTasks,
+  type TaskScope,
+  visibleTasks
+} from './visible-tasks'
 
 /** What to do about a repository whose tasks couldn't be read. */
 const RECOVERY: Record<TaskSourceProblem, string> = {
@@ -59,13 +68,13 @@ function StageHeading({
 /** How many tasks of the stage GitHub holds beyond those read, for the repositories in view; null when none. */
 function unreadTotal(
   repositories: readonly BoardRepository[],
-  scope: string | null,
+  scope: TaskScope,
   stage: WorkflowStage
 ): { read: number; total: number } | null {
   let read = 0
   let total = 0
   for (const repository of repositories) {
-    if (repository.status !== 'listed' || (scope !== null && scope !== repository.id)) continue
+    if (repository.status !== 'listed' || !inTaskScope(repository, scope)) continue
     read += repository.stages[stage].tasks.length
     total += repository.stages[stage].total
   }
@@ -190,7 +199,14 @@ const COLUMNS = 'grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3'
 export function TaskBoard(): React.JSX.Element {
   const key = useTaskScopeKey()
   const state = useTaskBoardStore()
-  const { open, follow, close, refresh, scope, query, hideDone, groupByProject } = state
+  const { open, follow, close, refresh, query, hideDone, groupByProject } = state
+  const workspaceEmpty = useWorkspaceStore((each) => each.workspace?.folders.length === 0)
+  // With no workspace folders, the pinned repositories are all there is to show.
+  const stored = state.scope
+  const scope: TaskScope = useMemo(
+    () => (workspaceEmpty && stored.kind === 'workspace' ? { kind: 'tracked' } : stored),
+    [workspaceEmpty, stored]
+  )
   // Tasks show once the signed-in account has been confirmed since the view opened, for this scope.
   const verified = state.verified && state.key === key
   const repositories = useMemo(
@@ -229,8 +245,8 @@ export function TaskBoard(): React.JSX.Element {
   const ordered: BoardTask[] = groupByProject
     ? visible.flatMap((each) => stages.flatMap((stage) => each.stages.get(stage) ?? []))
     : stages.flatMap((stage) => stageTasks(visible, stage))
-  const scoped = scope === null ? undefined : byId.get(scope)
-  const inScope = repositories.filter((each) => scope === null || each.id === scope)
+  const scoped = scope.kind === 'repository' ? byId.get(scope.id) : undefined
+  const inScope = repositories.filter((each) => inTaskScope(each, scope))
   const listed = inScope.flatMap((each) => (each.status === 'listed' ? [each] : []))
   const partial = listed.some((each) => partialStages(each, stages).length > 0)
   const fresh = listed.flatMap((each) =>
@@ -239,6 +255,7 @@ export function TaskBoard(): React.JSX.Element {
   const syncedAt = fresh.length === 0 ? null : Math.max(...fresh)
 
   let content: React.ReactNode
+  if (workspaceEmpty && verified && repositories.length === 0) return <WelcomeScreen />
   if (!verified && state.error === null)
     content = (
       <EmptyState title="Reading tasks…">
@@ -254,12 +271,19 @@ export function TaskBoard(): React.JSX.Element {
         </p>
       </EmptyState>
     )
-  else if (repositories.length === 0)
+  else if (inScope.length === 0)
     content = (
-      <EmptyState title="No project in this workspace has a task workflow">
+      <EmptyState
+        title={
+          scope.kind === 'tracked'
+            ? 'No tracked repository has a task workflow'
+            : 'No project in this workspace has a task workflow'
+        }
+      >
         <p className="type-description max-w-md">
           A project’s tasks show here when its .hatfield/settings.yaml names a task repository under
-          extensions.settings.task_workflow.
+          extensions.settings.task_workflow. A repository pinned in the GitHub view with its
+          workflow field shows under All tracked.
         </p>
       </EmptyState>
     )
@@ -379,7 +403,7 @@ export function TaskBoard(): React.JSX.Element {
       <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-6 pt-5 pb-3">
         <h1 className="type-display">Tasks</h1>
         <span className="type-description border-l border-separator pl-4">
-          {scoped?.name ?? 'Current workspace'}
+          {scoped?.name ?? (scope.kind === 'tracked' ? 'All tracked' : 'Current workspace')}
         </span>
         <span className="flex-1" />
         {syncedAt === null ? null : <span className="type-hint">Updated {ageText(syncedAt)}</span>}

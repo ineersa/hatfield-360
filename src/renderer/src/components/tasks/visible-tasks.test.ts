@@ -23,6 +23,7 @@ const repository = (id: string, name: string, todo: Task[], done: Task[]): TaskR
   url: `https://github.com/${id}`,
   field: 'Workflow',
   projects: [name],
+  pinned: false,
   status: 'listed',
   viewer: 'octo',
   otherOptions: [],
@@ -51,9 +52,10 @@ const api = repository(
 )
 
 const keys = (repositories: TaskRepository[], query: string, stage: WorkflowStage = 'TODO') =>
-  stageTasks(visibleTasks(repositories, { scope: null, query, hideDone: false }), stage).map(
-    (each) => each.key
-  )
+  stageTasks(
+    visibleTasks(repositories, { scope: { kind: 'workspace' }, query, hideDone: false }),
+    stage
+  ).map((each) => each.key)
 
 describe('visibleTasks', () => {
   it('orders a stage across repositories by last update, telling equal numbers apart', () => {
@@ -67,7 +69,11 @@ describe('visibleTasks', () => {
   })
 
   it('keeps to the scoped repository and leaves Done out when hidden', () => {
-    const visible = visibleTasks([app, api], { scope: 'acme/app', query: '', hideDone: true })
+    const visible = visibleTasks([app, api], {
+      scope: { kind: 'repository', id: 'acme/app' },
+      query: '',
+      hideDone: true
+    })
     expect(visible.map((each) => [each.repository, [...each.stages.keys()]])).toEqual([
       ['acme/app', ['TODO', 'IN-PROGRESS', 'CODE-REVIEW']]
     ])

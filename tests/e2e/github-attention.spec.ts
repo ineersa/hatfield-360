@@ -70,14 +70,33 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await expect(main.getByRole('heading', { name: 'Attention', level: 1 })).toBeVisible()
         // Your pull requests are account-wide: the queue shows with no workspace folders too.
         await expect(main).toContainText(
-          'Attention lists your pull requests through the GitHub CLI, gh, on your shell’s PATH.'
+          'Attention lists your pull requests and incoming issues through the GitHub CLI, gh, on your shell’s PATH.'
         )
         await expect(main).toContainText('gh auth login')
         await expect(main).not.toContainText('has no folders yet')
         // Everything is in scope, and without an account there is nothing to count.
-        const all = sidePanel(page, 'GitHub').getByRole('button', { name: 'All contributions' })
+        const all = sidePanel(page, 'GitHub').getByRole('button', { name: 'All tracked' })
         await expect(all).toHaveAttribute('aria-pressed', 'true')
         await expect(all).not.toHaveAttribute('aria-description')
+        // Pull requests and incoming issues show together, or either alone.
+        const show = main.getByRole('group', { name: 'Show' })
+        await expect(show.getByRole('button', { name: 'All', exact: true })).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        )
+        await show.getByRole('button', { name: 'Issues', exact: true }).click()
+        await expect(show.getByRole('button', { name: 'Issues', exact: true })).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        )
+        await expect(show.getByRole('button', { name: 'All', exact: true })).toHaveAttribute(
+          'aria-pressed',
+          'false'
+        )
+        // Sources are per account: with none signed in there is nothing to manage.
+        await expect(
+          sidePanel(page, 'GitHub').getByRole('button', { name: 'Manage sources…' })
+        ).toHaveCount(0)
         await saveScreenshot(page, 'github-attention-no-gh')
 
         // The panel collapses on its own; the queue stays.
@@ -120,7 +139,7 @@ test('Brief me refuses, before reading GitHub, an agent it can’t keep to the i
       async (_app, page) => {
         const preview = (): Promise<unknown> =>
           page.evaluate<unknown>(
-            "window.desktop.previewAttentionBrief({ scope: { kind: 'all' }, query: '' })"
+            "window.desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '' })"
           )
 
         await settingsWritten(page, 'chat.provider', 'hatfield')

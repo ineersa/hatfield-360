@@ -1,10 +1,12 @@
 import { FolderGit2, Inbox, RefreshCw } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { HidePanelButton } from '@/components/shell/HidePanelButton'
 import { PanelHeaderButton } from '@/components/shell/PanelHeaderButton'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
 import { useAttentionView, useGitHubAttentionStore } from '@/state/github-attention-store'
+import { ManageSourcesDialog } from './ManageSourcesDialog'
 import {
   inWorkspace,
   needsYouByRepository,
@@ -62,6 +64,7 @@ export function GitHubPanel(): React.JSX.Element {
   const now = useGitHubAttentionStore((state) => state.now)
   const refreshing = useGitHubAttentionStore((state) => state.refreshing)
   const refresh = useGitHubAttentionStore((state) => state.refresh)
+  const [managing, setManaging] = useState(false)
   useAttentionView()
   const sources = view?.status === 'ready' ? view.sources : []
   const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
@@ -81,7 +84,7 @@ export function GitHubPanel(): React.JSX.Element {
         <h2 className="type-panel-title min-w-0 flex-1 truncate">GitHub</h2>
         <PanelHeaderButton
           label="Refresh"
-          tip="Read your pull requests from GitHub again"
+          tip="Read your pull requests and incoming issues from GitHub again"
           busy={refreshing}
           onClick={() => void refresh()}
         >
@@ -94,7 +97,7 @@ export function GitHubPanel(): React.JSX.Element {
         <ul>
           <ScopeRow
             scope={{ kind: 'all' }}
-            label="All contributions"
+            label="All tracked"
             count={total}
             icon={<Inbox className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />}
           />
@@ -132,17 +135,34 @@ export function GitHubPanel(): React.JSX.Element {
         ) : null}
       </nav>
       {sources.length > 0 ? (
-        <ul className="type-hint shrink-0 border-t border-separator px-4 py-2">
-          {sources.map((source) => (
-            <li key={`${source.account.host} ${source.account.login}`} className="truncate">
-              {source.account.login} · {source.account.host}
-              {source.syncedAt === null
-                ? ' · not read yet'
-                : ` · synced ${agoText(Date.parse(source.syncedAt), now)}`}
-            </li>
-          ))}
-        </ul>
+        <div className="flex shrink-0 flex-col gap-1 border-t border-separator px-4 py-2">
+          <ul className="type-hint">
+            {sources.map((source) => (
+              <li key={`${source.account.host} ${source.account.login}`} className="break-words">
+                {source.account.login} · {source.account.host}
+                {/* Pull requests and issues are read, and fail, apart. */}
+                {source.syncedAt === null
+                  ? ' · pull requests not read yet'
+                  : ` · pull requests synced ${agoText(Date.parse(source.syncedAt), now)}`}
+                {source.incoming.syncedAt === null
+                  ? ' · issues not read yet'
+                  : ` · issues synced ${agoText(Date.parse(source.incoming.syncedAt), now)}`}
+                {source.incoming.problem === null ? '' : ' (latest read failed)'}
+                {` · ${source.incoming.repositories.length} ${source.incoming.repositories.length === 1 ? 'repository' : 'repositories'} tracked`}
+              </li>
+            ))}
+          </ul>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="self-start"
+            onClick={() => setManaging(true)}
+          >
+            Manage sources…
+          </Button>
+        </div>
       ) : null}
+      <ManageSourcesDialog open={managing} onOpenChange={setManaging} />
     </div>
   )
 }

@@ -1,5 +1,11 @@
 import { GITHUB_ATTENTION_CHANNELS } from '../../shared/github-attention-api'
-import { readAttention, refreshAttention, triageAttention } from '../github/attention-store'
+import {
+  pinRepository,
+  readAttention,
+  readIssueDetails,
+  refreshAttention,
+  triageAttention
+} from '../github/attention-store'
 import { handleTrusted } from './trusted-ipc'
 
 /** An unexpected failure is reported in fixed words: its own message could quote paths or content. */
@@ -20,6 +26,15 @@ export function registerGitHubAttentionIpc(): void {
     fixedFailure(refreshAttention, 'The pull requests couldn’t be read.')
   )
   handleTrusted(GITHUB_ATTENTION_CHANNELS.triage, (_event, request) =>
-    fixedFailure(() => triageAttention(request), 'The pull request couldn’t be set aside.')()
+    fixedFailure(() => triageAttention(request), 'The item couldn’t be set aside.')()
+  )
+  handleTrusted(GITHUB_ATTENTION_CHANNELS.pin, (_event, request) =>
+    fixedFailure(() => pinRepository(request, true), 'The repository couldn’t be pinned.')()
+  )
+  handleTrusted(GITHUB_ATTENTION_CHANNELS.unpin, (_event, request) =>
+    fixedFailure(() => pinRepository(request, false), 'The repository couldn’t be unpinned.')()
+  )
+  handleTrusted(GITHUB_ATTENTION_CHANNELS.issueDetails, (_event, request) =>
+    fixedFailure(() => readIssueDetails(request), 'The issue couldn’t be read.')()
   )
 }

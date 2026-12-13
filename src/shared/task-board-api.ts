@@ -69,6 +69,8 @@ export type TaskRepository = {
   field: string
   /** The workspace projects that name it: a linked worktree names its repository's. */
   projects: string[]
+  /** Pinned in the GitHub view with this workflow field; none of the workspace's may name it. */
+  pinned: boolean
 } & (
   | {
       status: 'listed'
@@ -106,6 +108,9 @@ export const TASK_BOARD_CHANNELS = {
 } as const
 
 export type TaskBoardApi = {
-  /** Reads the workflow tasks of the open workspace's projects from GitHub, read-only. */
+  /**
+   * Reads the workflow tasks of the open workspace's projects, and of repositories pinned with a
+   * workflow field, from GitHub, read-only.
+   */
   readTaskBoard: () => Promise<TaskBoard>
 }

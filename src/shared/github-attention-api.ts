@@ -20,14 +20,19 @@ export type AttentionResponse = {
 /** The longest body kept of a response; the rest is on GitHub. */
 export const RESPONSE_BODY_LIMIT = 4000
 
-export type AttentionGroup = 'needs-you' | 'waiting' | 'quiet'
+/** `uncertain`: issues that may be workflow tasks; never counted as needing the user. */
+export type AttentionGroup = 'needs-you' | 'waiting' | 'quiet' | 'uncertain'
 
-/** Why a pull request is where it is in the queue, most pressing first. */
+/** Why an item is where it is in the queue, most pressing first. */
 export const ATTENTION_REASONS = [
   'changes-requested',
   'new-reply',
+  /** An issue opened on a tracked repository since it was first read. */
+  'new-issue',
   'checks-failing',
   'conflicts',
+  /** An issue opened in the 7 days before the repository was first read: the baseline, not new. */
+  'recent-issue',
   'checks-running',
   'approved',
   'awaiting-review',
@@ -58,25 +63,32 @@ export type AttentionChecks = {
   partial: boolean
 }
 
-/** One entry of the queue: one pull request, by its host, repository and number. */
-export type AttentionItem = {
-  /** `host/owner/repo#number`: stable for the pull request's life. */
+/** What every entry of the queue has, pull request or issue. */
+type AttentionEntry = {
+  /** `host/owner/repo#number`: stable for the item's life; pull requests and issues share numbers. */
   key: string
-  kind: 'pull-request'
   host: string
   /** `owner/repo`. */
   repository: string
   number: number
   title: string
   url: string
-  draft: boolean
   reason: AttentionReason
   /** The response the row quotes: the one it is there for, else the latest; null when there are none. */
   quote: AttentionResponse | null
-  /** The newest responses read, oldest first. */
+  /** The newest responses read, oldest first; an issue's load with its details. */
   responses: AttentionResponse[]
-  /** Older responses or review threads exist beyond those read. */
+  /** Older responses exist beyond those read. */
   responsesPartial: boolean
+  /** The latest activity on it from a person, or a pull request's head commit. */
+  activityAt: string
+  marks: AttentionMarks
+}
+
+/** One of the account's open pull requests. */
+export type PullRequestItem = AttentionEntry & {
+  kind: 'pull-request'
+  draft: boolean
   checks: AttentionChecks
   /** `unknown` while GitHub is still working it out. */
   mergeable: 'clean' | 'conflicting' | 'unknown'
@@ -84,9 +96,91 @@ export type AttentionItem = {
   changesRequestedBy: string[]
   /** Not every reviewer's latest review was read: who requested changes may be unnamed. */
   reviewsPartial: boolean
-  /** The latest activity on it: a response or its head commit. */
-  activityAt: string
-  marks: AttentionMarks
+}
+
+/**
+ * An open issue on a tracked repository that its task workflow doesn't hold: an ordinary report,
+ * or one whose workflow membership couldn't be told (`uncertain`), which is never called new.
+ */
+export type IssueItem = AttentionEntry & {
+  kind: 'issue'
+  author: string | null
+  createdAt: string
+  /** Plain text from the body's first paragraph; the whole body loads with the details. */
+  excerpt: string
+  comments: number
+  workflow: 'none' | 'uncertain'
+  /** False when the latest read didn't see it: its repository failed, or the read stopped short. */
+  confirmed: boolean
+}
+
+export type AttentionItem = PullRequestItem | IssueItem
+
+/** An issue's details, read when its row expands. */
+export type IssueDetails = {
+  /** The whole body as Markdown, made safe; nothing is cut short of GitHub's own limit. */
+  body: string
+  responses: AttentionResponse[]
+  responsesPartial: boolean
+}
+
+/** How a tracked repository's issues are told apart from its workflow tasks. */
+export type WorkflowEvidence =
+  /**
+   * The fields named for it hold its tasks: issues with any value in them are tasks. Issues with a
+   * value in another field that holds the workflow's stages (`unmapped`) are uncertain.
+   */
+  | { kind: 'fields'; names: string[]; unmapped: string[] }
+  /** It has no field a task workflow could use: its issues are ordinary. */
+  | { kind: 'none' }
+  /**
+   * No field is named for it, but these hold the workflow's stages: issues with a value in them may
+   * be tasks and are uncertain until the repository is pinned with the field's name.
+   */
+  | { kind: 'unmapped'; names: string[] }
+  /** Its issues may be tasks: they are shown apart, with why. */
+  | { kind: 'uncertain'; message: string }
+
+/** A repository whose new issues the queue lists: one the account owns, or one pinned. */
+export type IncomingRepository = {
+  /** `owner/repo`, on the account's host. */
+  repository: string
+  owned: boolean
+  pinned: boolean
+  /** The workflow field named for it when pinned; null for none. */
+  pinnedField: string | null
+  /** When its issues were last read; null before the first time. */
+  readAt: string | null
+  /** Its first read: issues opened since are new. */
+  baselineAt: string | null
+  /** Null before a read with issues; a confirmed zero needs none. */
+  evidence: WorkflowEvidence | null
+  /** Open issues in the window beyond those read. */
+  partial: boolean
+  /** Why its latest read failed, in the app's words; what was read before stays, unconfirmed. */
+  problem: string | null
+  /** Archived, or with issues off: not read for incoming issues, though pinned. */
+  excluded: 'archived' | 'issues-off' | null
+}
+
+/** A repository the account owns, as discovery listed it. */
+export type OwnedRepository = {
+  /** `owner/repo`. */
+  repository: string
+  fork: boolean
+  archived: boolean
+  issuesEnabled: boolean
+  openIssues: number
+}
+
+/** What the account's incoming issues were read from, and how that went. */
+export type IncomingOverview = {
+  syncedAt: string | null
+  problem: AttentionProblem | null
+  owned: OwnedRepository[]
+  /** How many repositories the account owns; more than `owned.length` when discovery stopped short. */
+  ownedTotal: number
+  repositories: IncomingRepository[]
 }
 
 export type AttentionTriage = {
@@ -111,6 +205,7 @@ export type AttentionSource = {
   /** How many open pull requests GitHub counted, read or not. */
   total: number
   items: AttentionItem[]
+  incoming: IncomingOverview
   /** Set-aside items, by key. */
   triage: Record<string, AttentionTriage>
 }
@@ -145,10 +240,33 @@ export type TriageResult =
   /** gh isn't signed in to that account now, or the pull request left its queue. */
   | { status: 'unavailable' }
 
+type PinRequest = {
+  account: GitHubAccount
+  /** `owner/repo` on the account's host. */
+  repository: string
+  /** The exact name of its workflow field, to tell its tasks apart; null for none. */
+  field: string | null
+}
+
+type UnpinRequest = { account: GitHubAccount; repository: string }
+
+export type PinResult =
+  | { status: 'done' }
+  | { status: 'invalid'; message: string }
+  | { status: 'unavailable' }
+
+export type IssueDetailsResult =
+  | { status: 'read'; details: IssueDetails }
+  | { status: 'unavailable' }
+  | { status: 'failed'; message: string }
+
 export const GITHUB_ATTENTION_CHANNELS = {
   read: 'github-attention:read',
   refresh: 'github-attention:refresh',
-  triage: 'github-attention:triage'
+  triage: 'github-attention:triage',
+  pin: 'github-attention:pin',
+  unpin: 'github-attention:unpin',
+  issueDetails: 'github-attention:issue-details'
 } as const
 
 export type GitHubAttentionApi = {
@@ -158,4 +276,12 @@ export type GitHubAttentionApi = {
   refreshAttention: () => Promise<AttentionView>
   /** Sets an item aside or brings it back, on this machine only; returns the account's triage. */
   triageAttention: (request: TriageRequest) => Promise<TriageResult>
+  /** Tracks a repository's new issues for the account, on this machine only; nothing is asked of GitHub. */
+  pinRepository: (request: PinRequest) => Promise<PinResult>
+  unpinRepository: (request: UnpinRequest) => Promise<PinResult>
+  /** Reads one listed issue's whole body and latest comments. */
+  readIssueDetails: (request: {
+    account: GitHubAccount
+    key: string
+  }) => Promise<IssueDetailsResult>
 }

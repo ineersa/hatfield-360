@@ -178,7 +178,8 @@ function Body({
     case 'empty':
       return (
         <p role="status" className="type-description">
-          Nothing is shown under Needs you here. Open Needs you, or change the scope or search.
+          Nothing under Needs you here can be briefed. Open Needs you, or change the scope, the
+          kinds shown or the search. Unconfirmed issues are never sent.
         </p>
       )
     case 'confirm': {
@@ -191,6 +192,9 @@ function Body({
             runs once in a temporary session, without tools, and changes nothing.
             {preview.omitted > 0
               ? ` ${countedNoun(preview.omitted, 'more item')} under Needs you ${preview.omitted === 1 ? 'is' : 'are'} not sent: a brief covers the ${preview.items.length} most pressing.`
+              : ''}
+            {preview.unconfirmed > 0
+              ? ` ${countedNoun(preview.unconfirmed, 'unconfirmed issue')} under Needs you ${preview.unconfirmed === 1 ? 'is' : 'are'} not sent: the latest read didn’t see ${preview.unconfirmed === 1 ? 'it' : 'them'}.`
               : ''}
           </p>
           <ol aria-label="What would be sent" className="flex flex-col">

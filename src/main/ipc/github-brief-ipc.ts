@@ -11,6 +11,7 @@ import {
   type BriefResult,
   GITHUB_BRIEF_CHANNELS
 } from '../../shared/github-brief-api'
+import type { ItemFilter } from '../../shared/github-attention'
 import { isPlainObject } from '../../shared/plain-object'
 import type { AgentProfile } from '../../shared/agent-api'
 import { agentsStopped } from '../chat/acp-agent-process'
@@ -59,15 +60,19 @@ let quitting = false
 
 const LIMIT = 300
 
+const isFilter = (value: unknown): value is ItemFilter =>
+  value === 'all' || value === 'pull-requests' || value === 'issues'
+
 function checkedRequest(request: unknown): BriefRequest {
   const invalid = new Error('Invalid brief request.')
   if (!isPlainObject(request) || !isPlainObject(request['scope'])) throw invalid
-  const { query } = request
+  const { query, filter } = request
   const { kind, repository } = request['scope']
   if (typeof query !== 'string' || query.length > LIMIT) throw invalid
-  if (kind === 'all' || kind === 'workspace') return { scope: { kind }, query }
+  if (!isFilter(filter)) throw invalid
+  if (kind === 'all' || kind === 'workspace') return { scope: { kind }, filter, query }
   if (kind === 'repository' && typeof repository === 'string' && repository.length <= LIMIT)
-    return { scope: { kind, repository }, query }
+    return { scope: { kind, repository }, filter, query }
   throw invalid
 }
 
@@ -91,32 +96,38 @@ async function briefAgent(): Promise<BriefAgent | { refused: string }> {
 }
 
 /** The snapshot of the request's visible Needs you items, from the queue of the accounts gh confirms now. */
-async function snapshot(
-  request: BriefRequest
-): Promise<
-  | { status: 'ready'; items: BriefItem[]; omitted: number; basis: string; readAt: string }
+async function snapshot(request: BriefRequest): Promise<
+  | {
+      status: 'ready'
+      items: BriefItem[]
+      omitted: number
+      unconfirmed: number
+      basis: string
+      readAt: string
+    }
   | Exclude<BriefPreviewResult, { status: 'ready' }>
 > {
   const view = await readAttention()
   if (view.status !== 'ready')
     return { status: 'unavailable', message: 'gh isn’t signed in, so there is nothing to brief.' }
-  const { entries, omitted } = briefEntries(
+  const { entries, omitted, unconfirmed } = briefEntries(
     view.sources,
-    request.scope,
-    request.query,
+    request,
     view.workspaceRepositories,
     Date.now()
   )
   if (entries.length === 0) return { status: 'empty' }
-  const readTimes = view.sources.flatMap((source) =>
-    source.syncedAt !== null && entries.some((entry) => entry.account === source.account)
-      ? [source.syncedAt]
-      : []
-  )
+  // When each briefed item was read: pull requests and issues are read apart.
+  const readTimes = entries.flatMap(({ account, item }) => {
+    const source = view.sources.find((each) => each.account === account)
+    const readAt = item.kind === 'issue' ? source?.incoming.syncedAt : source?.syncedAt
+    return typeof readAt === 'string' ? [readAt] : []
+  })
   return {
     status: 'ready',
     items: briefItems(entries),
     omitted,
+    unconfirmed,
     basis: briefBasis(view.sources, entries),
     readAt: readTimes.toSorted()[0] ?? ''
   }
@@ -165,6 +176,7 @@ async function preview(sender: Electron.WebContents, raw: unknown): Promise<Brie
       effort: agent.effort,
       items: taken.items,
       omitted: taken.omitted,
+      unconfirmed: taken.unconfirmed,
       readAt: taken.readAt,
       basis: taken.basis
     }

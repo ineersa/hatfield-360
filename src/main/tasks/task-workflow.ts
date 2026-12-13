@@ -138,14 +138,25 @@ export async function taskWorkflowSource(
 /** The workflow field: a single-select issue field and its options. */
 export type WorkflowField = { id: string; name: string; options: { id: string; name: string }[] }
 
+/** An issue field of a repository, of any type. */
+export type IssueField = {
+  type: string
+  id: string
+  name: string
+  options: { id: string; name: string }[]
+}
+
 type IssueFieldPage = {
   viewer: string
-  fields: { type: string; id: string; name: string; options: { id: string; name: string }[] }[]
+  fields: IssueField[]
   /** The cursor of the next page; null on the last. */
   next: string | null
 }
 
-const ISSUE_FIELDS_QUERY = `query($owner:String!,$name:String!,$cursor:String){viewer{login}repository(owner:$owner,name:$name){viewerCanSeeIssueFields issueFields(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{__typename ...on IssueFieldSingleSelect{id name options{id name}}...on IssueFieldMultiSelect{id name}...on IssueFieldText{id name}...on IssueFieldNumber{id name}...on IssueFieldDate{id name}}}}}`
+/** The fields of an issue field node that {@link issueFieldsOf} reads. */
+export const ISSUE_FIELD_NODE = `__typename ...on IssueFieldSingleSelect{id name options{id name}}...on IssueFieldMultiSelect{id name}...on IssueFieldText{id name}...on IssueFieldNumber{id name}...on IssueFieldDate{id name}`
+
+const ISSUE_FIELDS_QUERY = `query($owner:String!,$name:String!,$cursor:String){viewer{login}repository(owner:$owner,name:$name){viewerCanSeeIssueFields issueFields(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{${ISSUE_FIELD_NODE}}}}}`
 
 const text = (value: unknown): value is string => typeof value === 'string'
 
@@ -174,8 +185,14 @@ export function parseIssueFieldPage(json: string): IssueFieldPage | 'hidden' | n
   if (!isPlainObject(pageInfo) || typeof pageInfo['hasNextPage'] !== 'boolean') return null
   const next = pageInfo['hasNextPage'] ? pageInfo['endCursor'] : null
   if (next !== null && !text(next)) return null
-  const fields: IssueFieldPage['fields'] = []
-  for (const node of connection['nodes']) {
+  const fields = issueFieldsOf(connection['nodes'])
+  return fields === null ? null : { viewer: viewer['login'], fields, next }
+}
+
+/** A repository's `issueFields { nodes }` as read; null when any of them isn't in the form asked for. */
+export function issueFieldsOf(nodes: unknown[]): IssueField[] | null {
+  const fields: IssueField[] = []
+  for (const node of nodes) {
     if (!isPlainObject(node) || !text(node['__typename']) || !text(node['id'])) return null
     if (!text(node['name'])) return null
     const options = Array.isArray(node['options']) ? node['options'].map(option) : []
@@ -187,7 +204,7 @@ export function parseIssueFieldPage(json: string): IssueFieldPage | 'hidden' | n
       options: options.filter((each) => each !== null)
     })
   }
-  return { viewer: viewer['login'], fields, next }
+  return fields
 }
 
 /** A workflow field problem, in words for the user. */
