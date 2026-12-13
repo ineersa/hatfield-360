@@ -19,7 +19,7 @@ import {
   OWNED_MAX_PAGES,
   OWNED_QUERY,
   ownedPage,
-  REPOSITORY_NAME,
+  safeRepository,
   storedRepository
 } from './incoming-issues'
 
@@ -43,12 +43,17 @@ type RepositoryState = {
   carried: unknown[]
   /** The workflow field names it was read with. */
   fields: string[]
+  /** Why what is shown of it wasn't confirmed by the latest read; null when it was. */
   problem: string | null
+  /** Archived, or with issues off: nothing of it is read or shown. */
+  excluded: 'archived' | 'issues-off' | null
 }
 
 /** An account's incoming issues as kept: discovery's list and each tracked repository's read. */
 export type IncomingState = {
   syncedAt: string | null
+  /** Why the latest read failed as a whole; nothing shown is confirmed then. Kept across restarts. */
+  problem: AttentionProblem | null
   owned: OwnedRepository[]
   ownedTotal: number
   /** By `owner/repo` in lower case: GitHub names ignore case. */
@@ -57,6 +62,7 @@ export type IncomingState = {
 
 export const NO_INCOMING: IncomingState = {
   syncedAt: null,
+  problem: null,
   owned: [],
   ownedTotal: 0,
   repositories: {}
@@ -67,9 +73,10 @@ const names = (value: unknown): value is string[] => Array.isArray(value) && val
 
 /** Why a pin can't be kept, or null: a name GitHub could have, nothing shaped like a credential. */
 export function pinProblem(repository: unknown, field: unknown): string | null {
-  if (!text(repository) || repository.length > 200 || !REPOSITORY_NAME.test(repository))
-    return 'Name the repository as owner/repo.'
-  if (githubText(repository) !== repository) return 'That repository name looks like a credential.'
+  if (!safeRepository(repository))
+    return text(repository) && githubText(repository) !== repository
+      ? 'That repository name looks like a credential.'
+      : 'Name the repository as owner/repo.'
   if (field === null) return null
   if (!text(field) || field.trim() !== field || field === '' || field.length > 256)
     return 'Name the workflow field exactly, or leave it empty.'
@@ -92,7 +99,7 @@ export function pinsOf(value: unknown): Pin[] {
 function ownedOf(value: unknown): OwnedRepository | null {
   if (!isPlainObject(value)) return null
   const { repository, fork, archived, issuesEnabled, openIssues } = value
-  if (!text(repository) || !REPOSITORY_NAME.test(repository)) return null
+  if (!safeRepository(repository)) return null
   if (typeof fork !== 'boolean' || typeof archived !== 'boolean') return null
   if (typeof issuesEnabled !== 'boolean' || typeof openIssues !== 'number') return null
   return { repository, fork, archived, issuesEnabled, openIssues }
@@ -105,26 +112,36 @@ function carriedNodes(carried: unknown[]): unknown[] {
   return Array.isArray(nodes) ? nodes : []
 }
 
+const EXCLUSIONS = ['archived', 'issues-off'] as const
+
 function repositoryStateOf(value: unknown): RepositoryState | null {
   if (!isPlainObject(value)) return null
   const { repository, owned, baselineAt, readAt, read, carried, fields, problem } = value
-  if (!text(repository) || !REPOSITORY_NAME.test(repository) || typeof owned !== 'boolean')
-    return null
+  if (!safeRepository(repository) || typeof owned !== 'boolean') return null
   if (!text(baselineAt) || Number.isNaN(Date.parse(baselineAt))) return null
   if ((readAt !== null && !text(readAt)) || (problem !== null && !text(problem))) return null
   if (!Array.isArray(carried) || !names(fields)) return null
+  const excluded = EXCLUSIONS.find((each) => each === value['excluded']) ?? null
   // Read back through the kept fields again: nothing else of the file reaches the queue.
-  const stored = read === null ? null : storedRepository(read)
+  const stored = read === null || excluded !== null ? null : storedRepository(read)
   return {
     repository,
     owned,
     baselineAt,
-    readAt: stored === null ? null : readAt,
+    readAt: stored === null && excluded === null ? null : readAt,
     read: stored,
-    carried: carriedNodes(carried),
+    carried: excluded === null ? carriedNodes(carried) : [],
     fields,
-    problem
+    problem: problem === null ? null : githubText(problem),
+    excluded
   }
+}
+
+function problemValue(value: unknown): AttentionProblem | null {
+  if (!isPlainObject(value)) return null
+  const { kind, message } = value
+  if (kind === 'rate-limited' || kind === 'offline') return { kind }
+  return kind === 'failed' && text(message) ? { kind, message: githubText(message) } : null
 }
 
 /** Saved incoming state; a damaged part is dropped, the whole when it isn't one. */
@@ -133,9 +150,12 @@ export function incomingStateOf(value: unknown): IncomingState {
   const { syncedAt, owned, ownedTotal, repositories } = value
   if ((syncedAt !== null && !text(syncedAt)) || !Array.isArray(owned)) return NO_INCOMING
   if (typeof ownedTotal !== 'number' || !isPlainObject(repositories)) return NO_INCOMING
+  const kept = owned.map(ownedOf)
   return {
     syncedAt,
-    owned: owned.map(ownedOf).filter((each) => each !== null),
+    problem: problemValue(value['problem']),
+    owned: kept.filter((each) => each !== null),
+    // A repository dropped as damaged was still counted: discovery reads as incomplete.
     ownedTotal,
     repositories: Object.fromEntries(
       Object.entries(repositories).flatMap(([key, each]) => {
@@ -170,13 +190,174 @@ const problemText = (problem: AttentionProblem): string =>
 const baselineOf = (before: RepositoryState | undefined, now: string): string =>
   before?.read === null || before === undefined ? now : before.baselineAt
 
+/** A tracked repository to read: `owned` as discovery found it, `fields` its workflow field names. */
 type Tracked = { repository: string; owned: boolean; fields: string[] }
+
+const NOT_REACHED =
+  'The latest read of your repositories stopped short of it: what is shown was read before.'
+const INACCESSIBLE = 'The signed-in account can’t read it, or it was renamed, moved or deleted.'
+const UNKNOWN_FORM = 'GitHub answered in a form this app does not know.'
+
+/** A repository nothing is read of: archived, or with issues off. */
+const excludedState = (
+  entry: Tracked,
+  before: RepositoryState | undefined,
+  excluded: 'archived' | 'issues-off',
+  now: string
+): RepositoryState => ({
+  repository: entry.repository,
+  owned: entry.owned,
+  baselineAt: baselineOf(before, now),
+  readAt: now,
+  read: null,
+  carried: [],
+  fields: entry.fields,
+  problem: null,
+  excluded
+})
+
+/**
+ * What a refresh reads, from what discovery found (`owned`, of `total`), the pins and what was read
+ * before: repositories it settles without asking GitHub (archived or issues off; a confirmed zero
+ * open issues; owned ones a discovery stopping short didn't reach, kept unconfirmed), and those to
+ * read. A pin is read whatever discovery reached, unless discovery found it archived or issues off.
+ */
+export function incomingPlan(input: {
+  owned: readonly OwnedRepository[]
+  total: number
+  previous: IncomingState
+  pins: readonly Pin[]
+  /** The workflow field the workspace's settings name for `owner/repo` in lower case. */
+  workspaceFields: ReadonlyMap<string, string>
+  now: string
+}): { repositories: Record<string, RepositoryState>; toRead: Tracked[] } {
+  const { owned, previous, pins, workspaceFields, now } = input
+  const pinned = new Map(pins.map((pin) => [pin.repository.toLowerCase(), pin]))
+  const discovered = new Set(owned.map((each) => each.repository.toLowerCase()))
+  const complete = owned.length >= input.total
+  const fieldsFor = (name: string): string[] => {
+    const named = [
+      pinned.get(name.toLowerCase())?.field ?? null,
+      workspaceFields.get(name.toLowerCase()) ?? null
+    ]
+    return [...new Set(named.filter((each) => each !== null))]
+  }
+  const repositories: Record<string, RepositoryState> = {}
+  const toRead: Tracked[] = []
+  for (const each of owned) {
+    const key = each.repository.toLowerCase()
+    const entry = { repository: each.repository, owned: true, fields: fieldsFor(each.repository) }
+    const before = previous.repositories[key]
+    if (each.archived || !each.issuesEnabled) {
+      // Listed only while pinned, so its pin can be seen and taken off.
+      if (pinned.has(key))
+        repositories[key] = excludedState(
+          entry,
+          before,
+          each.archived ? 'archived' : 'issues-off',
+          now
+        )
+      continue
+    }
+    if (each.openIssues > 0) {
+      toRead.push(entry)
+      continue
+    }
+    // Discovery counted none open: closed and converted ones go, and the baseline starts now.
+    repositories[key] = {
+      repository: each.repository,
+      owned: true,
+      baselineAt: baselineOf(before, now),
+      readAt: now,
+      read: NO_ISSUES,
+      carried: [],
+      fields: entry.fields,
+      problem: null,
+      excluded: null
+    }
+  }
+  for (const [key, pin] of pinned) {
+    if (discovered.has(key)) continue
+    const before = previous.repositories[key]
+    toRead.push({
+      repository: pin.repository,
+      owned: !complete && before?.owned === true,
+      fields: fieldsFor(pin.repository)
+    })
+  }
+  // Owned repositories a discovery stopping short didn't reach keep what was read, unconfirmed.
+  if (!complete)
+    for (const [key, state] of Object.entries(previous.repositories))
+      if (state.owned && !discovered.has(key) && !pinned.has(key))
+        repositories[key] = { ...state, problem: NOT_REACHED }
+  return { repositories, toRead }
+}
+
+/**
+ * A tracked repository after its batch was read: `read` as kept, null when GitHub couldn't give
+ * it; `failed` when the whole batch failed. What can't be confirmed keeps what was read before,
+ * with why.
+ */
+export function repositoryRead(input: {
+  account: GitHubAccount
+  entry: Tracked
+  before: RepositoryState | undefined
+  read: Record<string, unknown> | null
+  failed: string | null
+  now: string
+}): RepositoryState {
+  const { account, entry, before, read, now } = input
+  const key = entry.repository.toLowerCase()
+  const kept = (problem: string): RepositoryState => ({
+    repository: before?.repository ?? entry.repository,
+    owned: entry.owned,
+    baselineAt: before?.baselineAt ?? now,
+    readAt: before?.readAt ?? null,
+    read: before?.read ?? null,
+    carried: before?.carried ?? [],
+    fields: before?.fields ?? entry.fields,
+    problem,
+    excluded: before?.excluded ?? null
+  })
+  if (input.failed !== null) return kept(input.failed)
+  const name = read?.['nameWithOwner']
+  if (read === null || !safeRepository(name) || name.toLowerCase() !== key)
+    return kept(INACCESSIBLE)
+  const { isArchived, hasIssuesEnabled } = read
+  if (typeof isArchived !== 'boolean' || typeof hasIssuesEnabled !== 'boolean')
+    return kept(UNKNOWN_FORM)
+  const named = { ...entry, repository: name }
+  if (isArchived) return excludedState(named, before, 'archived', now)
+  if (!hasIssuesEnabled) return excludedState(named, before, 'issues-off', now)
+  const baselineAt = baselineOf(before, now)
+  const issues = incomingIssues({
+    account,
+    repository: name,
+    read,
+    carried: [],
+    fields: entry.fields,
+    baselineAt,
+    confirmed: true
+  })
+  if (issues === null) return kept(UNKNOWN_FORM)
+  return {
+    repository: name,
+    owned: entry.owned,
+    baselineAt,
+    readAt: now,
+    read,
+    carried: carriedOver(before?.read ?? null, before?.carried ?? [], read, issues.partial),
+    fields: entry.fields,
+    problem: null,
+    excluded: null
+  }
+}
 
 /**
  * Reads the account's incoming issues: the repositories it owns (forks with issues on included,
  * archived ones and those without issues left out) and those pinned, in batches of
- * {@link ISSUE_BATCH}. A repository discovery counts no open issues in isn't asked: that is its
- * confirmed read. A repository whose read fails keeps what was read before, flagged.
+ * {@link ISSUE_BATCH} (see {@link incomingPlan}). A repository whose read fails keeps what was read
+ * before, flagged.
  */
 export async function refreshIncoming(
   gh: string,
@@ -184,10 +365,9 @@ export async function refreshIncoming(
   account: GitHubAccount,
   previous: IncomingState,
   pins: readonly Pin[],
-  /** The workflow field the workspace's settings name for `owner/repo` in lower case. */
   workspaceFields: ReadonlyMap<string, string>,
   now: string
-): Promise<IncomingState | { problem: AttentionProblem }> {
+): Promise<IncomingState | { failed: AttentionProblem }> {
   const owned: OwnedRepository[] = []
   let total = 0
   let after: string | null = null
@@ -201,57 +381,23 @@ export async function refreshIncoming(
       `query=${OWNED_QUERY}`,
       ...(after === null ? [] : ['-f', `after=${after}`])
     ])
-    if (run.exitCode !== 0 || run.timedOut) return { problem: problemOf(run) }
+    if (run.exitCode !== 0 || run.timedOut) return { failed: problemOf(run) }
     const read = ownedPage(run.stdout)
     if (read === null || read.viewer !== account.login)
-      return { problem: { kind: 'failed', message: UNKNOWN_ANSWER } }
+      return { failed: { kind: 'failed', message: UNKNOWN_ANSWER } }
     owned.push(...read.repositories)
     total = read.total
     after = read.next
     if (after === null) break
   }
-  const tracked = new Map<string, Tracked>()
-  const fieldsFor = (name: string, pinned: string | null): string[] => {
-    const named = [pinned, workspaceFields.get(name.toLowerCase()) ?? null]
-    return [...new Set(named.filter((each) => each !== null))]
-  }
-  const ownedNames = new Set(owned.map((each) => each.repository.toLowerCase()))
-  for (const pin of pins)
-    tracked.set(pin.repository.toLowerCase(), {
-      repository: pin.repository,
-      owned: ownedNames.has(pin.repository.toLowerCase()),
-      fields: fieldsFor(pin.repository, pin.field)
-    })
-  const repositories: Record<string, RepositoryState> = {}
-  // With discovery stopping short, repositories it didn't reach keep what was read of them.
-  if (owned.length < total)
-    for (const [key, state] of Object.entries(previous.repositories))
-      if (state.owned && !ownedNames.has(key)) repositories[key] = state
-  const toRead: Tracked[] = []
-  for (const each of owned) {
-    const key = each.repository.toLowerCase()
-    if (each.archived || !each.issuesEnabled) continue
-    const entry = tracked.get(key) ?? {
-      repository: each.repository,
-      owned: true,
-      fields: fieldsFor(each.repository, null)
-    }
-    tracked.set(key, entry)
-    if (each.openIssues > 0 || pins.some((pin) => pin.repository.toLowerCase() === key)) continue
-    // Discovery counted none open: closed and converted ones go, and the baseline starts now.
-    repositories[key] = {
-      repository: each.repository,
-      owned: true,
-      baselineAt: baselineOf(previous.repositories[key], now),
-      readAt: now,
-      read: NO_ISSUES,
-      carried: [],
-      fields: entry.fields,
-      problem: null
-    }
-  }
-  for (const [key, entry] of tracked) if (repositories[key] === undefined) toRead.push(entry)
-
+  const { repositories, toRead } = incomingPlan({
+    owned,
+    total,
+    previous,
+    pins,
+    workspaceFields,
+    now
+  })
   for (let start = 0; start < toRead.length; start += ISSUE_BATCH) {
     const batch = toRead.slice(start, start + ISSUE_BATCH)
     const run = await runGh(gh, cwd, [
@@ -277,58 +423,31 @@ export async function refreshIncoming(
         : answer.viewer === account.login
           ? null
           : UNKNOWN_ANSWER
-    batch.forEach((each, index) => {
-      const key = each.repository.toLowerCase()
-      const before = previous.repositories[key]
-      const kept = (problem: string): RepositoryState => ({
-        repository: before?.repository ?? each.repository,
-        owned: each.owned,
-        baselineAt: before?.baselineAt ?? now,
-        readAt: before?.readAt ?? null,
-        read: before?.read ?? null,
-        carried: before?.carried ?? [],
-        fields: before?.fields ?? each.fields,
-        problem
-      })
-      const read = failed === null ? (answer?.repositories[index] ?? null) : null
-      if (failed !== null) {
-        repositories[key] = kept(failed)
-        return
-      }
-      const name = read?.['nameWithOwner']
-      if (read === null || !text(name) || name.toLowerCase() !== key) {
-        repositories[key] = kept(
-          'The signed-in account can’t read it, or it was renamed, moved or deleted.'
-        )
-        return
-      }
-      const baselineAt = baselineOf(before, now)
-      const issues = incomingIssues({
+    batch.forEach((entry, index) => {
+      const key = entry.repository.toLowerCase()
+      repositories[key] = repositoryRead({
         account,
-        repository: name,
-        read,
-        carried: [],
-        fields: each.fields,
-        baselineAt,
-        confirmed: true
+        entry,
+        before: previous.repositories[key],
+        read: failed === null ? (answer?.repositories[index] ?? null) : null,
+        failed,
+        now
       })
-      if (issues === null) {
-        repositories[key] = kept('GitHub answered in a form this app does not know.')
-        return
-      }
-      repositories[key] = {
-        repository: name,
-        owned: each.owned,
-        baselineAt,
-        readAt: now,
-        read,
-        carried: carriedOver(before?.read ?? null, before?.carried ?? [], read, issues.partial),
-        fields: each.fields,
-        problem: null
-      }
     })
   }
-  return { syncedAt: now, owned, ownedTotal: total, repositories }
+  return { syncedAt: now, problem: null, owned, ownedTotal: total, repositories }
+}
+
+/**
+ * The state with a repository unpinned: one tracked only for its pin (not owned, or archived or
+ * with issues off) goes at once, whatever a read under way or failing says.
+ */
+export function withoutPin(state: IncomingState, repository: string): IncomingState {
+  const key = repository.toLowerCase()
+  const each = state.repositories[key]
+  if (each === undefined || (each.owned && each.excluded === null)) return state
+  const { [key]: _gone, ...repositories } = state.repositories
+  return { ...state, repositories }
 }
 
 /** Whether the latest read saw everything: every owned repository, every tracked one, in full. */
@@ -336,39 +455,41 @@ export function incomingComplete(state: IncomingState, account: GitHubAccount): 
   return (
     state.syncedAt !== null &&
     state.owned.length >= state.ownedTotal &&
+    state.problem === null &&
     Object.values(state.repositories).every(
       (each) =>
-        each.problem === null &&
-        each.read !== null &&
-        incomingIssues({
-          account,
-          repository: each.repository,
-          read: each.read,
-          carried: each.carried,
-          fields: each.fields,
-          baselineAt: each.baselineAt,
-          confirmed: true
-        })?.partial === false
+        each.excluded !== null ||
+        (each.problem === null &&
+          each.read !== null &&
+          incomingIssues({
+            account,
+            repository: each.repository,
+            read: each.read,
+            carried: each.carried,
+            fields: each.fields,
+            baselineAt: each.baselineAt,
+            confirmed: true
+          })?.partial === false)
     )
   )
 }
 
 /**
- * The account's incoming issues and what they were read from. `stale` when the latest refresh as
- * a whole failed: nothing listed was confirmed by it.
+ * The account's incoming issues and what they were read from. When the latest read failed as a
+ * whole, or failed for a repository, what is listed of it isn't confirmed.
  */
 export function incomingView(
   account: GitHubAccount,
   state: IncomingState,
-  pins: readonly Pin[],
-  problem: AttentionProblem | null
+  pins: readonly Pin[]
 ): { items: IssueItem[]; overview: IncomingOverview } {
+  const { problem } = state
   const items: IssueItem[] = []
   const repositories: IncomingRepository[] = []
   const pinned = new Map(pins.map((pin) => [pin.repository.toLowerCase(), pin]))
   for (const [key, each] of Object.entries(state.repositories)) {
     const read =
-      each.read === null
+      each.read === null || each.excluded !== null
         ? null
         : incomingIssues({
             account,
@@ -391,7 +512,10 @@ export function incomingView(
       partial: read?.partial ?? false,
       problem:
         each.problem ??
-        (each.read !== null && read === null ? 'What was read of it can’t be shown.' : null)
+        (each.read !== null && each.excluded === null && read === null
+          ? 'What was read of it can’t be shown.'
+          : null),
+      excluded: each.excluded
     })
   }
   // Pins not read yet are listed too, so a new one shows before the next refresh.
@@ -406,7 +530,8 @@ export function incomingView(
         baselineAt: null,
         evidence: null,
         partial: false,
-        problem: null
+        problem: null,
+        excluded: null
       })
   return {
     items,

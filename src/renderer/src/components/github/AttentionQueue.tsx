@@ -12,7 +12,12 @@ import {
   useAttentionView,
   useGitHubAttentionStore
 } from '@/state/github-attention-store'
-import { type ItemFilter, queueGroups, type QueueEntry } from '../../../../shared/github-attention'
+import {
+  counted,
+  type ItemFilter,
+  queueGroups,
+  type QueueEntry
+} from '../../../../shared/github-attention'
 import type { AttentionSource } from '../../../../shared/github-attention-api'
 import { AttentionRow } from './AttentionRow'
 
@@ -23,6 +28,21 @@ const SECTIONS: { section: QueueSection; title: string }[] = [
   { section: 'uncertain', title: 'May be tasks' },
   { section: 'set-aside', title: 'Reviewed and snoozed' }
 ]
+
+/**
+ * How many rows a section counts: issues the latest read didn't confirm are shown, marked, but
+ * not counted, and said apart.
+ */
+function SectionCount({ entries }: { entries: readonly QueueEntry[] }): React.JSX.Element {
+  const confirmed = entries.filter((entry) => counted(entry.item)).length
+  const unconfirmed = entries.length - confirmed
+  return (
+    <span className="type-hint">
+      {confirmed}
+      {unconfirmed > 0 ? ` · ${unconfirmed} unconfirmed` : ''}
+    </span>
+  )
+}
 
 function Notice({
   tone,
@@ -233,14 +253,30 @@ export function AttentionQueue(): React.JSX.Element {
     open(section) ? groups[section] : []
   )
   const shownCount = SECTIONS.reduce((sum, { section }) => sum + groups[section].length, 0)
-  const everyItem = sources.reduce((sum, source) => sum + source.items.length, 0)
+  const everyItem = sources.reduce(
+    (sum, source) =>
+      sum +
+      source.items.filter(
+        (item) => filter === 'all' || (filter === 'issues') === (item.kind === 'issue')
+      ).length,
+    0
+  )
   const things =
     filter === 'issues'
       ? 'incoming issues'
       : filter === 'pull-requests'
         ? 'open pull requests'
         : 'open pull requests or incoming issues'
-  const neverRead = sources.length > 0 && sources.every((source) => source.syncedAt === null)
+  const unreadIssues =
+    filter !== 'pull-requests' && sources.some((source) => source.incoming.syncedAt === null)
+  // Pull requests and issues are read apart: what the filter shows may not have been read yet.
+  const neverRead =
+    sources.length > 0 &&
+    sources.every(
+      (source) =>
+        (filter === 'issues' || source.syncedAt === null) &&
+        (filter === 'pull-requests' || source.incoming.syncedAt === null)
+    )
   const scopeLabel =
     scope.kind === 'all'
       ? 'All tracked'
@@ -373,7 +409,7 @@ export function AttentionQueue(): React.JSX.Element {
               : searching
                 ? `Nothing matches “${query.trim()}”.`
                 : everyItem === 0
-                  ? `No ${things}.`
+                  ? `No ${things}${unreadIssues ? '; incoming issues haven’t been read yet' : ''}.`
                   : scope.kind === 'workspace'
                     ? `No ${things} in this workspace’s repositories.`
                     : `No ${things} here.`}
@@ -400,7 +436,7 @@ export function AttentionQueue(): React.JSX.Element {
                     aria-hidden
                   />
                   {title}
-                  <span className="type-hint">{entries.length}</span>
+                  <SectionCount entries={entries} />
                 </button>
               </h2>
               {shown && section === 'uncertain' ? (

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  attentionStale,
   compareAttention,
   needsYouByRepository,
   queueGroups,
@@ -206,6 +207,20 @@ describe('incoming issues in the queue', () => {
     expect(Object.values(issues).flatMap(numbers)).toEqual([20, 23, 21, 22])
     const pullRequests = queueGroups(sources, { kind: 'all' }, 'pull-requests', '', [], NOW)
     expect(Object.values(pullRequests).flatMap(numbers)).toEqual([1])
+  })
+})
+
+describe('attentionStale', () => {
+  it('reads again when either pull requests or issues were never read or not for 5 minutes', () => {
+    const fresh = source([])
+    const at = (syncedAt: string | null, issues: string | null) => [
+      { ...fresh, syncedAt, incoming: { ...fresh.incoming, syncedAt: issues } }
+    ]
+    const now = Date.parse('2026-12-13T11:04:00Z')
+    expect(attentionStale(at('2026-12-13T11:00:00Z', '2026-12-13T11:00:00Z'), now)).toBe(false)
+    // A cache from before issues were read: pull requests fresh, issues never.
+    expect(attentionStale(at('2026-12-13T11:00:00Z', null), now)).toBe(true)
+    expect(attentionStale(at('2026-12-13T11:00:00Z', '2026-12-13T10:58:00Z'), now)).toBe(true)
   })
 })
 

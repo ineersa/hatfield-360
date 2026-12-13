@@ -40,7 +40,14 @@ const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
 /** `owner/repo`, as GitHub names repositories. */
-export const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+
+/**
+ * Whether `name` is a repository name this app keeps, shows, sends over IPC or asks GitHub about:
+ * `owner/repo`, and nothing in it shaped like a credential (a token can fit GitHub's name rules).
+ */
+export const safeRepository = (name: unknown): name is string =>
+  text(name) && name.length <= 200 && REPOSITORY_NAME.test(name) && githubText(name) === name
 
 function parse(json: string): unknown {
   try {
@@ -50,7 +57,10 @@ function parse(json: string): unknown {
   }
 }
 
-/** One page of {@link OWNED_QUERY}'s answer, only the fields asked for; null when it isn't one. */
+/**
+ * One page of {@link OWNED_QUERY}'s answer, only the fields asked for; null when it isn't one.
+ * A repository whose name is shaped like a credential is left out, and not counted in `total`.
+ */
 export function ownedPage(json: string): {
   viewer: string
   total: number
@@ -65,13 +75,21 @@ export function ownedPage(json: string): {
   const { totalCount, pageInfo, nodes } = list
   if (!count(totalCount) || !isPlainObject(pageInfo) || !Array.isArray(nodes)) return null
   const repositories: OwnedRepository[] = []
+  let refused = 0
   for (const node of nodes) {
     if (!isPlainObject(node)) return null
     const { nameWithOwner, isFork, isArchived, hasIssuesEnabled, issues } = node
     const open = isPlainObject(issues) ? issues['totalCount'] : null
     if (
-      !text(nameWithOwner) ||
-      !REPOSITORY_NAME.test(nameWithOwner) ||
+      text(nameWithOwner) &&
+      REPOSITORY_NAME.test(nameWithOwner) &&
+      !safeRepository(nameWithOwner)
+    ) {
+      refused++
+      continue
+    }
+    if (
+      !safeRepository(nameWithOwner) ||
       typeof isFork !== 'boolean' ||
       typeof isArchived !== 'boolean' ||
       typeof hasIssuesEnabled !== 'boolean' ||
@@ -88,7 +106,7 @@ export function ownedPage(json: string): {
   }
   const cursor = pageInfo['endCursor']
   const next = pageInfo['hasNextPage'] === true && text(cursor) ? cursor : null
-  return { viewer: viewer['login'], total: totalCount, next, repositories }
+  return { viewer: viewer['login'], total: totalCount - refused, next, repositories }
 }
 
 /** Repositories read per request: one `gh` call for each batch, never one per repository. */
@@ -107,7 +125,7 @@ export function issuesQuery(repositories: number): string {
   const aliases = indexes
     .map((index) => `r${index}:repository(owner:$o${index},name:$n${index}){...incoming}`)
     .join('')
-  return `query(${variables}){viewer{login}${aliases}}fragment incoming on Repository{nameWithOwner viewerCanSeeIssueFields issueFields(first:100){pageInfo{hasNextPage}nodes{${ISSUE_FIELD_NODE}}}issues(states:OPEN,first:${ISSUES_READ},orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number title body createdAt author{__typename login}issueFieldValues(first:20){pageInfo{hasNextPage}nodes{...on IssueFieldSingleSelectValue{name optionId field{...on IssueFieldSingleSelect{id}}}}}comments(last:3){totalCount nodes{author{__typename login}createdAt}}}}}`
+  return `query(${variables}){viewer{login}${aliases}}fragment incoming on Repository{nameWithOwner isArchived hasIssuesEnabled viewerCanSeeIssueFields issueFields(first:100){pageInfo{hasNextPage}nodes{${ISSUE_FIELD_NODE}}}issues(states:OPEN,first:${ISSUES_READ},orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number title body createdAt author{__typename login}issueFieldValues(first:20){pageInfo{hasNextPage}nodes{...on IssueFieldSingleSelectValue{name optionId field{...on IssueFieldSingleSelect{id}}}}}comments(last:3){totalCount nodes{author{__typename login}createdAt}}}}}`
 }
 
 const FIELDS: Shape = {
@@ -137,6 +155,8 @@ const issueShape = (content: 'body' | 'excerpt'): Shape => ({
 const STORED_ISSUE = issueShape('excerpt')
 const STORED_REPOSITORY: Shape = {
   nameWithOwner: 'value',
+  isArchived: 'value',
+  hasIssuesEnabled: 'value',
   viewerCanSeeIssueFields: 'value',
   issueFields: FIELDS,
   issues: { totalCount: 'value', nodes: STORED_ISSUE }
@@ -216,20 +236,23 @@ const uncertain = (message: string): Evidence => ({
   summary: { kind: 'uncertain', message }
 })
 
-/** How the repository's tasks are told apart, from its fields and the names given for it. */
-function evidenceOf(
-  repository: Record<string, unknown>,
-  names: readonly string[]
-): Evidence | null {
-  if (repository['viewerCanSeeIssueFields'] === false)
+/**
+ * How the repository's tasks are told apart, from its fields and the names given for it. Fields it
+ * couldn't see, read in full, or read in a form this app knows say nothing: all its issues may be
+ * tasks.
+ */
+function evidenceOf(repository: Record<string, unknown>, names: readonly string[]): Evidence {
+  const visible = repository['viewerCanSeeIssueFields']
+  if (visible === false)
     return uncertain('The signed-in account can’t see this repository’s issue fields.')
   const read = repository['issueFields']
   const nodes = isPlainObject(read) ? read['nodes'] : null
   const pageInfo = isPlainObject(read) ? read['pageInfo'] : null
-  if (!Array.isArray(nodes) || !isPlainObject(pageInfo)) return null
-  const fields = issueFieldsOf(nodes)
-  if (fields === null) return null
-  if (pageInfo['hasNextPage'] === true) return uncertain('It has more issue fields than were read.')
+  const more = isPlainObject(pageInfo) ? pageInfo['hasNextPage'] : null
+  const fields = Array.isArray(nodes) ? issueFieldsOf(nodes) : null
+  if (visible !== true || fields === null || typeof more !== 'boolean')
+    return uncertain('Its issue fields couldn’t be read.')
+  if (more) return uncertain('It has more issue fields than were read.')
   const named: WorkflowField[] = []
   for (const name of names) {
     const field = workflowField(fields, name)
@@ -256,14 +279,42 @@ function evidenceOf(
   }
 }
 
-/** Whether an issue is a task, may be one, or is an ordinary issue. */
+/**
+ * An issue's field values when they were read in a form that says something: a value of another
+ * kind of field comes back empty, a single-select's names its field.
+ */
+function readValues(values: unknown): { nodes: unknown[]; more: boolean } | null {
+  const nodes = isPlainObject(values) ? values['nodes'] : null
+  const pageInfo = isPlainObject(values) ? values['pageInfo'] : null
+  const more = isPlainObject(pageInfo) ? pageInfo['hasNextPage'] : null
+  if (!Array.isArray(nodes) || typeof more !== 'boolean') return null
+  const known = nodes.every(
+    (node) =>
+      isPlainObject(node) &&
+      (Object.keys(node).length === 0 ||
+        (text(node['name']) &&
+          text(node['optionId']) &&
+          isPlainObject(node['field']) &&
+          text(node['field']['id'])))
+  )
+  return known ? { nodes, more } : null
+}
+
+/**
+ * Whether an issue is a task, may be one, or is an ordinary issue. A stage or CANCELLED in a named
+ * field is a task; anything else in one (an option it doesn't have, two values), a value in an
+ * unnamed field holding the stages, values not all read or not readable may be.
+ */
 function membership(values: unknown, evidence: Evidence): 'task' | 'uncertain' | 'none' {
   if (evidence.summary.kind === 'uncertain') return 'uncertain'
-  if (evidence.named.some((field) => workflowStageOf(values, field) !== null)) return 'task'
-  if (evidence.unmapped.some((field) => workflowStageOf(values, field) !== null)) return 'uncertain'
-  // Values past those read may hold the workflow's.
-  const pageInfo = isPlainObject(values) ? values['pageInfo'] : null
-  return isPlainObject(pageInfo) && pageInfo['hasNextPage'] === true ? 'uncertain' : 'none'
+  const read = readValues(values)
+  if (read === null) return 'uncertain'
+  const stages = evidence.named.map((field) => workflowStageOf(read.nodes, field))
+  if (stages.some((stage) => stage !== null && stage !== 'unknown')) return 'task'
+  if (stages.includes('unknown')) return 'uncertain'
+  if (evidence.unmapped.some((field) => workflowStageOf(read.nodes, field) !== null))
+    return 'uncertain'
+  return read.more ? 'uncertain' : 'none'
 }
 
 /**
@@ -289,7 +340,6 @@ export function incomingIssues(input: {
   if (issues === null) return null
   const evidence =
     issues.nodes.length === 0 && input.carried.length === 0 ? null : evidenceOf(read, input.fields)
-  if (evidence === null && (issues.nodes.length > 0 || input.carried.length > 0)) return null
   const since = Date.parse(baselineAt) - RECENT_MS
   const items: IssueItem[] = []
   const seen = new Set<number>()

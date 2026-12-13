@@ -23,8 +23,10 @@ import { projectRepositories } from '../../shared/project-repositories'
 import { writeFileAtomic } from '../files/atomic-write'
 import { findGh, originOnGitHub, runGh } from '../git/review'
 import { worktreeStore } from '../git/worktree-store'
-import { type TaskWorkflowSource, taskWorkflowSource } from '../tasks/task-workflow'
-import { ISSUE_DETAILS_QUERY, issueDetails } from './incoming-issues'
+import type { PinnedTaskSource } from '../tasks/task-board'
+import { taskWorkflowSource } from '../tasks/task-workflow'
+import { githubText } from './github-text'
+import { ISSUE_DETAILS_QUERY, issueDetails, safeRepository } from './incoming-issues'
 import {
   incomingComplete,
   type IncomingState,
@@ -36,7 +38,8 @@ import {
   pinProblem,
   pinsOf,
   problemOf,
-  refreshIncoming
+  refreshIncoming,
+  withoutPin
 } from './incoming-sources'
 import {
   ATTENTION_MAX_PAGES,
@@ -71,9 +74,8 @@ const accountKey = (account: GitHubAccount): string => `${account.host} ${accoun
 
 let accounts: Map<string, AccountState> | null = null
 let loading: Promise<Map<string, AccountState>> | null = null
-/** Why each account's latest refresh failed, pull requests and issues apart; not kept across restarts. */
+/** Why each account's latest pull request read failed; not kept across restarts (issues keep theirs). */
 const problems = new Map<string, AttentionProblem>()
-const incomingProblems = new Map<string, AttentionProblem>()
 /** The refresh running for each account, which another one joins instead of reading again. */
 const refreshing = new Map<string, Promise<void>>()
 let writing: Promise<void> = Promise.resolve()
@@ -230,8 +232,11 @@ async function workspaceRepositories(): Promise<string[]> {
     .filter((repository) => repository.status === 'git')
     .map((repository) => repository.folder)
   const remotes = await mapWithConcurrency(folders, 4, originOnGitHub)
+  // A name shaped like a credential is never passed on.
   const names = remotes.flatMap((remote) =>
-    remote === null ? [] : [`${remote.host}/${remote.owner}/${remote.repo}`]
+    remote === null || !safeRepository(`${remote.owner}/${remote.repo}`)
+      ? []
+      : [`${remote.host}/${remote.owner}/${remote.repo}`]
   )
   return [...new Set(names)]
 }
@@ -244,12 +249,7 @@ function itemsOf(state: AccountState): {
   const { account } = state
   return {
     pullRequests: attentionItems(state.pages, account),
-    incoming: incomingView(
-      account,
-      state.incoming,
-      state.pins,
-      incomingProblems.get(accountKey(account)) ?? null
-    )
+    incoming: incomingView(account, state.incoming, state.pins)
   }
 }
 
@@ -275,8 +275,7 @@ const UNKNOWN_ANSWER = 'GitHub answered for another account, or in a form this a
 function pruneTriage(state: AccountState): void {
   const { pullRequests, incoming } = itemsOf(state)
   if (pullRequests === null || pullRequests.items.length < pullRequests.total) return
-  if (problems.has(accountKey(state.account)) || incomingProblems.has(accountKey(state.account)))
-    return
+  if (problems.has(accountKey(state.account))) return
   if (!incomingComplete(state.incoming, state.account)) return
   const keys = new Set([...pullRequests.items, ...incoming.items].map((item) => item.key))
   state.triage = Object.fromEntries(Object.entries(state.triage).filter(([key]) => keys.has(key)))
@@ -293,7 +292,9 @@ async function workspaceWorkflowFields(): Promise<Map<string, string>> {
   )
   return new Map(
     sources.flatMap((source) =>
-      source === null
+      source === null ||
+      !safeRepository(`${source.owner}/${source.repo}`) ||
+      githubText(source.field) !== source.field
         ? []
         : [[`${source.host}/${source.owner}/${source.repo}`.toLowerCase(), source.field]]
     )
@@ -330,16 +331,22 @@ async function refreshIssues(gh: string, account: GitHubAccount): Promise<void> 
       workspaceFields,
       new Date().toISOString()
     )
-    if ('problem' in read) {
-      incomingProblems.set(accountKey(account), read.problem)
+    // Pins may have changed while it read: the state is taken again.
+    const state = stateFor(states, account)
+    if ('failed' in read) {
+      // Kept with what was read before, so it still says so after a restart.
+      states.set(accountKey(account), {
+        ...state,
+        incoming: { ...state.incoming, problem: read.failed }
+      })
       return
     }
-    incomingProblems.delete(accountKey(account))
-    const state = stateFor(states, account)
+    // A repository unpinned meanwhile went with its pin: this read doesn't bring it back.
     const pinned = new Set(state.pins.map((pin) => pin.repository.toLowerCase()))
-    // A repository unpinned meanwhile goes now, whatever else the next read finds.
     const repositories = Object.fromEntries(
-      Object.entries(read.repositories).filter(([key, each]) => each.owned || pinned.has(key))
+      Object.entries(read.repositories).filter(
+        ([key, each]) => (each.owned && each.excluded === null) || pinned.has(key)
+      )
     )
     states.set(accountKey(account), { ...state, incoming: { ...read, repositories } })
     if (samePins(before.pins, state.pins)) return
@@ -515,13 +522,21 @@ export async function pinRepository(request: unknown, pinned: boolean): Promise<
   const pins = pinned
     ? [...others, { repository, field: typeof field === 'string' ? field : null }]
     : others
-  states.set(accountKey(account), { ...state, pins })
+  states.set(accountKey(account), {
+    ...state,
+    pins,
+    // An unpinned repository's issues go now, even if no read follows.
+    incoming: pinned ? state.incoming : withoutPin(state.incoming, repository)
+  })
   await save(states)
   return { status: 'done' }
 }
 
-/** The workflow task sources pinned with a field, for the Tasks view's All tracked. */
-export async function trackedTaskSources(): Promise<TaskWorkflowSource[]> {
+/**
+ * The workflow task sources pinned with a field, for the Tasks view's All tracked, each with the
+ * login it was pinned for: read under another account, it shows nothing.
+ */
+export async function trackedTaskSources(): Promise<PinnedTaskSource[]> {
   const gh = await findGh(homedir())
   const signedIn = gh === null ? [] : await signedInAccounts(gh)
   if (!Array.isArray(signedIn)) return []
@@ -531,7 +546,7 @@ export async function trackedTaskSources(): Promise<TaskWorkflowSource[]> {
       const [owner, repo] = pin.repository.split('/')
       return pin.field === null || owner === undefined || repo === undefined
         ? []
-        : [{ host: account.host, owner, repo, field: pin.field }]
+        : [{ source: { host: account.host, owner, repo, field: pin.field }, viewer: account.login }]
     })
   )
 }

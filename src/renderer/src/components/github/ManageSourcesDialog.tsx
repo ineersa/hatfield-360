@@ -16,11 +16,15 @@ import type {
   PinResult
 } from '../../../../shared/github-attention-api'
 
+const quoted = (names: readonly string[]): string => names.map((name) => `“${name}”`).join(', ')
+
 /** How the repository's tasks are told from incoming issues, as last read. */
 function evidenceLine(each: IncomingRepository, now: number): string {
   const read =
     each.readAt === null ? 'Not read yet' : `Read ${agoText(Date.parse(each.readAt), now)}`
   const { evidence } = each
+  if (each.excluded !== null)
+    return `${each.excluded === 'archived' ? 'Archived' : 'Issues are off'}: its issues aren’t read`
   const how =
     evidence === null
       ? each.readAt === null
@@ -29,9 +33,13 @@ function evidenceLine(each: IncomingRepository, now: number): string {
       : evidence.kind === 'none'
         ? 'no workflow field: its recent issues are incoming'
         : evidence.kind === 'fields'
-          ? `tasks are those with a value in ${evidence.names.map((name) => `“${name}”`).join(', ')}`
+          ? `tasks are those with a value in ${quoted(evidence.names)}${
+              evidence.unmapped.length > 0
+                ? `; ${quoted(evidence.unmapped)} also holds the workflow’s stages, so issues with a value in it may be tasks`
+                : ''
+            }`
           : evidence.kind === 'unmapped'
-            ? `${evidence.names.map((name) => `“${name}”`).join(', ')} holds the workflow’s stages but isn’t named: issues with a value in it may be tasks`
+            ? `${quoted(evidence.names)} holds the workflow’s stages but isn’t named: issues with a value in it may be tasks`
             : evidence.message
   return [read, how, each.partial ? 'more recent issues than were read' : null]
     .filter((part) => part !== null)
@@ -68,7 +76,10 @@ function AccountSources({
     return result?.status === 'done'
   }
   const tracked = new Set(incoming.repositories.map((each) => each.repository.toLowerCase()))
-  const skipped = incoming.owned.filter((each) => each.archived || !each.issuesEnabled)
+  // A pinned one is listed with the tracked ones, where its pin can be taken off.
+  const skipped = incoming.owned.filter(
+    (each) => (each.archived || !each.issuesEnabled) && !tracked.has(each.repository.toLowerCase())
+  )
   const prefix = `${account.host}/`
   const untrackedWorkspace = workspace.flatMap((name) =>
     name.toLowerCase().startsWith(prefix) && !tracked.has(name.slice(prefix.length).toLowerCase())
@@ -108,7 +119,14 @@ function AccountSources({
       </p>
       <ul aria-label="Tracked repositories" className="flex flex-col border-t border-separator">
         {incoming.repositories.map((each) => {
-          const unmapped = each.evidence?.kind === 'unmapped' ? each.evidence.names : []
+          const unmapped =
+            each.evidence?.kind === 'unmapped'
+              ? each.evidence.names
+              : each.evidence?.kind === 'fields'
+                ? each.evidence.unmapped
+                : []
+          // A pin names one field: naming another would replace it, so that is left to the form.
+          const replaces = each.pinnedField !== null && unmapped.length > 0
           return (
             <li
               key={each.repository}
@@ -127,8 +145,14 @@ function AccountSources({
                 {each.problem === null ? null : (
                   <span className="type-description text-error">{each.problem}</span>
                 )}
+                {replaces ? (
+                  <span className="type-description">
+                    Its pin names “{each.pinnedField}”; to name another field instead, pin it again
+                    below with that field.
+                  </span>
+                ) : null}
               </span>
-              {unmapped.map((name) => (
+              {(replaces ? [] : unmapped).map((name) => (
                 <Button
                   key={name}
                   size="xs"

@@ -159,6 +159,8 @@ export type IncomingRepository = {
   partial: boolean
   /** Why its latest read failed, in the app's words; what was read before stays, unconfirmed. */
   problem: string | null
+  /** Archived, or with issues off: not read for incoming issues, though pinned. */
+  excluded: 'archived' | 'issues-off' | null
 }
 
 /** A repository the account owns, as discovery listed it. */

@@ -27,7 +27,7 @@ import {
 import { cn } from '@/lib/class-names'
 import { countedNoun } from '@/lib/counted-noun'
 import { agoText, elapsedSince } from '@/lib/elapsed-time'
-import { useGitHubAttentionStore } from '@/state/github-attention-store'
+import { detailsKey, useGitHubAttentionStore } from '@/state/github-attention-store'
 import type {
   AttentionItem,
   AttentionReason,
@@ -156,9 +156,12 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
   const { label, Icon, tone } =
     item.kind === 'issue' && item.workflow === 'uncertain'
       ? { label: 'May be a task', Icon: CircleHelp, tone: 'text-warning' }
-      : quiet
-        ? { label: `Quiet for ${days} days`, Icon: Clock, tone: 'text-muted-foreground' }
-        : REASONS[item.reason]
+      : item.kind === 'issue' && !item.confirmed
+        ? // Not claimed new: the latest read didn't see it.
+          { label: 'Unconfirmed issue', Icon: CircleDot, tone: 'text-muted-foreground' }
+        : quiet
+          ? { label: `Quiet for ${days} days`, Icon: Clock, tone: 'text-muted-foreground' }
+          : REASONS[item.reason]
   const detailsId = `attention-details-${item.key}`
   const Chevron = expanded ? ChevronDown : ChevronRight
   return (
@@ -398,11 +401,13 @@ function IssueDetailsView({
   now: number
   onTriage: (action: TriageAction) => void
 }): React.JSX.Element {
-  const details = useGitHubAttentionStore((state) => state.details[item.key])
+  const details = useGitHubAttentionStore((state) => state.details[detailsKey(account, item.key)])
   const readDetails = useGitHubAttentionStore((state) => state.readDetails)
+  // Each view applied drops the details: they are read again, as they may be gone or changed.
+  const missing = details === undefined
   useEffect(() => {
-    void readDetails(account, item.key)
-  }, [account, item.key, readDetails])
+    if (missing) void readDetails(account, item.key)
+  }, [account, item.key, readDetails, missing])
   const read = details !== undefined && details !== 'reading' && details.status === 'read'
   const body = read ? details.details.body : item.excerpt
   const responses = read ? details.details.responses.toReversed() : []

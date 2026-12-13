@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import {
+  attentionStale,
   inWorkspace,
   type ItemFilter,
   repositoryOf,
@@ -16,9 +17,6 @@ import type {
   TriageAction
 } from '../../../shared/github-attention-api'
 import { useTaskScopeKey } from './task-board-store'
-
-/** A queue read longer ago than this is read again when the GitHub view opens. */
-const STALE_AFTER_MS = 5 * 60_000
 
 /** How often ages, Quiet and snoozes are judged again while the view is open; GitHub isn't read. */
 const CLOCK_MS = 60_000
@@ -39,8 +37,10 @@ type GitHubAttentionState = {
   scope: QueueScope
   filter: ItemFilter
   query: string
-  /** Issues' details by key, as read on expanding them; dropped with the view. */
+  /** Issues' details by {@link detailsKey}, as read on expanding them; dropped with each view applied. */
   details: Record<string, IssueDetailsResult | 'reading'>
+  /** Counts the views applied: details read for an earlier one are dropped when they arrive. */
+  generation: number
   selected: string | null
   expanded: string | null
   collapsed: Record<QueueSection, boolean>
@@ -89,6 +89,10 @@ type GitHubAttentionState = {
 
 /** Each opening of the view; an answer for an earlier one is dropped. */
 let session = 0
+
+/** An issue's details belong to the account they were read for, not only to the issue's key. */
+export const detailsKey = (account: GitHubAccount, key: string): string =>
+  `${account.host} ${account.login} ${key}`
 /** View requests in the order they were made, and the latest whose answer is shown. */
 let issued = 0
 let applied = 0
@@ -103,10 +107,7 @@ const sameAccount = (a: GitHubAccount, b: GitHubAccount): boolean =>
   a.host === b.host && a.login === b.login
 
 const stale = (view: AttentionView, now: number): boolean =>
-  view.status === 'ready' &&
-  view.sources.some(
-    (source) => source.syncedAt === null || now - Date.parse(source.syncedAt) > STALE_AFTER_MS
-  )
+  view.status === 'ready' && attentionStale(view.sources, now)
 
 export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) => {
   /** Applies a view, dropping a repository filter, selection or undo it no longer has. */
@@ -133,8 +134,10 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
         undo !== null && sources.some((source) => sameAccount(source.account, undo.account))
           ? undo
           : null,
-      // What was read may have changed: an expanded issue reads its details again.
-      details: {}
+      // What was read may have changed, or be another account's: an expanded issue reads its
+      // details again, and answers to reads under way are dropped.
+      details: {},
+      generation: get().generation + 1
     })
   }
 
@@ -171,6 +174,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     filter: 'all',
     query: '',
     details: {},
+    generation: 0,
     selected: null,
     expanded: null,
     collapsed: {
@@ -198,7 +202,8 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
         expanded: null,
         undo: null,
         focus: null,
-        details: {}
+        details: {},
+        generation: get().generation + 1
       })
     },
     follow: (scopeKey) => {
@@ -279,16 +284,18 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     },
     focused: (key) => set({ focus: null, ...(key === null ? {} : { selected: key }) }),
     readDetails: async (account, key) => {
-      if (get().details[key] !== undefined) return
-      const opened = session
-      set({ details: { ...get().details, [key]: 'reading' } })
+      const id = detailsKey(account, key)
+      if (get().details[id] !== undefined) return
+      const { generation } = get()
+      set({ details: { ...get().details, [id]: 'reading' } })
       let result: IssueDetailsResult
       try {
         result = await window.desktop.readIssueDetails({ account, key })
       } catch {
         result = { status: 'failed', message: 'The issue couldn’t be read.' }
       }
-      if (opened === session) set({ details: { ...get().details, [key]: result } })
+      // A view applied meanwhile (a refresh, another account, the view closing) drops it.
+      if (get().generation === generation) set({ details: { ...get().details, [id]: result } })
     },
     pin: async (account, repository, field, pinned) => {
       const opened = session
@@ -301,7 +308,11 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
         result = { status: 'invalid', message: 'The repository couldn’t be changed.' }
       }
       if (opened !== session) return null
-      if (result.status === 'done') void get().refresh()
+      if (result.status === 'done') {
+        // An unpinned repository's issues are gone from what main keeps: show that before reading.
+        await request(() => window.desktop.readAttention())
+        void get().refresh()
+      }
       return result
     },
     tick: (now) => set({ now }),

@@ -161,9 +161,26 @@ export function queueGroups(
 }
 
 /**
- * How many items need the user, by `host/owner/repo`: what the side panel counts. An issue the
- * latest read didn't confirm shows, marked, but isn't counted: it may be closed or a task by now.
+ * Whether a shown item counts: an issue the latest read didn't confirm shows, marked, but isn't
+ * counted, as it may be closed or a task by now.
  */
+export const counted = (item: AttentionItem): boolean => item.kind !== 'issue' || item.confirmed
+
+/** A queue read this long ago is read again when the view opens. */
+const STALE_AFTER_MS = 5 * 60_000
+
+/**
+ * Whether an account's pull requests or incoming issues were never read, or not for a while: each
+ * is judged on its own, so a cache from before issues were read counts as unread.
+ */
+export const attentionStale = (sources: readonly AttentionSource[], now: number): boolean =>
+  sources.some((source) =>
+    [source.syncedAt, source.incoming.syncedAt].some(
+      (syncedAt) => syncedAt === null || now - Date.parse(syncedAt) > STALE_AFTER_MS
+    )
+  )
+
+/** How many items need the user, by `host/owner/repo`: what the side panel counts. */
 export function needsYouByRepository(
   sources: readonly AttentionSource[],
   now: number
@@ -174,7 +191,7 @@ export function needsYouByRepository(
       const repository = repositoryOf(item)
       const needed =
         attentionGroup(item, now) === 'needs-you' &&
-        !(item.kind === 'issue' && !item.confirmed) &&
+        counted(item) &&
         !setAside(source.triage[item.key], item, now)
           ? 1
           : 0

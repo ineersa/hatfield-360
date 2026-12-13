@@ -140,9 +140,14 @@ export function GitHubPanel(): React.JSX.Element {
             {sources.map((source) => (
               <li key={`${source.account.host} ${source.account.login}`} className="break-words">
                 {source.account.login} · {source.account.host}
+                {/* Pull requests and issues are read, and fail, apart. */}
                 {source.syncedAt === null
-                  ? ' · not read yet'
-                  : ` · synced ${agoText(Date.parse(source.syncedAt), now)}`}
+                  ? ' · pull requests not read yet'
+                  : ` · pull requests synced ${agoText(Date.parse(source.syncedAt), now)}`}
+                {source.incoming.syncedAt === null
+                  ? ' · issues not read yet'
+                  : ` · issues synced ${agoText(Date.parse(source.incoming.syncedAt), now)}`}
+                {source.incoming.problem === null ? '' : ' (latest read failed)'}
                 {` · ${source.incoming.repositories.length} ${source.incoming.repositories.length === 1 ? 'repository' : 'repositories'} tracked`}
               </li>
             ))}

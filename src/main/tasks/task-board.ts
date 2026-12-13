@@ -205,11 +205,16 @@ export function parseTasks(
 const repositoryId = (source: TaskWorkflowSource): string =>
   `${source.host === 'github.com' ? '' : `${source.host}/`}${source.owner}/${source.repo}`
 
+/** A repository pinned in the GitHub view with its workflow field, for the account (`viewer`) that pinned it. */
+export type PinnedTaskSource = { source: TaskWorkflowSource; viewer: string }
+
 type Configured = {
   source: TaskWorkflowSource
   root: string
   projects: string[]
   pinned: boolean
+  /** The only account its tasks may be read as: a pinned-only repository's. */
+  viewer: string | null
 }
 
 async function readRepository(configured: Configured, name: string): Promise<TaskRepository> {
@@ -234,6 +239,14 @@ async function readRepository(configured: Configured, name: string): Promise<Tas
   const resolved = await resolveWorkflowField(gh, root, source)
   if ('problem' in resolved) return { ...base, status: 'problem', ...resolved, viewer: null }
   const { viewer } = resolved
+  if (configured.viewer !== null && viewer !== configured.viewer)
+    return {
+      ...base,
+      status: 'problem',
+      problem: 'account-changed',
+      message: 'It was pinned for another gh account than the one signed in now.',
+      viewer: null
+    }
   const run = await runGh(gh, root, [
     'api',
     'graphql',
@@ -290,7 +303,7 @@ const REPOSITORY_READS = 4
  */
 export async function readTaskBoard(
   folders: readonly string[],
-  pins: readonly TaskWorkflowSource[] = [],
+  pins: readonly PinnedTaskSource[] = [],
   home?: string
 ): Promise<TaskBoard> {
   const repositories = new Map<string, Configured>()
@@ -312,14 +325,21 @@ export async function readTaskBoard(
     const key = repositoryId(source).toLowerCase()
     const known = repositories.get(key)
     if (known === undefined)
-      repositories.set(key, { source, root: folder, projects: [project], pinned: false })
+      repositories.set(key, {
+        source,
+        root: folder,
+        projects: [project],
+        pinned: false,
+        viewer: null
+      })
     else if (!known.projects.includes(project)) known.projects.push(project)
   }
-  for (const source of pins) {
+  for (const { source, viewer } of pins) {
     const key = repositoryId(source).toLowerCase()
     const known = repositories.get(key)
+    // A workspace project's repository is read as the workspace reads it.
     if (known === undefined)
-      repositories.set(key, { source, root: home ?? homedir(), projects: [], pinned: true })
+      repositories.set(key, { source, root: home ?? homedir(), projects: [], pinned: true, viewer })
     else known.pinned = true
   }
   const configured = [...repositories.values()]

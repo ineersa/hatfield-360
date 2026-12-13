@@ -32,6 +32,8 @@ type Node = {
   author?: string | null
   values?: ReturnType<typeof value>[]
   moreValues?: boolean
+  /** The issue's field values as GitHub would answer, in place of `values`; undefined leaves them out. */
+  rawValues?: unknown
   comments?: { author: string; createdAt: string }[]
 }
 const issueNode = (node: Node) => ({
@@ -40,10 +42,10 @@ const issueNode = (node: Node) => ({
   body: `It breaks.\n\nSecond paragraph ${node.number}.`,
   createdAt: node.createdAt,
   author: node.author === null ? null : { __typename: 'User', login: node.author ?? 'lin' },
-  issueFieldValues: {
-    pageInfo: { hasNextPage: node.moreValues ?? false },
-    nodes: node.values ?? []
-  },
+  issueFieldValues:
+    'rawValues' in node
+      ? node.rawValues
+      : { pageInfo: { hasNextPage: node.moreValues ?? false }, nodes: node.values ?? [] },
   comments: {
     totalCount: node.comments?.length ?? 0,
     nodes: (node.comments ?? []).map((comment) => ({
@@ -96,6 +98,10 @@ const summary = (repository: Record<string, unknown>, fields: string[] = []) =>
   shown(repository, { fields })?.items.map(
     (item) => `${item.number}:${item.reason}:${item.workflow}`
   )
+
+/** How the issues read with a `Workflow` field named are told apart. */
+const workflow = (repository: Record<string, unknown>) =>
+  shown(repository, { fields: ['Workflow'] })?.items.map((item) => item.workflow)
 
 describe('incomingIssues', () => {
   it('shows on the first read only issues opened in the 7 days before it, as recent, others’ only; new ones after', () => {
@@ -169,6 +175,33 @@ describe('incomingIssues', () => {
     expect(summary(unread, ['Workflow'])).toEqual(['1:recent-issue:uncertain'])
   })
 
+  it('never takes missing, malformed or unknown field evidence for an ordinary issue', () => {
+    const nodes = [{ number: 1, createdAt: '2026-12-12T08:00:00Z' }]
+    const fields = [field('F1', 'Workflow')]
+    // Fields GitHub didn't give, or didn't say whether the account may see.
+    expect(summary({ ...read(nodes), issueFields: null })).toEqual(['1:recent-issue:uncertain'])
+    const { viewerCanSeeIssueFields: _visible, ...unsaid } = read(nodes)
+    expect(summary(unsaid)).toEqual(['1:recent-issue:uncertain'])
+    // An issue's values missing, or one in a form this app doesn't know.
+    const issue = (values: unknown) =>
+      read([{ number: 1, createdAt: '2026-12-12T08:00:00Z', rawValues: values }], { fields })
+    expect(workflow(issue(undefined))).toEqual(['uncertain'])
+    expect(workflow(issue({ nodes: [] }))).toEqual(['uncertain'])
+    expect(
+      workflow(issue({ pageInfo: { hasNextPage: false }, nodes: [{ name: 'TODO' }] }))
+    ).toEqual(['uncertain'])
+    // A named field's option it doesn't have may be a task; CANCELLED is one.
+    const option = (name: string) =>
+      issue({
+        pageInfo: { hasNextPage: false },
+        nodes: [{ name, optionId: `F1-${name}`, field: { id: 'F1' } }]
+      })
+    expect(workflow(option('ARCHIVED'))).toEqual(['uncertain'])
+    expect(workflow(option('CANCELLED'))).toEqual([])
+    // Another field's value comes back empty: it says nothing about tasks.
+    expect(workflow(issue({ pageInfo: { hasNextPage: false }, nodes: [{}] }))).toEqual(['none'])
+  })
+
   it('takes a confirmed zero as a read with nothing to show', () => {
     expect(shown(NO_ISSUES)).toEqual({ items: [], evidence: null, partial: false })
   })
@@ -239,7 +272,34 @@ describe('issuesAnswer', () => {
   })
 })
 
+/** An owned repository node as discovery answers it. */
+const ownedNode = (name: string) => ({
+  nameWithOwner: name,
+  isFork: false,
+  isArchived: false,
+  hasIssuesEnabled: true,
+  issues: { totalCount: 1 }
+})
+
 describe('ownedPage', () => {
+  it('leaves out, and doesn’t count, a repository named like a credential', () => {
+    const json = JSON.stringify({
+      data: {
+        viewer: {
+          login: 'ada',
+          repositories: {
+            totalCount: 2,
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [ownedNode(`ada/ghp_${'x'.repeat(36)}`), ownedNode('ada/tool')]
+          }
+        }
+      }
+    })
+    const page = ownedPage(json)
+    expect(page?.total).toBe(1)
+    expect(page?.repositories.map((each) => each.repository)).toEqual(['ada/tool'])
+  })
+
   it('lists the account’s repositories with what decides whether their issues are read', () => {
     const json = JSON.stringify({
       data: {
