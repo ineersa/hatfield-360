@@ -190,11 +190,12 @@ const COLUMNS = 'grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3'
 export function TaskBoard(): React.JSX.Element {
   const key = useTaskScopeKey()
   const state = useTaskBoardStore()
-  const { open, follow, refresh, scope, query, hideDone, groupByProject } = state
-  // Tasks show once the signed-in account has been confirmed since the view opened.
+  const { open, follow, close, refresh, scope, query, hideDone, groupByProject } = state
+  // Tasks show once the signed-in account has been confirmed since the view opened, for this scope.
+  const verified = state.verified && state.key === key
   const repositories = useMemo(
-    () => (state.verified ? state.repositories : []),
-    [state.verified, state.repositories]
+    () => (verified ? state.repositories : []),
+    [verified, state.repositories]
   )
   const [selected, setSelected] = useState<string | null>(null)
   // The card the details were opened from gets the focus back when they close.
@@ -213,6 +214,7 @@ export function TaskBoard(): React.JSX.Element {
     if (key === null) follow(null)
     else open(key)
   }, [key, open, follow])
+  useEffect(() => close, [close])
 
   const byId = useMemo(
     () => new Map(repositories.map((repository) => [repository.id, repository])),
@@ -237,13 +239,13 @@ export function TaskBoard(): React.JSX.Element {
   const syncedAt = fresh.length === 0 ? null : Math.max(...fresh)
 
   let content: React.ReactNode
-  if (!state.verified && state.error === null)
+  if (!verified && state.error === null)
     content = (
       <EmptyState title="Reading tasks…">
         <Spinner />
       </EmptyState>
     )
-  else if (!state.verified) content = null
+  else if (!verified) content = null
   else if (scoped?.status === 'problem')
     content = (
       <EmptyState title={`${scoped.name}’s tasks couldn’t be read`}>
@@ -261,7 +263,8 @@ export function TaskBoard(): React.JSX.Element {
         </p>
       </EmptyState>
     )
-  else if (!listed) content = null
+  // Every project in scope failed: their notices say why.
+  else if (listed.length === 0) content = null
   else if (ordered.length === 0 && query.trim() !== '')
     content = (
       <EmptyState title={`No ${partial ? 'shown ' : ''}tasks match “${query.trim()}”`}>

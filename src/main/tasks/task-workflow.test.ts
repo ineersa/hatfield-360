@@ -104,6 +104,18 @@ describe('taskWorkflowSettings', () => {
       taskWorkflowSettings([workflow('      repository: a/b\n      workflow_field: [x]\n')])
     ).toThrow('task_workflow.workflow_field is not a field name.')
   })
+
+  it('refuses a repository or field that looks like a credential, before anything is asked', () => {
+    const fakeToken = `ghp_${'Zz9Yy8Xx7W'.repeat(4)}`
+    expect(() => taskWorkflowSettings([workflow(`      repository: acme/${fakeToken}\n`)])).toThrow(
+      'task_workflow.repository looks like a credential.'
+    )
+    expect(() =>
+      taskWorkflowSettings([
+        workflow(`      repository: a/b\n      workflow_field: ${fakeToken}\n`)
+      ])
+    ).toThrow('task_workflow.workflow_field looks like a credential.')
+  })
 })
 
 describe('taskWorkflowSource', () => {

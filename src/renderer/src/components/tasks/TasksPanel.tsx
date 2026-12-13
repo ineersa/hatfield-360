@@ -54,9 +54,13 @@ export function TasksPanel(): React.JSX.Element {
   const key = useTaskScopeKey()
   const follow = useTaskBoardStore((state) => state.follow)
   useEffect(() => follow(key), [key, follow])
-  const verified = useTaskBoardStore((state) => state.verified)
-  const repositories = useTaskBoardStore((state) => state.repositories)
-  const unconfigured = useTaskBoardStore((state) => state.unconfigured)
+  // Nothing of another scope's board, nor tasks not yet confirmed for the signed-in account.
+  const current = useTaskBoardStore((state) => state.key === key)
+  const verified = useTaskBoardStore((state) => state.verified) && current
+  const read = useTaskBoardStore((state) => state.repositories)
+  const repositories = verified ? read : []
+  const listedUnconfigured = useTaskBoardStore((state) => state.unconfigured)
+  const unconfigured = current ? listedUnconfigured : []
   const scope = useTaskBoardStore((state) => state.scope)
   const hideDone = useTaskBoardStore((state) => state.hideDone)
   const setScope = useTaskBoardStore((state) => state.setScope)

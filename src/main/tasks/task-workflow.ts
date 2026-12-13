@@ -9,6 +9,7 @@ import {
   WORKFLOW_STAGES,
   type WorkflowStage
 } from '../../shared/task-board-api'
+import { githubText } from '../github/github-text'
 import { GH_TIMEOUT_MS, type GhRun, runGh, SIGNED_OUT_EXIT } from '../git/review'
 
 /** The repository whose issues are a project's tasks, and the issue field that holds their stage. */
@@ -103,6 +104,11 @@ export function taskWorkflowSettings(texts: readonly string[]): TaskWorkflowSour
     throw new Error('task_workflow.repository is not [HOST/]OWNER/REPO.')
   if (typeof field !== 'string' || field.trim() === '' || field.length > 256)
     throw new Error('task_workflow.workflow_field is not a field name.')
+  // Both are sent to GitHub and shown: a credential pasted into either goes no further.
+  if (typeof repository !== 'string' || githubText(repository) !== repository)
+    throw new Error('task_workflow.repository looks like a credential.')
+  if (githubText(field) !== field)
+    throw new Error('task_workflow.workflow_field looks like a credential.')
   const host = (named?.['host'] ?? 'github.com').toLowerCase()
   // gh signs its requests with the user's token: only GitHub's own hosts are asked.
   if (host !== 'github.com' && !/^[a-z0-9-]+\.ghe\.com$/.test(host))

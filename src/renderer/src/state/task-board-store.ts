@@ -24,6 +24,8 @@ type TaskBoardState = {
   open: (key: string) => void
   /** Forgets a board read for another scope, without reading. */
   follow: (key: string | null) => void
+  /** The view closed: its tasks wait for the next open's confirmed read, and reads under way are dropped. */
+  close: () => void
   refresh: () => void
   setScope: (scope: string | null) => void
   setQuery: (query: string) => void
@@ -93,6 +95,10 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
       read(key)
     },
     follow,
+    close: () => {
+      reading++
+      set({ verified: false, loading: false })
+    },
     refresh: () => {
       const { key } = get()
       if (key !== null) read(key)
