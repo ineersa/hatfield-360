@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest'
+import { githubText } from './github-text'
+
+// Synthetic values in the shapes real credentials take; none is or was a credential.
+const FAKE_PAT = `ghp_${'A1b2C3d4E5'.repeat(4)}`
+const FAKE_FINE_GRAINED = `github_pat_${'11AAAAAAA0'.repeat(3)}_${'xYz9'.repeat(10)}`
+const FAKE_JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJleGFtcGxlIn0.c2lnbmF0dXJlLWV4YW1wbGU'
+
+describe('githubText', () => {
+  it('replaces token-shaped strings, keeping the words around them', () => {
+    expect(githubText(`Set GH_TOKEN=${FAKE_PAT} before running.`)).toBe(
+      'Set GH_TOKEN=[redacted] before running.'
+    )
+    expect(githubText(`${FAKE_FINE_GRAINED} and ${FAKE_JWT}`)).toBe('[redacted] and [redacted]')
+    expect(githubText(`Authorization: Bearer ${'q'.repeat(32)}`)).toBe(
+      'Authorization: Bearer [redacted]'
+    )
+    expect(
+      githubText(
+        'key:\n-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\nend'
+      )
+    ).toBe('key:\n[redacted]\nend')
+  })
+
+  it('drops URL credentials and signing parameters, leaving the link usable', () => {
+    expect(githubText('Clone https://user:s3cret@github.com/acme/app.git now')).toBe(
+      'Clone https://github.com/acme/app.git now'
+    )
+    expect(
+      githubText(
+        '[log](https://bucket.example.com/run.log?X-Amz-Credential=AK%2F1&X-Amz-Signature=abc123&page=2)'
+      )
+    ).toBe(
+      '[log](https://bucket.example.com/run.log?X-Amz-Credential=[redacted]&X-Amz-Signature=[redacted]&page=2)'
+    )
+    expect(githubText('https://example.com/cb?state=ok&access_token=abc#top')).toBe(
+      'https://example.com/cb?state=ok&access_token=[redacted]#top'
+    )
+  })
+
+  it('leaves ordinary issue text, branch names and long text whole', () => {
+    const text = `## Plan\n\nRename \`task/issue-210\`; see https://github.com/acme/app/pull/7?w=1.\n${'word '.repeat(2000)}`
+    expect(githubText(text)).toBe(text)
+  })
+})
