@@ -300,33 +300,50 @@ async function workspaceWorkflowFields(): Promise<Map<string, string>> {
   )
 }
 
-/** Reads the account's incoming issues and keeps them; a failure keeps what was read before. */
+/** How often an issues read starts over for pins changed while it ran, before it settles for what it read. */
+const PIN_RETRIES = 3
+
+const samePins = (a: readonly Pin[], b: readonly Pin[]): boolean =>
+  a.length === b.length &&
+  a.every((pin, index) => pin.repository === b[index]?.repository && pin.field === b[index]?.field)
+
+/**
+ * Reads the account's incoming issues and keeps them; a failure keeps what was read before. Pins
+ * changed while it read (a refresh started for them joins this one) make it read again.
+ */
 async function refreshIssues(gh: string, account: GitHubAccount): Promise<void> {
   const [states, fields] = await Promise.all([load(), workspaceWorkflowFields()])
-  const before = stateFor(states, account)
   const prefix = `${account.host}/`
   const workspaceFields = new Map(
     [...fields].flatMap(([name, field]) =>
       name.startsWith(prefix) ? [[name.slice(prefix.length), field] as const] : []
     )
   )
-  const read = await refreshIncoming(
-    gh,
-    homedir(),
-    account,
-    before.incoming,
-    before.pins,
-    workspaceFields,
-    new Date().toISOString()
-  )
-  if ('problem' in read) {
-    incomingProblems.set(accountKey(account), read.problem)
-    return
+  for (let attempt = 0; attempt < PIN_RETRIES; attempt++) {
+    const before = stateFor(states, account)
+    const read = await refreshIncoming(
+      gh,
+      homedir(),
+      account,
+      before.incoming,
+      before.pins,
+      workspaceFields,
+      new Date().toISOString()
+    )
+    if ('problem' in read) {
+      incomingProblems.set(accountKey(account), read.problem)
+      return
+    }
+    incomingProblems.delete(accountKey(account))
+    const state = stateFor(states, account)
+    const pinned = new Set(state.pins.map((pin) => pin.repository.toLowerCase()))
+    // A repository unpinned meanwhile goes now, whatever else the next read finds.
+    const repositories = Object.fromEntries(
+      Object.entries(read.repositories).filter(([key, each]) => each.owned || pinned.has(key))
+    )
+    states.set(accountKey(account), { ...state, incoming: { ...read, repositories } })
+    if (samePins(before.pins, state.pins)) return
   }
-  incomingProblems.delete(accountKey(account))
-  // Pins may have changed while it read: the state is taken again.
-  const state = stateFor(states, account)
-  states.set(accountKey(account), { ...state, incoming: read })
 }
 
 /** Reads the account's pull requests, at most {@link ATTENTION_MAX_PAGES} pages, and keeps them. */
