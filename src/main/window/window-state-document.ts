@@ -52,10 +52,12 @@ export function parseShellLayout(value: unknown): ShellLayout | null {
   if (!agents || !files || !git) return null
   // Layouts saved before Find in Files lack its panel; it starts as a new one would.
   const search = panels.search === undefined ? DEFAULT_PANEL : sidePanel(panels.search)
-  if (!search) return null
+  // Likewise for those saved before Tasks.
+  const tasks = panels.tasks === undefined ? DEFAULT_PANEL : sidePanel(panels.tasks)
+  if (!search || !tasks) return null
   return {
     activeView: value.activeView,
-    panels: { agents, files, search, git },
+    panels: { agents, files, search, git, tasks },
     // Layouts saved before the panel existed lack it, and shouldn't lose their side panels for it.
     notificationsWidth:
       panelWidth(value.notificationsWidth) ?? DEFAULT_SHELL_LAYOUT.notificationsWidth,

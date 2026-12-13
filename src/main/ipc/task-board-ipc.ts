@@ -1,0 +1,18 @@
+import { projectRepositories } from '../../shared/project-repositories'
+import { TASK_BOARD_CHANNELS } from '../../shared/task-board-api'
+import { worktreeStore } from '../git/worktree-store'
+import { readTaskBoard } from '../tasks/task-board'
+import { handleTrusted } from './trusted-ipc'
+import { worktreesListed } from './worktree-ipc'
+
+export function registerTaskBoardIpc(): void {
+  // The folders come from the open workspace, never from the renderer.
+  handleTrusted(TASK_BOARD_CHANNELS.read, async () => {
+    await worktreesListed()
+    const folders = worktreeStore.view().flatMap((project) => {
+      const repositories = projectRepositories(project).map((repository) => repository.folder)
+      return repositories.length > 0 ? repositories : [project.folder]
+    })
+    return readTaskBoard(folders)
+  })
+}

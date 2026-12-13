@@ -1,0 +1,117 @@
+import { FolderGit2, Layers, Lock, TriangleAlert } from 'lucide-react'
+import { HidePanelButton } from '@/components/shell/HidePanelButton'
+import { cn } from '@/lib/class-names'
+import { type BoardRepository, useTaskBoardStore } from '@/state/task-board-store'
+import { shownStages } from './visible-tasks'
+
+/** The tasks the board shows of a repository unfiltered: those read, Done's left out when hidden. */
+const taskCount = (repository: BoardRepository, hideDone: boolean): number =>
+  repository.status === 'listed'
+    ? shownStages(hideDone).reduce((sum, stage) => sum + repository.stages[stage].tasks.length, 0)
+    : 0
+
+function ScopeRow({
+  label,
+  count,
+  selected,
+  problem,
+  icon,
+  onSelect
+}: {
+  label: string
+  count: number | null
+  selected: boolean
+  problem?: string
+  icon: React.ReactNode
+  onSelect: () => void
+}): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      title={problem}
+      onClick={onSelect}
+      className={cn(
+        'type-tree-row flex h-tree-row w-full items-center gap-2 rounded-component px-2 text-left hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+        selected && 'bg-selection-inactive hover:bg-selection-inactive'
+      )}
+    >
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {problem === undefined ? null : (
+        <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-label={problem} />
+      )}
+      {count === null ? null : <span className="type-hint tabular-nums">{count}</span>}
+    </button>
+  )
+}
+
+/** The Tasks side panel: which of the workspace's projects the board shows. */
+export function TasksPanel(): React.JSX.Element {
+  const repositories = useTaskBoardStore((state) => state.repositories)
+  const unconfigured = useTaskBoardStore((state) => state.unconfigured)
+  const scope = useTaskBoardStore((state) => state.scope)
+  const hideDone = useTaskBoardStore((state) => state.hideDone)
+  const setScope = useTaskBoardStore((state) => state.setScope)
+  const total = repositories.reduce((sum, repository) => sum + taskCount(repository, hideDone), 0)
+
+  return (
+    <>
+      <div className="flex h-panel-header shrink-0 items-center gap-1 pt-1 pr-2 pl-4">
+        <h2 className="type-panel-title flex-1 truncate">Tasks</h2>
+        <HidePanelButton view="tasks" />
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-2">
+        <div role="group" aria-labelledby="tasks-scope" className="flex flex-col gap-0.5">
+          <h3 id="tasks-scope" className="type-group-label px-2 pb-1">
+            Scope
+          </h3>
+          <ScopeRow
+            label="Current workspace"
+            count={total}
+            selected={scope === null}
+            icon={<Layers className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+            onSelect={() => setScope(null)}
+          />
+        </div>
+        {repositories.length === 0 ? null : (
+          <div role="group" aria-labelledby="tasks-projects" className="flex flex-col gap-0.5">
+            <h3 id="tasks-projects" className="type-group-label px-2 pb-1">
+              Projects
+            </h3>
+            {repositories.map((repository) => (
+              <ScopeRow
+                key={repository.id}
+                label={repository.name}
+                count={repository.status === 'listed' ? taskCount(repository, hideDone) : null}
+                selected={scope === repository.id}
+                {...(repository.status === 'problem' ? { problem: repository.message } : {})}
+                icon={<FolderGit2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+                onSelect={() => setScope(repository.id)}
+              />
+            ))}
+          </div>
+        )}
+        {unconfigured.length === 0 ? null : (
+          <div role="group" aria-labelledby="tasks-unconfigured" className="flex flex-col gap-1">
+            <h3 id="tasks-unconfigured" className="type-group-label px-2 pb-1">
+              Without a task workflow
+            </h3>
+            {unconfigured.map((project) => (
+              <p key={project.name} className="flex flex-col px-2">
+                <span className="type-tree-row truncate text-muted-foreground">{project.name}</span>
+                {project.problem === null ? null : (
+                  <span className="type-hint text-warning">{project.problem}</span>
+                )}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
+      <p className="type-hint flex shrink-0 items-center gap-2 border-t border-separator px-4 py-2">
+        <Lock className="size-3.5" aria-hidden />
+        Read-only workflow
+      </p>
+    </>
+  )
+}

@@ -1,0 +1,306 @@
+import type { Stats } from 'node:fs'
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { parse } from 'yaml'
+import { isPlainObject } from '../../shared/plain-object'
+import type { TaskSourceProblem, WorkflowStage } from '../../shared/task-board-api'
+import { GH_TIMEOUT_MS, type GhRun, runGh, SIGNED_OUT_EXIT } from '../git/review'
+
+/** The repository whose issues are a project's tasks, and the issue field that holds their stage. */
+export type TaskWorkflowSource = { host: string; owner: string; repo: string; field: string }
+
+/** Settings files are small; a bigger one is refused unread rather than parsed. */
+const SETTINGS_MAX_BYTES = 256 * 1024
+
+const SETTINGS_FILE = join('.hatfield', 'settings.yaml')
+
+const isMissing = (error: unknown): boolean =>
+  isPlainObject(error) && (error['code'] === 'ENOENT' || error['code'] === 'ENOTDIR')
+
+/**
+ * A settings file's text; null when there is none. A project's may not lead outside it through a
+ * link. Failures say why in words of their own: the file's text and paths never reach a message.
+ */
+async function settingsText(folder: string, followLinks: boolean): Promise<string | null> {
+  const file = join(folder, SETTINGS_FILE)
+  const unreadable = new Error(`${SETTINGS_FILE} can't be read.`)
+  let entries: [Stats, Stats]
+  try {
+    entries = [await lstat(join(folder, '.hatfield')), await (followLinks ? stat : lstat)(file)]
+  } catch (error) {
+    if (isMissing(error)) return null
+    throw unreadable
+  }
+  const [directory, entry] = entries
+  if (!followLinks && directory.isSymbolicLink())
+    throw new Error(".hatfield is a link; a project's settings are read only inside it.")
+  if (!entry.isFile()) throw new Error(`${SETTINGS_FILE} is not a regular file.`)
+  if (entry.size > SETTINGS_MAX_BYTES)
+    throw new Error(`${SETTINGS_FILE} is larger than ${SETTINGS_MAX_BYTES / 1024} KiB.`)
+  try {
+    return await readFile(file, 'utf8')
+  } catch {
+    throw unreadable
+  }
+}
+
+/** Hatfield's layering: maps merge per key; a list, an empty map or a scalar replaces whole. */
+function overlay(base: Record<string, unknown>, layer: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(layer)) {
+    const current = base[key]
+    if (isPlainObject(value) && Object.keys(value).length > 0 && isPlainObject(current)) {
+      const merged = { ...current }
+      overlay(merged, value)
+      base[key] = merged
+    } else base[key] = value
+  }
+}
+
+/** The `task_workflow` settings of one or more settings.yaml texts, lowest layer first; data only. */
+export function taskWorkflowSettings(texts: readonly string[]): TaskWorkflowSource | null {
+  const merged: Record<string, unknown> = {}
+  for (const text of texts) {
+    let layer: unknown
+    try {
+      // Duplicate keys are an error (uniqueKeys); no tag or alias runs anything.
+      layer = parse(text, { uniqueKeys: true, maxAliasCount: 100 })
+    } catch {
+      // The parser's message quotes the file, which may hold secrets.
+      throw new Error('settings.yaml is not valid YAML, or repeats a key.')
+    }
+    if (layer === null || layer === undefined) continue
+    if (!isPlainObject(layer)) throw new Error('settings.yaml is not a map of settings.')
+    overlay(merged, layer)
+  }
+  const extensions = merged['extensions']
+  const settings = isPlainObject(extensions) ? extensions['settings'] : undefined
+  const workflow = isPlainObject(settings) ? settings['task_workflow'] : undefined
+  if (workflow === undefined || workflow === null) return null
+  if (!isPlainObject(workflow)) throw new Error('task_workflow is not a map of settings.')
+  const { repository, workflow_field: field = 'Workflow' } = workflow
+  if (repository === undefined || repository === null || repository === '') return null
+  const named =
+    typeof repository === 'string'
+      ? /^(?:(?<host>[a-zA-Z0-9.-]+)\/)?(?<owner>[a-zA-Z0-9_.-]+)\/(?<repo>[a-zA-Z0-9_.-]+)$/.exec(
+          repository
+        )?.groups
+      : undefined
+  const owner = named?.['owner']
+  const repo = named?.['repo']
+  if (owner === undefined || repo === undefined)
+    throw new Error('task_workflow.repository is not [HOST/]OWNER/REPO.')
+  if (typeof field !== 'string' || field.trim() === '' || field.length > 256)
+    throw new Error('task_workflow.workflow_field is not a field name.')
+  const host = (named?.['host'] ?? 'github.com').toLowerCase()
+  // gh signs its requests with the user's token: only GitHub's own hosts are asked.
+  if (host !== 'github.com' && !/^[a-z0-9-]+\.ghe\.com$/.test(host))
+    throw new Error(
+      'task_workflow.repository names a host other than github.com or a ghe.com tenant.'
+    )
+  return { host, owner, repo, field }
+}
+
+/**
+ * The task workflow a project folder configures in `.hatfield/settings.yaml`, over the user's
+ * `~/.hatfield/settings.yaml`, as Hatfield layers them; null without one. Read as data: no hook,
+ * command or agent runs. Throws, saying why, when the configuration can't be used.
+ */
+export async function taskWorkflowSource(
+  folder: string,
+  home = homedir()
+): Promise<TaskWorkflowSource | null> {
+  const root = await realpath(folder).catch(() => {
+    throw new Error('The project folder can’t be read.')
+  })
+  const project = await settingsText(root, false)
+  const user = home === '' ? null : await settingsText(home, true)
+  return taskWorkflowSettings([user, project].filter((text) => text !== null))
+}
+
+/** The workflow field: a single-select issue field and its options. */
+export type WorkflowField = { id: string; name: string; options: { id: string; name: string }[] }
+
+type IssueFieldPage = {
+  viewer: string
+  fields: { type: string; id: string; name: string; options: { id: string; name: string }[] }[]
+  /** The cursor of the next page; null on the last. */
+  next: string | null
+}
+
+const ISSUE_FIELDS_QUERY = `query($owner:String!,$name:String!,$cursor:String){viewer{login}repository(owner:$owner,name:$name){viewerCanSeeIssueFields issueFields(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{__typename ...on IssueFieldSingleSelect{id name options{id name}}...on IssueFieldMultiSelect{id name}...on IssueFieldText{id name}...on IssueFieldNumber{id name}...on IssueFieldDate{id name}}}}}`
+
+const text = (value: unknown): value is string => typeof value === 'string'
+
+function option(value: unknown): { id: string; name: string } | null {
+  return isPlainObject(value) && text(value['id']) && text(value['name'])
+    ? { id: value['id'], name: value['name'] }
+    : null
+}
+
+/** One page of ISSUE_FIELDS_QUERY's answer; 'hidden' when the account can't see the fields; null for anything else. */
+export function parseIssueFieldPage(json: string): IssueFieldPage | 'hidden' | null {
+  let value: unknown
+  try {
+    value = JSON.parse(json)
+  } catch {
+    return null
+  }
+  const data = isPlainObject(value) ? value['data'] : null
+  const viewer = isPlainObject(data) ? data['viewer'] : null
+  const repository = isPlainObject(data) ? data['repository'] : null
+  if (!isPlainObject(viewer) || !text(viewer['login']) || !isPlainObject(repository)) return null
+  if (repository['viewerCanSeeIssueFields'] === false) return 'hidden'
+  const connection = repository['issueFields']
+  if (!isPlainObject(connection) || !Array.isArray(connection['nodes'])) return null
+  const pageInfo = connection['pageInfo']
+  if (!isPlainObject(pageInfo) || typeof pageInfo['hasNextPage'] !== 'boolean') return null
+  const next = pageInfo['hasNextPage'] ? pageInfo['endCursor'] : null
+  if (next !== null && !text(next)) return null
+  const fields: IssueFieldPage['fields'] = []
+  for (const node of connection['nodes']) {
+    if (!isPlainObject(node) || !text(node['__typename']) || !text(node['id'])) return null
+    if (!text(node['name'])) return null
+    const options = Array.isArray(node['options']) ? node['options'].map(option) : []
+    if (options.some((each) => each === null)) return null
+    fields.push({
+      type: node['__typename'],
+      id: node['id'],
+      name: node['name'],
+      options: options.filter((each) => each !== null)
+    })
+  }
+  return { viewer: viewer['login'], fields, next }
+}
+
+/** A workflow field problem, in words for the user. */
+export type WorkflowProblem = { problem: TaskSourceProblem; message: string }
+
+/** The issue field named `name` among a repository's, when it can hold the workflow's stages. */
+export function workflowField(
+  fields: IssueFieldPage['fields'],
+  name: string
+): WorkflowField | WorkflowProblem {
+  const named = fields.filter((field) => field.name === name)
+  const [field] = named
+  if (field === undefined)
+    return { problem: 'no-field', message: `No issue field is named ${name}.` }
+  if (named.length > 1)
+    return {
+      problem: 'ambiguous-field',
+      message: `${named.length} issue fields are named ${name}.`
+    }
+  if (field.type !== 'IssueFieldSingleSelect')
+    return { problem: 'unsupported-field', message: `${name} is not a single-select field.` }
+  const names = field.options.map((each) => each.name)
+  if (new Set(names).size !== names.length)
+    return { problem: 'ambiguous-field', message: `${name} has options with the same name.` }
+  const missing = TASK_STATUSES.filter((status) => !names.includes(status))
+  if (missing.some((status) => status !== 'CANCELLED'))
+    return {
+      problem: 'unsupported-field',
+      message: `${name} has no ${missing.join(', ')} option.`
+    }
+  return { id: field.id, name: field.name, options: field.options }
+}
+
+/** Every value the workflow writes, the stages and CANCELLED, as the workflow spells them. */
+const TASK_STATUSES = ['TODO', 'IN-PROGRESS', 'CODE-REVIEW', 'DONE', 'CANCELLED'] as const
+
+/** The field's options that are none of the workflow's values. */
+export const otherOptions = (field: WorkflowField): string[] =>
+  field.options
+    .map((each) => each.name)
+    .filter((name) => !TASK_STATUSES.some((status) => status === name))
+
+/**
+ * Where an issue stands in the workflow, from its GraphQL `issueFieldValues { nodes }`: a stage,
+ * CANCELLED, 'unknown' for an option that is none of them, or null when the field isn't set.
+ */
+export function workflowStageOf(
+  issueFieldValues: unknown,
+  field: WorkflowField
+): WorkflowStage | 'CANCELLED' | 'unknown' | null {
+  const nodes: unknown = isPlainObject(issueFieldValues)
+    ? issueFieldValues['nodes']
+    : issueFieldValues
+  if (!Array.isArray(nodes)) return null
+  const values = nodes.filter(
+    (node): node is Record<string, unknown> =>
+      isPlainObject(node) && isPlainObject(node['field']) && node['field']['id'] === field.id
+  )
+  const [value] = values
+  if (value === undefined) return null
+  if (values.length > 1) return 'unknown'
+  const selected = field.options.find((each) => each.id === value['optionId'])
+  if (selected === undefined || selected.name !== value['name']) return 'unknown'
+  return TASK_STATUSES.find((status) => status === selected.name) ?? 'unknown'
+}
+
+/** Why a `gh` call failed. */
+export function ghProblem(run: GhRun, host: string): WorkflowProblem {
+  if (run.timedOut)
+    return { problem: 'failed', message: `gh did not answer within ${GH_TIMEOUT_MS / 1000} s.` }
+  if (run.exitCode === SIGNED_OUT_EXIT)
+    return { problem: 'signed-out', message: `gh isn't signed in to ${host}: run gh auth login.` }
+  // GraphQL refusals come back as JSON on stdout: an unknown or private repository is NOT_FOUND.
+  if (/"type":\s*"(NOT_FOUND|FORBIDDEN)"/.test(run.stdout))
+    return {
+      problem: 'inaccessible',
+      message: `The signed-in account can't read the repository on ${host}.`
+    }
+  // gh's own output isn't passed on: it may quote requests, URLs or configuration.
+  if (/rate limit/i.test(run.stdout + run.stderr))
+    return { problem: 'failed', message: 'GitHub’s API rate limit is reached; try again later.' }
+  return { problem: 'failed', message: `gh couldn’t read from ${host} (exit ${run.exitCode}).` }
+}
+
+/** At most this many pages of issue fields are read: 500 fields. */
+const ISSUE_FIELD_PAGES = 5
+
+/** The source's workflow field and the signed-in account, asked of GitHub read-only. */
+export async function resolveWorkflowField(
+  gh: string,
+  root: string,
+  source: TaskWorkflowSource
+): Promise<{ field: WorkflowField; viewer: string } | WorkflowProblem> {
+  const fields: IssueFieldPage['fields'] = []
+  let viewer = ''
+  let cursor: string | null = null
+  for (let page = 0; page < ISSUE_FIELD_PAGES; page++) {
+    const run = await runGh(gh, root, [
+      'api',
+      'graphql',
+      '--hostname',
+      source.host,
+      // -f passes text as is; -F would read a value starting with @ as a file.
+      '-f',
+      `owner=${source.owner}`,
+      '-f',
+      `name=${source.repo}`,
+      ...(cursor === null ? [] : ['-f', `cursor=${cursor}`]),
+      '-f',
+      `query=${ISSUE_FIELDS_QUERY}`
+    ])
+    if (run.exitCode !== 0) return ghProblem(run, source.host)
+    const parsed = parseIssueFieldPage(run.stdout)
+    if (parsed === 'hidden')
+      return {
+        problem: 'inaccessible',
+        message: `The signed-in account can't see ${source.owner}/${source.repo}'s issue fields.`
+      }
+    if (parsed === null)
+      return { problem: 'failed', message: 'GitHub answered in a form this app does not know.' }
+    viewer = parsed.viewer
+    fields.push(...parsed.fields)
+    cursor = parsed.next
+    if (cursor === null) {
+      const field = workflowField(fields, source.field)
+      return 'problem' in field ? field : { field, viewer }
+    }
+  }
+  return {
+    problem: 'failed',
+    message: `${source.owner}/${source.repo} has more than ${ISSUE_FIELD_PAGES * 100} issue fields.`
+  }
+}

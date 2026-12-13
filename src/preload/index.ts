@@ -21,6 +21,7 @@ import { SETTINGS_CHANNELS, type SettingsView } from '../shared/settings-api'
 import { SHELL_LAYOUT_CHANNELS } from '../shared/shell-layout-api'
 import { BRANCH_CHANNELS } from '../shared/branch-api'
 import { STASH_CHANNELS } from '../shared/stash-api'
+import { TASK_BOARD_CHANNELS } from '../shared/task-board-api'
 import { REVIEW_CHANNELS } from '../shared/review-api'
 import { COMMIT_MESSAGE_CHANNELS } from '../shared/commit-message-api'
 import { DIAGNOSTICS_CHANNELS } from '../shared/diagnostics-api'
@@ -262,6 +263,7 @@ const desktopApi: DesktopApi = {
   },
   getShellLayout: () => ipcRenderer.invoke(SHELL_LAYOUT_CHANNELS.get),
   saveShellLayout: (layout) => ipcRenderer.invoke(SHELL_LAYOUT_CHANNELS.save, layout),
+  readTaskBoard: () => ipcRenderer.invoke(TASK_BOARD_CHANNELS.read),
   spawnTerminal: (request) => ipcRenderer.invoke(TERMINAL_CHANNELS.spawn, request),
   writeTerminal: (id, data) => ipcRenderer.invoke(TERMINAL_CHANNELS.write, id, data),
   resizeTerminal: (id, cols, rows) => ipcRenderer.invoke(TERMINAL_CHANNELS.resize, id, cols, rows),
