@@ -37,3 +37,16 @@ export function githubText(text: string): string {
     )
   return clean
 }
+
+/** `owner/repo`, as GitHub names repositories. */
+export const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+
+/**
+ * Whether `name` is a repository name this app keeps, shows, sends over IPC or asks GitHub about:
+ * `owner/repo`, and nothing in it shaped like a credential (a token can fit GitHub's name rules).
+ */
+export const safeRepository = (name: unknown): name is string =>
+  typeof name === 'string' &&
+  name.length <= 200 &&
+  REPOSITORY_NAME.test(name) &&
+  githubText(name) === name

@@ -139,7 +139,7 @@ test('Brief me refuses, before reading GitHub, an agent it can’t keep to the i
       async (_app, page) => {
         const preview = (): Promise<unknown> =>
           page.evaluate<unknown>(
-            "window.desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '' })"
+            "window.desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '', basis: '' })"
           )
 
         await settingsWritten(page, 'chat.provider', 'hatfield')
@@ -175,6 +175,12 @@ test('Brief me refuses, before reading GitHub, an agent it can’t keep to the i
             "window.desktop.runAttentionBrief('a preview this window was never shown')"
           )
         ).toEqual({ status: 'changed' })
+        // A window must name the queue it shows: main previews no other.
+        await expect(
+          page.evaluate<unknown>(
+            "window.desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '' })"
+          )
+        ).rejects.toThrow('The brief couldn’t be prepared.')
       },
       { env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') } }
     )

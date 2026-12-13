@@ -2,7 +2,16 @@ import type { ItemFilter, QueueScope } from './github-attention'
 import type { AttentionItem } from './github-attention-api'
 
 /** Which part of the queue to brief: the visible Needs you items of this scope, filter and search. */
-export type BriefRequest = { scope: QueueScope; filter: ItemFilter; query: string }
+export type BriefSelection = { scope: QueueScope; filter: ItemFilter; query: string }
+
+/** A brief asked for by a window. */
+export type BriefRequest = BriefSelection & {
+  /**
+   * `briefBasis` of what the window shows for them: main refuses a preview of any other queue, and
+   * sends nothing it didn't show.
+   */
+  basis: string
+}
 
 /**
  * One item exactly as the agent gets it, after links, tokens and long text were taken out. The
@@ -32,7 +41,7 @@ export type BriefPreview = {
   unconfirmed: number
   /** The oldest time any of the briefed items' pull requests or issues were read. */
   readAt: string
-  /** Names the queue the snapshot was taken of (see `briefBasis`). */
+  /** Names the queue the snapshot was taken of (see `briefBasis`): the one the window showed. */
   basis: string
 }
 
@@ -42,6 +51,8 @@ export type BriefPreviewResult =
   | { status: 'empty' }
   /** No confirmed gh account, or the queue couldn't be read. */
   | { status: 'unavailable'; message: string }
+  /** The queue main read isn't the one the window shows: another account, read or items. Nothing is shown. */
+  | { status: 'changed' }
 
 /** One finding of the brief: plain text and the queue items it is about. */
 export type BriefPoint = {

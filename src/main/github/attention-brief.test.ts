@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import type { QueueEntry } from '../../shared/github-attention'
-import type { AttentionResponse, PullRequestItem } from '../../shared/github-attention-api'
+import type {
+  AttentionResponse,
+  AttentionSource,
+  GitHubAccount,
+  PullRequestItem
+} from '../../shared/github-attention-api'
+import { briefBasis, briefEntries } from '../../shared/github-brief'
+import type { BriefSelection } from '../../shared/github-brief-api'
 import {
   briefAgentRefusal,
   briefItems,
   briefPoints,
   briefPrompt,
+  briefSnapshot,
   plainText
 } from './attention-brief'
 
@@ -141,6 +149,25 @@ describe('briefItems', () => {
   })
 })
 
+describe('briefItems of a repository named like a credential', () => {
+  it('leaves the item out: nothing of it reaches the preview, the prompt or a point', () => {
+    // Shaped like a GitHub token, made up for the test.
+    const unsafe = `acme/${['ghp', 'b'.repeat(30)].join('_')}`
+    const items = briefItems([
+      entry(1, { repository: unsafe, key: `github.com/${unsafe}#1` }),
+      entry(2)
+    ])
+    expect(items.map((item) => item.key)).toEqual(['github.com/acme/widgets#2'])
+    expect(items[0]?.ref).toBe('S1')
+    expect(briefPrompt(items)).not.toContain('ghp_')
+    expect(
+      JSON.stringify(
+        briefPoints('{"points":[{"text":"Look at S1 and S2","refs":["S1","S2"]}]}', items)
+      )
+    ).not.toContain('ghp_')
+  })
+})
+
 describe('briefItems of an issue', () => {
   it('sends it as an issue with its reason and reply, and nothing of its body, author or link', () => {
     const [item] = briefItems([
@@ -269,5 +296,86 @@ describe('briefAgentRefusal', () => {
       /^Brief me runs Claude Code only from a launch profile without arguments/
     )
     expect(briefAgentRefusal('claude', { args: [] })).toBeNull()
+  })
+})
+
+const source = (owner: GitHubAccount, items: PullRequestItem[]): AttentionSource => ({
+  account: owner,
+  syncedAt: '2026-12-13T11:00:00Z',
+  problem: null,
+  total: items.length,
+  items,
+  triage: {},
+  incoming: { syncedAt: null, problem: null, owned: [], ownedTotal: 0, repositories: [] }
+})
+const pr = (number: number, repository = 'acme/widgets'): PullRequestItem => {
+  const { item } = entry(number, {
+    repository,
+    key: `github.com/${repository}#${number}`,
+    url: `https://github.com/${repository}/pull/${number}`
+  })
+  if (item.kind !== 'pull-request') throw new Error('Not a pull request')
+  return item
+}
+const keys = (taken: ReturnType<typeof briefSnapshot>) =>
+  taken.status === 'ready' ? taken.items.map((item) => item.key) : taken.status
+
+describe('briefSnapshot', () => {
+  const NOW = Date.parse('2026-12-13T12:00:00Z')
+  const other: GitHubAccount = { host: 'github.com', login: 'someone-else' }
+  const ALL: BriefSelection = { scope: { kind: 'all' }, filter: 'all', query: '' }
+  /** The basis a window showing `sources` for `selection` sends. */
+  const shown = (sources: AttentionSource[], selection: BriefSelection = ALL) => ({
+    ...selection,
+    basis: briefBasis(sources, briefEntries(sources, selection, [], NOW).entries)
+  })
+
+  it('takes the items of the queue the window showed', () => {
+    const sources = [source(account, [pr(1), pr(2)])]
+    expect(keys(briefSnapshot(sources, [], shown(sources), NOW))).toEqual([
+      'github.com/acme/widgets#1',
+      'github.com/acme/widgets#2'
+    ])
+  })
+
+  it('refuses another account’s queue, even of the same items, and another read', () => {
+    const visible = [source(account, [pr(1)])]
+    const request = shown(visible)
+    expect(briefSnapshot([source(other, [pr(1)])], [], request, NOW)).toEqual({
+      status: 'changed'
+    })
+    expect(briefSnapshot([source(other, [pr(9)])], [], request, NOW)).toEqual({
+      status: 'changed'
+    })
+    expect(
+      briefSnapshot(
+        [{ ...source(account, [pr(1)]), syncedAt: '2026-12-13T11:30:00Z' }],
+        [],
+        request,
+        NOW
+      )
+    ).toEqual({ status: 'changed' })
+  })
+
+  it('refuses a queue whose items differ from those shown, or a selection other than the one shown', () => {
+    const visible = [source(account, [pr(1), pr(2, 'acme/other')])]
+    expect(briefSnapshot([source(account, [pr(1), pr(3)])], [], shown(visible), NOW)).toEqual({
+      status: 'changed'
+    })
+    // Asked for one repository with the basis of the whole queue.
+    const one: BriefSelection = {
+      ...ALL,
+      scope: { kind: 'repository', repository: 'github.com/acme/other' }
+    }
+    expect(briefSnapshot(visible, [], { ...one, basis: shown(visible).basis }, NOW)).toEqual({
+      status: 'changed'
+    })
+    expect(keys(briefSnapshot(visible, [], shown(visible, one), NOW))).toEqual([
+      'github.com/acme/other#2'
+    ])
+    // Asked for issues with the basis of pull requests shown.
+    expect(
+      briefSnapshot(visible, [], { ...ALL, filter: 'issues', basis: shown(visible).basis }, NOW)
+    ).toEqual({ status: 'changed' })
   })
 })

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { useGitHubAttentionStore } from '@/state/github-attention-store'
 import { useSettingsStore } from '@/state/settings-store'
-import type { BriefPoint, BriefPreview, BriefRequest } from '../../../shared/github-brief-api'
+import type { BriefPoint, BriefPreview, BriefSelection } from '../../../shared/github-brief-api'
 import { briefBasis, briefEntries } from '../../../shared/github-brief'
 
 export type BriefPhase =
@@ -21,7 +21,7 @@ type GitHubBriefState = {
   /** Everything the preview was taken from: it is sent only while all of it is unchanged. */
   consent: string | null
   /** The scope, filter and search the brief was asked for: whether it is out of date is judged with them. */
-  request: BriefRequest | null
+  request: BriefSelection | null
   /** Shows what a brief of the Needs you items on screen would send; sends nothing. */
   prepare: () => Promise<void>
   /** Sends what the confirmation shows, unless what it was taken from has changed. */
@@ -36,6 +36,9 @@ let generation = 0
 const CHANGED =
   'The queue, the GitHub account or the chat agent changed since the preview, so nothing was sent. Brief again to see what would be sent now.'
 
+const MISMATCH =
+  'What GitHub has for the account gh uses now isn’t what Needs you shows here, so nothing is shown or sent. Refresh, then Brief me again.'
+
 const STALE =
   'What Needs you shows, or the chat agent in Settings, changed since the preview, so it can’t be sent. Brief again to see what would be sent now.'
 
@@ -45,7 +48,13 @@ const STALE =
  * items as sent, when they were read, and the chat agent's settings. Read from the stores, so it is
  * never older than they are.
  */
-function windowNow(): { owner: string; consent: string; visible: number; request: BriefRequest } {
+function windowNow(): {
+  owner: string
+  consent: string
+  visible: number
+  request: BriefSelection
+  basis: string
+} {
   const { view, scope, filter, query, collapsed, now } = useGitHubAttentionStore.getState()
   const request = { scope, filter, query }
   const sources = view?.status === 'ready' ? view.sources : []
@@ -53,6 +62,7 @@ function windowNow(): { owner: string; consent: string; visible: number; request
   const owner = JSON.stringify([sources.map(({ account }) => account), scope])
   const open = query.trim() !== '' || !collapsed['needs-you']
   const entries = open ? briefEntries(sources, request, workspace, now).entries : []
+  const basis = briefBasis(sources, entries)
   const { values } = useSettingsStore.getState()
   const agent = [
     values['chat.provider'],
@@ -62,9 +72,10 @@ function windowNow(): { owner: string; consent: string; visible: number; request
   ]
   return {
     owner,
-    consent: JSON.stringify([owner, filter, query, open, briefBasis(sources, entries), agent]),
+    consent: JSON.stringify([owner, filter, query, open, basis, agent]),
     visible: entries.length,
-    request
+    request,
+    basis
   }
 }
 
@@ -78,7 +89,7 @@ export const useGitHubBriefStore = create<GitHubBriefState>((set, get) => ({
   prepare: async () => {
     get().close()
     const mine = ++generation
-    const { owner, consent, visible, request } = windowNow()
+    const { owner, consent, visible, request, basis } = windowNow()
     if (visible === 0) {
       set({ phase: { kind: 'empty' }, owner, request })
       return
@@ -86,15 +97,22 @@ export const useGitHubBriefStore = create<GitHubBriefState>((set, get) => ({
     set({ phase: { kind: 'preparing' }, owner, consent, request })
     let result
     try {
-      result = await window.desktop.previewAttentionBrief(request)
+      // Main briefs only the queue this window shows: it refuses any other.
+      result = await window.desktop.previewAttentionBrief({ ...request, basis })
     } catch {
       if (mine === generation)
         set({ phase: { kind: 'failed', message: 'The brief couldn’t be prepared.' } })
       return
     }
     if (mine !== generation) return
-    if (result.status === 'ready') set({ phase: { kind: 'confirm', preview: result.preview } })
-    else if (result.status === 'empty') set({ phase: { kind: 'empty' } })
+    if (result.status === 'ready') {
+      if (windowNow().consent === consent)
+        set({ phase: { kind: 'confirm', preview: result.preview } })
+      else stale()
+    } else if (result.status === 'changed') {
+      cancel()
+      set({ phase: { kind: 'failed', message: MISMATCH }, consent: null })
+    } else if (result.status === 'empty') set({ phase: { kind: 'empty' } })
     else set({ phase: { kind: 'failed', message: result.message } })
   },
   send: async () => {

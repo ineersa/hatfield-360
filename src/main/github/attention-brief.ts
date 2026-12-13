@@ -1,9 +1,11 @@
 import type { QueueEntry } from '../../shared/github-attention'
-import type { BriefItem, BriefPoint } from '../../shared/github-brief-api'
+import type { AttentionSource } from '../../shared/github-attention-api'
+import { briefBasis, briefEntries } from '../../shared/github-brief'
+import type { BriefItem, BriefPoint, BriefRequest } from '../../shared/github-brief-api'
 import type { AgentProfile } from '../../shared/agent-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type { ChatProvider } from '../../shared/settings-api'
-import { githubText } from './github-text'
+import { githubText, safeRepository } from './github-text'
 
 /** gh's own credentials, which a briefing agent never inherits from the app or a shell startup file. */
 export const GITHUB_AUTH_ENV: readonly string[] = [
@@ -90,9 +92,13 @@ export const plainText = (text: string, limit: number): string => cut(plainLine(
 
 const DAY = /^\d{4}-\d{2}-\d{2}/
 
-/** The queue's entries as the agent gets them: what the confirmation shows is all that is sent. */
+/**
+ * The queue's entries as the agent gets them: what the confirmation shows is all that is sent. An
+ * item of a repository named like a credential is never one of them.
+ */
 export function briefItems(entries: readonly QueueEntry[]): BriefItem[] {
-  return entries.map(({ item }, index) => {
+  const safe = entries.filter(({ item }) => safeRepository(item.repository))
+  return safe.map(({ item }, index) => {
     const { quote } = item
     const author =
       quote === null
@@ -196,4 +202,45 @@ export function briefPoints(reply: string, items: readonly BriefItem[]): BriefPo
     if (text !== '' && sources.length > 0) points.push({ text, sources })
   }
   return points.length > 0 ? points : null
+}
+
+/**
+ * What a brief of `request` would send from the queue main read, or `changed` when that queue isn't
+ * the one the window showed (`request.basis`): another account, another read, other items or
+ * another scope, filter or search. The window's basis is only compared, never used to pick items.
+ */
+export function briefSnapshot(
+  sources: readonly AttentionSource[],
+  workspaceRepositories: readonly string[],
+  request: BriefRequest,
+  now: number
+):
+  | { status: 'changed' }
+  | { status: 'empty' }
+  | {
+      status: 'ready'
+      items: BriefItem[]
+      omitted: number
+      unconfirmed: number
+      readAt: string
+      basis: string
+    } {
+  const { entries, omitted, unconfirmed } = briefEntries(
+    sources,
+    request,
+    workspaceRepositories,
+    now
+  )
+  const basis = briefBasis(sources, entries)
+  if (basis !== request.basis) return { status: 'changed' }
+  const items = briefItems(entries)
+  if (items.length === 0) return { status: 'empty' }
+  // When each briefed item was read: pull requests and issues are read apart.
+  const readTimes = entries.flatMap(({ account, item }) => {
+    const source = sources.find((each) => each.account === account)
+    const readAt = item.kind === 'issue' ? source?.incoming.syncedAt : source?.syncedAt
+    return typeof readAt === 'string' ? [readAt] : []
+  })
+  const readAt = readTimes.toSorted()[0] ?? ''
+  return { status: 'ready', items, omitted, unconfirmed, readAt, basis }
 }

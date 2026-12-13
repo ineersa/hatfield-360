@@ -9,7 +9,7 @@ import {
   type GitHubAccount
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
-import { githubText } from './github-text'
+import { githubText, safeRepository } from './github-text'
 
 /** github.com and `<tenant>.ghe.com`, the hosts the Git view's pull request actions know too. */
 export const knownHost = (host: string): boolean =>
@@ -204,9 +204,35 @@ export function kept(value: unknown, shape: Shape): unknown {
  */
 export function keptPage(json: string): string | null {
   try {
-    return JSON.stringify(kept(JSON.parse(json), PAGE))
+    return JSON.stringify(withoutUnsafeRepositories(kept(JSON.parse(json), PAGE)))
   } catch {
     return null
+  }
+}
+
+/** Whether a search node is a pull request of a repository named like a credential. */
+function unsafeNode(node: unknown): boolean {
+  const repository = isPlainObject(node) ? node['repository'] : null
+  const name = isPlainObject(repository) ? repository['nameWithOwner'] : null
+  return typeof name === 'string' && !safeRepository(name)
+}
+
+/**
+ * The page with each pull request of a repository named like a credential left empty: it is never
+ * kept, shown or sent, and the queue reads as incomplete.
+ */
+function withoutUnsafeRepositories(page: unknown): unknown {
+  const data = isPlainObject(page) ? page['data'] : null
+  const search = isPlainObject(data) ? data['search'] : null
+  if (!isPlainObject(page) || !isPlainObject(data) || !isPlainObject(search)) return page
+  const nodes: unknown = search['nodes']
+  if (!Array.isArray(nodes)) return page
+  return {
+    ...page,
+    data: {
+      ...data,
+      search: { ...search, nodes: nodes.map((node: unknown) => (unsafeNode(node) ? {} : node)) }
+    }
   }
 }
 
@@ -357,8 +383,7 @@ function pullRequestItem(node: unknown, account: GitHubAccount): PullRequestItem
     !text(title) ||
     !text(createdAt) ||
     typeof isDraft !== 'boolean' ||
-    !text(name) ||
-    !/^[\w.-]+\/[\w.-]+$/.test(name) ||
+    !safeRepository(name) ||
     url !== `https://${account.host}/${name}/pull/${number}`
   )
     return null

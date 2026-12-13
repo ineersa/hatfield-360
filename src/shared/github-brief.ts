@@ -1,6 +1,6 @@
 import { counted, queueGroups, type QueueEntry } from './github-attention'
 import type { AttentionItem, AttentionSource } from './github-attention-api'
-import type { BriefRequest } from './github-brief-api'
+import type { BriefSelection } from './github-brief-api'
 
 /** The most items one brief covers: the most pressing first, the rest are named as left out. */
 export const BRIEF_ITEM_LIMIT = 20
@@ -17,7 +17,7 @@ const briefable = (item: AttentionItem): boolean =>
  */
 export function briefEntries(
   sources: readonly AttentionSource[],
-  { scope, filter, query }: BriefRequest,
+  { scope, filter, query }: BriefSelection,
   workspaceRepositories: readonly string[],
   now: number
 ): { entries: QueueEntry[]; omitted: number; unconfirmed: number } {

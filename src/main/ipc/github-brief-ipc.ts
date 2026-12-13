@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { briefBasis, briefEntries } from '../../shared/github-brief'
 import {
   type BriefItem,
   type BriefPreviewResult,
@@ -19,9 +18,9 @@ import { claudeAgentCommand } from '../chat/chat-agent-launch'
 import { runOneTurn, TurnRefused } from '../chat/one-turn-agent'
 import {
   briefAgentRefusal,
-  briefItems,
   briefPoints,
   briefPrompt,
+  briefSnapshot,
   GITHUB_AUTH_ENV
 } from '../github/attention-brief'
 import { readAttention } from '../github/attention-store'
@@ -42,7 +41,6 @@ type Preview = {
   id: string
   request: BriefRequest
   items: BriefItem[]
-  basis: string
   agent: BriefAgent
 }
 
@@ -59,6 +57,8 @@ const answering = new Set<Promise<unknown>>()
 let quitting = false
 
 const LIMIT = 300
+/** A window's basis names at most a brief's items and its accounts: far below this. */
+const BASIS_LIMIT = 65_536
 
 const isFilter = (value: unknown): value is ItemFilter =>
   value === 'all' || value === 'pull-requests' || value === 'issues'
@@ -66,13 +66,14 @@ const isFilter = (value: unknown): value is ItemFilter =>
 function checkedRequest(request: unknown): BriefRequest {
   const invalid = new Error('Invalid brief request.')
   if (!isPlainObject(request) || !isPlainObject(request['scope'])) throw invalid
-  const { query, filter } = request
+  const { query, filter, basis } = request
   const { kind, repository } = request['scope']
   if (typeof query !== 'string' || query.length > LIMIT) throw invalid
   if (!isFilter(filter)) throw invalid
-  if (kind === 'all' || kind === 'workspace') return { scope: { kind }, filter, query }
+  if (typeof basis !== 'string' || basis.length > BASIS_LIMIT) throw invalid
+  if (kind === 'all' || kind === 'workspace') return { scope: { kind }, filter, query, basis }
   if (kind === 'repository' && typeof repository === 'string' && repository.length <= LIMIT)
-    return { scope: { kind, repository }, filter, query }
+    return { scope: { kind, repository }, filter, query, basis }
   throw invalid
 }
 
@@ -96,41 +97,13 @@ async function briefAgent(): Promise<BriefAgent | { refused: string }> {
 }
 
 /** The snapshot of the request's visible Needs you items, from the queue of the accounts gh confirms now. */
-async function snapshot(request: BriefRequest): Promise<
-  | {
-      status: 'ready'
-      items: BriefItem[]
-      omitted: number
-      unconfirmed: number
-      basis: string
-      readAt: string
-    }
-  | Exclude<BriefPreviewResult, { status: 'ready' }>
-> {
+async function snapshot(
+  request: BriefRequest
+): Promise<ReturnType<typeof briefSnapshot> | { status: 'unavailable'; message: string }> {
   const view = await readAttention()
   if (view.status !== 'ready')
     return { status: 'unavailable', message: 'gh isn’t signed in, so there is nothing to brief.' }
-  const { entries, omitted, unconfirmed } = briefEntries(
-    view.sources,
-    request,
-    view.workspaceRepositories,
-    Date.now()
-  )
-  if (entries.length === 0) return { status: 'empty' }
-  // When each briefed item was read: pull requests and issues are read apart.
-  const readTimes = entries.flatMap(({ account, item }) => {
-    const source = view.sources.find((each) => each.account === account)
-    const readAt = item.kind === 'issue' ? source?.incoming.syncedAt : source?.syncedAt
-    return typeof readAt === 'string' ? [readAt] : []
-  })
-  return {
-    status: 'ready',
-    items: briefItems(entries),
-    omitted,
-    unconfirmed,
-    basis: briefBasis(view.sources, entries),
-    readAt: readTimes.toSorted()[0] ?? ''
-  }
+  return briefSnapshot(view.sources, view.workspaceRepositories, request, Date.now())
 }
 
 /** Forgets the window's preview and stops its brief once it is gone. */
@@ -166,7 +139,7 @@ async function preview(sender: Electron.WebContents, raw: unknown): Promise<Brie
   if (quitting || sender.isDestroyed() || requested.get(sender.id) !== mine)
     return { status: 'unavailable', message: 'A newer brief replaced this one.' }
   const id = randomUUID()
-  previews.set(sender.id, { id, request, items: taken.items, basis: taken.basis, agent })
+  previews.set(sender.id, { id, request, items: taken.items, agent })
   return {
     status: 'ready',
     preview: {
@@ -263,7 +236,6 @@ async function run(sender: Electron.WebContents, previewId: unknown): Promise<Br
     if (controller.signal.aborted) return { status: 'cancelled' }
     if (
       now.status !== 'ready' ||
-      now.basis !== shown.basis ||
       JSON.stringify(now.items) !== JSON.stringify(shown.items) ||
       'refused' in agent ||
       agent.bound !== shown.agent.bound

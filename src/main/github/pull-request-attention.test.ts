@@ -391,6 +391,23 @@ describe('keptPage', () => {
   })
 })
 
+describe('a repository named like a credential', () => {
+  const unsafe = `acme/${TOKEN}`
+
+  it('is never kept: its pull request is left out, the rest kept and the queue counted as incomplete', () => {
+    const kept = keptPage(page([pullRequest({ repository: unsafe }), pullRequest({ number: 8 })]))
+    expect(kept).not.toBe(null)
+    expect(kept).not.toContain(TOKEN)
+    const read = attentionItems([kept ?? ''], account)
+    expect(read?.items.map((item) => item.key)).toEqual(['github.com/acme/widgets#8'])
+    expect(read?.total).toBe(2)
+  })
+
+  it('is refused in a page read back that still holds it', () => {
+    expect(attentionItems([page([pullRequest({ repository: unsafe })])], account)).toBe(null)
+  })
+})
+
 const status = (hosts: Record<string, unknown[]>) => JSON.stringify({ hosts })
 const entry = (login: string, state: string, active = true) => ({
   state,
