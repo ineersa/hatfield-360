@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import type { ProjectWorktrees } from '../../shared/worktree-api'
 import { WorktreeStore } from './worktree-store'
 
@@ -58,8 +58,20 @@ function listed(projects: ProjectWorktrees[]): string[] | string {
  */
 function reports(watched: WorktreeStore, expected: string[] | string): Promise<void> {
   return new Promise((resolve) => {
+    let reported = false
+    const seen: (string[] | string)[] = []
+    // A report that never comes ends the test at its timeout: name what the store listed instead.
+    onTestFailed(() => {
+      if (!reported)
+        console.error(
+          `Waited for ${JSON.stringify(expected)}; the store listed ${JSON.stringify(seen)}`
+        )
+    })
     const check = (projects: ProjectWorktrees[]): void => {
-      if (!isDeepStrictEqual(listed(projects), expected)) return
+      const listing = listed(projects)
+      seen.push(listing)
+      if (!isDeepStrictEqual(listing, expected)) return
+      reported = true
       stop()
       resolve()
     }

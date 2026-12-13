@@ -53,7 +53,9 @@ async function seed(repo?: string) {
 }
 
 async function command(page: Page, pane: Locator, text: string, reply = 'accepted') {
-  await pane.click()
+  // Its top corner: a notification toast covers the window's bottom right, and would take a click
+  // there until it went away on its own.
+  await pane.locator('.xterm-screen').click({ position: { x: 4, y: 4 } })
   await page.keyboard.type(text)
   await page.keyboard.press('Enter')
   await expect(output(pane)).toContainText(`ACK ${text}: ${reply}`)
