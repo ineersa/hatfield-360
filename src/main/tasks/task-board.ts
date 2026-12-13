@@ -292,6 +292,36 @@ async function readRepository(configured: Configured, name: string): Promise<Tas
   }
 }
 
+/** A pin's identity on the board: the repository, its field and the account it was pinned for. */
+const pinKey = (id: string, field: string, viewer: string): string =>
+  `${id.toLowerCase()} ${field} ${viewer}`
+
+/**
+ * The board with only what the pins still current (`current`, gh's signed-in accounts asked again
+ * once the board was read) let it show: a repository read only for a pin is dropped, name and all,
+ * unless the account that pinned it still does and the read confirmed that account. An unconfirmed
+ * read (another account, a switch midway, a failure before the account was known) says nothing of
+ * whose repository it is. Workspace repositories stay as read.
+ */
+export function pinnedChecked(board: TaskBoard, current: readonly PinnedTaskSource[]): TaskBoard {
+  const pins = new Set(
+    current.map(({ source, viewer }) => pinKey(repositoryId(source), source.field, viewer))
+  )
+  const confirmed = (repository: TaskRepository): boolean =>
+    repository.viewer !== null &&
+    pins.has(pinKey(repository.id, repository.field, repository.viewer))
+  return {
+    ...board,
+    repositories: board.repositories.flatMap((repository) =>
+      repository.projects.length === 0
+        ? confirmed(repository)
+          ? [repository]
+          : []
+        : [{ ...repository, pinned: repository.pinned && confirmed(repository) }]
+    )
+  }
+}
+
 /** How many repositories are read at once: each read runs `gh` twice. */
 const REPOSITORY_READS = 4
 
