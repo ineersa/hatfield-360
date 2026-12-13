@@ -11,8 +11,11 @@ import {
   useAttentionView,
   useGitHubAttentionStore
 } from '@/state/github-attention-store'
+import { useGitHubBriefStore } from '@/state/github-brief-store'
 import { queueGroups, type QueueEntry } from '../../../../shared/github-attention'
 import type { AttentionSource } from '../../../../shared/github-attention-api'
+import { BRIEF_ITEM_LIMIT, briefBasis } from '../../../../shared/github-brief'
+import { AttentionBrief, BriefButton } from './AttentionBrief'
 import { AttentionRow } from './AttentionRow'
 
 const SECTIONS: { section: QueueSection; title: string }[] = [
@@ -170,6 +173,21 @@ export function AttentionQueue(): React.JSX.Element {
         ? 'Current workspace'
         : scope.repository.slice(scope.repository.indexOf('/') + 1)
 
+  // The brief covers the Needs you items on screen, for the accounts and scope shown.
+  const briefOwner = JSON.stringify([sources.map(({ account }) => account), scope])
+  const needsYou = open('needs-you') ? groups['needs-you'] : []
+  const brief = (): void =>
+    void useGitHubBriefStore.getState().prepare({ scope, query }, briefOwner, needsYou.length)
+  const unfiltered = queueGroups(sources, scope, '', workspace, now)
+  const sectionOf = (key: string): QueueSection | undefined =>
+    SECTIONS.find(({ section }) => unfiltered[section].some((entry) => entry.item.key === key))
+      ?.section
+  const reveal = (key: string): void => {
+    const section = sectionOf(key)
+    if (section === undefined) return
+    store().reveal(key, section, !groups[section].some((entry) => entry.item.key === key))
+  }
+
   const focusRow = (key: string): void => {
     store().select(key)
     rows.current.get(key)?.focus()
@@ -206,6 +224,7 @@ export function AttentionQueue(): React.JSX.Element {
             Reading GitHub…
           </span>
         ) : null}
+        {view?.status === 'ready' ? <BriefButton onBrief={brief} /> : null}
         <Button
           size="sm"
           variant="ghost"
@@ -247,6 +266,14 @@ export function AttentionQueue(): React.JSX.Element {
           </Notice>
         )}
         <Unavailable />
+        <AttentionBrief
+          owner={briefOwner}
+          basis={briefBasis(sources, needsYou.slice(0, BRIEF_ITEM_LIMIT))}
+          now={now}
+          present={(key) => sectionOf(key) !== undefined}
+          onBrief={brief}
+          onReveal={reveal}
+        />
         {sources.map((source) => (
           <SourceNotices
             key={`${source.account.host} ${source.account.login}`}

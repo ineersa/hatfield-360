@@ -94,6 +94,22 @@ it('refuses a Hatfield too old to take the system prompt', async () => {
   ).rejects.toThrow('Update Hatfield to v0.1.12 or later.')
 })
 
+it('refuses an Attention brief on a Hatfield too old for its prompt, before any session or prompt', async () => {
+  await expect(
+    runOneTurn(
+      { command: replayed('old'), cwd },
+      {
+        purpose: 'attention-brief',
+        provider: 'hatfield',
+        prompt: 'unused',
+        model: '',
+        effort: ''
+      },
+      new AbortController().signal
+    )
+  ).rejects.toThrow('Update Hatfield to v0.1.12 or later.')
+})
+
 it('stops an options read that Hatfield never answers, and its agent exits', async () => {
   // The recording up to the first request: the agent never answers it.
   const recorded = parseCassette(

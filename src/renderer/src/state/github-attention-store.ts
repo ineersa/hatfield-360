@@ -65,6 +65,8 @@ type GitHubAttentionState = {
   select: (key: string | null) => void
   setExpanded: (key: string | null) => void
   toggleSection: (section: QueueSection) => void
+  /** Shows an item: its section open, the search cleared when it hides it, expanded and focused. */
+  reveal: (key: string, section: QueueSection, clearQuery: boolean) => void
 }
 
 /** Each opening of the view; an answer for an earlier one is dropped. */
@@ -252,6 +254,14 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     toggleSection: (section) =>
       set((state) => ({
         collapsed: { ...state.collapsed, [section]: !state.collapsed[section] }
+      })),
+    reveal: (key, section, clearQuery) =>
+      set((state) => ({
+        query: clearQuery ? '' : state.query,
+        collapsed: { ...state.collapsed, [section]: false },
+        selected: key,
+        expanded: key,
+        focus: { key }
       }))
   }
 })

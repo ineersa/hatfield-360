@@ -47,6 +47,9 @@ const REASONS: Record<AttentionReason, { label: string; Icon: LucideIcon; tone: 
   draft: { label: 'Draft', Icon: GitPullRequestDraft, tone: 'text-muted-foreground' }
 }
 
+/** How a reason reads in words, as the row names it. */
+export const reasonLabel = (reason: AttentionReason): string => REASONS[reason].label
+
 const DAY = 24 * 60 * 60_000
 
 /** A response's text as one plain line: no quoted replies, code blocks, markup or links' targets. */

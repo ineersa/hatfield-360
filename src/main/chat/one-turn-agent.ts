@@ -7,7 +7,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import type { ChatConfigId, ChatConfigOption } from '../../shared/chat-agent-api'
 import { isPlainObject } from '../../shared/plain-object'
-import type { CommitMessageProvider } from '../../shared/settings-api'
+import type { ChatProvider, CommitMessageProvider } from '../../shared/settings-api'
 import {
   type AcpAgentProcess,
   requireHatfieldSystemPrompt,
@@ -31,7 +31,7 @@ const CANCELLED: RequestPermissionResponse = { outcome: { outcome: 'cancelled' }
 /**
  * What one turn takes: the prompt, the settings it runs on, and what it may use. A commit message
  * may ask for a file's diff, and may run on Hatfield; hunk answers run on Claude Code and may read
- * the repository.
+ * the repository. An Attention brief may use nothing at all, and runs only on the model chosen.
  */
 export type AgentTurn = {
   prompt: string
@@ -44,6 +44,7 @@ export type AgentTurn = {
       diff: (path: string) => Promise<string>
     }
   | { purpose: 'hunk-answers' }
+  | { purpose: 'attention-brief'; provider: ChatProvider }
 )
 
 /** How the agent ended the turn, and the text it answered with. */
@@ -109,7 +110,24 @@ function diffServer(diff: (path: string) => Promise<string>): ReturnType<typeof 
 const allowed = (turn: AgentTurn, tool: unknown): boolean =>
   turn.purpose === 'commit-message'
     ? tool === FILE_DIFF_CALL
-    : typeof tool === 'string' && READ_TOOLS.includes(tool)
+    : turn.purpose === 'hunk-answers' && typeof tool === 'string' && READ_TOOLS.includes(tool)
+
+/** Why the app itself refused a turn, in its own words: fit to show as it is. */
+export class TurnRefused extends Error {}
+
+/** A tool-free turn whose agent calls a tool anyway is not trusted with the rest of it. */
+const TOOL_CALLED = 'The agent tried to use a tool, so the turn was stopped and its answer dropped.'
+
+/** The setting value a tool-free turn must run on, refused when the agent doesn't offer it. */
+function requireOffered(options: ChatConfigOption[], configId: ChatConfigId, value: string): void {
+  const option = options.find((each) => each.id === configId)
+  // Effort is the model's to offer; a model is always chosen.
+  if (option === undefined && configId === 'effort') return
+  if (option?.options.some((choice) => choice.value === value)) return
+  throw new TurnRefused(
+    `The chat ${configId} "${value}" from Settings isn't offered by the agent, so nothing was sent. Choose another in Settings.`
+  )
+}
 
 /** The agent to start: its command and its folder. */
 type OneTurnAgent = { command: ChatAgentCommand; cwd: string }
@@ -125,7 +143,15 @@ export async function runOneTurn(
   signal: AbortSignal
 ): Promise<AgentReply> {
   if (signal.aborted) return STOPPED
-  const agentProvider = turn.purpose === 'commit-message' ? turn.provider : 'claude'
+  const agentProvider = turn.purpose === 'hunk-answers' ? 'claude' : turn.provider
+  const toolFree = turn.purpose === 'attention-brief'
+  const refused = new AbortController()
+  const calledTool = new Promise<never>((_resolve, reject) =>
+    refused.signal.addEventListener('abort', () => reject(new TurnRefused(TOOL_CALLED)), {
+      once: true
+    })
+  )
+  calledTool.catch(() => undefined)
   const provider = new McpOverAcpProvider()
   let sessionId: string | null = null
   let text = ''
@@ -135,6 +161,11 @@ export async function runOneTurn(
       .onNotification('session/update', ({ params }) => {
         const { update } = params
         if (
+          toolFree &&
+          (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
+        )
+          refused.abort()
+        if (
           params.sessionId === sessionId &&
           update.sessionUpdate === 'agent_message_chunk' &&
           update.content.type === 'text'
@@ -143,6 +174,7 @@ export async function runOneTurn(
       })
       // Only the turn's own tools exist in the session: they may run, nothing else.
       .onRequest('session/request_permission', ({ params }) => {
+        if (toolFree) refused.abort()
         if (params.sessionId !== sessionId) return CANCELLED
         if (!allowed(turn, toolName(params.toolCall))) return CANCELLED
         const allow = params.options.find((option) => option.kind === 'allow_once')
@@ -157,7 +189,7 @@ export async function runOneTurn(
   /** The request's outcome, or the agent's exit when it went away under it; a stop wins over both. */
   const step = async <T>(request: Promise<T>): Promise<T | typeof STOP> => {
     try {
-      return await Promise.race([request, exited, stop])
+      return await Promise.race([request, exited, stop, calledTool])
     } catch (error) {
       if (process.connectionLost.aborted) await Promise.race([exited, stop])
       throw error
@@ -190,7 +222,7 @@ export async function runOneTurn(
               cwd,
               additionalDirectories: [],
               instructions: '',
-              purpose: 'commit-message'
+              purpose: turn.purpose === 'attention-brief' ? 'attention-brief' : 'commit-message'
             })
           : newSessionRequest({
               cwd,
@@ -208,6 +240,8 @@ export async function runOneTurn(
       ['effort', turn.effort]
     ]
     for (const [configId, value] of wanted) {
+      // Empty is Hatfield's default model or effort, which the session starts with.
+      if (toolFree && value !== '') requireOffered(options, configId, value)
       const option = options.find((each) => each.id === configId)
       if (!option || option.currentValue === value) continue
       // A value the agent doesn't offer leaves its own default.

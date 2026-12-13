@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, realpath, rm, stat, utimes, writeFile } from '
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { GITHUB_AUTH_ENV } from '../github/attention-brief'
 import { chatAgentCommand, hatfieldAgentCommand, writeClaudeShim } from './chat-agent-launch'
 
 /** Bash with startup files, whatever the developer's own shell is. */
@@ -193,6 +194,78 @@ console.log(JSON.stringify({
           ['--tools=read']
         )
       ).toMatchObject({ args: ['acp', '--temporary', '--tools=read'] })
+    })
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('an agent started without gh’s credentials', () => {
+  /** Prints the gh credentials it got, by name. */
+  const PRINT = `console.log(JSON.stringify({ args: process.argv.slice(2), env: ${JSON.stringify(GITHUB_AUTH_ENV)}.filter((name) => name in process.env) }))\n`
+
+  async function prepared(root: string): Promise<{ home: string; cwd: string; script: string }> {
+    const home = join(root, 'home')
+    const cwd = join(root, 'brief')
+    const script = join(root, 'agent.mjs')
+    await mkdir(home)
+    await mkdir(cwd)
+    // Made-up values: what matters is that no variable of these names reaches the agent.
+    await writeFile(
+      join(home, '.bashrc'),
+      'export GH_TOKEN=from-startup\nexport GITHUB_TOKEN=from-startup\n'
+    )
+    await writeFile(script, PRINT)
+    return { home, cwd, script }
+  }
+
+  it('gets none from the app, the Hatfield profile or a startup file, and runs with --tools=none', async () => {
+    await withRoot(async (root) => {
+      const { home, cwd, script } = await prepared(root)
+      const command = hatfieldAgentCommand(
+        {
+          executable: process.execPath,
+          args: [script],
+          env: { GH_ENTERPRISE_TOKEN: 'from-profile' }
+        },
+        cwd,
+        '1.0.0',
+        BASH,
+        ['--tools=none'],
+        GITHUB_AUTH_ENV
+      )
+      expect(Object.keys(command.env).filter((name) => GITHUB_AUTH_ENV.includes(name))).toEqual([])
+      const { stdout, code } = await run(command.file, command.args, {
+        cwd,
+        env: { ...command.env, HOME: home, GITHUB_ENTERPRISE_TOKEN: 'from-app' },
+        input: ''
+      })
+      expect(code).toBe(0)
+      expect(JSON.parse(stdout)).toEqual({ args: ['acp', '--temporary', '--tools=none'], env: [] })
+    })
+  })
+
+  it('gets none through a Claude shim either', async () => {
+    await withRoot(async (root) => {
+      const { home, cwd, script } = await prepared(root)
+      const shim = await writeClaudeShim(
+        { executable: process.execPath, args: [script] },
+        join(root, 'shims'),
+        BASH,
+        GITHUB_AUTH_ENV
+      )
+      const { stdout, code } = await run(shim, [], {
+        cwd,
+        env: { ...process.env, HOME: home, GH_TOKEN: 'from-app' },
+        input: ''
+      })
+      expect(code).toBe(0)
+      expect(JSON.parse(stdout)).toEqual({ args: [], env: [] })
+      const { env } = chatAgentCommand(
+        '/opt/claude',
+        '1.0.0',
+        { GITHUB_TOKEN: 'from-profile' },
+        GITHUB_AUTH_ENV
+      )
+      expect(Object.keys(env).filter((name) => GITHUB_AUTH_ENV.includes(name))).toEqual([])
     })
   })
 })

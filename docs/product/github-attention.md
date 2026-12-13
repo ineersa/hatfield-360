@@ -38,3 +38,23 @@ Reviewed and Snooze (until 9:00 tomorrow, or a week) set an item aside on this m
 ## Filters
 
 All contributions (the default), Current workspace (repositories whose `origin` is on GitHub, compared ignoring case, once git has listed every project; it follows projects added or removed, not commits or branch switches) or one repository. Counts in the side panel are of items that need the user. Search matches title, repository and `#number`, and opens collapsed groups while it runs.
+
+## Brief me
+
+**Brief me** (in the Attention header) asks the workspace chat's agent for a short brief of what Needs you shows. It is optional: the queue, its order and triage never depend on it, nothing starts it but the button, and a brief changes nothing on GitHub or in the queue.
+
+1. **Preview, nothing sent.** Main takes the Needs you items the queue shows for the scope and search, after triage (not Waiting, Quiet or set-aside items, nor a collapsed Needs you), from the queue it read for the accounts `gh` confirms now; the renderer only names the scope and search. At most 20 items, the most pressing first; how many more there are is said, and they are not sent. The card lists every item exactly as it would be sent, and the agent, model and effort, before anything leaves the machine.
+2. **Send.** The preview is kept for that window only, and is used once. It is refused (nothing sent) when it was replaced, cancelled or already used, or when the account, the items or the chat agent's settings have changed since it was shown; Brief again shows the new preview.
+3. **The answer.** At most 6 points of plain text, each citing items by the reference it was given (`S1`, ...), which the app turns back into the item's key; a reference it wasn't given is dropped, and so is a point left without one. Links, tags and hidden characters are removed and nothing is rendered as Markdown. Each source button shows its item in the queue, expanded. The brief says which agent wrote it and when the queue was read, and says it may be out of date once the queue is read again or an item it covers changes or is set aside. Another account or scope, or closing the view, closes it; an answer for it that arrives later is dropped.
+
+### What is sent
+
+Per item: a reference, pull request or issue, repository and number, why it is listed, the day of its latest activity, its title (at most 200 characters) and the reply the row quotes, with its author's login (at most 500 characters). Texts lose links (a Markdown link keeps its words), HTML tags, control and direction-changing characters, and token-shaped strings (`githubText`). Never sent: links or URLs, check names, marks, the item's key, any other item, local paths, workspace files or instructions, and the GitHub sign-in. Items from private repositories are sent like any other, which the confirmation says.
+
+### How the agent runs
+
+- The provider, model and effort are the workspace chat's (`chat.provider`, then `chat.model` / `chat.effort` for Claude Code or `chat.hatfield.model` / `chat.hatfield.effort` for Hatfield), launched from its profile in Settings like the chat. A model or effort the agent doesn't offer fails the brief: no other model is used. An empty Hatfield setting is Hatfield's own default.
+- One turn in a new empty temporary folder, so no project's `AGENTS.md`, `CLAUDE.md`, settings, skills or prompt templates are read; the folder is removed afterwards. `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` are removed from its environment, from the app, the profile and after the shell's startup files.
+- **Hatfield:** `hatfield acp --temporary --tools=none`: no built-in, extension or MCP tool and no `ask_human`. It needs Hatfield 0.2.1 or later; an older Hatfield refuses `none` as an unknown tool and the brief fails. Hatfield still reads the user's own global `~/.hatfield/AGENTS.md` and `APPEND_SYSTEM.md`.
+- **Claude Code:** an unpersisted session with no tools, no MCP servers (strict MCP configuration), no setting sources and the brief's own system prompt in place of Claude Code's.
+- For both, every permission request is refused, and a tool call of any kind stops the turn and drops its answer. The agent's errors are not shown: the brief says what failed in fixed words.
