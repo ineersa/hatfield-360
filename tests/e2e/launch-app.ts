@@ -99,8 +99,17 @@ type LaunchOptions = {
   recordVideo?: { dir: string; size: { width: number; height: number } }
 }
 
-/** A running app and its window; `close` quits it and removes what the launch made. */
-export type LaunchedApp = { app: ElectronApplication; page: Page; close: () => Promise<void> }
+/**
+ * A running app and its window. `close` quits it and removes what the launch made; `abandon` does
+ * the same after a failure, ending the app at once: quitting can wait on a question to the user
+ * (unsaved changes), which would hide the failure behind a timeout.
+ */
+export type LaunchedApp = {
+  app: ElectronApplication
+  page: Page
+  close: () => Promise<void>
+  abandon: () => Promise<void>
+}
 
 /**
  * Launches the app with a hidden window. Each launch gets its own app data folder (so tests never
@@ -139,17 +148,29 @@ export async function launchApp(options: LaunchOptions = {}): Promise<LaunchedAp
       APP_BACKGROUND_LAUNCH: '1'
     }
   })
-  const close = async (): Promise<void> => {
-    await app.close()
+  const removeLaunchFiles = async (): Promise<void> => {
     if (ownDir !== null) agentHomes.delete(ownDir)
     await cleanup()
     await cleanHistory()
     await cleanAgentHome()
   }
+  const close = async (): Promise<void> => {
+    await app.close()
+    await removeLaunchFiles()
+  }
+  const abandon = async (): Promise<void> => {
+    const child = app.process()
+    if (child.exitCode === null && child.signalCode === null) {
+      const closed = app.waitForEvent('close')
+      child.kill('SIGKILL')
+      await closed
+    }
+    await removeLaunchFiles()
+  }
   try {
-    return { app, page: await app.firstWindow(), close }
+    return { app, page: await app.firstWindow(), close, abandon }
   } catch (error) {
-    await close()
+    await abandon()
     throw error
   }
 }
@@ -159,12 +180,14 @@ export async function withApp(
   body: (app: ElectronApplication, page: Page) => Promise<void>,
   options: LaunchOptions = {}
 ): Promise<void> {
-  const { app, page, close } = await launchApp(options)
+  const { app, page, close, abandon } = await launchApp(options)
   try {
     await body(app, page)
-  } finally {
-    await close()
+  } catch (error) {
+    await abandon()
+    throw error
   }
+  await close()
 }
 
 /** Whether saveScreenshot writes anything: screenshots are for a person or agent inspecting the UI. */

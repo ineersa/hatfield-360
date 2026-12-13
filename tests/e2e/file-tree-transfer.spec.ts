@@ -152,6 +152,8 @@ test("an open file's unsaved changes survive a paste into its own folder and a m
 
         // Moved into a dependency folder, the tab can't save there: closing with Save keeps it.
         await item(page, 'a.md').dragTo(item(page, 'vendor'))
+        // The root's row leaves once the move is on disk and the tree has read it again.
+        await expect(tree(page).locator('[aria-level="2"][aria-label="a.md"]')).toHaveCount(0)
         expect(await listed(vendor)).toEqual(['a.md'])
         await expect(tab(page, 'a.md, unsaved')).toBeVisible()
         await page.getByRole('button', { name: 'Close a.md' }).click()
