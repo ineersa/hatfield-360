@@ -1,3 +1,4 @@
+import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import { mapWithConcurrency } from '../../shared/limited-concurrency'
 import { isPlainObject } from '../../shared/plain-object'
@@ -204,16 +205,27 @@ export function parseTasks(
 const repositoryId = (source: TaskWorkflowSource): string =>
   `${source.host === 'github.com' ? '' : `${source.host}/`}${source.owner}/${source.repo}`
 
-type Configured = { source: TaskWorkflowSource; root: string; projects: string[] }
+/** A repository pinned in the GitHub view with its workflow field, for the account (`viewer`) that pinned it. */
+export type PinnedTaskSource = { source: TaskWorkflowSource; viewer: string }
+
+type Configured = {
+  source: TaskWorkflowSource
+  root: string
+  projects: string[]
+  pinned: boolean
+  /** The only account its tasks may be read as: a pinned-only repository's. */
+  viewer: string | null
+}
 
 async function readRepository(configured: Configured, name: string): Promise<TaskRepository> {
-  const { source, root, projects } = configured
+  const { source, root, projects, pinned } = configured
   const base = {
     id: repositoryId(source),
     name,
     url: repositoryUrl(source),
     field: source.field,
-    projects
+    projects,
+    pinned
   }
   const gh = await findGh(root)
   if (gh === null)
@@ -227,6 +239,14 @@ async function readRepository(configured: Configured, name: string): Promise<Tas
   const resolved = await resolveWorkflowField(gh, root, source)
   if ('problem' in resolved) return { ...base, status: 'problem', ...resolved, viewer: null }
   const { viewer } = resolved
+  if (configured.viewer !== null && viewer !== configured.viewer)
+    return {
+      ...base,
+      status: 'problem',
+      problem: 'account-changed',
+      message: 'It was pinned for another gh account than the one signed in now.',
+      viewer: null
+    }
   const run = await runGh(gh, root, [
     'api',
     'graphql',
@@ -272,14 +292,50 @@ async function readRepository(configured: Configured, name: string): Promise<Tas
   }
 }
 
+/** A pin's identity on the board: the repository, its field and the account it was pinned for. */
+const pinKey = (id: string, field: string, viewer: string): string =>
+  `${id.toLowerCase()} ${field} ${viewer}`
+
+/**
+ * The board with only what the pins still current (`current`, gh's signed-in accounts asked again
+ * once the board was read) let it show: a repository read only for a pin is dropped, name and all,
+ * unless the account that pinned it still does and the read confirmed that account. An unconfirmed
+ * read (another account, a switch midway, a failure before the account was known) says nothing of
+ * whose repository it is. Workspace repositories stay as read.
+ */
+export function pinnedChecked(board: TaskBoard, current: readonly PinnedTaskSource[]): TaskBoard {
+  const pins = new Set(
+    current.map(({ source, viewer }) => pinKey(repositoryId(source), source.field, viewer))
+  )
+  const confirmed = (repository: TaskRepository): boolean =>
+    repository.viewer !== null &&
+    pins.has(pinKey(repository.id, repository.field, repository.viewer))
+  return {
+    ...board,
+    repositories: board.repositories.flatMap((repository) =>
+      repository.projects.length === 0
+        ? confirmed(repository)
+          ? [repository]
+          : []
+        : [{ ...repository, pinned: repository.pinned && confirmed(repository) }]
+    )
+  }
+}
+
 /** How many repositories are read at once: each read runs `gh` twice. */
 const REPOSITORY_READS = 4
 
 /**
- * The tasks of the repositories the folders' task workflow settings name, read-only through the
- * user's `gh`. Folders naming the same repository (a linked worktree and its repository) share it.
+ * The tasks of the repositories the folders' task workflow settings name, and of those pinned with
+ * a workflow field, read-only through the user's `gh`. Folders naming the same repository (a linked
+ * worktree and its repository) share it; a pinned one the workspace names is read with the
+ * workspace's settings.
  */
-export async function readTaskBoard(folders: readonly string[], home?: string): Promise<TaskBoard> {
+export async function readTaskBoard(
+  folders: readonly string[],
+  pins: readonly PinnedTaskSource[] = [],
+  home?: string
+): Promise<TaskBoard> {
   const repositories = new Map<string, Configured>()
   const unconfigured: UnconfiguredProject[] = []
   for (const folder of folders) {
@@ -298,8 +354,23 @@ export async function readTaskBoard(folders: readonly string[], home?: string): 
     }
     const key = repositoryId(source).toLowerCase()
     const known = repositories.get(key)
-    if (known === undefined) repositories.set(key, { source, root: folder, projects: [project] })
+    if (known === undefined)
+      repositories.set(key, {
+        source,
+        root: folder,
+        projects: [project],
+        pinned: false,
+        viewer: null
+      })
     else if (!known.projects.includes(project)) known.projects.push(project)
+  }
+  for (const { source, viewer } of pins) {
+    const key = repositoryId(source).toLowerCase()
+    const known = repositories.get(key)
+    // A workspace project's repository is read as the workspace reads it.
+    if (known === undefined)
+      repositories.set(key, { source, root: home ?? homedir(), projects: [], pinned: true, viewer })
+    else known.pinned = true
   }
   const configured = [...repositories.values()]
   const names = configured.map(({ source }) => source.repo.toLowerCase())
@@ -315,6 +386,7 @@ export async function readTaskBoard(folders: readonly string[], home?: string): 
       url: repositoryUrl(each.source),
       field: each.source.field,
       projects: each.projects,
+      pinned: each.pinned,
       status: 'problem',
       problem: 'failed',
       message: 'The tasks couldn’t be read.',

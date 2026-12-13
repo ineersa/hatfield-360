@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { parseTasks, readTaskBoard, taskExcerpt } from './task-board'
+import type { TaskRepository } from '../../shared/task-board-api'
+import { parseTasks, pinnedChecked, readTaskBoard, taskExcerpt } from './task-board'
 import type { WorkflowField } from './task-workflow'
 
 const SOURCE = {
@@ -215,11 +216,67 @@ describe('readTaskBoard', () => {
       join(broken, '.hatfield', 'settings.yaml'),
       'extensions:\n  settings:\n    task_workflow:\n      repository: nobody\n'
     )
-    const board = await readTaskBoard([plain, broken], join(root, 'no-home'))
+    const board = await readTaskBoard([plain, broken], [], join(root, 'no-home'))
     expect(board.repositories).toEqual([])
     expect(board.unconfigured).toEqual([
       { name: 'plain', problem: null },
       { name: 'broken', problem: 'task_workflow.repository is not [HOST/]OWNER/REPO.' }
     ])
+  })
+})
+
+const STAGES = { total: 0, dropped: 0, tasks: [] }
+/** A repository as read: `projects` empty when only a pin named it. */
+const row = (
+  id: string,
+  projects: string[],
+  read: { viewer: string } | { problem: 'account-changed' | 'unavailable'; viewer: string | null }
+): TaskRepository => ({
+  id,
+  name: id.split('/')[1] ?? id,
+  url: `https://github.com/${id}`,
+  field: 'Workflow',
+  projects,
+  pinned: true,
+  ...('problem' in read
+    ? { status: 'problem', problem: read.problem, message: 'Not read.', viewer: read.viewer }
+    : {
+        status: 'listed',
+        viewer: read.viewer,
+        stages: { TODO: STAGES, 'IN-PROGRESS': STAGES, 'CODE-REVIEW': STAGES, DONE: STAGES },
+        otherOptions: []
+      })
+})
+const pin = (id: string, viewer: string) => {
+  const [owner = '', repo = ''] = id.split('/')
+  return { source: { host: 'github.com', owner, repo, field: 'Workflow' }, viewer }
+}
+
+describe('pinnedChecked', () => {
+  const board = {
+    repositories: [
+      row('acme/private', [], { viewer: 'ada' }),
+      row('acme/flaky', [], { problem: 'unavailable', viewer: 'ada' }),
+      row('acme/switched', [], { problem: 'account-changed', viewer: null }),
+      row('acme/unknown', [], { problem: 'unavailable', viewer: null }),
+      row('ada/app', ['app'], { problem: 'unavailable', viewer: null })
+    ],
+    unconfigured: [],
+    readAt: '2026-12-13T12:00:00Z'
+  }
+  const shown = (current: ReturnType<typeof pin>[]) =>
+    pinnedChecked(board, current).repositories.map((each) => `${each.id}:${each.pinned}`)
+
+  it('shows a pinned repository only as read by the account that still pins it', () => {
+    const all = ['acme/private', 'acme/flaky', 'acme/switched', 'acme/unknown', 'ada/app']
+    // Same account: its tasks and its own errors; never an unconfirmed read, which may be anyone's.
+    expect(shown(all.map((id) => pin(id, 'ada')))).toEqual([
+      'acme/private:true',
+      'acme/flaky:true',
+      'ada/app:false'
+    ])
+    // Another account signed in by the end of the read, even one pinning the same repositories.
+    expect(shown(all.map((id) => pin(id, 'lin')))).toEqual(['ada/app:false'])
+    expect(shown([])).toEqual(['ada/app:false'])
   })
 })

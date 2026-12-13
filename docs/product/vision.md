@@ -59,8 +59,8 @@ Two columns, JetBrains-style, not Orca's three columns (no right-hand file/proje
 
 ### 4. Tasks and GitHub (read-only)
 
-- **Tasks:** the workspace projects' task workflow issues by stage, read through `gh`. See [tasks](tasks.md).
-- **GitHub:** Attention, the signed-in user's open pull requests ranked by who has to act, with local triage. See [GitHub Attention](github-attention.md).
+- **Tasks:** the workspace projects' and pinned repositories' task workflow issues by stage, read through `gh`. See [tasks](tasks.md).
+- **GitHub:** Attention, the signed-in user's open pull requests and new non-task issues in their own and pinned repositories, ranked by who has to act, with local triage. See [GitHub Attention](github-attention.md).
 
 ## Look and themes
 

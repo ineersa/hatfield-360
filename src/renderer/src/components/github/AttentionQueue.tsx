@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { CopyableCommand } from '@/components/git/CopyableCommand'
 import { Button } from '@/components/ui/button'
+import { ButtonGroup } from '@/components/ui/button-group'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
@@ -11,7 +12,12 @@ import {
   useAttentionView,
   useGitHubAttentionStore
 } from '@/state/github-attention-store'
-import { queueGroups, type QueueEntry } from '../../../../shared/github-attention'
+import {
+  counted,
+  type ItemFilter,
+  queueGroups,
+  type QueueEntry
+} from '../../../../shared/github-attention'
 import type { AttentionSource } from '../../../../shared/github-attention-api'
 import { AttentionRow } from './AttentionRow'
 
@@ -19,8 +25,24 @@ const SECTIONS: { section: QueueSection; title: string }[] = [
   { section: 'needs-you', title: 'Needs you' },
   { section: 'waiting', title: 'Waiting on others' },
   { section: 'quiet', title: 'Quiet for 14+ days' },
+  { section: 'uncertain', title: 'May be tasks' },
   { section: 'set-aside', title: 'Reviewed and snoozed' }
 ]
+
+/**
+ * How many rows a section counts: issues the latest read didn't confirm are shown, marked, but
+ * not counted, and said apart.
+ */
+function SectionCount({ entries }: { entries: readonly QueueEntry[] }): React.JSX.Element {
+  const confirmed = entries.filter((entry) => counted(entry.item)).length
+  const unconfirmed = entries.length - confirmed
+  return (
+    <span className="type-hint">
+      {confirmed}
+      {unconfirmed > 0 ? ` · ${unconfirmed} unconfirmed` : ''}
+    </span>
+  )
+}
 
 function Notice({
   tone,
@@ -58,6 +80,7 @@ function SourceNotices({
       ? 'Nothing has been read yet.'
       : `Showing what was read ${agoText(Date.parse(source.syncedAt), now)}.`
   const { problem } = source
+  const pullRequests = source.items.filter((item) => item.kind === 'pull-request').length
   return (
     <>
       {problem?.kind === 'rate-limited' ? (
@@ -79,17 +102,82 @@ function SourceNotices({
           </p>
         </Notice>
       ) : null}
-      {source.total > source.items.length ? (
+      {source.total > pullRequests ? (
         <Notice tone="info">
           <p>
-            Showing the {source.items.length} most recently updated of {source.total} open pull
-            requests by {who}; the rest are not in this queue.
+            Showing the {pullRequests} most recently updated of {source.total} open pull requests by{' '}
+            {who}; the rest are not in this queue.
           </p>
         </Notice>
       ) : null}
+      <IncomingNotices source={source} now={now} />
     </>
   )
 }
+
+/** Up to three repositories by name, and how many more. */
+const names = (list: readonly { repository: string }[]): string =>
+  list.length > 3
+    ? `${list
+        .slice(0, 3)
+        .map((each) => each.repository)
+        .join(', ')} and ${list.length - 3} more`
+    : list.map((each) => each.repository).join(', ')
+
+/**
+ * What the latest read of the account's incoming issues missed: it failed as a whole, some
+ * repositories couldn't be read, or more of their issues may be in the window than were read.
+ */
+function IncomingNotices({
+  source,
+  now
+}: {
+  source: AttentionSource
+  now: number
+}): React.JSX.Element | null {
+  const { incoming, account } = source
+  const who = `${account.login} on ${account.host}`
+  const failed = incoming.repositories.filter((each) => each.problem !== null)
+  const partial = incoming.repositories.filter((each) => each.partial)
+  const shown =
+    incoming.syncedAt === null
+      ? 'No issues have been read yet.'
+      : `Issues shown are those read ${agoText(Date.parse(incoming.syncedAt), now)}, marked unconfirmed.`
+  if (incoming.problem === null && failed.length === 0 && partial.length === 0) return null
+  return (
+    <Notice tone="warning">
+      {incoming.problem === null ? null : (
+        <p>
+          Reading incoming issues for {who} failed:{' '}
+          {incoming.problem.kind === 'failed'
+            ? incoming.problem.message
+            : incoming.problem.kind === 'offline'
+              ? 'GitHub could not be reached.'
+              : 'GitHub’s rate limit is used up.'}{' '}
+          {shown}
+        </p>
+      )}
+      {failed.length === 0 ? null : (
+        <p>
+          {names(failed)} couldn’t be read; any of {failed.length === 1 ? 'its' : 'their'} issues
+          shown are from an earlier read, marked unconfirmed.
+        </p>
+      )}
+      {partial.length === 0 ? null : (
+        <p>
+          {names(partial)} {partial.length === 1 ? 'has' : 'have'} more recent issues than were
+          read; earlier unseen ones stay, marked unconfirmed.
+        </p>
+      )}
+    </Notice>
+  )
+}
+
+const FILTERS: { filter: ItemFilter; label: string }[] = [
+  { filter: 'all', label: 'All' },
+  { filter: 'pull-requests', label: 'Pull requests' },
+  { filter: 'issues', label: 'Issues' }
+]
 
 /** Why there is no queue at all: no gh, signed out, or gh failing. */
 function Unavailable(): React.JSX.Element | null {
@@ -97,7 +185,10 @@ function Unavailable(): React.JSX.Element | null {
   if (view?.status === 'no-gh')
     return (
       <Notice tone="warning">
-        <p>Attention lists your pull requests through the GitHub CLI, gh, on your shell’s PATH.</p>
+        <p>
+          Attention lists your pull requests and incoming issues through the GitHub CLI, gh, on your
+          shell’s PATH.
+        </p>
         <p className="type-description">Install it from cli.github.com, sign in, then refresh:</p>
         <CopyableCommand command="gh auth login" />
       </Notice>
@@ -129,6 +220,7 @@ export function AttentionQueue(): React.JSX.Element {
   const refreshing = useGitHubAttentionStore((state) => state.refreshing)
   const error = useGitHubAttentionStore((state) => state.error)
   const scope = useGitHubAttentionStore((state) => state.scope)
+  const filter = useGitHubAttentionStore((state) => state.filter)
   const query = useGitHubAttentionStore((state) => state.query)
   const selected = useGitHubAttentionStore((state) => state.selected)
   const expanded = useGitHubAttentionStore((state) => state.expanded)
@@ -153,7 +245,7 @@ export function AttentionQueue(): React.JSX.Element {
 
   const sources = view?.status === 'ready' ? view.sources : []
   const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
-  const groups = queueGroups(sources, scope, query, workspace, now)
+  const groups = queueGroups(sources, scope, filter, query, workspace, now)
   const searching = query.trim() !== ''
   const open = (section: QueueSection): boolean => searching || !collapsed[section]
   // The rows on screen, in order, for the arrow keys.
@@ -161,11 +253,33 @@ export function AttentionQueue(): React.JSX.Element {
     open(section) ? groups[section] : []
   )
   const shownCount = SECTIONS.reduce((sum, { section }) => sum + groups[section].length, 0)
-  const everyItem = sources.reduce((sum, source) => sum + source.items.length, 0)
-  const neverRead = sources.length > 0 && sources.every((source) => source.syncedAt === null)
+  const everyItem = sources.reduce(
+    (sum, source) =>
+      sum +
+      source.items.filter(
+        (item) => filter === 'all' || (filter === 'issues') === (item.kind === 'issue')
+      ).length,
+    0
+  )
+  const things =
+    filter === 'issues'
+      ? 'incoming issues'
+      : filter === 'pull-requests'
+        ? 'open pull requests'
+        : 'open pull requests or incoming issues'
+  const unreadIssues =
+    filter !== 'pull-requests' && sources.some((source) => source.incoming.syncedAt === null)
+  // Pull requests and issues are read apart: what the filter shows may not have been read yet.
+  const neverRead =
+    sources.length > 0 &&
+    sources.every(
+      (source) =>
+        (filter === 'issues' || source.syncedAt === null) &&
+        (filter === 'pull-requests' || source.incoming.syncedAt === null)
+    )
   const scopeLabel =
     scope.kind === 'all'
-      ? 'All contributions'
+      ? 'All tracked'
       : scope.kind === 'workspace'
         ? 'Current workspace'
         : scope.repository.slice(scope.repository.indexOf('/') + 1)
@@ -206,6 +320,20 @@ export function AttentionQueue(): React.JSX.Element {
             Reading GitHub…
           </span>
         ) : null}
+        <ButtonGroup aria-label="Show">
+          {FILTERS.map((each) => (
+            <Button
+              key={each.filter}
+              size="sm"
+              variant="outline"
+              aria-pressed={filter === each.filter}
+              onClick={() => store().setFilter(each.filter)}
+              className={cn(filter === each.filter && 'bg-selection-inactive')}
+            >
+              {each.label}
+            </Button>
+          ))}
+        </ButtonGroup>
         <Button
           size="sm"
           variant="ghost"
@@ -222,7 +350,7 @@ export function AttentionQueue(): React.JSX.Element {
           />
           <Input
             type="search"
-            aria-label="Find a pull request"
+            aria-label="Find a pull request or issue"
             placeholder="Find a title, repo or #…"
             value={query}
             onChange={(event) => store().setQuery(event.target.value)}
@@ -276,15 +404,15 @@ export function AttentionQueue(): React.JSX.Element {
           <p className="type-description py-6 text-center">
             {neverRead
               ? refreshing
-                ? 'Reading your open pull requests…'
-                : 'Your open pull requests haven’t been read yet.'
+                ? 'Reading GitHub…'
+                : 'GitHub hasn’t been read yet.'
               : searching
-                ? `No pull request matches “${query.trim()}”.`
+                ? `Nothing matches “${query.trim()}”.`
                 : everyItem === 0
-                  ? 'You have no open pull requests.'
+                  ? `No ${things}${unreadIssues ? '; incoming issues haven’t been read yet' : ''}.`
                   : scope.kind === 'workspace'
-                    ? 'None of your open pull requests are in this workspace’s repositories.'
-                    : 'No open pull requests here.'}
+                    ? `No ${things} in this workspace’s repositories.`
+                    : `No ${things} here.`}
           </p>
         ) : null}
         {SECTIONS.map(({ section, title }) => {
@@ -308,14 +436,22 @@ export function AttentionQueue(): React.JSX.Element {
                     aria-hidden
                   />
                   {title}
-                  <span className="type-hint">{entries.length}</span>
+                  <SectionCount entries={entries} />
                 </button>
               </h2>
+              {shown && section === 'uncertain' ? (
+                <p className="type-description mt-1">
+                  Their repositories have a field holding the task workflow’s stages that isn’t
+                  named as one, or fields that couldn’t all be read. They aren’t counted. Name the
+                  workflow field under Manage sources to sort them.
+                </p>
+              ) : null}
               {shown ? (
                 <ul className="mt-1 border-t border-separator">
                   {entries.map(({ item, account }) => (
                     <AttentionRow
                       key={item.key}
+                      account={account}
                       ref={(element) => {
                         if (element) rows.current.set(item.key, element)
                         else rows.current.delete(item.key)
