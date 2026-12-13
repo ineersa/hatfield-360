@@ -16,7 +16,7 @@ const lazyEditorTabs = () =>
 type BoundaryProps = { hidden: boolean; onRetry: () => void; children: ReactNode }
 
 /** Keeps a failed editor load to the editor area, with a retry, instead of unmounting the app. */
-class EditorLoadBoundary extends Component<BoundaryProps, { error: Error | null }> {
+export class EditorLoadBoundary extends Component<BoundaryProps, { error: Error | null }> {
   override state: { error: Error | null } = { error: null }
 
   static getDerivedStateFromError(error: Error): { error: Error } {

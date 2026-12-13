@@ -12,6 +12,7 @@ import { SettingsPage } from '@/components/settings/SettingsPage'
 import { useAppFont } from '@/components/settings/use-app-font'
 import { useColorThemes } from '@/components/settings/use-color-themes'
 import { HunkTabs } from '@/components/git/HunkTabs'
+import { LazyChangeDiff } from '@/components/git/LazyChangeDiff'
 import { ReviewNoteDialog } from '@/components/editor/ReviewNoteDialog'
 import { NotificationsPanel } from '@/components/notifications/NotificationsPanel'
 import { Toaster } from '@/components/notifications/Toaster'
@@ -70,6 +71,7 @@ export function AppShell(): React.JSX.Element {
   const hasHunkTabs = useHunkTabStore((state) => state.tabs.length > 0)
   const hasStartedHunkTabs = useHunkTabStore((state) => state.tabs.length > state.pending.size)
   const hunkMissing = useHunkTabStore((state) => state.missing)
+  const changeDiff = useHunkTabStore((state) => state.changeDiff)
   const notificationsOpen = useNotificationStore((state) => state.panelOpen)
   const chatOpen = useChatStore((state) => state.open)
   const chatVisible = useChatStore((state) => state.visible)
@@ -123,7 +125,9 @@ export function AppShell(): React.JSX.Element {
   const showEditor = hasEditorTabs && !settingsOpen && (view.id === 'files' || view.id === 'search')
   // hunk tabs stay mounted the same way; a failed launch shows how to install hunk in their place.
   const inGitView = !settingsOpen && view.id === 'git'
-  const showHunkTabs = hasStartedHunkTabs && inGitView && !hunkMissing
+  // A changed file's own diff covers them while it shows.
+  const showChangeDiff = inGitView && changeDiff !== null
+  const showHunkTabs = hasStartedHunkTabs && inGitView && !hunkMissing && !showChangeDiff
   const sidePanelShown = !panel.collapsed && !settingsOpen
 
   return (
@@ -189,7 +193,10 @@ export function AppShell(): React.JSX.Element {
                     placement={showHunkTabs ? 'shown' : inGitView ? 'offstage' : 'hidden'}
                   />
                 ) : null}
-                {showTerminals || showEditor || showHunkTabs ? null : settingsOpen ? (
+                {showTerminals || showEditor || showHunkTabs ? null : changeDiff !== null &&
+                  showChangeDiff ? (
+                  <LazyChangeDiff view={changeDiff} />
+                ) : settingsOpen ? (
                   <SettingsPage />
                 ) : workspaceEmpty ? (
                   <WelcomeScreen />

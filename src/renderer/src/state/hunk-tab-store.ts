@@ -2,9 +2,12 @@ import { create } from 'zustand'
 import { countedNoun } from '@/lib/counted-noun'
 import { mainErrorMessage } from '@/lib/main-error-message'
 import type {
+  ChangeDiff,
+  ChangedFile,
   HunkKind,
   PullRequestComments,
-  PullRequestPublish
+  PullRequestPublish,
+  SourceControlGroup
 } from '../../../shared/source-control-api'
 import { useEditorTabStore } from './editor-tab-store'
 import { notify } from './notification-store'
@@ -25,6 +28,15 @@ export type HunkTab = {
   run: number
 }
 
+/** A changed file shown in the Git view's own diff, in place of hunk's tabs. */
+export type ChangeDiffView = {
+  root: string
+  file: ChangedFile
+  diff: ChangeDiff | { status: 'loading' }
+  /** Why hunk didn't show it, when it was asked to; null otherwise. */
+  note: string | null
+}
+
 type HunkTabState = {
   /** In strip order, started or not; not saved: hunk starts again from the Commit panel. */
   tabs: HunkTab[]
@@ -41,6 +53,22 @@ type HunkTabState = {
   withNotes: { ids: string[]; count: number; publish: string | null } | null
   /** By pull request tab id: its GitHub discussion in hunk, and whether its notes are being posted. */
   gitHub: Readonly<Record<string, TabGitHub>>
+  /**
+   * The Git view's own diff of one changed file: shown without hunk, for an untracked file (which
+   * hunk's review leaves out), or when hunk couldn't show the file.
+   */
+  changeDiff: ChangeDiffView | null
+  /**
+   * Shows a changed file's diff: in the root's Review tab (opened for it when there is none), or
+   * in the Git view's own diff without hunk. The hunk tab doesn't take the keys from the list.
+   */
+  showChange: (root: string, name: string, file: ChangedFile) => void
+  closeChangeDiff: () => void
+  /**
+   * The Commit panel read the working trees again: the Git view's own diff reads its file again,
+   * or closes once the file has no changes left.
+   */
+  followStatus: (groups: readonly SourceControlGroup[]) => void
   /**
    * Shows the root's tab of that kind and target, opening one (shown once hunk runs) when there is
    * none. `target.label` ends the tab's title.
@@ -142,6 +170,18 @@ function publishedNotice(number: string, result: PullRequestPublish): void {
 /** By tab id: the terminal its hunk runs in. Not state: nothing is drawn from it. */
 const terminals = new Map<string, string>()
 
+/** By Review tab id still starting: the changed file it was opened to show, as its hunk starts. */
+const requestedFiles = new Map<string, ChangedFile>()
+
+/** The changed file a starting Review tab's hunk shows first, if it was opened for one. */
+export const requestedFileOf = (id: string): string | undefined => requestedFiles.get(id)?.path
+
+/** Tabs to show without giving their hunk the keys, as when a changed file is chosen in the list. */
+const quietTabs = new Set<string>()
+
+/** Whether the tab is being shown quietly: true once, when it is. */
+export const takeQuietShow = (id: string): boolean => quietTabs.delete(id)
+
 /** The terminal a tab's hunk runs in, once started. */
 /** `o` (Open in Hatfield) in a hunk tab shows the file in the editor, at the line hunk marks. */
 export const connectHunkOpen = (): (() => void) =>
@@ -180,8 +220,37 @@ const without = (set: ReadonlySet<string>, id: string): ReadonlySet<string> =>
   new Set([...set].filter((each) => each !== id))
 
 export const useHunkTabStore = create<HunkTabState>((set, get) => {
+  /** Counts changed files asked for: an answer for one asked for before is dropped. */
+  let changeRequests = 0
+  /** hunk navigations, one at a time: a later choice never ends up behind an earlier one. */
+  let navigations: Promise<unknown> = Promise.resolve()
+  const showBuiltIn = (
+    root: string,
+    file: ChangedFile,
+    note: string | null,
+    reload = false
+  ): void => {
+    const request = ++changeRequests
+    // Read again, the diff stays until the new one is in.
+    if (!reload) set({ changeDiff: { root, file, note, diff: { status: 'loading' } } })
+    void window.desktop
+      .getChangeDiff(root, file.path)
+      .catch((error: unknown): ChangeDiff => ({
+        status: 'unavailable',
+        reason: mainErrorMessage(error)
+      }))
+      .then((diff) =>
+        set((state) =>
+          request === changeRequests && state.changeDiff !== null
+            ? { changeDiff: { ...state.changeDiff, diff } }
+            : state
+        )
+      )
+  }
   const remove = (id: string): void => {
     terminals.delete(id)
+    requestedFiles.delete(id)
+    quietTabs.delete(id)
     set((state) => {
       if (!(id in state.gitHub)) return state
       const { [id]: _gone, ...gitHub } = state.gitHub
@@ -214,10 +283,13 @@ export const useHunkTabStore = create<HunkTabState>((set, get) => {
     missing: false,
     withNotes: null,
     gitHub: {},
+    changeDiff: null,
     open: (kind, root, name, target) => {
       const { tabs, pending } = get()
       const key = target?.key ?? target?.id ?? null
       const existing = tabFor(tabs, kind, root, key)
+      changeRequests += 1
+      set({ changeDiff: null })
       if (existing) {
         // One still starting is chosen once hunk runs.
         if (!pending.has(existing.id)) set({ activeTabId: existing.id, missing: false })
@@ -234,14 +306,21 @@ export const useHunkTabStore = create<HunkTabState>((set, get) => {
       }
       set((state) => ({ tabs: [...state.tabs, tab], pending: new Set([...state.pending, tab.id]) }))
     },
-    started: (id) =>
+    started: (id) => {
+      requestedFiles.delete(id)
       set((state) =>
         state.pending.has(id)
           ? { pending: without(state.pending, id), activeTabId: id, missing: false }
           : state
-      ),
+      )
+    },
     hunkMissing: (id) => {
-      if (removeIfOpen(id)) set({ missing: true })
+      const requested = requestedFiles.get(id)
+      const root = get().tabs.find((tab) => tab.id === id)?.root
+      if (!removeIfOpen(id)) return
+      set({ missing: true })
+      // Opened for a file: its diff shows all the same.
+      if (requested !== undefined && root !== undefined) showBuiltIn(root, requested, null)
     },
     startFailed: (id, error) => {
       if (removeIfOpen(id))
@@ -332,6 +411,65 @@ export const useHunkTabStore = create<HunkTabState>((set, get) => {
         }
       }),
     activateTab: (id) => set({ activeTabId: id }),
-    dismissMissing: () => set({ missing: false })
+    dismissMissing: () => set({ missing: false }),
+    showChange: (root, name, file) => {
+      if (file.folder || file.nestedRepository) return
+      const { tabs, pending, activeTabId, missing, changeDiff } = get()
+      // hunk's review leaves untracked files out.
+      if (missing || file.kind === 'untracked') {
+        showBuiltIn(root, file, null)
+        return
+      }
+      const tab = tabFor(tabs, 'review', root)
+      if (tab !== undefined && pending.has(tab.id)) {
+        // Shown once its hunk starts, if it hasn't read what to show yet.
+        requestedFiles.set(tab.id, file)
+        quietTabs.add(tab.id)
+        changeRequests += 1
+        set({ changeDiff: null })
+        return
+      }
+      if (tab === undefined) {
+        get().open('review', root, name)
+        const opened = tabFor(get().tabs, 'review', root)
+        if (opened === undefined) return
+        requestedFiles.set(opened.id, file)
+        quietTabs.add(opened.id)
+        return
+      }
+      const request = ++changeRequests
+      if (tab.id !== activeTabId || changeDiff !== null) quietTabs.add(tab.id)
+      set({ activeTabId: tab.id, changeDiff: null })
+      const terminalId = terminals.get(tab.id)
+      if (terminalId === undefined) return
+      navigations = navigations.then(async () => {
+        // A file chosen since goes instead.
+        if (request !== changeRequests) return
+        const shown = await window.desktop
+          .showFileInHunk(terminalId, file.path)
+          .catch((error: unknown) => ({ status: 'none' as const, reason: mainErrorMessage(error) }))
+        if (shown.status === 'none' && request === changeRequests)
+          showBuiltIn(root, file, `hunk couldn’t show it: ${shown.reason}`)
+      })
+    },
+    closeChangeDiff: () => {
+      changeRequests += 1
+      set({ changeDiff: null })
+    },
+    followStatus: (groups) => {
+      const shown = get().changeDiff
+      if (shown === null) return
+      const group = groups.find((each) => each.root === shown.root)
+      if (group?.status !== 'git') return
+      const { path } = shown.file
+      // An untracked folder's files are listed with it, one entry.
+      const file =
+        group.files.find((each) => each.path === path) ??
+        (group.files.some((each) => each.folder && path.startsWith(`${each.path}/`))
+          ? shown.file
+          : undefined)
+      if (file === undefined) get().closeChangeDiff()
+      else showBuiltIn(shown.root, file, shown.note, true)
+    }
   }
 })

@@ -110,7 +110,7 @@ await Promise.all([
   yamlReady()
 ])
 
-let theme: { extension: RegisterExtensionResult; count: number } | undefined
+let theme: { extension: RegisterExtensionResult; count: number; key: string } | undefined
 let themeQueue: Promise<void> = Promise.resolve()
 
 /**
@@ -124,6 +124,9 @@ export function setColorTheme(label: string, contents: ColorTheme): Promise<void
 }
 
 async function registerColorTheme(label: string, contents: ColorTheme): Promise<void> {
+  // Every editor sets it as it mounts (the tabs', a diff's): the same theme stays as it is.
+  const key = `${label}\n${JSON.stringify(contents)}`
+  if (theme?.key === key) return
   const count = (theme?.count ?? 0) + 1
   const id = `scheme-${count}`
   const extension = registerExtension(
@@ -163,7 +166,7 @@ async function registerColorTheme(label: string, contents: ColorTheme): Promise<
   // Resolves once the theme is applied; not saved to any settings.
   await service.setColorTheme(registered, undefined)
   const previous = theme
-  theme = { extension, count }
+  theme = { extension, count, key }
   await previous?.extension.dispose()
 }
 

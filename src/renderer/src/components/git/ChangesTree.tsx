@@ -96,6 +96,11 @@ function openFile(file: ChangedFile): void {
   useEditorTabStore.getState().open(file.absolutePath)
 }
 
+/** Shows a changed file's diff in the Git view's main area; a folder has none. */
+function showChange(group: GitGroup, file: ChangedFile): void {
+  useHunkTabStore.getState().showChange(group.root, group.name, file)
+}
+
 /** A native checkbox in a row: clicking it never selects or opens the row; Space on the row toggles it. */
 function RowCheckbox({
   state,
@@ -461,8 +466,8 @@ function withMenu(
 
 /**
  * The Commit panel's changes: a row per working tree, with its tracked changes under it and its
- * untracked files under Unversioned Files. A click selects, a double click or Enter opens a file,
- * Space checks the focused row, the delete key asks to trash its file, the context menu key opens
+ * untracked files under Unversioned Files. A click or Enter shows a file's diff, a double click or
+ * F4 opens it, Space checks the focused row, the delete key asks to trash its file, the context menu key opens
  * its menu.
  */
 export function ChangesTree({
@@ -496,6 +501,7 @@ export function ChangesTree({
     onRollback,
     onTrash,
     onOpen: openFile,
+    onShowChange: showChange,
     onFocusMessage: () => document.getElementById(COMMIT_MESSAGE_ID)?.focus()
   }
 
@@ -598,8 +604,12 @@ export function ChangesTree({
           return true
         }
         case 'Enter':
-          if (row.type === 'file' && !row.file.folder) openFile(row.file)
+          if (row.type === 'file' && !row.file.folder) showChange(row.group, row.file)
           else fold()
+          return true
+        case 'F4':
+          if (row.type !== 'file') return false
+          openFile(row.file)
           return true
         case ' ':
           toggleCheck(row)
@@ -819,6 +829,7 @@ export function ChangesTree({
         onClick={() => {
           choose(row)
           if (file.folder) void toggleFolder(group, file)
+          else showChange(group, file)
         }}
         onDoubleClick={() => openFile(file)}
       >
