@@ -9,6 +9,49 @@ import {
   type GitHubAccount
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
+import { githubText } from './github-text'
+
+/** github.com and `<tenant>.ghe.com`, the hosts the Git view's pull request actions know too. */
+export const knownHost = (host: string): boolean =>
+  host === 'github.com' || /^[a-z0-9-]+\.ghe\.com$/.test(host)
+
+/** GitHub logins, with the underscore of managed users' ones. */
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
+
+const UNREADABLE_ACCOUNTS = 'gh reported its accounts in a form this app does not know.'
+
+/**
+ * The active accounts in `gh auth status --json hosts`, on hosts this app reads, that GitHub
+ * confirmed. One gh couldn't confirm (offline, revoked) counts as none: what was read for it isn't
+ * shown, as nothing says it is still the user's. Only hosts, logins and states are looked at.
+ */
+export function confirmedAccounts(json: string): GitHubAccount[] | { failed: string } {
+  let value: unknown
+  try {
+    value = JSON.parse(json)
+  } catch {
+    return { failed: UNREADABLE_ACCOUNTS }
+  }
+  const hosts = isPlainObject(value) ? value['hosts'] : null
+  if (!isPlainObject(hosts)) return { failed: UNREADABLE_ACCOUNTS }
+  let unconfirmed = false
+  const confirmed = Object.entries(hosts).flatMap(([host, entries]): GitHubAccount[] => {
+    if (!knownHost(host) || !Array.isArray(entries)) return []
+    const entry: unknown = entries.find((each) => isPlainObject(each) && each['active'] === true)
+    if (!isPlainObject(entry)) return []
+    const { login, state } = entry
+    if (state === 'success' && typeof login === 'string' && LOGIN.test(login))
+      return [{ host, login }]
+    unconfirmed = true
+    return []
+  })
+  return confirmed.length === 0 && unconfirmed
+    ? {
+        failed:
+          'GitHub may be out of reach, or the sign-in no longer works, so nothing read before is shown.'
+      }
+    : confirmed
+}
 
 /** The signed-in user's open pull requests in every repository, most recently updated first. */
 export const ATTENTION_SEARCH = 'is:pr is:open author:@me archived:false sort:updated-desc'
@@ -33,7 +76,7 @@ export const ATTENTION_QUERY = `query($q: String!, $after: String) {
           ... on CheckRun { databaseId name conclusion }
           ... on StatusContext { id context state createdAt }
         } } } } } }
-        latestOpinionatedReviews(first: 20) { nodes { databaseId state author { __typename login } } }
+        latestOpinionatedReviews(first: 100) { totalCount nodes { databaseId state author { __typename login } } }
         comments(last: 10) { totalCount nodes { databaseId author { __typename login } body createdAt } }
         reviews(last: 10) { totalCount nodes { databaseId state author { __typename login } body submittedAt } }
         reviewThreads(last: 20) { totalCount nodes { comments(last: 3) { totalCount nodes { databaseId author { __typename login } body createdAt } } } }
@@ -42,18 +85,8 @@ export const ATTENTION_QUERY = `query($q: String!, $after: String) {
   }
 }`
 
-/** Waiting items with nothing new for this long are Quiet. */
-const QUIET_AFTER_MS = 14 * 24 * 60 * 60 * 1000
-
 /** The newest responses an item keeps for its details. */
 const RESPONSES_KEPT = 15
-
-const NEEDS_YOU: readonly AttentionReason[] = [
-  'changes-requested',
-  'new-reply',
-  'checks-failing',
-  'conflicts'
-]
 
 const ROLLUP_STATES: Record<string, AttentionChecks['state']> = {
   SUCCESS: 'passing',
@@ -67,36 +100,106 @@ const FAILED_RUNS = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE'])
 const FAILED_STATUSES = new Set(['FAILURE', 'ERROR'])
 
 /**
- * Text as the queue keeps and shows it: cut at {@link RESPONSE_BODY_LIMIT}, without credentials in
- * links (`user:secret@`), links' query strings (signed URLs carry tokens there) or anything shaped
- * like a GitHub token.
+ * Text as the queue keeps and shows it: links without their query strings and fragments (signed
+ * URLs carry tokens there), made safe by {@link githubText}, then cut at {@link RESPONSE_BODY_LIMIT}.
  */
 export function redactedText(text: string): string {
-  return text
-    .slice(0, RESPONSE_BODY_LIMIT)
-    .replace(/\b([a-z][\w+.-]*:\/\/)[^\s/@]+@/gi, '$1')
-    .replace(/\b([a-z][\w+.-]*:\/\/[^\s?#)>\]]+)[?#][^\s)>\]]*/gi, '$1')
-    .replace(/\b(?:gh[opusr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '[redacted]')
-}
-
-/** Every `body` and `title` in a parsed answer, redacted; the rest as it is. */
-function redactedBodies(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redactedBodies)
-  if (!isPlainObject(value)) return value
-  return Object.fromEntries(
-    Object.entries(value).map(([key, each]) => [
-      key,
-      (key === 'body' || key === 'title') && typeof each === 'string'
-        ? redactedText(each)
-        : redactedBodies(each)
-    ])
+  return githubText(text.replace(/\b([a-z][\w+.-]*:\/\/[^\s?#)>\]]+)[?#][^\s)>\]]*/gi, '$1')).slice(
+    0,
+    RESPONSE_BODY_LIMIT
   )
 }
 
-/** A `gh api graphql` answer as it is kept on disk: its texts redacted; null when it isn't JSON. */
+/** Which fields of an answer are kept: a plain value, a text made safe, or an object's fields. */
+type Shape = 'value' | 'text' | { readonly [field: string]: Shape }
+
+const AUTHOR: Shape = { __typename: 'value', login: 'value' }
+const COMMENT: Shape = { databaseId: 'value', author: AUTHOR, body: 'text', createdAt: 'value' }
+const PULL_REQUEST: Shape = {
+  number: 'value',
+  title: 'text',
+  url: 'value',
+  isDraft: 'value',
+  createdAt: 'value',
+  repository: { nameWithOwner: 'value' },
+  reviewDecision: 'value',
+  mergeable: 'value',
+  commits: {
+    nodes: {
+      commit: {
+        oid: 'value',
+        committedDate: 'value',
+        statusCheckRollup: {
+          state: 'value',
+          contexts: {
+            totalCount: 'value',
+            nodes: {
+              __typename: 'value',
+              databaseId: 'value',
+              name: 'text',
+              conclusion: 'value',
+              id: 'value',
+              context: 'text',
+              state: 'value',
+              createdAt: 'value'
+            }
+          }
+        }
+      }
+    }
+  },
+  latestOpinionatedReviews: {
+    totalCount: 'value',
+    nodes: { databaseId: 'value', state: 'value', author: AUTHOR }
+  },
+  comments: { totalCount: 'value', nodes: COMMENT },
+  reviews: {
+    totalCount: 'value',
+    nodes: {
+      databaseId: 'value',
+      state: 'value',
+      author: AUTHOR,
+      body: 'text',
+      submittedAt: 'value'
+    }
+  },
+  reviewThreads: {
+    totalCount: 'value',
+    nodes: { comments: { totalCount: 'value', nodes: COMMENT } }
+  }
+}
+const PAGE: Shape = {
+  data: {
+    viewer: { login: 'value' },
+    search: {
+      issueCount: 'value',
+      pageInfo: { hasNextPage: 'value', endCursor: 'value' },
+      nodes: PULL_REQUEST
+    }
+  }
+}
+
+/** Only the fields `shape` names, texts made safe; lists keep their items' shape. */
+function kept(value: unknown, shape: Shape): unknown {
+  if (Array.isArray(value)) return value.map((each) => kept(each, shape))
+  if (shape === 'text') return typeof value === 'string' ? redactedText(value) : null
+  if (shape === 'value')
+    return ['string', 'number', 'boolean'].includes(typeof value) ? value : null
+  if (!isPlainObject(value)) return null
+  return Object.fromEntries(
+    Object.entries(shape).flatMap(([field, each]) =>
+      field in value ? [[field, kept(value[field], each)]] : []
+    )
+  )
+}
+
+/**
+ * A `gh api graphql` answer as it is kept and read: only the fields the query asks for, its texts
+ * made safe; null when it isn't JSON. Nothing else of gh's output is kept or passed on.
+ */
 export function keptPage(json: string): string | null {
   try {
-    return JSON.stringify(redactedBodies(JSON.parse(json)))
+    return JSON.stringify(kept(JSON.parse(json), PAGE))
   } catch {
     return null
   }
@@ -234,10 +337,10 @@ const latest = (responses: AttentionResponse[]): AttentionResponse | null =>
   responses.at(-1) ?? null
 
 /**
- * One search node as a queue item at `now`, or null when it doesn't have the expected shape. Its
+ * One search node as a queue item, or null when it doesn't have the expected shape. Its
  * link must be the pull request's own page on the account's host.
  */
-function pullRequestItem(node: unknown, account: GitHubAccount, now: number): AttentionItem | null {
+function pullRequestItem(node: unknown, account: GitHubAccount): AttentionItem | null {
   if (!isPlainObject(node)) return null
   const { number, title, url, isDraft, createdAt, repository, reviewDecision, mergeable } = node
   const name = isPlainObject(repository) ? repository['nameWithOwner'] : null
@@ -285,19 +388,29 @@ function pullRequestItem(node: unknown, account: GitHubAccount, now: number): At
     if (!isPlainObject(review) || !text(review['state'])) return null
     const actor = actorOf(review['author'], account.login)
     if (actor === null || actor.kind === 'self') continue
-    if (review['state'] === 'CHANGES_REQUESTED' && id(review['databaseId'])) {
-      changeRequests.push(`review:${review['databaseId']}`)
+    if (review['state'] === 'CHANGES_REQUESTED') {
+      const reviewId = review['databaseId']
+      changeRequests.push(id(reviewId) ? `review:${reviewId}` : `reviewer:${actor.login}`)
       changesRequestedBy.push(actor.login)
     } else if (review['state'] === 'APPROVED' && actor.kind === 'human')
       approvedBy.push(actor.login)
   }
+  // GitHub's decision counts every reviewer, also those past the ones read: it is the request then.
+  const unnamedRequest = reviewDecision === 'CHANGES_REQUESTED' && changeRequests.length === 0
+  if (unnamedRequest) changeRequests.push('decision:changes-requested')
 
   // The viewer's own comments and pushes are what other people's responses are new against.
   const own = all.filter((each) => each.actor.kind === 'self').map((each) => each.at)
   const lastOwn = [head['committedDate'], ...own].toSorted().at(-1) ?? head['committedDate']
-  // An approval asks nothing of the author; a bot's report isn't someone waiting for an answer.
+  // An approval asks nothing of the author, nor does a request for changes its reviewer has since
+  // approved; a bot's report isn't someone waiting for an answer.
   const external = latest(
-    all.filter((each) => each.actor.kind === 'human' && each.verdict !== 'approved')
+    all.filter(
+      (each) =>
+        each.actor.kind === 'human' &&
+        each.verdict !== 'approved' &&
+        !(each.verdict === 'changes-requested' && approvedBy.includes(each.actor.login))
+    )
   )
   const newReply = external !== null && external.at > lastOwn ? external : null
   const conflicting = mergeable === 'CONFLICTING'
@@ -325,7 +438,6 @@ function pullRequestItem(node: unknown, account: GitHubAccount, now: number): At
   const activityAt =
     [createdAt, head['committedDate'], ...people.map((each) => each.at)].toSorted().at(-1) ??
     createdAt
-  const quiet = now - Date.parse(activityAt) >= QUIET_AFTER_MS
   const requested = all.filter((each) => changeRequests.includes(each.id))
   const quote =
     reason === 'changes-requested'
@@ -344,7 +456,6 @@ function pullRequestItem(node: unknown, account: GitHubAccount, now: number): At
     title: redactedText(title),
     url,
     draft: isDraft,
-    group: NEEDS_YOU.includes(reason) ? 'needs-you' : quiet ? 'quiet' : 'waiting',
     reason,
     quote,
     responses,
@@ -358,6 +469,7 @@ function pullRequestItem(node: unknown, account: GitHubAccount, now: number): At
     mergeable: conflicting ? 'conflicting' : mergeable === 'MERGEABLE' ? 'clean' : 'unknown',
     approvedBy,
     changesRequestedBy,
+    reviewsPartial: opinions.more || unnamedRequest,
     activityAt,
     marks: {
       responseAt: external?.at ?? null,
@@ -375,8 +487,7 @@ function pullRequestItem(node: unknown, account: GitHubAccount, now: number): At
  */
 export function attentionItems(
   pages: readonly string[],
-  account: GitHubAccount,
-  now: number
+  account: GitHubAccount
 ): { items: AttentionItem[]; total: number } | null {
   const items = new Map<string, AttentionItem>()
   let total = 0
@@ -387,7 +498,7 @@ export function attentionItems(
     for (const node of page.nodes) {
       // The search can hold results this query has no fields for, which come back empty.
       if (isPlainObject(node) && Object.keys(node).length === 0) continue
-      const item = pullRequestItem(node, account, now)
+      const item = pullRequestItem(node, account)
       if (item === null) return null
       items.set(item.key, item)
     }

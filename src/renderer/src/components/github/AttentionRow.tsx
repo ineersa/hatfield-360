@@ -103,7 +103,9 @@ function summaryLine(item: AttentionItem): string {
   if (item.reason === 'conflicts') return 'Conflicts with the base branch'
   if (item.quote !== null) return responseLine(item.quote)
   if (item.reason === 'changes-requested')
-    return `Changes requested by ${item.changesRequestedBy.map((login) => `@${login}`).join(', ')}`
+    return item.changesRequestedBy.length === 0
+      ? 'Changes requested; who asked is on GitHub'
+      : `Changes requested by ${item.changesRequestedBy.map((login) => `@${login}`).join(', ')}`
   if (item.reason === 'approved')
     return `Approved by ${item.approvedBy.map((login) => `@${login}`).join(', ')}`
   return `${item.draft ? 'Draft · ' : ''}No responses yet · ${checksLine(item)}`
@@ -116,13 +118,15 @@ type RowProps = {
   selected: boolean
   expanded: boolean
   now: number
+  /** Focus reached the row or its details: the arrow keys go on from it. */
+  onSelect: () => void
   onToggle: () => void
   onTriage: (action: TriageAction) => void
 }
 
 /** One pull request of the queue, and its details below it when expanded. */
 export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function AttentionRow(
-  { item, quiet, setAside, selected, expanded, now, onToggle, onTriage },
+  { item, quiet, setAside, selected, expanded, now, onSelect, onToggle, onTriage },
   ref
 ) {
   const reason = REASONS[item.reason]
@@ -133,7 +137,7 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
   const detailsId = `attention-details-${item.key}`
   const Chevron = expanded ? ChevronDown : ChevronRight
   return (
-    <li className="border-b border-separator last:border-b-0">
+    <li className="border-b border-separator last:border-b-0" onFocus={onSelect}>
       <button
         ref={ref}
         type="button"
@@ -155,13 +159,17 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
           <span className="type-section-title line-clamp-2 @3xl:block @3xl:truncate">
             {item.title}
           </span>
-          <span className="type-description block truncate">
-            <span className={cn('@3xl:hidden', tone)}>{label} · </span>
-            {summaryLine(item)}
+          <span className="type-description flex min-w-0 flex-wrap gap-x-1 whitespace-nowrap @3xl:hidden">
+            <span className="max-w-full truncate">{item.repository}</span>
+            <span>
+              #{item.number} · <span className={tone}>{label}</span>
+            </span>
           </span>
+          <span className="type-description block truncate">{summaryLine(item)}</span>
         </span>
-        <span className="type-description hidden truncate @3xl:block">
-          {item.repository} #{item.number}
+        <span className="type-description hidden min-w-0 gap-1 whitespace-nowrap @3xl:flex">
+          <span className="truncate">{item.repository}</span>
+          <span className="shrink-0">#{item.number}</span>
         </span>
         <span className="type-description text-right @max-3xl:hidden">
           {elapsedSince(Date.parse(item.activityAt), now)}
@@ -252,6 +260,7 @@ function AttentionDetails({
         {item.changesRequestedBy.length > 0
           ? ` · Changes requested by ${item.changesRequestedBy.map((login) => `@${login}`).join(', ')}`
           : ''}
+        {item.reviewsPartial ? ' · Not every reviewer’s latest review was read' : ''}
       </p>
       {lead === null ? (
         <p className="type-description">No comments or reviews yet.</p>
@@ -281,7 +290,7 @@ function AttentionDetails({
           onClick={() =>
             void window.desktop
               .openWebLink(item.url)
-              .catch((error: unknown) => console.error('Opening the pull request failed:', error))
+              .catch(() => console.error('Opening the pull request failed.'))
           }
         >
           Open PR

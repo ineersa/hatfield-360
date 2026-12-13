@@ -4,8 +4,12 @@ import { HidePanelButton } from '@/components/shell/HidePanelButton'
 import { PanelHeaderButton } from '@/components/shell/PanelHeaderButton'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
-import { useGitHubAttentionStore } from '@/state/github-attention-store'
-import { needsYouByRepository, type QueueScope } from '../../../../shared/github-attention'
+import { useAttentionView, useGitHubAttentionStore } from '@/state/github-attention-store'
+import {
+  inWorkspace,
+  needsYouByRepository,
+  type QueueScope
+} from '../../../../shared/github-attention'
 
 const sameScope = (a: QueueScope, b: QueueScope): boolean =>
   a.kind === b.kind &&
@@ -58,12 +62,13 @@ export function GitHubPanel(): React.JSX.Element {
   const now = useGitHubAttentionStore((state) => state.now)
   const refreshing = useGitHubAttentionStore((state) => state.refreshing)
   const refresh = useGitHubAttentionStore((state) => state.refresh)
+  useAttentionView()
   const sources = view?.status === 'ready' ? view.sources : []
   const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
   const counts = needsYouByRepository(sources, now)
   const total = [...counts.values()].reduce((sum, count) => sum + count, 0)
-  const inWorkspace = [...counts]
-    .filter(([repository]) => workspace.includes(repository))
+  const workspaceCount = [...counts]
+    .filter(([repository]) => inWorkspace(repository, workspace))
     .reduce((sum, [, count]) => sum + count, 0)
   const repositories = [...counts].toSorted(
     ([a, countA], [b, countB]) => countB - countA || a.localeCompare(b)
@@ -96,7 +101,7 @@ export function GitHubPanel(): React.JSX.Element {
           <ScopeRow
             scope={{ kind: 'workspace' }}
             label="Current workspace"
-            count={inWorkspace}
+            count={workspaceCount}
             icon={<FolderGit2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />}
           />
         </ul>
@@ -116,7 +121,7 @@ export function GitHubPanel(): React.JSX.Element {
                       aria-hidden
                       className={cn(
                         'size-2 shrink-0 rounded-full',
-                        workspace.includes(repository) ? 'bg-link' : 'bg-separator'
+                        inWorkspace(repository, workspace) ? 'bg-link' : 'bg-separator'
                       )}
                     />
                   }

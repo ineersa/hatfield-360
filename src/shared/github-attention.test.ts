@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { queueGroups, setAside, snoozeUntil } from './github-attention'
+import { compareAttention, queueGroups, setAside, snoozeUntil } from './github-attention'
 import type {
   AttentionItem,
   AttentionMarks,
@@ -26,7 +26,6 @@ const item = (number: number, changes: Partial<AttentionItem> = {}): AttentionIt
   title: `Change ${number}`,
   url: `https://github.com/acme/widgets/pull/${number}`,
   draft: false,
-  group: 'needs-you',
   reason: 'changes-requested',
   quote: null,
   responses: [],
@@ -35,6 +34,7 @@ const item = (number: number, changes: Partial<AttentionItem> = {}): AttentionIt
   mergeable: 'clean',
   approvedBy: [],
   changesRequestedBy: ['lin'],
+  reviewsPartial: false,
   activityAt: '2026-12-10T09:00:00Z',
   marks: marks(),
   ...changes
@@ -95,10 +95,14 @@ const numbers = (entries: { item: AttentionItem }[]) => entries.map((entry) => e
 describe('queueGroups', () => {
   it('groups by who acts, sets aside triaged items and finds by title, repository or number', () => {
     const items = [
-      item(1, { group: 'waiting', reason: 'approved' }),
+      item(1, { reason: 'approved' }),
       item(2),
       item(3, { reason: 'new-reply', repository: 'acme/gears', key: 'github.com/acme/gears#3' }),
-      item(4, { group: 'quiet', reason: 'awaiting-review', title: 'Faster search' })
+      item(4, {
+        reason: 'awaiting-review',
+        title: 'Faster search',
+        activityAt: '2026-11-20T09:00:00Z'
+      })
     ]
     const sources = [source(items, { 'github.com/acme/widgets#2': reviewed })]
     const all = queueGroups(sources, { kind: 'all' }, '', [], NOW)
@@ -116,9 +120,43 @@ describe('queueGroups', () => {
       sources,
       { kind: 'workspace' },
       '',
-      ['github.com/acme/gears'],
+      // GitHub names ignore case: a clone's origin may spell them otherwise.
+      ['github.com/ACME/Gears'],
       NOW
     )
     expect(Object.values(workspace).flatMap(numbers)).toEqual([3])
+  })
+
+  it('judges Quiet and snoozes at the time it is asked, so an open queue moves on by itself', () => {
+    const snoozed: AttentionTriage = {
+      action: 'snoozed',
+      until: '2026-12-14T09:00:00Z',
+      marks: marks()
+    }
+    const sources = [
+      source([item(1, { reason: 'approved' }), item(2), item(3, { reason: 'approved' })], {
+        'github.com/acme/widgets#3': snoozed
+      })
+    ]
+    const groupsAt = (now: number) => {
+      const groups = queueGroups(sources, { kind: 'all' }, '', [], now)
+      return [groups['needs-you'], groups.waiting, groups.quiet, groups['set-aside']].map(numbers)
+    }
+    expect(groupsAt(NOW)).toEqual([[2], [1], [], [3]])
+    // Two weeks on: what waits goes quiet, the snooze is over, what needs the author still does.
+    expect(groupsAt(Date.parse('2026-12-24T09:00:00Z'))).toEqual([[2], [], [1, 3], []])
+  })
+})
+
+describe('compareAttention', () => {
+  it('breaks ties of reason and time by repository, then by number as a number', () => {
+    const tied = [
+      item(10),
+      item(9),
+      item(2, { repository: 'acme/Gears', key: 'github.com/acme/Gears#2' })
+    ]
+    expect(
+      tied.toSorted(compareAttention).map((each) => `${each.repository}#${each.number}`)
+    ).toEqual(['acme/Gears#2', 'acme/widgets#9', 'acme/widgets#10'])
   })
 })

@@ -70,7 +70,6 @@ export type AttentionItem = {
   title: string
   url: string
   draft: boolean
-  group: AttentionGroup
   reason: AttentionReason
   /** The response the row quotes: the one it is there for, else the latest; null when there are none. */
   quote: AttentionResponse | null
@@ -83,6 +82,8 @@ export type AttentionItem = {
   mergeable: 'clean' | 'conflicting' | 'unknown'
   approvedBy: string[]
   changesRequestedBy: string[]
+  /** Not every reviewer's latest review was read: who requested changes may be unnamed. */
+  reviewsPartial: boolean
   /** The latest activity on it: a response or its head commit. */
   activityAt: string
   marks: AttentionMarks
@@ -129,7 +130,20 @@ export type AttentionView =
 
 export type TriageAction = 'reviewed' | 'snooze-tomorrow' | 'snooze-week' | 'clear'
 
-type TriageRequest = { account: GitHubAccount; key: string; action: TriageAction }
+type TriageRequest = {
+  account: GitHubAccount
+  key: string
+  action: TriageAction
+  /** The marks of the item as shown: what is set aside is only what the user saw. */
+  seen: AttentionMarks | null
+}
+
+export type TriageResult =
+  | { status: 'done'; triage: Record<string, AttentionTriage> }
+  /** The pull request has news the user wasn't shown: nothing was set aside. */
+  | { status: 'changed' }
+  /** gh isn't signed in to that account now, or the pull request left its queue. */
+  | { status: 'unavailable' }
 
 export const GITHUB_ATTENTION_CHANNELS = {
   read: 'github-attention:read',
@@ -143,5 +157,5 @@ export type GitHubAttentionApi = {
   /** Reads every account's open pull requests from GitHub again; one refresh per account at a time. */
   refreshAttention: () => Promise<AttentionView>
   /** Sets an item aside or brings it back, on this machine only; returns the account's triage. */
-  triageAttention: (request: TriageRequest) => Promise<Record<string, AttentionTriage>>
+  triageAttention: (request: TriageRequest) => Promise<TriageResult>
 }

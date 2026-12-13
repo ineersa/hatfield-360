@@ -3,17 +3,42 @@ import {
   type AttentionGroup,
   type AttentionItem,
   type AttentionMarks,
+  type AttentionReason,
   type AttentionSource,
   type AttentionTriage
 } from './github-attention-api'
 
-/** Queue order within a group: the more pressing reason, then the latest activity, then the key. */
+/**
+ * Queue order within a group: the more pressing reason, then the latest activity, then host,
+ * repository and number.
+ */
 export function compareAttention(a: AttentionItem, b: AttentionItem): number {
   return (
     ATTENTION_REASONS.indexOf(a.reason) - ATTENTION_REASONS.indexOf(b.reason) ||
     b.activityAt.localeCompare(a.activityAt) ||
-    a.key.localeCompare(b.key)
+    a.host.localeCompare(b.host) ||
+    a.repository.toLowerCase().localeCompare(b.repository.toLowerCase()) ||
+    a.number - b.number
   )
+}
+
+const NEEDS_YOU: readonly AttentionReason[] = [
+  'changes-requested',
+  'new-reply',
+  'checks-failing',
+  'conflicts'
+]
+
+/** Waiting items with nothing new from a person or a commit for this long are Quiet. */
+const QUIET_AFTER_MS = 14 * 24 * 60 * 60 * 1000
+
+/** Where an item belongs at `now`: what needs the user never goes quiet, however old. */
+export function attentionGroup(
+  item: Pick<AttentionItem, 'reason' | 'activityAt'>,
+  now: number
+): AttentionGroup {
+  if (NEEDS_YOU.includes(item.reason)) return 'needs-you'
+  return now - Date.parse(item.activityAt) >= QUIET_AFTER_MS ? 'quiet' : 'waiting'
 }
 
 /**
@@ -62,13 +87,19 @@ export type QueueScope =
 /** `host/owner/repo` of an item, as workspace repositories and repository filters name it. */
 export const repositoryOf = (item: AttentionItem): string => `${item.host}/${item.repository}`
 
+/** Whether `host/owner/repo` is one of the workspace's: GitHub names ignore case. */
+export function inWorkspace(repository: string, workspaceRepositories: readonly string[]): boolean {
+  const name = repository.toLowerCase()
+  return workspaceRepositories.some((each) => each.toLowerCase() === name)
+}
+
 function inScope(
   item: AttentionItem,
   scope: QueueScope,
   workspaceRepositories: readonly string[]
 ): boolean {
   if (scope.kind === 'all') return true
-  if (scope.kind === 'workspace') return workspaceRepositories.includes(repositoryOf(item))
+  if (scope.kind === 'workspace') return inWorkspace(repositoryOf(item), workspaceRepositories)
   return repositoryOf(item) === scope.repository
 }
 
@@ -96,7 +127,9 @@ export function queueGroups(
   for (const source of sources)
     for (const item of source.items) {
       if (!inScope(item, scope, workspaceRepositories) || !matchesQuery(item, query)) continue
-      const group = setAside(source.triage[item.key], item, now) ? 'set-aside' : item.group
+      const group = setAside(source.triage[item.key], item, now)
+        ? 'set-aside'
+        : attentionGroup(item, now)
       groups[group].push({ item, account: source.account })
     }
   for (const entries of Object.values(groups))
@@ -114,7 +147,9 @@ export function needsYouByRepository(
     for (const item of source.items) {
       const repository = repositoryOf(item)
       const needed =
-        item.group === 'needs-you' && !setAside(source.triage[item.key], item, now) ? 1 : 0
+        attentionGroup(item, now) === 'needs-you' && !setAside(source.triage[item.key], item, now)
+          ? 1
+          : 0
       counts.set(repository, (counts.get(repository) ?? 0) + needed)
     }
   return counts

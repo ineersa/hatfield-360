@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { attentionItems, redactedText } from './pull-request-attention'
+import { attentionGroup } from '../../shared/github-attention'
+import { attentionItems, confirmedAccounts, keptPage, redactedText } from './pull-request-attention'
 
 const account = { host: 'github.com', login: 'ada' }
 const NOW = Date.parse('2026-12-13T12:00:00Z')
@@ -31,6 +32,7 @@ function pullRequest(fields: {
   committedDate?: string
   rollup?: unknown
   opinions?: unknown[]
+  opinionsTotal?: number
   comments?: unknown[]
   reviews?: unknown[]
   threads?: unknown[][]
@@ -73,7 +75,10 @@ function pullRequest(fields: {
         }
       ]
     },
-    latestOpinionatedReviews: { nodes: fields.opinions ?? [] },
+    latestOpinionatedReviews: {
+      totalCount: fields.opinionsTotal ?? fields.opinions?.length ?? 0,
+      nodes: fields.opinions ?? []
+    },
     comments: { totalCount: fields.comments?.length ?? 0, nodes: fields.comments ?? [] },
     reviews: { totalCount: fields.reviews?.length ?? 0, nodes: fields.reviews ?? [] },
     reviewThreads: {
@@ -97,12 +102,16 @@ const page = (nodes: unknown[], options: { viewer?: string; total?: number } = {
     }
   })
 
+/** The one item of a page, with the group it is in at NOW. */
 const only = (node: unknown) => {
-  const read = attentionItems([page([node])], account, NOW)
+  const read = attentionItems([page([node])], account)
   const item = read?.items[0]
   if (!item) throw new Error('No item read')
-  return item
+  return { ...item, group: attentionGroup(item, NOW) }
 }
+
+// Built here, so no token-shaped string sits in the repository.
+const TOKEN = ['ghp', 'a'.repeat(30)].join('_')
 
 describe('attentionItems', () => {
   it('keeps a current request for changes on the author even after they reply and push', () => {
@@ -125,6 +134,54 @@ describe('attentionItems', () => {
     })
     // Nothing of theirs is newer than the author's reply: the row quotes the request.
     expect(item.quote?.id).toBe('review:41')
+  })
+
+  it('takes GitHub’s decision as a request for changes when the reviewer behind it wasn’t read', () => {
+    // More reviewers than read: whoever requested changes is past them.
+    const unnamed = only(
+      pullRequest({
+        reviewDecision: 'CHANGES_REQUESTED',
+        opinionsTotal: 130,
+        opinions: [{ databaseId: 42, state: 'APPROVED', author: person('kim') }]
+      })
+    )
+    expect(unnamed).toMatchObject({
+      group: 'needs-you',
+      reason: 'changes-requested',
+      changesRequestedBy: [],
+      reviewsPartial: true,
+      marks: { changeRequests: ['decision:changes-requested'] }
+    })
+    const noId = only(
+      pullRequest({
+        reviewDecision: 'CHANGES_REQUESTED',
+        opinions: [{ databaseId: null, state: 'CHANGES_REQUESTED', author: person('lin') }]
+      })
+    )
+    expect(noId).toMatchObject({
+      reason: 'changes-requested',
+      changesRequestedBy: ['lin'],
+      reviewsPartial: false,
+      marks: { changeRequests: ['reviewer:lin'] }
+    })
+  })
+
+  it('does not count a request for changes its reviewer has since approved as a reply', () => {
+    const item = only(
+      pullRequest({
+        reviewDecision: 'APPROVED',
+        opinions: [{ databaseId: 44, state: 'APPROVED', author: person('lin') }],
+        reviews: [
+          review(43, person('lin'), 'CHANGES_REQUESTED', '2026-12-11T09:00:00Z', 'Rename it'),
+          review(44, person('lin'), 'APPROVED', '2026-12-12T09:00:00Z')
+        ]
+      })
+    )
+    expect(item).toMatchObject({
+      group: 'waiting',
+      reason: 'approved',
+      marks: { responseAt: null, changeRequests: [] }
+    })
   })
 
   it('treats an inline comment from another person after the author’s last push as a new reply', () => {
@@ -234,20 +291,18 @@ describe('attentionItems', () => {
           { total: 9 }
         )
       ],
-      account,
-      NOW
+      account
     )
     expect(read?.items.map((item) => item.number)).toEqual([3, 4, 2, 1])
     expect(read?.total).toBe(9)
   })
 
   it('reads nothing from pages answered for another login or linking off the account’s host', () => {
-    expect(attentionItems([page([pullRequest({})], { viewer: 'lin' })], account, NOW)).toBe(null)
+    expect(attentionItems([page([pullRequest({})], { viewer: 'lin' })], account)).toBe(null)
     expect(
       attentionItems(
         [page([pullRequest({ url: 'https://example.com/acme/widgets/pull/7' })])],
-        account,
-        NOW
+        account
       )
     ).toBe(null)
   })
@@ -260,11 +315,108 @@ describe('redactedText', () => {
         'See https://ada:hunter2@example.com/build?token=abc#frag and ' +
           '![log](https://files.example.com/a.png?X-Signature=1) with ' +
           // Built here, so no token-shaped string sits in the repository.
-          ['ghp', 'a'.repeat(30)].join('_') +
+          TOKEN +
           '.'
       )
     ).toBe(
       'See https://example.com/build and ![log](https://files.example.com/a.png) with [redacted].'
     )
+  })
+})
+
+describe('keptPage', () => {
+  it('keeps only the fields the queue reads, with every text in them made safe', () => {
+    const node = {
+      ...pullRequest({
+        rollup: {
+          state: 'FAILURE',
+          contexts: {
+            totalCount: 2,
+            nodes: [
+              {
+                __typename: 'CheckRun',
+                databaseId: 11,
+                name: `deploy ${TOKEN}`,
+                conclusion: 'FAILURE',
+                detailsUrl: 'https://ci.example.com/run/11?X-Amz-Signature=s3cr3t'
+              },
+              {
+                __typename: 'StatusContext',
+                id: 'S1',
+                context: 'ci https://ada:hunter2@ci.example.com/x?sig=s3cr3t',
+                state: 'ERROR',
+                createdAt: '2026-12-10T09:30:00Z'
+              }
+            ]
+          }
+        },
+        threads: [
+          [
+            {
+              ...comment(
+                90,
+                { ...person('lin'), email: 'lin@example.com' },
+                '2026-12-12T08:00:00Z'
+              ),
+              body: `Use ${TOKEN} from https://files.example.com/a.log?X-Amz-Signature=s3cr3t`
+            }
+          ]
+        ]
+      }),
+      title: `Rotate ${TOKEN}`,
+      bodyHTML: '<p>private description</p>'
+    }
+    const kept = keptPage(
+      JSON.stringify({
+        data: {
+          viewer: { login: 'ada' },
+          search: {
+            issueCount: 1,
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [node]
+          }
+        },
+        extensions: { cost: 'private' }
+      })
+    )
+    expect(kept).not.toBe(null)
+    for (const secret of [TOKEN, 'hunter2', 's3cr3t', 'lin@example.com', 'private'])
+      expect(kept).not.toContain(secret)
+    const item = attentionItems([kept ?? ''], account)?.items[0]
+    expect(item).toMatchObject({
+      title: 'Rotate [redacted]',
+      checks: { failing: ['deploy [redacted]', 'ci https://ci.example.com/x'] },
+      responses: [{ id: 'inline:90', body: 'Use [redacted] from https://files.example.com/a.log' }]
+    })
+  })
+})
+
+const status = (hosts: Record<string, unknown[]>) => JSON.stringify({ hosts })
+const entry = (login: string, state: string, active = true) => ({
+  state,
+  active,
+  host: 'github.com',
+  login,
+  tokenSource: 'keyring',
+  gitProtocol: 'ssh'
+})
+
+describe('confirmedAccounts', () => {
+  it('takes the active account of each known host only when GitHub confirmed it', () => {
+    expect(
+      confirmedAccounts(
+        status({
+          'github.com': [entry('old', 'success', false), entry('ada', 'success')],
+          'acme.ghe.com': [entry('ada-acme', 'error')],
+          'git.example.com': [entry('eve', 'success')]
+        })
+      )
+    ).toEqual([{ host: 'github.com', login: 'ada' }])
+    // Offline or revoked, gh can't say whose account it holds: nothing cached for it shows.
+    expect(confirmedAccounts(status({ 'github.com': [entry('ada', 'error')] }))).toHaveProperty(
+      'failed'
+    )
+    expect(confirmedAccounts(status({}))).toEqual([])
+    expect(confirmedAccounts('not json')).toHaveProperty('failed')
   })
 })

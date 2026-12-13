@@ -4,12 +4,14 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { snoozeUntil } from '../../shared/github-attention'
 import {
+  type AttentionMarks,
   type AttentionProblem,
   type AttentionSource,
   type AttentionTriage,
   type AttentionView,
   type GitHubAccount,
-  type TriageAction
+  type TriageAction,
+  type TriageResult
 } from '../../shared/github-attention-api'
 import { mapWithConcurrency } from '../../shared/limited-concurrency'
 import { isPlainObject } from '../../shared/plain-object'
@@ -23,7 +25,9 @@ import {
   ATTENTION_SEARCH,
   attentionItems,
   attentionPage,
-  keptPage
+  confirmedAccounts,
+  keptPage,
+  knownHost
 } from './pull-request-attention'
 
 /**
@@ -52,10 +56,6 @@ const refreshing = new Map<string, Promise<void>>()
 let writing: Promise<void> = Promise.resolve()
 
 const file = (): string => join(app.getPath('userData'), FILE_NAME)
-
-/** github.com and `<tenant>.ghe.com`, the hosts the Git view's pull request actions know too. */
-const knownHost = (host: string): boolean =>
-  host === 'github.com' || /^[a-z0-9-]+\.ghe\.com$/.test(host)
 
 const ids = (list: unknown): list is string[] =>
   Array.isArray(list) && list.every((each) => typeof each === 'string')
@@ -102,10 +102,13 @@ function accountStateOf(value: unknown): AccountState | null {
     const parsed = triageOf(entry)
     return parsed === null ? [] : [[key, parsed] as const]
   })
+  // Pages kept by an earlier version are cut down to what this one keeps, and made safe again.
+  const kept = pages.map(keptPage)
+  const safe = kept.every((page) => page !== null) ? kept.filter((page) => page !== null) : null
   return {
     account: { host, login },
-    syncedAt,
-    pages,
+    syncedAt: safe === null ? null : syncedAt,
+    pages: safe ?? [],
     triage: Object.fromEntries(entries)
   }
 }
@@ -142,29 +145,20 @@ function save(states: Map<string, AccountState>): Promise<void> {
   return writing
 }
 
-/** The accounts `gh` is signed in to as active, on hosts this app reads. */
+/**
+ * The accounts `gh` is signed in to as active, on hosts this app reads, that GitHub confirmed just
+ * now (see {@link confirmedAccounts}).
+ */
 async function signedInAccounts(gh: string): Promise<GitHubAccount[] | { failed: string }> {
   const run = await runGh(gh, homedir(), ['auth', 'status', '--json', 'hosts'])
   if (run.exitCode !== 0 && run.exitCode !== 1)
     // gh's own output is never passed on: it can hold anything gh knows.
     return { failed: `gh auth status exited with ${run.exitCode ?? 'no code'}.` }
-  let value: unknown
-  try {
-    value = JSON.parse(run.stdout)
-  } catch {
-    return { failed: 'gh reported its accounts in a form this app does not know.' }
-  }
-  const hosts = isPlainObject(value) ? value['hosts'] : null
-  if (!isPlainObject(hosts))
-    return { failed: 'gh reported its accounts in a form this app does not know.' }
-  return Object.entries(hosts).flatMap(([host, entries]) => {
-    if (!knownHost(host) || !Array.isArray(entries)) return []
-    const entry: unknown = entries.find((each) => isPlainObject(each) && each['active'] === true)
-    return isPlainObject(entry) && typeof entry['login'] === 'string'
-      ? [{ host, login: entry['login'] }]
-      : []
-  })
+  return confirmedAccounts(run.stdout)
 }
+
+const sameAccount = (a: GitHubAccount, b: GitHubAccount): boolean =>
+  a.host === b.host && a.login === b.login
 
 /** `host/owner/repo` of every workspace repository whose origin is on GitHub. */
 async function workspaceRepositories(): Promise<string[]> {
@@ -181,7 +175,7 @@ async function workspaceRepositories(): Promise<string[]> {
 }
 
 function sourceOf(account: GitHubAccount, state: AccountState | undefined): AttentionSource {
-  const read = state ? attentionItems(state.pages, account, Date.now()) : null
+  const read = state ? attentionItems(state.pages, account) : null
   return {
     account,
     syncedAt: read === null ? null : (state?.syncedAt ?? null),
@@ -237,7 +231,7 @@ async function refreshAccount(gh: string, account: GitHubAccount): Promise<void>
     pages.push(page)
     after = attentionPage(page)?.next ?? null
   } while (after !== null && pages.length < ATTENTION_MAX_PAGES)
-  const read = attentionItems(pages, account, Date.now())
+  const read = attentionItems(pages, account)
   if (read === null) {
     problems.set(accountKey(account), { kind: 'failed', message: UNKNOWN_ANSWER })
     return
@@ -259,8 +253,12 @@ async function refreshAccount(gh: string, account: GitHubAccount): Promise<void>
   await save(states)
 }
 
-/** The signed-in accounts with what was read for them last time; asks GitHub nothing. */
+/**
+ * The signed-in accounts with what was read for them last time; asks GitHub only who is signed in.
+ * A refresh under way is waited for, so this never answers with less than it will have read.
+ */
 export async function readAttention(): Promise<AttentionView> {
+  await Promise.allSettled(refreshing.values())
   const gh = await findGh(homedir())
   if (gh === null) return { status: 'no-gh' }
   const signedIn = await signedInAccounts(gh)
@@ -299,24 +297,44 @@ const TRIAGE_ACTIONS: readonly TriageAction[] = [
   'clear'
 ]
 
+const sameMarks = (a: AttentionMarks, b: AttentionMarks): boolean =>
+  a.responseAt === b.responseAt &&
+  a.conflicting === b.conflicting &&
+  a.changeRequests.join('\n') === b.changeRequests.join('\n') &&
+  a.failingChecks.join('\n') === b.failingChecks.join('\n')
+
 /**
- * Sets an item of a saved account aside, or brings it back. The item must be in that account's
- * queue; its marks come from there, never from the request.
+ * Sets an item aside, or brings it back. The account must be the one gh is signed in to now and
+ * the item in what was read for it; Reviewed and Snooze keep the marks read, and only when they are
+ * the ones the user was shown (`seen`), so news that arrived since isn't set aside unseen.
  */
-export async function triageAttention(request: unknown): Promise<Record<string, AttentionTriage>> {
+export async function triageAttention(request: unknown): Promise<TriageResult> {
   if (!isPlainObject(request) || !isPlainObject(request['account']))
     throw new Error('Invalid triage request.')
   const { host, login } = request['account']
   const { key, action } = request
   const valid = TRIAGE_ACTIONS.find((each) => each === action)
-  if (typeof host !== 'string' || typeof login !== 'string' || typeof key !== 'string' || !valid)
+  const seen = request['seen'] === null ? null : marksOf(request['seen'])
+  if (
+    typeof host !== 'string' ||
+    typeof login !== 'string' ||
+    typeof key !== 'string' ||
+    !valid ||
+    (valid !== 'clear' && seen === null)
+  )
     throw new Error('Invalid triage request.')
+  const account = { host, login }
+  const gh = await findGh(homedir())
+  const signedIn = gh === null ? [] : await signedInAccounts(gh)
+  if (!Array.isArray(signedIn) || !signedIn.some((each) => sameAccount(each, account)))
+    return { status: 'unavailable' }
   const states = await load()
-  const state = states.get(accountKey({ host, login }))
+  const state = states.get(accountKey(account))
   const item = state
-    ? attentionItems(state.pages, state.account, Date.now())?.items.find((each) => each.key === key)
+    ? attentionItems(state.pages, state.account)?.items.find((each) => each.key === key)
     : undefined
-  if (!state || !item) throw new Error('That pull request is not in this account’s queue.')
+  if (!state || !item) return { status: 'unavailable' }
+  if (seen !== null && !sameMarks(seen, item.marks)) return { status: 'changed' }
   const triage = { ...state.triage }
   if (valid === 'clear') delete triage[key]
   else
@@ -330,5 +348,5 @@ export async function triageAttention(request: unknown): Promise<Record<string, 
           }
   state.triage = triage
   await save(states)
-  return triage
+  return { status: 'done', triage }
 }

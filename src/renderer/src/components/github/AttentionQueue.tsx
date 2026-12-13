@@ -6,8 +6,11 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
-import { type QueueSection, useGitHubAttentionStore } from '@/state/github-attention-store'
-import { useWorkspaceStore } from '@/state/workspace-store'
+import {
+  type QueueSection,
+  useAttentionView,
+  useGitHubAttentionStore
+} from '@/state/github-attention-store'
 import { queueGroups, type QueueEntry } from '../../../../shared/github-attention'
 import type { AttentionSource } from '../../../../shared/github-attention-api'
 import { AttentionRow } from './AttentionRow'
@@ -131,19 +134,22 @@ export function AttentionQueue(): React.JSX.Element {
   const expanded = useGitHubAttentionStore((state) => state.expanded)
   const collapsed = useGitHubAttentionStore((state) => state.collapsed)
   const undo = useGitHubAttentionStore((state) => state.undo)
+  const notice = useGitHubAttentionStore((state) => state.notice)
+  const focus = useGitHubAttentionStore((state) => state.focus)
   const now = useGitHubAttentionStore((state) => state.now)
   const store = useGitHubAttentionStore.getState
   const rows = useRef(new Map<string, HTMLButtonElement>())
-  const folders = useWorkspaceStore((state) => state.workspace?.folders)
+  const list = useRef<HTMLDivElement>(null)
+  useAttentionView()
 
+  // A triage or Undo rendered: focus goes to the row it named, or to the list when that's gone.
   useEffect(() => {
-    void store().open()
-  }, [store])
-  // The workspace filter follows the workspace's folders; that reads no pull requests.
-  const firstFolders = useRef(folders)
-  useEffect(() => {
-    if (folders !== firstFolders.current) void store().reload()
-  }, [folders, store])
+    if (focus === null) return
+    const row = focus.key === null ? undefined : rows.current.get(focus.key)
+    if (row) row.focus()
+    else list.current?.focus()
+    store().focused(row ? focus.key : null)
+  }, [focus, store])
 
   const sources = view?.status === 'ready' ? view.sources : []
   const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
@@ -169,6 +175,12 @@ export function AttentionQueue(): React.JSX.Element {
     rows.current.get(key)?.focus()
   }
   const onKeyDown = (event: React.KeyboardEvent): void => {
+    // A menu open over the queue (Snooze) has arrow keys of its own.
+    if (
+      event.defaultPrevented ||
+      (event.target instanceof Element && event.target.closest('[role="menu"]') !== null)
+    )
+      return
     const index = visible.findIndex((entry) => entry.item.key === selected)
     if (event.key === 'Escape' && expanded !== null) {
       const key = expanded
@@ -218,7 +230,12 @@ export function AttentionQueue(): React.JSX.Element {
           />
         </label>
       </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-3">
+      <div
+        ref={list}
+        tabIndex={-1}
+        aria-label="Attention queue"
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-3 focus-visible:outline-none"
+      >
         {view === null && error === null ? (
           <p className="type-description flex items-center gap-2">
             <Spinner className="size-4" aria-hidden /> Looking for gh…
@@ -237,6 +254,11 @@ export function AttentionQueue(): React.JSX.Element {
             now={now}
           />
         ))}
+        {notice === null ? null : (
+          <Notice tone="info">
+            <p>{notice}</p>
+          </Notice>
+        )}
         {undo === null ? null : (
           <div
             role="status"
@@ -304,17 +326,19 @@ export function AttentionQueue(): React.JSX.Element {
                       selected={selected === item.key}
                       expanded={expanded === item.key}
                       now={now}
+                      onSelect={() => store().select(item.key)}
                       onToggle={() => store().setExpanded(expanded === item.key ? null : item.key)}
                       onTriage={(action) => {
-                        void store()
-                          .triage(account, item.key, action, item.title)
-                          .then(() => {
-                            // Focus stays in the list: on the next row, or the one that came back.
-                            const at = visible.findIndex((entry) => entry.item.key === item.key)
-                            const next =
-                              action === 'clear' ? item.key : (visible[at + 1]?.item.key ?? null)
-                            if (next !== null) focusRow(next)
-                          })
+                        // Focus stays in the list: on the row that came back, else the next row,
+                        // else the one before, else the list itself.
+                        const at = visible.findIndex((entry) => entry.item.key === item.key)
+                        const near = visible[at + 1] ?? visible[at - 1]
+                        void store().triage(
+                          account,
+                          item,
+                          action,
+                          action === 'clear' ? item.key : (near?.item.key ?? null)
+                        )
                       }}
                     />
                   ))}

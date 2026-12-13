@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
+import { accessSync, constants } from 'node:fs'
 import { readFile, symlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 
 const viewButton = (page: Page, name: string) =>
@@ -10,13 +11,29 @@ const sidePanel = (page: Page, view: string) =>
 const resizeHandle = (page: Page, view: string) =>
   page.getByRole('separator', { name: `Resize ${view} panel` })
 
+/** The program the test's own PATH finds for `name`. */
+function onPath(name: string): string {
+  const found = (process.env['PATH'] ?? '')
+    .split(delimiter)
+    .map((folder) => join(folder, name))
+    .find((file) => {
+      try {
+        accessSync(file, constants.X_OK)
+        return true
+      } catch {
+        return false
+      }
+    })
+  if (found === undefined) throw new Error(`${name} is not on PATH`)
+  return found
+}
+
 test('the GitHub view opens beside the others, keeps an older layout, and without gh says how to set it up', async () => {
   const [userData, cleanUserData] = await makeTempDir('user-data')
   const [home, cleanHome] = await makeTempDir('home')
-  // git and sh, nothing else: no gh (on usrmerged systems /bin is /usr/bin, which may have one).
+  // git, sh and the login shell, nothing else: no gh, wherever the system keeps one.
   const [bin, cleanBin] = await makeTempDir('bin')
-  await symlink('/usr/bin/git', join(bin, 'git'))
-  await symlink('/bin/sh', join(bin, 'sh'))
+  for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
   // A layout saved before the GitHub view existed.
   await writeFile(
     join(userData, 'window-state.json'),
@@ -71,7 +88,7 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await viewButton(page, 'Files').click()
         await expect(resizeHandle(page, 'Files')).toHaveAttribute('aria-valuenow', '420')
       },
-      { userDataDir: userData, env: { PATH: bin, HOME: home, SHELL: '/bin/bash' } }
+      { userDataDir: userData, env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') } }
     )
     const saved: unknown = JSON.parse(await readFile(join(userData, 'window-state.json'), 'utf8'))
     expect(saved).toMatchObject({
