@@ -32,6 +32,8 @@ export type StageTasks = {
   tasks: Task[]
   /** How many issues the stage holds on GitHub; more than `tasks.length` means some aren't shown. */
   total: number
+  /** Of those read, how many were left out: moved to another stage meanwhile, or not in a form to show. */
+  dropped: number
 }
 
 /** The most tasks read for each stage of a repository. */
@@ -50,6 +52,10 @@ export type TaskSourceProblem =
   | 'ambiguous-field'
   /** The field isn't single-select, or lacks a stage among its options. */
   | 'unsupported-field'
+  /** A passing failure (timeout, rate limit, network, server error) that says nothing about the account. */
+  | 'unavailable'
+  /** The account changed between the reads of one refresh. */
+  | 'account-changed'
   | 'failed'
 
 /** A task repository named by the workspace's projects, and its tasks or why there are none. */
@@ -72,7 +78,13 @@ export type TaskRepository = {
       /** Field options that are no stage; their issues aren't shown. */
       otherOptions: string[]
     }
-  | { status: 'problem'; problem: TaskSourceProblem; message: string }
+  | {
+      status: 'problem'
+      problem: TaskSourceProblem
+      message: string
+      /** The signed-in account the read had reached, when it got that far. */
+      viewer: string | null
+    }
 )
 
 /** A workspace project with no usable task workflow configuration. */

@@ -71,6 +71,28 @@ describe('taskWorkflowSettings', () => {
     ).toThrow('task_workflow.repository names a host other than github.com or a ghe.com tenant.')
   })
 
+  it('refuses several documents and unknown tags without printing the file’s lines', async () => {
+    const warnings: Error[] = []
+    const listen = (warning: Error): void => {
+      warnings.push(warning)
+    }
+    process.on('warning', listen)
+    try {
+      for (const text of [
+        `${workflow('      repository: a/b\n')}---\nother: 1\n`,
+        workflow('      repository: !secret a/b\n')
+      ])
+        expect(() => taskWorkflowSettings([text])).toThrow(
+          'settings.yaml is not valid YAML, or repeats a key.'
+        )
+      // yaml.parse would print the file's lines in a warning, emitted on the next tick: one queued after the parse runs after it.
+      await new Promise<void>((resolve) => process.nextTick(resolve))
+    } finally {
+      process.off('warning', listen)
+    }
+    expect(warnings).toEqual([])
+  })
+
   it('refuses duplicate keys, a malformed repository and a field that is not a name', () => {
     expect(() =>
       taskWorkflowSettings([`${PROJECT}        task_workflow:\n            repository: a/b\n`])

@@ -5,8 +5,8 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { ageText } from '@/lib/elapsed-time'
-import { type BoardRepository, useTaskBoardStore } from '@/state/task-board-store'
-import { useWorkspaceStore } from '@/state/workspace-store'
+import type { BoardRepository } from '@/state/task-board-sync'
+import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
 import type { TaskSourceProblem, WorkflowStage } from '../../../../shared/task-board-api'
 import { TaskCard } from './TaskCard'
 import { TaskDetailsDialog } from './TaskDetailsDialog'
@@ -22,18 +22,9 @@ const RECOVERY: Record<TaskSourceProblem, string> = {
   'ambiguous-field': 'Give the workflow field a name no other issue field has.',
   'unsupported-field':
     'The field must be single-select with TODO, IN-PROGRESS, CODE-REVIEW and DONE options.',
+  unavailable: 'Refresh to try again.',
+  'account-changed': 'Refresh to read them for the signed-in account.',
   failed: 'Refresh to try again.'
-}
-
-/** The open workspace's identity: its file and folders; the board is read again when it changes. */
-function useWorkspaceKey(): string | null {
-  return useWorkspaceStore((state) =>
-    state.workspace === null
-      ? null
-      : [state.workspace.file ?? '', ...state.workspace.folders.map((folder) => folder.path)].join(
-          '\n'
-        )
-  )
 }
 
 function StageHeading({
@@ -57,9 +48,7 @@ function StageHeading({
       </h3>
       <span
         className="type-hint tabular-nums"
-        title={
-          total === null ? undefined : `The ${total - count} least recently updated aren't read`
-        }
+        title={total === null ? undefined : `${total - count} more in this stage aren’t shown`}
       >
         {total === null ? count : `${count} of ${total}`}
       </span>
@@ -83,12 +72,30 @@ function unreadTotal(
   return total > read ? { read, total } : null
 }
 
+/** Where the repository's tasks aren't all shown: stages with more on GitHub than were read, or left out. */
+function partialStages(
+  repository: Extract<BoardRepository, { status: 'listed' }>,
+  stages: readonly WorkflowStage[]
+): string[] {
+  return stages.flatMap((stage) => {
+    const { tasks, total, dropped } = repository.stages[stage]
+    const parts = [
+      ...(total > tasks.length ? [`${tasks.length} of ${total} read`] : []),
+      ...(dropped > 0 ? [`${dropped} left out (changed since, or unreadable)`] : [])
+    ]
+    return parts.length === 0 ? [] : [`${TASK_STAGES[stage].label}: ${parts.join(', ')}`]
+  })
+}
+
 function Notices({
   repositories,
+  stages,
   error,
   refresh
 }: {
+  /** The repositories in scope. */
   repositories: readonly BoardRepository[]
+  stages: readonly WorkflowStage[]
   error: string | null
   refresh: () => void
 }): React.JSX.Element | null {
@@ -96,39 +103,50 @@ function Notices({
     ...(error === null
       ? []
       : [{ key: 'error', title: 'Tasks couldn’t be read', text: error, retry: true }]),
-    ...repositories.flatMap((repository) =>
-      repository.status === 'problem'
-        ? [
-            {
-              key: repository.id,
-              title: `${repository.name}: ${repository.message}`,
-              text: RECOVERY[repository.problem],
-              retry: repository.problem === 'failed'
-            }
-          ]
-        : [
-            ...(repository.stale === undefined
-              ? []
-              : [
-                  {
-                    key: `${repository.id}-stale`,
-                    title: `${repository.name}: showing tasks read earlier`,
-                    text: repository.stale,
-                    retry: true
-                  }
-                ]),
-            ...(repository.otherOptions.length === 0
-              ? []
-              : [
-                  {
-                    key: `${repository.id}-other`,
-                    title: `${repository.name}: some issues aren’t shown`,
-                    text: `${repository.field} values ${repository.otherOptions.join(', ')} are no workflow stage.`,
-                    retry: false
-                  }
-                ])
-          ]
-    )
+    ...repositories.flatMap((repository) => {
+      if (repository.status === 'problem')
+        return [
+          {
+            key: repository.id,
+            title: `${repository.name}: ${repository.message}`,
+            text: RECOVERY[repository.problem],
+            retry: repository.problem === 'unavailable' || repository.problem === 'failed'
+          }
+        ]
+      const partial = partialStages(repository, stages)
+      return [
+        ...(repository.stale === undefined
+          ? []
+          : [
+              {
+                key: `${repository.id}-stale`,
+                title: `${repository.name}: showing tasks read ${repository.readAt === null ? 'earlier' : ageText(repository.readAt)}`,
+                text: repository.stale,
+                retry: true
+              }
+            ]),
+        ...(partial.length === 0
+          ? []
+          : [
+              {
+                key: `${repository.id}-partial`,
+                title: `${repository.name}: not every task is shown`,
+                text: `${partial.join('; ')}. Search and counts cover the tasks shown.`,
+                retry: false
+              }
+            ]),
+        ...(repository.otherOptions.length === 0
+          ? []
+          : [
+              {
+                key: `${repository.id}-other`,
+                title: `${repository.name}: some issues aren’t shown`,
+                text: `${repository.field} values ${repository.otherOptions.join(', ')} are no workflow stage.`,
+                retry: false
+              }
+            ])
+      ]
+    })
   ]
   if (notices.length === 0) return null
   return (
@@ -170,15 +188,20 @@ const COLUMNS = 'grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3'
 
 /** The workspace's tasks by stage, read-only: the Tasks view's main area. */
 export function TaskBoard(): React.JSX.Element {
-  const workspace = useWorkspaceKey()
+  const key = useTaskScopeKey()
   const state = useTaskBoardStore()
-  const { open, refresh, repositories, scope, query, hideDone, groupByProject } = state
+  const { open, follow, refresh, scope, query, hideDone, groupByProject } = state
+  // Tasks show once the signed-in account has been confirmed since the view opened.
+  const repositories = useMemo(
+    () => (state.verified ? state.repositories : []),
+    [state.verified, state.repositories]
+  )
   const [selected, setSelected] = useState<string | null>(null)
   // The card the details were opened from gets the focus back when they close.
   const [opener, setOpener] = useState<string | null>(null)
-  const openTask = (key: string): void => {
-    setOpener(key)
-    setSelected(key)
+  const openTask = (task: string): void => {
+    setOpener(task)
+    setSelected(task)
   }
   // Re-renders the "Updated" time now and then while the board shows.
   const [, setTick] = useState(0)
@@ -187,8 +210,9 @@ export function TaskBoard(): React.JSX.Element {
     return () => window.clearInterval(timer)
   }, [])
   useEffect(() => {
-    if (workspace !== null) open(workspace)
-  }, [workspace, open])
+    if (key === null) follow(null)
+    else open(key)
+  }, [key, open, follow])
 
   const byId = useMemo(
     () => new Map(repositories.map((repository) => [repository.id, repository])),
@@ -203,17 +227,32 @@ export function TaskBoard(): React.JSX.Element {
   const ordered: BoardTask[] = groupByProject
     ? visible.flatMap((each) => stages.flatMap((stage) => each.stages.get(stage) ?? []))
     : stages.flatMap((stage) => stageTasks(visible, stage))
-  const scoped = scope === null ? null : byId.get(scope)
-  const listed = repositories.some((repository) => repository.status === 'listed')
+  const scoped = scope === null ? undefined : byId.get(scope)
+  const inScope = repositories.filter((each) => scope === null || each.id === scope)
+  const listed = inScope.flatMap((each) => (each.status === 'listed' ? [each] : []))
+  const partial = listed.some((each) => partialStages(each, stages).length > 0)
+  const fresh = listed.flatMap((each) =>
+    each.stale === undefined && each.readAt !== null ? [each.readAt] : []
+  )
+  const syncedAt = fresh.length === 0 ? null : Math.max(...fresh)
 
   let content: React.ReactNode
-  if (!listed && state.loading)
+  if (!state.verified && state.error === null)
     content = (
       <EmptyState title="Reading tasks…">
         <Spinner />
       </EmptyState>
     )
-  else if (repositories.length === 0 && state.readAt !== null)
+  else if (!state.verified) content = null
+  else if (scoped?.status === 'problem')
+    content = (
+      <EmptyState title={`${scoped.name}’s tasks couldn’t be read`}>
+        <p className="type-description max-w-md">
+          {scoped.message} {RECOVERY[scoped.problem]}
+        </p>
+      </EmptyState>
+    )
+  else if (repositories.length === 0)
     content = (
       <EmptyState title="No project in this workspace has a task workflow">
         <p className="type-description max-w-md">
@@ -225,14 +264,18 @@ export function TaskBoard(): React.JSX.Element {
   else if (!listed) content = null
   else if (ordered.length === 0 && query.trim() !== '')
     content = (
-      <EmptyState title={`No tasks match “${query.trim()}”`}>
+      <EmptyState title={`No ${partial ? 'shown ' : ''}tasks match “${query.trim()}”`}>
         <Button variant="outline" onClick={() => state.setQuery('')}>
           Clear filter
         </Button>
       </EmptyState>
     )
   else if (ordered.length === 0)
-    content = <EmptyState title={hideDone ? 'No open tasks' : 'No tasks yet'} />
+    content = (
+      <EmptyState
+        title={partial ? 'No tasks shown' : hideDone ? 'No open tasks' : 'No tasks yet'}
+      />
+    )
   else if (groupByProject)
     content = (
       <div className="flex flex-col gap-5 px-6 pb-6">
@@ -254,6 +297,9 @@ export function TaskBoard(): React.JSX.Element {
               <div className={COLUMNS}>
                 {stages.map((stage) => {
                   const tasks = each.stages.get(stage) ?? []
+                  const read = repository.status === 'listed' ? repository.stages[stage] : undefined
+                  const unread =
+                    query.trim() === '' && read !== undefined && read.total > read.tasks.length
                   return (
                     <div
                       key={stage}
@@ -264,7 +310,11 @@ export function TaskBoard(): React.JSX.Element {
                         TASK_STAGES[stage].surface
                       )}
                     >
-                      <StageHeading stage={stage} count={tasks.length} total={null} />
+                      <StageHeading
+                        stage={stage}
+                        count={tasks.length}
+                        total={unread && read !== undefined ? read.total : null}
+                      />
                       {tasks.map((entry) => (
                         <TaskCard
                           key={entry.key}
@@ -312,7 +362,7 @@ export function TaskBoard(): React.JSX.Element {
               ))}
               {unread === null ? null : (
                 <p className="type-hint px-1 pb-1">
-                  The {unread.total - unread.read} least recently updated are on GitHub.
+                  {unread.total - unread.read} more in this stage aren’t shown here.
                 </p>
               )}
             </section>
@@ -329,14 +379,12 @@ export function TaskBoard(): React.JSX.Element {
           {scoped?.name ?? 'Current workspace'}
         </span>
         <span className="flex-1" />
-        {state.readAt === null ? null : (
-          <span className="type-hint">Updated {ageText(state.readAt)}</span>
-        )}
+        {syncedAt === null ? null : <span className="type-hint">Updated {ageText(syncedAt)}</span>}
         <Button
           variant="ghost"
           size="icon"
           aria-label="Refresh tasks"
-          disabled={state.loading}
+          disabled={state.loading || key === null}
           onClick={refresh}
         >
           {state.loading ? <Spinner aria-hidden /> : <RotateCw aria-hidden />}
@@ -389,8 +437,11 @@ export function TaskBoard(): React.JSX.Element {
           />
         </label>
       </div>
-      <Notices repositories={repositories} error={state.error} refresh={refresh} />
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{content}</div>
+      {/* Notices scroll with the board, so many of them can't push the tasks out of reach. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <Notices repositories={inScope} stages={stages} error={state.error} refresh={refresh} />
+        {content}
+      </div>
       <TaskDetailsDialog
         tasks={ordered}
         selected={selected}

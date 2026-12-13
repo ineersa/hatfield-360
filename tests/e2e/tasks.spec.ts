@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { git } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
 
@@ -57,6 +58,57 @@ test('the Tasks view lists the workspace projects without a usable task workflow
         await views.getByRole('button', { name: 'Tasks', exact: true }).click()
         await expect(page.getByRole('complementary', { name: 'Tasks panel' })).toHaveCount(0)
         await expect(main).toContainText('No project in this workspace has a task workflow')
+      },
+      { userDataDir: userData, env: { HOME: home } }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanup()
+  }
+})
+
+test('the Tasks view follows the workspace’s projects without a refresh, and forgets them when it empties', async () => {
+  const [dir, cleanup] = await makeTempDir('tasks-scope')
+  const root = await realpath(dir)
+  const apps = join(root, 'apps')
+  const api = join(apps, 'api')
+  const home = join(root, 'home')
+  await mkdir(home)
+  await mkdir(apps)
+  git(apps, 'init', '-q', '-b', 'main', api)
+  await mkdir(join(api, '.hatfield'))
+  // Refused before gh runs: the test never reaches GitHub.
+  await writeFile(
+    join(api, '.hatfield', 'settings.yaml'),
+    'extensions:\n  settings:\n    task_workflow:\n      repository: git.example.com/team/api\n'
+  )
+  const [userData, cleanUserData] = await seedWorkspace([{ path: apps, kind: 'project' }])
+  try {
+    await withApp(
+      async (_app, page) => {
+        const views = page.getByRole('navigation', { name: 'Views' })
+        const panel = page.getByRole('complementary', { name: 'Tasks panel' })
+        const unconfigured = panel.getByRole('group', { name: 'Without a task workflow' })
+        await views.getByRole('button', { name: 'Tasks', exact: true }).click()
+        await expect(unconfigured.getByRole('paragraph')).toHaveText(['apps'])
+
+        // Marked as multi-repo, the folder's repository is a project of its own.
+        await views.getByRole('button', { name: 'Agents', exact: true }).click()
+        const folders = page.getByRole('list', { name: 'Workspace folders' })
+        await folders.getByRole('listitem', { name: 'apps' }).click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Mark as Multi-Repo Folder' }).click()
+        await views.getByRole('button', { name: 'Tasks', exact: true }).click()
+        await expect(unconfigured.getByRole('paragraph')).toHaveText([
+          'apitask_workflow.repository names a host other than github.com or a ghe.com tenant.'
+        ])
+
+        // An emptied workspace shows the welcome screen; the panel keeps nothing of the old one.
+        await views.getByRole('button', { name: 'Agents', exact: true }).click()
+        await folders.getByRole('listitem', { name: 'apps' }).click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Remove from Workspace' }).click()
+        await views.getByRole('button', { name: 'Tasks', exact: true }).click()
+        await expect(page.getByRole('main', { name: 'Tasks' })).toContainText('has no folders yet')
+        await expect(unconfigured).toHaveCount(0)
       },
       { userDataDir: userData, env: { HOME: home } }
     )

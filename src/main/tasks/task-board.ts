@@ -13,6 +13,7 @@ import {
   type WorkflowStage
 } from '../../shared/task-board-api'
 import { findGh, runGh } from '../git/review'
+import { githubText } from '../github/github-text'
 import {
   ghProblem,
   otherOptions,
@@ -35,7 +36,7 @@ const stageSelection = (stage: WorkflowStage): string =>
   `${STAGE_ALIASES[stage]}:issues(first:$first,orderBy:{field:UPDATED_AT,direction:DESC},filterBy:{states:[OPEN,CLOSED],issueFieldValues:[{fieldId:$field,singleSelectOptionValue:"${stage}"}]}){...stage}`
 
 /** Every stage's most recently updated issues in one request: closed ones too, as a closed issue can still be in review. */
-const TASKS_QUERY = `query($owner:String!,$name:String!,$field:ID!,$first:Int!){repository(owner:$owner,name:$name){${WORKFLOW_STAGES.map(stageSelection).join('')}}}fragment stage on IssueConnection{totalCount nodes{number title body state updatedAt author{login}assignees(first:10){nodes{login}}issueFieldValues(first:20){nodes{...on IssueFieldSingleSelectValue{name optionId field{...on IssueFieldSingleSelect{id}}}}}closedByPullRequestsReferences(first:5,includeClosedPrs:true){nodes{number url state}}linkedBranches(first:5){nodes{ref{name}}}}}`
+const TASKS_QUERY = `query($owner:String!,$name:String!,$field:ID!,$first:Int!){viewer{login}repository(owner:$owner,name:$name){${WORKFLOW_STAGES.map(stageSelection).join('')}}}fragment stage on IssueConnection{totalCount nodes{number title body state updatedAt author{login}assignees(first:10){nodes{login}}issueFieldValues(first:50){pageInfo{hasNextPage}nodes{...on IssueFieldSingleSelectValue{name optionId field{...on IssueFieldSingleSelect{id}}}}}closedByPullRequestsReferences(first:5,includeClosedPrs:true){nodes{number url state}}linkedBranches(first:5){nodes{ref{name}}}}}`
 
 const EXCERPT_LENGTH = 200
 
@@ -126,37 +127,45 @@ function taskOf(
   if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1) return null
   if (!text(title) || !text(body) || !text(updatedAt) || Number.isNaN(Date.parse(updatedAt)))
     return null
-  // The filter chose it by this stage; an issue moved meanwhile is left for the next read.
-  if (workflowStageOf(node['issueFieldValues'], field) !== stage) return null
+  // The filter chose it by this stage; an issue moved meanwhile is left for the next read. With
+  // more field values than were read, the value may be among the rest: the filter's word stands.
+  const values = node['issueFieldValues']
+  const read = workflowStageOf(values, field)
+  const more =
+    isPlainObject(values) &&
+    isPlainObject(values['pageInfo']) &&
+    values['pageInfo']['hasNextPage'] === true
+  if (read !== stage && !(read === null && more)) return null
+  const clean = githubText(body)
   return {
     number,
-    title,
-    body,
-    excerpt: taskExcerpt(body),
+    title: githubText(title),
+    body: clean,
+    excerpt: taskExcerpt(clean),
     url: `${repositoryUrl(source)}/issues/${number}`,
     closed: state === 'CLOSED',
     updatedAt,
     stage,
-    author: isPlainObject(author) && text(author['login']) ? author['login'] : null,
-    assignees: logins(node['assignees']),
+    author: isPlainObject(author) && text(author['login']) ? githubText(author['login']) : null,
+    assignees: logins(node['assignees']).map(githubText),
     pullRequests: nodesOf(node['closedByPullRequestsReferences']).flatMap((each) => {
       const pullRequest = pullRequestOf(each, source.host)
       return pullRequest === null ? [] : [pullRequest]
     }),
     branches: nodesOf(node['linkedBranches']).flatMap((each) =>
       isPlainObject(each) && isPlainObject(each['ref']) && text(each['ref']['name'])
-        ? [each['ref']['name']]
+        ? [githubText(each['ref']['name'])]
         : []
     )
   }
 }
 
-/** TASKS_QUERY's answer as each stage's tasks; null when it isn't one. */
+/** TASKS_QUERY's answer: the account that read it and each stage's tasks; null when it isn't one. */
 export function parseTasks(
   json: string,
   field: WorkflowField,
   source: TaskWorkflowSource
-): Record<WorkflowStage, StageTasks> | null {
+): { viewer: string; stages: Record<WorkflowStage, StageTasks> } | null {
   let value: unknown
   try {
     value = JSON.parse(json)
@@ -165,7 +174,8 @@ export function parseTasks(
   }
   const data = isPlainObject(value) ? value['data'] : null
   const repository = isPlainObject(data) ? data['repository'] : null
-  if (!isPlainObject(repository)) return null
+  const viewer = isPlainObject(data) ? data['viewer'] : null
+  if (!isPlainObject(repository) || !isPlainObject(viewer) || !text(viewer['login'])) return null
   const stages: Partial<Record<WorkflowStage, StageTasks>> = {}
   for (const stage of WORKFLOW_STAGES) {
     const connection = repository[STAGE_ALIASES[stage]]
@@ -175,13 +185,20 @@ export function parseTasks(
       const task = taskOf(node, stage, field, source)
       return task === null ? [] : [task]
     })
-    stages[stage] = { tasks, total: Math.max(connection['totalCount'], tasks.length) }
+    stages[stage] = {
+      tasks,
+      total: Math.max(connection['totalCount'], connection['nodes'].length),
+      dropped: connection['nodes'].length - tasks.length
+    }
   }
   const { TODO, DONE } = stages
   const inProgress = stages['IN-PROGRESS']
   const codeReview = stages['CODE-REVIEW']
   if (!TODO || !inProgress || !codeReview || !DONE) return null
-  return { TODO, 'IN-PROGRESS': inProgress, 'CODE-REVIEW': codeReview, DONE }
+  return {
+    viewer: viewer['login'],
+    stages: { TODO, 'IN-PROGRESS': inProgress, 'CODE-REVIEW': codeReview, DONE }
+  }
 }
 
 const repositoryId = (source: TaskWorkflowSource): string =>
@@ -204,10 +221,12 @@ async function readRepository(configured: Configured, name: string): Promise<Tas
       ...base,
       status: 'problem',
       problem: 'no-gh',
-      message: 'gh, the GitHub CLI, is not on your shell’s PATH.'
+      message: 'gh, the GitHub CLI, is not on your shell’s PATH.',
+      viewer: null
     }
   const resolved = await resolveWorkflowField(gh, root, source)
-  if ('problem' in resolved) return { ...base, status: 'problem', ...resolved }
+  if ('problem' in resolved) return { ...base, status: 'problem', ...resolved, viewer: null }
+  const { viewer } = resolved
   const run = await runGh(gh, root, [
     'api',
     'graphql',
@@ -224,21 +243,32 @@ async function readRepository(configured: Configured, name: string): Promise<Tas
     '-f',
     `query=${TASKS_QUERY}`
   ])
-  if (run.exitCode !== 0) return { ...base, status: 'problem', ...ghProblem(run, source.host) }
-  const stages = parseTasks(run.stdout, resolved.field, source)
-  if (stages === null)
+  if (run.exitCode !== 0)
+    return { ...base, status: 'problem', ...ghProblem(run, source.host), viewer }
+  const tasks = parseTasks(run.stdout, resolved.field, source)
+  if (tasks === null)
     return {
       ...base,
       status: 'problem',
       problem: 'failed',
-      message: 'GitHub answered in a form this app does not know.'
+      message: 'GitHub answered in a form this app does not know.',
+      viewer
+    }
+  // The tasks are the account's that read them: a switch between the two reads isn't mixed in.
+  if (tasks.viewer !== viewer)
+    return {
+      ...base,
+      status: 'problem',
+      problem: 'account-changed',
+      message: 'The signed-in gh account changed while the tasks were read.',
+      viewer: null
     }
   return {
     ...base,
     status: 'listed',
-    viewer: resolved.viewer,
-    stages,
-    otherOptions: otherOptions(resolved.field)
+    viewer,
+    stages: tasks.stages,
+    otherOptions: otherOptions(resolved.field).map(githubText)
   }
 }
 
@@ -287,7 +317,8 @@ export async function readTaskBoard(folders: readonly string[], home?: string): 
       projects: each.projects,
       status: 'problem',
       problem: 'failed',
-      message: 'The tasks couldn’t be read.'
+      message: 'The tasks couldn’t be read.',
+      viewer: null
     }))
   })
   return { repositories: read, unconfigured, readAt: new Date().toISOString() }

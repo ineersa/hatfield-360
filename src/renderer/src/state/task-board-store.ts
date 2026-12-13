@@ -1,18 +1,17 @@
+import { useMemo } from 'react'
 import { create } from 'zustand'
-import type { TaskBoard, TaskRepository } from '../../../shared/task-board-api'
-
-/** A repository on the board; one whose latest read failed keeps its earlier tasks, marked stale. */
-export type BoardRepository = TaskRepository & { stale?: string }
-
-/** Read again when the view opens after this long. */
-const STALE_AFTER_MS = 5 * 60_000
+import type { TaskBoard } from '../../../shared/task-board-api'
+import { type BoardRepository, syncedRepositories, taskScopeKey } from './task-board-sync'
+import { useWorkspaceStore } from './workspace-store'
+import { useWorktreeStore } from './worktree-store'
 
 type TaskBoardState = {
-  /** The workspace the board belongs to: its file and folders. */
-  workspace: string | null
+  /** The scope the board belongs to (taskScopeKey); null before one is settled. */
+  key: string | null
   repositories: BoardRepository[]
   unconfigured: TaskBoard['unconfigured']
-  readAt: number | null
+  /** The tasks shown were confirmed for the signed-in account since the view opened. */
+  verified: boolean
   loading: boolean
   /** Why the last read failed as a whole. */
   error: string | null
@@ -21,8 +20,10 @@ type TaskBoardState = {
   query: string
   hideDone: boolean
   groupByProject: boolean
-  /** Shows the workspace's board: read now when it has none, belongs to another workspace or is stale. */
-  open: (workspace: string) => void
+  /** The view opened on the scope: its tasks are read again, and not shown until they are. */
+  open: (key: string) => void
+  /** Forgets a board read for another scope, without reading. */
+  follow: (key: string | null) => void
   refresh: () => void
   setScope: (scope: string | null) => void
   setQuery: (query: string) => void
@@ -30,77 +31,71 @@ type TaskBoardState = {
   setGroupByProject: (groupByProject: boolean) => void
 }
 
-/**
- * A failed read keeps the earlier tasks of the same repository, unless the failure may mean another
- * account (signed out, no access, no gh): another identity's tasks are never shown.
- */
-function withEarlier(next: TaskRepository, earlier: BoardRepository | undefined): BoardRepository {
-  if (next.status === 'listed' || next.problem !== 'failed' || earlier?.status !== 'listed')
-    return next
-  return { ...earlier, stale: next.message }
-}
-
 let reading = 0
 
 export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
-  const read = (workspace: string): void => {
+  const read = (key: string): void => {
     const generation = ++reading
     set({ loading: true })
     window.desktop
       .readTaskBoard()
       .then((board) => {
-        if (generation !== reading || get().workspace !== workspace) return
-        const earlier = new Map(get().repositories.map((each) => [each.id, each]))
-        const repositories = board.repositories.map((each) =>
-          withEarlier(each, earlier.get(each.id))
+        if (generation !== reading || get().key !== key) return
+        const repositories = syncedRepositories(
+          board.repositories,
+          get().repositories,
+          Date.parse(board.readAt)
         )
         const scope = get().scope
         set({
           repositories,
           unconfigured: board.unconfigured,
-          readAt: Date.parse(board.readAt),
+          verified: true,
           loading: false,
           error: null,
           scope: repositories.some((each) => each.id === scope) ? scope : null
         })
       })
-      .catch((error: unknown) => {
-        if (generation !== reading || get().workspace !== workspace) return
-        set({ loading: false, error: error instanceof Error ? error.message : String(error) })
+      .catch(() => {
+        if (generation !== reading || get().key !== key) return
+        // Main's message isn't shown: it could quote anything it read.
+        set({ loading: false, error: 'The tasks couldn’t be read.' })
       })
   }
+  const follow = (key: string | null): void => {
+    if (get().key === key) return
+    // Reads still under way belong to the old scope.
+    reading++
+    set({
+      key,
+      repositories: [],
+      unconfigured: [],
+      verified: false,
+      loading: false,
+      error: null,
+      scope: null
+    })
+  }
   return {
-    workspace: null,
+    key: null,
     repositories: [],
     unconfigured: [],
-    readAt: null,
+    verified: false,
     loading: false,
     error: null,
     scope: null,
     query: '',
     hideDone: false,
     groupByProject: false,
-    open: (workspace) => {
-      const state = get()
-      if (state.workspace !== workspace) {
-        set({
-          workspace,
-          repositories: [],
-          unconfigured: [],
-          readAt: null,
-          error: null,
-          scope: null
-        })
-        read(workspace)
-      } else if (
-        !state.loading &&
-        (state.readAt === null || Date.now() - state.readAt > STALE_AFTER_MS)
-      )
-        read(workspace)
+    open: (key) => {
+      follow(key)
+      set({ verified: false })
+      read(key)
     },
+    follow,
     refresh: () => {
-      const { workspace } = get()
-      if (workspace !== null) read(workspace)
+      const { key } = get()
+      if (key !== null) read(key)
     },
     setScope: (scope) => set({ scope }),
     setQuery: (query) => set({ query }),
@@ -108,3 +103,10 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
     setGroupByProject: (groupByProject) => set({ groupByProject })
   }
 })
+
+/** The open workspace's settled task scope (taskScopeKey). */
+export function useTaskScopeKey(): string | null {
+  const workspace = useWorkspaceStore((state) => state.workspace)
+  const projects = useWorktreeStore((state) => state.projects)
+  return useMemo(() => taskScopeKey(workspace, projects), [workspace, projects])
+}

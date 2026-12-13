@@ -2,9 +2,13 @@ import type { Stats } from 'node:fs'
 import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { parse } from 'yaml'
+import { parseAllDocuments } from 'yaml'
 import { isPlainObject } from '../../shared/plain-object'
-import type { TaskSourceProblem, WorkflowStage } from '../../shared/task-board-api'
+import {
+  type TaskSourceProblem,
+  WORKFLOW_STAGES,
+  type WorkflowStage
+} from '../../shared/task-board-api'
 import { GH_TIMEOUT_MS, type GhRun, runGh, SIGNED_OUT_EXIT } from '../git/review'
 
 /** The repository whose issues are a project's tasks, and the issue field that holds their stage. */
@@ -61,13 +65,20 @@ function overlay(base: Record<string, unknown>, layer: Record<string, unknown>):
 export function taskWorkflowSettings(texts: readonly string[]): TaskWorkflowSource | null {
   const merged: Record<string, unknown> = {}
   for (const text of texts) {
+    // The parser's messages quote the file, which may hold secrets: they are neither logged
+    // (logLevel silent keeps warnings from process.emitWarning) nor passed on.
+    const invalid = new Error('settings.yaml is not valid YAML, or repeats a key.')
     let layer: unknown
     try {
-      // Duplicate keys are an error (uniqueKeys); no tag or alias runs anything.
-      layer = parse(text, { uniqueKeys: true, maxAliasCount: 100 })
+      // Duplicate keys are errors (uniqueKeys); no tag or alias runs anything.
+      const documents = parseAllDocuments(text, { uniqueKeys: true, logLevel: 'silent' })
+      if (!Array.isArray(documents) || documents.length > 1) throw invalid
+      const [document] = documents
+      if (document !== undefined && (document.errors.length > 0 || document.warnings.length > 0))
+        throw invalid
+      layer = document?.toJS({ maxAliasCount: 100 }) ?? null
     } catch {
-      // The parser's message quotes the file, which may hold secrets.
-      throw new Error('settings.yaml is not valid YAML, or repeats a key.')
+      throw invalid
     }
     if (layer === null || layer === undefined) continue
     if (!isPlainObject(layer)) throw new Error('settings.yaml is not a map of settings.')
@@ -205,7 +216,7 @@ export function workflowField(
 }
 
 /** Every value the workflow writes, the stages and CANCELLED, as the workflow spells them. */
-const TASK_STATUSES = ['TODO', 'IN-PROGRESS', 'CODE-REVIEW', 'DONE', 'CANCELLED'] as const
+const TASK_STATUSES = [...WORKFLOW_STAGES, 'CANCELLED'] as const
 
 /** The field's options that are none of the workflow's values. */
 export const otherOptions = (field: WorkflowField): string[] =>
@@ -239,9 +250,13 @@ export function workflowStageOf(
 
 /** Why a `gh` call failed. */
 export function ghProblem(run: GhRun, host: string): WorkflowProblem {
+  const output = `${run.stdout}\n${run.stderr}`
   if (run.timedOut)
-    return { problem: 'failed', message: `gh did not answer within ${GH_TIMEOUT_MS / 1000} s.` }
-  if (run.exitCode === SIGNED_OUT_EXIT)
+    return {
+      problem: 'unavailable',
+      message: `gh did not answer within ${GH_TIMEOUT_MS / 1000} s.`
+    }
+  if (run.exitCode === SIGNED_OUT_EXIT || /HTTP 401|Bad credentials/i.test(output))
     return { problem: 'signed-out', message: `gh isn't signed in to ${host}: run gh auth login.` }
   // GraphQL refusals come back as JSON on stdout: an unknown or private repository is NOT_FOUND.
   if (/"type":\s*"(NOT_FOUND|FORBIDDEN)"/.test(run.stdout))
@@ -250,8 +265,17 @@ export function ghProblem(run: GhRun, host: string): WorkflowProblem {
       message: `The signed-in account can't read the repository on ${host}.`
     }
   // gh's own output isn't passed on: it may quote requests, URLs or configuration.
-  if (/rate limit/i.test(run.stdout + run.stderr))
-    return { problem: 'failed', message: 'GitHub’s API rate limit is reached; try again later.' }
+  if (/rate limit/i.test(output))
+    return {
+      problem: 'unavailable',
+      message: 'GitHub’s API rate limit is reached; try again later.'
+    }
+  if (
+    /HTTP 5\d\d|could not resolve host|connection (?:refused|reset)|network is unreachable|i\/o timeout|TLS handshake/i.test(
+      output
+    )
+  )
+    return { problem: 'unavailable', message: `gh couldn’t reach ${host}.` }
   return { problem: 'failed', message: `gh couldn’t read from ${host} (exit ${run.exitCode}).` }
 }
 

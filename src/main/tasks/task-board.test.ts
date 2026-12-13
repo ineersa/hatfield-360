@@ -54,6 +54,7 @@ describe('parseTasks', () => {
   it('puts each issue in its stage by the field, a closed one in review included', () => {
     const answer = {
       data: {
+        viewer: { login: 'octo' },
         repository: {
           todo: empty,
           inProgress: { totalCount: 0, nodes: [] },
@@ -92,9 +93,11 @@ describe('parseTasks', () => {
         }
       }
     }
-    const stages = parseTasks(JSON.stringify(answer), FIELD, SOURCE)
-    expect(stages?.['CODE-REVIEW']).toEqual({
+    const read = parseTasks(JSON.stringify(answer), FIELD, SOURCE)
+    expect(read?.viewer).toBe('octo')
+    expect(read?.stages['CODE-REVIEW']).toEqual({
       total: 1,
+      dropped: 0,
       tasks: [
         {
           number: 212,
@@ -114,12 +117,60 @@ describe('parseTasks', () => {
         }
       ]
     })
-    expect(stages?.DONE.total).toBe(92)
-    expect(stages?.DONE.tasks.map((task) => task.number)).toEqual([56])
+    expect(read?.stages.DONE).toMatchObject({ total: 92, dropped: 1 })
+    expect(read?.stages.DONE.tasks.map((task) => task.number)).toEqual([56])
+  })
+
+  it('keeps an issue whose field value lies beyond the values read, and redacts secrets in what it shows', () => {
+    const fakeToken = `ghp_${'Zz9Yy8Xx7W'.repeat(4)}`
+    const crowded = {
+      pageInfo: { hasNextPage: true },
+      nodes: [
+        {
+          __typename: 'IssueFieldSingleSelectValue',
+          name: 'x',
+          optionId: 'o',
+          field: { id: 'other' }
+        }
+      ]
+    }
+    const answer = {
+      data: {
+        viewer: { login: 'octo' },
+        repository: {
+          todo: {
+            totalCount: 1,
+            nodes: [
+              issue(7, crowded, {
+                title: `Rotate ${fakeToken}`,
+                body: `Use https://bot:hunter2@github.com/o/r.git\n\nthen ${fakeToken}`,
+                linkedBranches: { nodes: [{ ref: { name: `leak-${fakeToken}` } }] }
+              })
+            ]
+          },
+          inProgress: empty,
+          codeReview: empty,
+          done: empty
+        }
+      }
+    }
+    const [task] = parseTasks(JSON.stringify(answer), FIELD, SOURCE)?.stages.TODO.tasks ?? []
+    expect(task).toMatchObject({
+      number: 7,
+      title: 'Rotate [redacted]',
+      body: 'Use https://github.com/o/r.git\n\nthen [redacted]',
+      excerpt: 'Use https://github.com/o/r.git',
+      branches: ['leak-[redacted]']
+    })
   })
 
   it('refuses an answer missing a stage', () => {
-    const answer = { data: { repository: { todo: empty, inProgress: empty, codeReview: empty } } }
+    const answer = {
+      data: {
+        viewer: { login: 'octo' },
+        repository: { todo: empty, inProgress: empty, codeReview: empty }
+      }
+    }
     expect(parseTasks(JSON.stringify(answer), FIELD, SOURCE)).toBe(null)
   })
 })

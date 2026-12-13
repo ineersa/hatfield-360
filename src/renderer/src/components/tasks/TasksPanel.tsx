@@ -1,7 +1,9 @@
+import { useEffect } from 'react'
 import { FolderGit2, Layers, Lock, TriangleAlert } from 'lucide-react'
 import { HidePanelButton } from '@/components/shell/HidePanelButton'
 import { cn } from '@/lib/class-names'
-import { type BoardRepository, useTaskBoardStore } from '@/state/task-board-store'
+import type { BoardRepository } from '@/state/task-board-sync'
+import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
 import { shownStages } from './visible-tasks'
 
 /** The tasks the board shows of a repository unfiltered: those read, Done's left out when hidden. */
@@ -48,12 +50,19 @@ function ScopeRow({
 
 /** The Tasks side panel: which of the workspace's projects the board shows. */
 export function TasksPanel(): React.JSX.Element {
+  // The panel stays when the board gives way (an emptied workspace): it forgets another scope's board.
+  const key = useTaskScopeKey()
+  const follow = useTaskBoardStore((state) => state.follow)
+  useEffect(() => follow(key), [key, follow])
+  const verified = useTaskBoardStore((state) => state.verified)
   const repositories = useTaskBoardStore((state) => state.repositories)
   const unconfigured = useTaskBoardStore((state) => state.unconfigured)
   const scope = useTaskBoardStore((state) => state.scope)
   const hideDone = useTaskBoardStore((state) => state.hideDone)
   const setScope = useTaskBoardStore((state) => state.setScope)
-  const total = repositories.reduce((sum, repository) => sum + taskCount(repository, hideDone), 0)
+  const total = verified
+    ? repositories.reduce((sum, repository) => sum + taskCount(repository, hideDone), 0)
+    : null
 
   return (
     <>
@@ -83,7 +92,11 @@ export function TasksPanel(): React.JSX.Element {
               <ScopeRow
                 key={repository.id}
                 label={repository.name}
-                count={repository.status === 'listed' ? taskCount(repository, hideDone) : null}
+                count={
+                  verified && repository.status === 'listed'
+                    ? taskCount(repository, hideDone)
+                    : null
+                }
                 selected={scope === repository.id}
                 {...(repository.status === 'problem' ? { problem: repository.message } : {})}
                 icon={<FolderGit2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />}

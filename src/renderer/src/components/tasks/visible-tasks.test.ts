@@ -27,10 +27,10 @@ const repository = (id: string, name: string, todo: Task[], done: Task[]): TaskR
   viewer: 'octo',
   otherOptions: [],
   stages: {
-    TODO: { tasks: todo, total: todo.length },
-    'IN-PROGRESS': { tasks: [], total: 0 },
-    'CODE-REVIEW': { tasks: [], total: 0 },
-    DONE: { tasks: done, total: done.length }
+    TODO: { tasks: todo, total: todo.length, dropped: 0 },
+    'IN-PROGRESS': { tasks: [], total: 0, dropped: 0 },
+    'CODE-REVIEW': { tasks: [], total: 0, dropped: 0 },
+    DONE: { tasks: done, total: done.length, dropped: 0 }
   }
 })
 

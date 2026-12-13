@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/class-names'
 import { ageText } from '@/lib/elapsed-time'
-import type { BoardRepository } from '@/state/task-board-store'
+import type { BoardRepository } from '@/state/task-board-sync'
 import type { WorkflowStage } from '../../../../shared/task-board-api'
 import { TASK_STAGES } from './task-stages'
 import type { BoardTask } from './visible-tasks'
@@ -105,7 +105,11 @@ export function TaskDetailsDialog({
               {entry.task.excerpt === '' ? 'No description.' : entry.task.excerpt}
             </DialogDescription>
           </div>
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
+          {/* A new task starts at the top of its description and details; the focus stays on the dialog's controls. */}
+          <div
+            key={entry.key}
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden"
+          >
             <section
               aria-label="Issue description"
               tabIndex={0}
