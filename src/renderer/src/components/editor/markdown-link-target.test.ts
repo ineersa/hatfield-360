@@ -1,7 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import { headingSlug, innermostRoot, markdownLinkTarget } from './markdown-link-target'
+import {
+  headingSlug,
+  innermostRoot,
+  markdownImagePath,
+  markdownLinkTarget
+} from './markdown-link-target'
 
 const from = '/work/app/docs/guide.md'
+
+describe('Markdown image paths', () => {
+  it('are files relative to the folder or the root, and nothing for URLs or a heading', () => {
+    expect(markdownImagePath('../img/my%20pic.webp?v=1#top', from, '/work/app')).toBe(
+      '/work/app/img/my pic.webp'
+    )
+    expect(markdownImagePath('/shots/a.png', from, '/work/app')).toBe('/work/app/shots/a.png')
+    expect(markdownImagePath('/shots/a.png', from, null)).toBeNull()
+    for (const src of [
+      'https://example.com/a.png',
+      'data:image/png;base64,AA',
+      '//cdn/a.png',
+      '#a',
+      ''
+    ])
+      expect(markdownImagePath(src, from, '/work/app')).toBeNull()
+  })
+})
 
 describe('Markdown link targets', () => {
   it('keep web links as they are', () => {

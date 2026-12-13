@@ -27,10 +27,19 @@ export function subscribeEditorViewStates(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
+/** How far each Markdown tab's preview is scrolled, kept while it shows only the source or another tab. */
+const previewScrolls = new Map<string, number>()
+
+export const markdownPreviewScroll = (path: string): number | undefined => previewScrolls.get(path)
+
+export function setMarkdownPreviewScroll(path: string, top: number): void {
+  previewScrolls.set(path, top)
+}
+
 // A view state lives as long as its tab, or until Reopen Closed Tab can no longer bring it back.
 useEditorTabStore.subscribe((state) => {
-  for (const path of viewStates.keys()) {
-    const kept = [...state.tabs, ...state.recentlyClosed].some((tab) => tab.path === path)
-    if (!kept) viewStates.delete(path)
-  }
+  const kept = (path: string): boolean =>
+    [...state.tabs, ...state.recentlyClosed].some((tab) => tab.path === path)
+  for (const path of viewStates.keys()) if (!kept(path)) viewStates.delete(path)
+  for (const path of previewScrolls.keys()) if (!kept(path)) previewScrolls.delete(path)
 })

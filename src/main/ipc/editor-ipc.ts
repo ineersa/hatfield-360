@@ -17,6 +17,7 @@ import { fileRoots } from '../files/file-roots'
 import { locateEditorFile, writeFileInRoots, writeFileReadAs } from '../files/guarded-file'
 import { OpenFileWatchers } from '../files/open-file-watchers'
 import { resolveInsideRoots, resolveOutsideHome } from '../files/path-containment'
+import { readWorkspaceImage } from '../files/workspace-image-read'
 import { keybindingsStore } from '../keybindings/keybindings-store'
 import { languageServersFile } from '../language-servers/language-server-settings'
 import { allLibraryRoots } from '../language-servers/language-server-registry'
@@ -170,6 +171,9 @@ export function registerEditorIpc(): void {
     for (const page of pages) void page.watchers.rewatch()
   })
   handleTrusted(EDITOR_CHANNELS.read, (event, path) => read(event.sender, checkedPath(path)))
+  handleTrusted(EDITOR_CHANNELS.readImage, async (_event, path) =>
+    readWorkspaceImage(checkedPath(path), await rootPaths())
+  )
 
   handleTrusted(EDITOR_CHANNELS.baseText, (_event, path, base) => baseText(checkedPath(path), base))
   handleTrusted(EDITOR_CHANNELS.blame, (_event, path, contents) =>

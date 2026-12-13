@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { MarkdownMode } from '../../../shared/files-session-api'
 
 type EditorTabLoad =
   | { status: 'loading' }
@@ -21,8 +22,8 @@ export type EditorTab = {
   /** Deleted or renamed away on disk; saving creates it again. */
   deleted: boolean
   conflict: EditorTabConflict | null
-  /** A Markdown tab shows its rendered preview instead of the source. */
-  preview: boolean
+  /** How a Markdown tab shows its file; other tabs keep `source`. */
+  markdownMode: MarkdownMode
 }
 
 const newTab = (path: string): EditorTab => ({
@@ -31,8 +32,12 @@ const newTab = (path: string): EditorTab => ({
   dirty: false,
   deleted: false,
   conflict: null,
-  preview: false
+  markdownMode: 'source'
 })
+
+/** Toggle Markdown Preview's order: Source, Split, Preview, then Source again. */
+export const nextMarkdownMode = (mode: MarkdownMode): MarkdownMode =>
+  mode === 'source' ? 'split' : mode === 'split' ? 'preview' : 'source'
 
 /** Where in a file to show once its tab does: a range on one line, columns from 0. */
 type EditorPosition = {
@@ -45,7 +50,7 @@ type EditorPosition = {
 }
 
 /** A tab Reopen Closed Tab can bring back. */
-type ClosedTab = { path: string; preview: boolean }
+type ClosedTab = { path: string; markdownMode: MarkdownMode }
 
 /** How many closed tabs Reopen Closed Tab remembers, and how many files Recent Files lists. */
 const CLOSED_TABS_LIMIT = 20
@@ -78,13 +83,13 @@ type EditorTabState = {
   setDirty: (path: string, dirty: boolean) => void
   setDeleted: (path: string, deleted: boolean) => void
   setConflict: (path: string, conflict: EditorTabConflict | null) => void
-  togglePreview: (path: string) => void
+  setMarkdownMode: (path: string, markdownMode: MarkdownMode) => void
   /**
    * Puts back a workspace's saved tabs in place of the open ones, with its closed tabs and recent
    * files; tabs with unsaved changes stay.
    */
   restore: (
-    paths: string[],
+    saved: { path: string; markdownMode: MarkdownMode }[],
     activePath: string | null,
     history: { recentlyClosed: ClosedTab[]; recentFiles: string[] }
   ) => void
@@ -133,7 +138,9 @@ export const useEditorTabStore = create<EditorTabState>((set) => ({
       if (!moved || from === to) return state
       const tabs = state.tabs.some((tab) => tab.path === to)
         ? state.tabs.filter((tab) => tab !== moved)
-        : state.tabs.map((tab) => (tab === moved ? { ...newTab(to), preview: moved.preview } : tab))
+        : state.tabs.map((tab) =>
+            tab === moved ? { ...newTab(to), markdownMode: moved.markdownMode } : tab
+          )
       return {
         tabs,
         activePath: state.activePath === from ? to : state.activePath,
@@ -153,7 +160,7 @@ export const useEditorTabStore = create<EditorTabState>((set) => ({
           ? (tabs[Math.min(index, tabs.length - 1)]?.path ?? null)
           : state.activePath
       const recentlyClosed = [
-        { path, preview: closed.preview },
+        { path, markdownMode: closed.markdownMode },
         ...state.recentlyClosed.filter((other) => other.path !== path)
       ].slice(0, CLOSED_TABS_LIMIT)
       return {
@@ -174,12 +181,15 @@ export const useEditorTabStore = create<EditorTabState>((set) => ({
       return {
         recentlyClosed,
         tabs: tab
-          ? update(state.tabs, path, { preview: closed.preview })
-          : [...state.tabs, { ...newTab(path), preview: closed.preview }],
+          ? update(state.tabs, path, { markdownMode: closed.markdownMode })
+          : [...state.tabs, { ...newTab(path), markdownMode: closed.markdownMode }],
         activePath: path,
         recentFiles: touched(state.recentFiles, path),
         // A Markdown preview has no editor to take the keys.
-        reveal: closed.preview ? null : { path, line: null, start: 0, end: 0, focus: true }
+        reveal:
+          closed.markdownMode === 'preview'
+            ? null
+            : { path, line: null, start: 0, end: 0, focus: true }
       }
     }),
   setLoad: (path, load) => set((state) => ({ tabs: update(state.tabs, path, { load }) })),
@@ -187,15 +197,17 @@ export const useEditorTabStore = create<EditorTabState>((set) => ({
   setDeleted: (path, deleted) => set((state) => ({ tabs: update(state.tabs, path, { deleted }) })),
   setConflict: (path, conflict) =>
     set((state) => ({ tabs: update(state.tabs, path, { conflict }) })),
-  togglePreview: (path) =>
-    set((state) => ({
-      tabs: state.tabs.map((tab) => (tab.path === path ? { ...tab, preview: !tab.preview } : tab))
-    })),
-  restore: (paths, activePath, { recentlyClosed, recentFiles }) =>
+  setMarkdownMode: (path, markdownMode) =>
+    set((state) => ({ tabs: update(state.tabs, path, { markdownMode }) })),
+  restore: (saved, activePath, { recentlyClosed, recentFiles }) =>
     set((state) => {
-      const restored = [...new Set(paths)].map(
-        (path): EditorTab => state.tabs.find((tab) => tab.path === path) ?? newTab(path)
-      )
+      const paths = saved.map((tab) => tab.path)
+      const restored = [...new Set(paths)].map((path): EditorTab => {
+        const open = state.tabs.find((tab) => tab.path === path)
+        if (open) return open
+        const markdownMode = saved.find((tab) => tab.path === path)?.markdownMode ?? 'source'
+        return { ...newTab(path), markdownMode }
+      })
       const unsaved = state.tabs.filter((tab) => tab.dirty && !paths.includes(tab.path))
       const tabs = [...restored, ...unsaved]
       const open = (path: string | null): boolean => tabs.some((tab) => tab.path === path)

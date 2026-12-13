@@ -521,6 +521,7 @@ export const APP_COMMANDS = [
   'reopen-closed-tab',
   'next-editor-tab',
   'previous-editor-tab',
+  'toggle-markdown-preview',
   'copy-absolute-path',
   'copy-relative-path',
   'select-opened-file',
@@ -588,6 +589,13 @@ const APP_KEYMAP: Record<AppCommand, ShellAction> = {
     label: 'Select Previous Tab',
     mac: 'Command+Shift+[',
     other: 'Alt+Left'
+  },
+  // VS Code's Markdown preview key. On a Markdown tab it steps Source, Split, Preview, then Source again.
+  'toggle-markdown-preview': {
+    id: 'hatfield.editor.toggleMarkdownPreview',
+    label: 'Toggle Markdown Preview',
+    mac: 'Command+Shift+V',
+    other: 'Ctrl+Shift+V'
   },
   'copy-absolute-path': {
     id: 'hatfield.files.copyPath',

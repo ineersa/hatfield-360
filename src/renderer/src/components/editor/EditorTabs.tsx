@@ -1,6 +1,7 @@
-import { CircleAlert, Crosshair, Eye, FileX, X } from 'lucide-react'
+import { CircleAlert, Code, Columns2, Crosshair, Eye, FileX, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ScrollingTabList } from '@/components/shell/ScrollingTabList'
+import { keysTakenElsewhere } from '@/components/terminal/use-terminal-commands'
 import { FileTreeIcon } from '@/components/icons/FileTreeIcon'
 import { locateInTree } from '@/components/files/file-tree-rows'
 import { TabContextMenu, type TabMenu } from '@/components/shell/TabContextMenu'
@@ -23,12 +24,13 @@ import { cn } from '@/lib/class-names'
 import { appCommandForKey, appShortcutLabel } from '@/lib/keymap-match'
 import { useKeymapStore } from '@/state/keymap-store'
 import { useFileTreeStore } from '@/state/file-tree-store'
-import { type EditorTab, useEditorTabStore } from '@/state/editor-tab-store'
+import { type EditorTab, nextMarkdownMode, useEditorTabStore } from '@/state/editor-tab-store'
 import { CodeEditor } from './CodeEditor'
 import { loadDocument, saveDocument } from './editor-documents'
 import { fileName, type TabLabel, tabLabels } from './editor-tab-labels'
 import { EDITOR_FILE_LIMITS } from '../../../../shared/editor-api'
 import { isDependencyFile } from '../../../../shared/dependency-folders'
+import type { MarkdownMode } from '../../../../shared/files-session-api'
 import { ExternalChangeDialog } from './ExternalChangeDialog'
 import { isMarkdown, MarkdownPreview } from './MarkdownPreview'
 
@@ -187,6 +189,66 @@ function Tab({
   )
 }
 
+const MARKDOWN_MODES: {
+  mode: MarkdownMode
+  label: string
+  title: string
+  Icon: typeof Eye
+}[] = [
+  { mode: 'source', label: 'Source', title: 'Show only the Markdown source', Icon: Code },
+  { mode: 'split', label: 'Split', title: 'Show the source beside its preview', Icon: Columns2 },
+  { mode: 'preview', label: 'Preview', title: 'Show only the rendered Markdown', Icon: Eye }
+]
+
+/**
+ * How the active Markdown tab shows its file. Split and Preview, pressed again, go back to the
+ * source, as Toggle Markdown Preview's key steps through all three.
+ */
+function MarkdownModeSwitch({
+  mode,
+  onChange
+}: {
+  mode: MarkdownMode
+  onChange: (mode: MarkdownMode) => void
+}): React.JSX.Element {
+  const keymap = useKeymapStore((state) => state.shell)
+  const shortcut = appShortcutLabel(keymap, 'toggle-markdown-preview')
+  return (
+    <div role="group" aria-label="Markdown view" className="my-auto mr-1.5 ml-auto flex shrink-0">
+      {MARKDOWN_MODES.map(({ mode: each, label, title, Icon }) => {
+        const pressed = mode === each
+        return (
+          <button
+            key={each}
+            type="button"
+            aria-pressed={pressed}
+            aria-label={label}
+            title={shortcut ? `${title} (${shortcut})` : title}
+            onClick={() => onChange(pressed ? 'source' : each)}
+            className={cn(
+              'flex size-small-icon-button items-center justify-center rounded-button text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              pressed && 'bg-pressed text-foreground'
+            )}
+          >
+            <Icon className="size-4" aria-hidden />
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * A field has the keys (the file tree's rename box, the editor's Find): not the editor's text, whose
+ * input Monaco keeps right in its overflow guard, nor the preview.
+ */
+function typingInField(): boolean {
+  const element = document.activeElement
+  if (!(element instanceof HTMLElement)) return false
+  if (!element.isContentEditable && !element.matches('input, textarea')) return false
+  return !element.parentElement?.matches('.monaco-editor .overflow-guard')
+}
+
 /** Show in Files, then the path items, for a tab's file. */
 function TabFileItems({
   path,
@@ -219,7 +281,7 @@ export function EditorTabs({ hidden }: { hidden: boolean }): React.JSX.Element {
   const activate = useEditorTabStore((state) => state.activate)
   const move = useEditorTabStore((state) => state.move)
   const close = useEditorTabStore((state) => state.close)
-  const togglePreview = useEditorTabStore((state) => state.togglePreview)
+  const setMarkdownMode = useEditorTabStore((state) => state.setMarkdownMode)
   const keymap = useKeymapStore((state) => state.shell)
   // Unsaved tabs waiting to be asked about, one at a time.
   const [closeQueue, setCloseQueue] = useState<string[]>([])
@@ -232,7 +294,7 @@ export function EditorTabs({ hidden }: { hidden: boolean }): React.JSX.Element {
   const activeFile = active?.load.status === 'ready' ? active.load : null
   const showsText = activeFile !== null && activeFile.file !== 'binary'
   const canPreview = active !== undefined && showsText && isMarkdown(active.path)
-  const previewing = canPreview && active.preview
+  const markdownMode = canPreview ? active.markdownMode : 'source'
   const readOnlyPlace =
     activeFile?.outside === true
       ? 'outside the workspace'
@@ -281,6 +343,13 @@ export function EditorTabs({ hidden }: { hidden: boolean }): React.JSX.Element {
       if (!tab) return
       if (command === 'close-editor-tab') {
         requestClose([tab.path])
+      } else if (command === 'toggle-markdown-preview') {
+        const shown = tab.load.status === 'ready' && tab.load.file !== 'binary'
+        if (!shown || !isMarkdown(tab.path) || keysTakenElsewhere() || typingInField()) return
+        const mode = nextMarkdownMode(tab.markdownMode)
+        state.setMarkdownMode(tab.path, mode)
+        // The editor, shown again, takes the keys back from the page.
+        if (mode !== 'preview') setFocusRequest((count) => count + 1)
       } else if (command === 'next-editor-tab' || command === 'previous-editor-tab') {
         const step = command === 'next-editor-tab' ? 1 : -1
         const next = state.tabs.at((index + step) % state.tabs.length)
@@ -327,19 +396,13 @@ export function EditorTabs({ hidden }: { hidden: boolean }): React.JSX.Element {
           ))}
         </ScrollingTabList>
         {canPreview ? (
-          <button
-            type="button"
-            aria-pressed={active.preview}
-            aria-label="Preview"
-            title={active.preview ? 'Show the Markdown source' : 'Preview the rendered Markdown'}
-            onClick={() => togglePreview(active.path)}
-            className={cn(
-              'my-auto mr-1.5 ml-auto flex size-small-icon-button shrink-0 items-center justify-center rounded-button text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-              active.preview && 'bg-pressed text-foreground'
-            )}
-          >
-            <Eye className="size-4" aria-hidden />
-          </button>
+          <MarkdownModeSwitch
+            mode={markdownMode}
+            onChange={(mode) => {
+              setMarkdownMode(active.path, mode)
+              if (mode !== 'preview') setFocusRequest((count) => count + 1)
+            }}
+          />
         ) : null}
       </div>
       <div className="flex min-h-0 flex-1 flex-col bg-island">
@@ -361,20 +424,29 @@ export function EditorTabs({ hidden }: { hidden: boolean }): React.JSX.Element {
             Read-only: {fileName(active.path)} is {readOnlyPlace}.
           </p>
         ) : null}
-        {previewing ? <MarkdownPreview path={active.path} /> : null}
-        {active ? (
-          <CodeEditor
-            path={active.path}
-            ready={showsText}
-            readOnly={
-              activeFile?.file === 'large' ||
-              activeFile?.outside === true ||
-              isDependencyFile(active.path)
-            }
-            hidden={hidden || previewing}
-            focusRequest={focusRequest}
-          />
-        ) : null}
+        {/* The editor stays in the same place in every mode, so it keeps its model and scroll. */}
+        <div className="flex min-h-0 flex-1" hidden={!active || !showsText}>
+          {active ? (
+            <CodeEditor
+              path={active.path}
+              ready={showsText}
+              readOnly={
+                activeFile?.file === 'large' ||
+                activeFile?.outside === true ||
+                isDependencyFile(active.path)
+              }
+              hidden={hidden || markdownMode === 'preview'}
+              focusRequest={focusRequest}
+            />
+          ) : null}
+          {active && markdownMode !== 'source' ? (
+            <MarkdownPreview
+              key={active.path}
+              path={active.path}
+              beside={markdownMode === 'split'}
+            />
+          ) : null}
+        </div>
       </div>
       <ExternalChangeDialog hidden={hidden} />
       <AlertDialog

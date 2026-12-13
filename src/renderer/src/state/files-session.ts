@@ -18,7 +18,11 @@ function currentSession(): FilesSession {
   return {
     expanded: Object.keys(tree.expanded).filter((path) => tree.expanded[path]),
     hideIgnored: tree.hideIgnored,
-    tabs: tabs.map(({ path }) => ({ path, view: editorViewState(path) ?? null })),
+    tabs: tabs.map(({ path, markdownMode }) => ({
+      path,
+      view: editorViewState(path) ?? null,
+      markdownMode
+    })),
     activePath,
     recentlyClosed,
     recentFiles
@@ -29,11 +33,7 @@ function restore(session: FilesSession): void {
   for (const { path, view } of session.tabs) {
     if (isEditorViewState(view) && !editorViewState(path)) setEditorViewState(path, view)
   }
-  useEditorTabStore.getState().restore(
-    session.tabs.map((tab) => tab.path),
-    session.activePath,
-    session
-  )
+  useEditorTabStore.getState().restore(session.tabs, session.activePath, session)
   useFileTreeStore.getState().restore(session.expanded, session.hideIgnored)
 }
 
