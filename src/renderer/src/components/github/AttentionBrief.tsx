@@ -86,9 +86,16 @@ export function AttentionBrief({
     if (briefOwner !== null && briefOwner !== owner) store().close()
   }, [briefOwner, owner, store])
 
-  // Each new step takes focus, so a keyboard user hears it and tabs on to its buttons.
+  // A new step takes focus while the user is with the brief (on Brief me, in the card, or nowhere),
+  // never from a row or the search they moved to while the agent worked.
   useEffect(() => {
-    if (phase.kind !== 'closed') card.current?.focus()
+    const at = document.activeElement
+    const withBrief =
+      at === null ||
+      at === document.body ||
+      at === briefButton.current ||
+      (card.current?.contains(at) ?? false)
+    if (phase.kind !== 'closed' && withBrief) card.current?.focus()
   }, [phase.kind])
 
   if (phase.kind === 'closed') return null

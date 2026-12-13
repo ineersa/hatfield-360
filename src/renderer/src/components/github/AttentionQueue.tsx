@@ -14,7 +14,7 @@ import {
 import { useGitHubBriefStore } from '@/state/github-brief-store'
 import { queueGroups, type QueueEntry } from '../../../../shared/github-attention'
 import type { AttentionSource } from '../../../../shared/github-attention-api'
-import { BRIEF_ITEM_LIMIT, briefBasis } from '../../../../shared/github-brief'
+import { briefBasis, briefEntries } from '../../../../shared/github-brief'
 import { AttentionBrief, BriefButton } from './AttentionBrief'
 import { AttentionRow } from './AttentionRow'
 
@@ -176,6 +176,8 @@ export function AttentionQueue(): React.JSX.Element {
   // The brief covers the Needs you items on screen, for the accounts and scope shown.
   const briefOwner = JSON.stringify([sources.map(({ account }) => account), scope])
   const needsYou = open('needs-you') ? groups['needs-you'] : []
+  // Out of date is judged on what the brief was asked for, not the search or sections shown now.
+  const briefQuery = useGitHubBriefStore((state) => state.query)
   const brief = (): void =>
     void useGitHubBriefStore.getState().prepare({ scope, query }, briefOwner, needsYou.length)
   const unfiltered = queueGroups(sources, scope, '', workspace, now)
@@ -268,7 +270,10 @@ export function AttentionQueue(): React.JSX.Element {
         <Unavailable />
         <AttentionBrief
           owner={briefOwner}
-          basis={briefBasis(sources, needsYou.slice(0, BRIEF_ITEM_LIMIT))}
+          basis={briefBasis(
+            sources,
+            briefEntries(sources, scope, briefQuery, workspace, now).entries
+          )}
           now={now}
           present={(key) => sectionOf(key) !== undefined}
           onBrief={brief}

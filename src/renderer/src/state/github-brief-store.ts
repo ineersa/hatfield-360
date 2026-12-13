@@ -15,6 +15,8 @@ type GitHubBriefState = {
   phase: BriefPhase
   /** The accounts and scope the brief was asked for; another one discards it. */
   owner: string | null
+  /** The search the brief was asked for: whether it is out of date is judged with it. */
+  query: string
   /**
    * Shows what a brief of the request would send; sends nothing. With no Needs you item on screen
    * (`visible`), main isn't asked.
@@ -35,14 +37,15 @@ const CHANGED =
 export const useGitHubBriefStore = create<GitHubBriefState>((set, get) => ({
   phase: { kind: 'closed' },
   owner: null,
+  query: '',
   prepare: async (request, owner, visible) => {
     get().close()
     const mine = ++generation
     if (visible === 0) {
-      set({ phase: { kind: 'empty' }, owner })
+      set({ phase: { kind: 'empty' }, owner, query: request.query })
       return
     }
-    set({ phase: { kind: 'preparing' }, owner })
+    set({ phase: { kind: 'preparing' }, owner, query: request.query })
     let result
     try {
       result = await window.desktop.previewAttentionBrief(request)
