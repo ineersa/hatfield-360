@@ -1,4 +1,4 @@
-export const SHELL_VIEW_IDS = ['agents', 'files', 'search', 'git', 'github'] as const
+export const SHELL_VIEW_IDS = ['agents', 'files', 'search', 'git', 'tasks', 'github'] as const
 
 export type ShellViewId = (typeof SHELL_VIEW_IDS)[number]
 
@@ -31,6 +31,7 @@ export const DEFAULT_SHELL_LAYOUT: ShellLayout = {
     files: DEFAULT_PANEL,
     search: DEFAULT_PANEL,
     git: DEFAULT_PANEL,
+    tasks: DEFAULT_PANEL,
     github: DEFAULT_PANEL
   },
   notificationsWidth: 380,

@@ -29,6 +29,7 @@ import { registerSearchEverywhereIpc } from './ipc/search-everywhere-ipc'
 import { registerSettingsIpc } from './ipc/settings-ipc'
 import { registerShellLayoutIpc } from './ipc/shell-layout-ipc'
 import { registerSourceControlIpc } from './ipc/source-control-ipc'
+import { registerTaskBoardIpc } from './ipc/task-board-ipc'
 import { registerTerminalIpc } from './ipc/terminal-ipc'
 import { registerWebLinkIpc } from './ipc/web-link-ipc'
 import { registerWorkspaceIpc } from './ipc/workspace-ipc'
@@ -57,6 +58,7 @@ void app.whenReady().then(async () => {
   registerDiagnosticsIpc()
   registerWorkspaceIpc()
   registerWorktreeIpc()
+  registerTaskBoardIpc()
   registerSourceControlIpc()
   registerCommitMessageIpc()
   registerFileTreeIpc()

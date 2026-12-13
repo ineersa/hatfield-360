@@ -19,6 +19,7 @@ import type { ShellLayoutApi } from './shell-layout-api'
 import type { SourceControlApi } from './source-control-api'
 import type { ReviewApi } from './review-api'
 import type { StashApi } from './stash-api'
+import type { TaskBoardApi } from './task-board-api'
 import type { TerminalApi } from './terminal-api'
 import type { WebLinkApi } from './web-link-api'
 import type { WorkspaceApi } from './workspace-api'
@@ -47,6 +48,7 @@ export type DesktopApi = WorkspaceApi &
   TerminalApi &
   WebLinkApi &
   WorktreeApi &
+  TaskBoardApi &
   SourceControlApi &
   BranchApi &
   StashApi &

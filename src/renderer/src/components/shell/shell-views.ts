@@ -3,6 +3,7 @@ import {
   GitCommitHorizontal,
   GitPullRequest,
   Search,
+  SquareKanban,
   TerminalSquare,
   type LucideIcon
 } from 'lucide-react'
@@ -13,6 +14,8 @@ import { GitHubPanel } from '@/components/github/GitHubPanel'
 import { GitMainEmpty } from '@/components/git/GitMainEmpty'
 import { GitPanel } from '@/components/git/GitPanel'
 import { SearchPanel } from '@/components/search/SearchPanel'
+import { TaskBoard } from '@/components/tasks/TaskBoard'
+import { TasksPanel } from '@/components/tasks/TasksPanel'
 import { TerminalEmptyState } from '@/components/terminal/TerminalEmptyState'
 import { WorkspacePanel } from '@/components/workspace/WorkspacePanel'
 import type { ShellViewId } from '../../../../shared/shell-layout-api'
@@ -65,6 +68,15 @@ export const SHELL_VIEWS: readonly ShellView[] = [
     Panel: GitPanel,
     MainEmpty: GitMainEmpty,
     mainPlaceholder: 'hunk Review and Log tabs open here.'
+  },
+  {
+    id: 'tasks',
+    label: 'Tasks',
+    description: 'Workflow tasks of the workspace’s projects, read-only',
+    Icon: SquareKanban,
+    Panel: TasksPanel,
+    MainEmpty: TaskBoard,
+    mainPlaceholder: 'The workspace’s tasks show here by stage.'
   },
   {
     id: 'github',
