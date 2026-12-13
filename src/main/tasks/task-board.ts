@@ -1,3 +1,4 @@
+import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import { mapWithConcurrency } from '../../shared/limited-concurrency'
 import { isPlainObject } from '../../shared/plain-object'
@@ -204,16 +205,22 @@ export function parseTasks(
 const repositoryId = (source: TaskWorkflowSource): string =>
   `${source.host === 'github.com' ? '' : `${source.host}/`}${source.owner}/${source.repo}`
 
-type Configured = { source: TaskWorkflowSource; root: string; projects: string[] }
+type Configured = {
+  source: TaskWorkflowSource
+  root: string
+  projects: string[]
+  pinned: boolean
+}
 
 async function readRepository(configured: Configured, name: string): Promise<TaskRepository> {
-  const { source, root, projects } = configured
+  const { source, root, projects, pinned } = configured
   const base = {
     id: repositoryId(source),
     name,
     url: repositoryUrl(source),
     field: source.field,
-    projects
+    projects,
+    pinned
   }
   const gh = await findGh(root)
   if (gh === null)
@@ -276,10 +283,16 @@ async function readRepository(configured: Configured, name: string): Promise<Tas
 const REPOSITORY_READS = 4
 
 /**
- * The tasks of the repositories the folders' task workflow settings name, read-only through the
- * user's `gh`. Folders naming the same repository (a linked worktree and its repository) share it.
+ * The tasks of the repositories the folders' task workflow settings name, and of those pinned with
+ * a workflow field, read-only through the user's `gh`. Folders naming the same repository (a linked
+ * worktree and its repository) share it; a pinned one the workspace names is read with the
+ * workspace's settings.
  */
-export async function readTaskBoard(folders: readonly string[], home?: string): Promise<TaskBoard> {
+export async function readTaskBoard(
+  folders: readonly string[],
+  pins: readonly TaskWorkflowSource[] = [],
+  home?: string
+): Promise<TaskBoard> {
   const repositories = new Map<string, Configured>()
   const unconfigured: UnconfiguredProject[] = []
   for (const folder of folders) {
@@ -298,8 +311,16 @@ export async function readTaskBoard(folders: readonly string[], home?: string): 
     }
     const key = repositoryId(source).toLowerCase()
     const known = repositories.get(key)
-    if (known === undefined) repositories.set(key, { source, root: folder, projects: [project] })
+    if (known === undefined)
+      repositories.set(key, { source, root: folder, projects: [project], pinned: false })
     else if (!known.projects.includes(project)) known.projects.push(project)
+  }
+  for (const source of pins) {
+    const key = repositoryId(source).toLowerCase()
+    const known = repositories.get(key)
+    if (known === undefined)
+      repositories.set(key, { source, root: home ?? homedir(), projects: [], pinned: true })
+    else known.pinned = true
   }
   const configured = [...repositories.values()]
   const names = configured.map(({ source }) => source.repo.toLowerCase())
@@ -315,6 +336,7 @@ export async function readTaskBoard(folders: readonly string[], home?: string): 
       url: repositoryUrl(each.source),
       field: each.source.field,
       projects: each.projects,
+      pinned: each.pinned,
       status: 'problem',
       problem: 'failed',
       message: 'The tasks couldn’t be read.',

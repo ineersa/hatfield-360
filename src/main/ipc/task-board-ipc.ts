@@ -1,6 +1,7 @@
 import { projectRepositories } from '../../shared/project-repositories'
 import { TASK_BOARD_CHANNELS } from '../../shared/task-board-api'
 import { worktreeStore } from '../git/worktree-store'
+import { trackedTaskSources } from '../github/attention-store'
 import { readTaskBoard } from '../tasks/task-board'
 import { handleTrusted } from './trusted-ipc'
 import { worktreesListed } from './worktree-ipc'
@@ -13,6 +14,6 @@ export function registerTaskBoardIpc(): void {
       const repositories = projectRepositories(project).map((repository) => repository.folder)
       return repositories.length > 0 ? repositories : [project.folder]
     })
-    return readTaskBoard(folders)
+    return readTaskBoard(folders, await trackedTaskSources())
   })
 }

@@ -1,0 +1,304 @@
+import { describe, expect, it } from 'vitest'
+import {
+  carriedOver,
+  incomingIssues,
+  issueDetails,
+  issuesAnswer,
+  NO_ISSUES,
+  ownedPage
+} from './incoming-issues'
+import { pinProblem } from './incoming-sources'
+
+const ACCOUNT = { host: 'github.com', login: 'ada' }
+const BASELINE = '2026-12-13T12:00:00Z'
+
+const STAGES = ['TODO', 'IN-PROGRESS', 'CODE-REVIEW', 'DONE', 'CANCELLED']
+/** A single-select issue field; with the workflow's stages unless `options` says otherwise. */
+const field = (id: string, name: string, options = STAGES) => ({
+  __typename: 'IssueFieldSingleSelect',
+  id,
+  name,
+  options: options.map((option) => ({ id: `${id}-${option}`, name: option }))
+})
+const value = (fieldId: string, option: string) => ({
+  name: option,
+  optionId: `${fieldId}-${option}`,
+  field: { id: fieldId }
+})
+
+type Node = {
+  number: number
+  createdAt: string
+  author?: string | null
+  values?: ReturnType<typeof value>[]
+  moreValues?: boolean
+  comments?: { author: string; createdAt: string }[]
+}
+const issueNode = (node: Node) => ({
+  number: node.number,
+  title: `Report ${node.number}`,
+  body: `It breaks.\n\nSecond paragraph ${node.number}.`,
+  createdAt: node.createdAt,
+  author: node.author === null ? null : { __typename: 'User', login: node.author ?? 'lin' },
+  issueFieldValues: {
+    pageInfo: { hasNextPage: node.moreValues ?? false },
+    nodes: node.values ?? []
+  },
+  comments: {
+    totalCount: node.comments?.length ?? 0,
+    nodes: (node.comments ?? []).map((comment) => ({
+      author: { __typename: 'User', login: comment.author },
+      createdAt: comment.createdAt
+    }))
+  }
+})
+
+/** One repository answered as GitHub would, read through the batch query's parser as the app keeps it. */
+function read(
+  nodes: Node[],
+  options: { fields?: unknown[]; hidden?: boolean; total?: number; moreFields?: boolean } = {}
+): Record<string, unknown> {
+  const json = JSON.stringify({
+    data: {
+      viewer: { login: 'ada' },
+      r0: {
+        nameWithOwner: 'acme/widgets',
+        viewerCanSeeIssueFields: options.hidden !== true,
+        issueFields: {
+          pageInfo: { hasNextPage: options.moreFields ?? false },
+          nodes: options.fields ?? []
+        },
+        issues: { totalCount: options.total ?? nodes.length, nodes: nodes.map(issueNode) }
+      }
+    }
+  })
+  const answer = issuesAnswer(json, 1)
+  const repository = answer?.repositories[0]
+  if (!repository) throw new Error('The answer was not read.')
+  return repository
+}
+
+const shown = (
+  repository: Record<string, unknown>,
+  options: { fields?: string[]; baselineAt?: string; carried?: unknown[] } = {}
+) =>
+  incomingIssues({
+    account: ACCOUNT,
+    repository: 'acme/widgets',
+    read: repository,
+    carried: options.carried ?? [],
+    fields: options.fields ?? [],
+    baselineAt: options.baselineAt ?? BASELINE,
+    confirmed: true
+  })
+
+const summary = (repository: Record<string, unknown>, fields: string[] = []) =>
+  shown(repository, { fields })?.items.map(
+    (item) => `${item.number}:${item.reason}:${item.workflow}`
+  )
+
+describe('incomingIssues', () => {
+  it('shows on the first read only issues opened in the 7 days before it, as recent, others’ only; new ones after', () => {
+    const repository = read([
+      { number: 9, createdAt: '2026-12-12T08:00:00Z' },
+      { number: 8, createdAt: '2026-12-11T08:00:00Z', author: 'ada' },
+      { number: 7, createdAt: '2026-12-06T13:00:00Z' },
+      { number: 6, createdAt: '2026-12-01T08:00:00Z' }
+    ])
+    expect(summary(repository)).toEqual(['9:recent-issue:none', '7:recent-issue:none'])
+    // A later read: what was opened since the baseline is new, and still shown however old it gets.
+    const later = shown(repository, { baselineAt: '2026-12-10T00:00:00Z' })?.items
+    expect(later?.map((item) => `${item.number}:${item.reason}`)).toEqual([
+      '9:new-issue',
+      '7:recent-issue'
+    ])
+    expect(later?.[0]).toMatchObject({
+      key: 'github.com/acme/widgets#9',
+      url: 'https://github.com/acme/widgets/issues/9',
+      excerpt: 'It breaks.',
+      author: 'lin',
+      confirmed: true
+    })
+  })
+
+  it('leaves out an issue converted to a task in a named field, in any of those named', () => {
+    const fields = [field('F1', 'Workflow'), field('F2', 'Status')]
+    const repository = read(
+      [
+        { number: 3, createdAt: '2026-12-12T08:00:00Z', values: [value('F2', 'TODO')] },
+        { number: 2, createdAt: '2026-12-12T07:00:00Z' }
+      ],
+      { fields }
+    )
+    expect(summary(repository, ['Workflow', 'Status'])).toEqual(['2:recent-issue:none'])
+    expect(shown(repository, { fields: ['Workflow', 'Status'] })?.evidence).toEqual({
+      kind: 'fields',
+      names: ['Workflow', 'Status'],
+      unmapped: []
+    })
+  })
+
+  it('holds an issue apart when an unnamed field with the workflow’s stages has a value, not when none is set', () => {
+    const fields = [field('F1', 'Hatfield Status'), field('F3', 'Priority', ['High', 'Low'])]
+    const repository = read(
+      [
+        { number: 5, createdAt: '2026-12-12T08:00:00Z', values: [value('F1', 'IN-PROGRESS')] },
+        { number: 4, createdAt: '2026-12-12T07:00:00Z', values: [value('F3', 'High')] }
+      ],
+      { fields }
+    )
+    expect(summary(repository)).toEqual(['5:recent-issue:uncertain', '4:recent-issue:none'])
+    expect(shown(repository)?.evidence).toEqual({ kind: 'unmapped', names: ['Hatfield Status'] })
+    // Named, the same field makes #5 a task.
+    expect(summary(repository, ['Hatfield Status'])).toEqual(['4:recent-issue:none'])
+  })
+
+  it('tells no workflow field apart from fields it couldn’t see or tell', () => {
+    const nodes = [{ number: 1, createdAt: '2026-12-12T08:00:00Z' }]
+    expect(shown(read(nodes))?.evidence).toEqual({ kind: 'none' })
+    expect(summary(read(nodes, { hidden: true }))).toEqual(['1:recent-issue:uncertain'])
+    expect(summary(read(nodes, { moreFields: true }))).toEqual(['1:recent-issue:uncertain'])
+    // A named field the repository doesn't have says nothing about which issues are tasks.
+    expect(shown(read(nodes), { fields: ['Workflow'] })?.evidence).toEqual({
+      kind: 'uncertain',
+      message: 'No issue field is named Workflow.'
+    })
+    const unread = read([{ number: 1, createdAt: '2026-12-12T08:00:00Z', moreValues: true }], {
+      fields: [field('F1', 'Workflow')]
+    })
+    expect(summary(unread, ['Workflow'])).toEqual(['1:recent-issue:uncertain'])
+  })
+
+  it('takes a confirmed zero as a read with nothing to show', () => {
+    expect(shown(NO_ISSUES)).toEqual({ items: [], evidence: null, partial: false })
+  })
+
+  it('marks a newer reply from someone else, not the account or a bot', () => {
+    const repository = read([
+      {
+        number: 1,
+        createdAt: '2026-12-12T08:00:00Z',
+        comments: [
+          { author: 'kim', createdAt: '2026-12-12T09:00:00Z' },
+          { author: 'ada', createdAt: '2026-12-12T10:00:00Z' },
+          { author: 'helper[bot]', createdAt: '2026-12-12T11:00:00Z' }
+        ]
+      }
+    ])
+    expect(shown(repository)?.items[0]?.marks.responseAt).toBe('2026-12-12T09:00:00Z')
+  })
+})
+
+/** `count` issues numbered down from `start`, opened a minute apart down from `newest`. */
+const opened = (count: number, start: number, newest: string) =>
+  Array.from({ length: count }, (_unused, index) => ({
+    number: start - index,
+    createdAt: new Date(Date.parse(newest) - index * 60_000).toISOString()
+  }))
+
+describe('carriedOver', () => {
+  it('keeps unseen issues a read stopping short didn’t reach, unconfirmed, and drops them on a complete read', () => {
+    const earlier = read(opened(3, 3, '2026-12-13T10:00:00Z'))
+    // Twenty newer issues opened since: the read of the newest twenty stops inside the window.
+    const partialRead = read(opened(20, 40, '2026-12-13T11:00:00Z'), { total: 23 })
+    const partial = shown(partialRead)?.partial
+    expect(partial).toBe(true)
+    const carried = carriedOver(earlier, [], partialRead, partial === true)
+    const items = shown(partialRead, { carried })?.items ?? []
+    expect(items).toHaveLength(23)
+    expect(items.filter((item) => !item.confirmed).map((item) => item.number)).toEqual([3, 2, 1])
+    const complete = read(opened(20, 40, '2026-12-13T11:00:00Z'))
+    expect(carriedOver(earlier, carried, complete, shown(complete)?.partial === true)).toEqual([])
+  })
+})
+
+describe('issuesAnswer', () => {
+  it('keeps the account and a repository it couldn’t read as null, bodies cut to their excerpt', () => {
+    const json = JSON.stringify({
+      data: {
+        viewer: { login: 'ada' },
+        r0: null,
+        r1: {
+          nameWithOwner: 'acme/gears',
+          viewerCanSeeIssueFields: true,
+          issueFields: { pageInfo: { hasNextPage: false }, nodes: [] },
+          issues: {
+            totalCount: 1,
+            nodes: [issueNode({ number: 1, createdAt: '2026-12-12T08:00:00Z' })]
+          },
+          secret: 'not asked for'
+        }
+      },
+      errors: [{ type: 'NOT_FOUND' }]
+    })
+    const answer = issuesAnswer(json, 2)
+    expect(answer?.viewer).toBe('ada')
+    expect(answer?.repositories[0]).toBeNull()
+    expect(JSON.stringify(answer?.repositories[1])).not.toMatch(/Second paragraph|secret/)
+    expect(issuesAnswer('{"errors":[{"message":"Bad credentials"}]}', 2)).toBeNull()
+  })
+})
+
+describe('ownedPage', () => {
+  it('lists the account’s repositories with what decides whether their issues are read', () => {
+    const json = JSON.stringify({
+      data: {
+        viewer: {
+          login: 'ada',
+          repositories: {
+            totalCount: 101,
+            pageInfo: { hasNextPage: true, endCursor: 'Y3Vyc29y' },
+            nodes: [
+              {
+                nameWithOwner: 'ada/fork',
+                isFork: true,
+                isArchived: false,
+                hasIssuesEnabled: false,
+                issues: { totalCount: 0 }
+              }
+            ]
+          }
+        }
+      }
+    })
+    expect(ownedPage(json)).toEqual({
+      viewer: 'ada',
+      total: 101,
+      next: 'Y3Vyc29y',
+      repositories: [
+        { repository: 'ada/fork', fork: true, archived: false, issuesEnabled: false, openIssues: 0 }
+      ]
+    })
+  })
+})
+
+describe('issueDetails', () => {
+  it('keeps the whole body, past the queue’s cut, for the account that read it only', () => {
+    const body = `${'a'.repeat(5000)} https://example.com/file?token=abc#x`
+    const json = JSON.stringify({
+      data: {
+        viewer: { login: 'ada' },
+        repository: { issue: { body, comments: { totalCount: 0, nodes: [] } } }
+      }
+    })
+    const details = issueDetails(json, ACCOUNT)
+    expect(details?.body).toBe(`${'a'.repeat(5000)} https://example.com/file`)
+    expect(issueDetails(json, { host: 'github.com', login: 'kim' })).toBeNull()
+  })
+})
+
+describe('pinProblem', () => {
+  it('takes owner/repo and an exact field name, nothing shaped like a credential', () => {
+    expect(pinProblem('acme/widgets', null)).toBeNull()
+    expect(pinProblem('acme/widgets', 'Hatfield Status')).toBeNull()
+    expect(pinProblem('https://github.com/acme/widgets', null)).toBe(
+      'Name the repository as owner/repo.'
+    )
+    expect(pinProblem('acme/widgets', ' Status')).toBe(
+      'Name the workflow field exactly, or leave it empty.'
+    )
+    expect(pinProblem(`acme/ghp_${'x'.repeat(36)}`, null)).toBe(
+      'That repository name looks like a credential.'
+    )
+  })
+})

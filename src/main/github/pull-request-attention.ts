@@ -3,7 +3,7 @@ import {
   RESPONSE_BODY_LIMIT,
   type AttentionActor,
   type AttentionChecks,
-  type AttentionItem,
+  type PullRequestItem,
   type AttentionReason,
   type AttentionResponse,
   type GitHubAccount
@@ -103,18 +103,23 @@ const FAILED_STATUSES = new Set(['FAILURE', 'ERROR'])
  * Text as the queue keeps and shows it: links without their query strings and fragments (signed
  * URLs carry tokens there), made safe by {@link githubText}, then cut at {@link RESPONSE_BODY_LIMIT}.
  */
-export function redactedText(text: string): string {
+export function redactedText(text: string, limit = RESPONSE_BODY_LIMIT): string {
   return githubText(text.replace(/\b([a-z][\w+.-]*:\/\/[^\s?#)>\]]+)[?#][^\s)>\]]*/gi, '$1')).slice(
     0,
-    RESPONSE_BODY_LIMIT
+    limit
   )
 }
 
 /** Which fields of an answer are kept: a plain value, a text made safe, or an object's fields. */
-type Shape = 'value' | 'text' | { readonly [field: string]: Shape }
+export type Shape = 'value' | 'text' | { readonly [field: string]: Shape }
 
-const AUTHOR: Shape = { __typename: 'value', login: 'value' }
-const COMMENT: Shape = { databaseId: 'value', author: AUTHOR, body: 'text', createdAt: 'value' }
+export const AUTHOR: Shape = { __typename: 'value', login: 'value' }
+export const COMMENT: Shape = {
+  databaseId: 'value',
+  author: AUTHOR,
+  body: 'text',
+  createdAt: 'value'
+}
 const PULL_REQUEST: Shape = {
   number: 'value',
   title: 'text',
@@ -180,7 +185,7 @@ const PAGE: Shape = {
 }
 
 /** Only the fields `shape` names, texts made safe; lists keep their items' shape. */
-function kept(value: unknown, shape: Shape): unknown {
+export function kept(value: unknown, shape: Shape): unknown {
   if (Array.isArray(value)) return value.map((each) => kept(each, shape))
   if (shape === 'text') return typeof value === 'string' ? redactedText(value) : null
   if (shape === 'value')
@@ -238,7 +243,9 @@ const id = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value)
 
 /** A connection's nodes and whether it has more than those. */
-function connection(value: unknown): { nodes: unknown[]; total: number; more: boolean } | null {
+export function connection(
+  value: unknown
+): { nodes: unknown[]; total: number; more: boolean } | null {
   if (!isPlainObject(value) || !Array.isArray(value['nodes'])) return null
   const nodes: unknown[] = value['nodes']
   const total = typeof value['totalCount'] === 'number' ? value['totalCount'] : nodes.length
@@ -246,7 +253,7 @@ function connection(value: unknown): { nodes: unknown[]; total: number; more: bo
 }
 
 /** Who wrote it: a deleted account (null author) is GitHub's "ghost", a person. */
-function actorOf(author: unknown, viewer: string): AttentionActor | null {
+export function actorOf(author: unknown, viewer: string): AttentionActor | null {
   if (author === null) return { login: 'ghost', kind: 'human' }
   if (!isPlainObject(author) || !text(author['login'])) return null
   const login = author['login']
@@ -288,7 +295,7 @@ function responseOf(
 }
 
 /** All responses of a connection, or null when one is malformed. */
-function responsesOf(
+export function responsesOf(
   nodes: unknown[],
   source: AttentionResponse['source'],
   viewer: string
@@ -340,7 +347,7 @@ const latest = (responses: AttentionResponse[]): AttentionResponse | null =>
  * One search node as a queue item, or null when it doesn't have the expected shape. Its
  * link must be the pull request's own page on the account's host.
  */
-function pullRequestItem(node: unknown, account: GitHubAccount): AttentionItem | null {
+function pullRequestItem(node: unknown, account: GitHubAccount): PullRequestItem | null {
   if (!isPlainObject(node)) return null
   const { number, title, url, isDraft, createdAt, repository, reviewDecision, mergeable } = node
   const name = isPlainObject(repository) ? repository['nameWithOwner'] : null
@@ -488,8 +495,8 @@ function pullRequestItem(node: unknown, account: GitHubAccount): AttentionItem |
 export function attentionItems(
   pages: readonly string[],
   account: GitHubAccount
-): { items: AttentionItem[]; total: number } | null {
-  const items = new Map<string, AttentionItem>()
+): { items: PullRequestItem[]; total: number } | null {
+  const items = new Map<string, PullRequestItem>()
   let total = 0
   for (const json of pages) {
     const page = attentionPage(json)

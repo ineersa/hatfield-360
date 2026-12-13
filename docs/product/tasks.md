@@ -16,6 +16,8 @@ extensions:
 
 `~/.hatfield/settings.yaml` is read beneath the project's file, with the same layering Hatfield uses. Both files are read as data only. No hook, command or agent runs. A project's `.hatfield` folder or settings file that is a link, a file over 256 KiB, invalid YAML or a repeated key is refused, and the side panel says why. Projects without a workflow are listed under _Without a task workflow_. Linked worktrees and their repository show once.
 
+A repository pinned in the GitHub view's _Manage sources_ with a workflow field shows too, under _Pinned_, read with that field through the account it was pinned for; a pinned repository the workspace names is read with the workspace's settings. **All tracked** shows the workspace's and the pinned repositories together, and is all there is with no workspace folders (with nothing pinned either, the welcome screen shows).
+
 ## What is read
 
 When the view opens, the app asks GitHub through the user's own `gh` for:
@@ -31,7 +33,7 @@ The board is read each time the view opens, when the workspace's projects change
 
 ## Using the board
 
-- **Scope**: the side panel picks the whole workspace or one project.
+- **Scope**: the side panel picks the whole workspace, All tracked (with pins) or one project.
 - **Find a task**: filters by title, number (`12` or `#12`) or project.
 - **Hide done** gives the other stages Done's room.
 - **Group by project** lays each project out as a row across the stages.

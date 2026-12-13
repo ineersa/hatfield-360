@@ -9,7 +9,8 @@ const base = {
   name: 'app',
   url: 'https://github.com/acme/app',
   field: 'Workflow',
-  projects: ['app']
+  projects: ['app'],
+  pinned: false
 }
 const empty = { tasks: [], total: 0, dropped: 0 }
 const listed = (viewer: string): TaskRepository => ({

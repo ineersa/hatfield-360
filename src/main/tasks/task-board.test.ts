@@ -215,7 +215,7 @@ describe('readTaskBoard', () => {
       join(broken, '.hatfield', 'settings.yaml'),
       'extensions:\n  settings:\n    task_workflow:\n      repository: nobody\n'
     )
-    const board = await readTaskBoard([plain, broken], join(root, 'no-home'))
+    const board = await readTaskBoard([plain, broken], [], join(root, 'no-home'))
     expect(board.repositories).toEqual([])
     expect(board.unconfigured).toEqual([
       { name: 'plain', problem: null },

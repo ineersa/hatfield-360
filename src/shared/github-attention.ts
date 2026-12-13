@@ -25,18 +25,21 @@ export function compareAttention(a: AttentionItem, b: AttentionItem): number {
 const NEEDS_YOU: readonly AttentionReason[] = [
   'changes-requested',
   'new-reply',
+  'new-issue',
   'checks-failing',
-  'conflicts'
+  'conflicts',
+  'recent-issue'
 ]
 
 /** Waiting items with nothing new from a person or a commit for this long are Quiet. */
 const QUIET_AFTER_MS = 14 * 24 * 60 * 60 * 1000
 
-/** Where an item belongs at `now`: what needs the user never goes quiet, however old. */
-export function attentionGroup(
-  item: Pick<AttentionItem, 'reason' | 'activityAt'>,
-  now: number
-): AttentionGroup {
+/**
+ * Where an item belongs at `now`: what needs the user never goes quiet, however old; an issue that
+ * may be a workflow task is apart, whatever its reason, and never counts as needing the user.
+ */
+export function attentionGroup(item: AttentionItem, now: number): AttentionGroup {
+  if (item.kind === 'issue' && item.workflow === 'uncertain') return 'uncertain'
   if (NEEDS_YOU.includes(item.reason)) return 'needs-you'
   return now - Date.parse(item.activityAt) >= QUIET_AFTER_MS ? 'quiet' : 'waiting'
 }
@@ -84,6 +87,15 @@ export type QueueScope =
   /** `host/owner/repo`. */
   | { kind: 'repository'; repository: string }
 
+/** Which kinds of item are shown: everything, the account's pull requests, or incoming issues. */
+export type ItemFilter = 'all' | 'pull-requests' | 'issues'
+
+const KINDS: Record<ItemFilter, readonly AttentionItem['kind'][]> = {
+  all: ['pull-request', 'issue'],
+  'pull-requests': ['pull-request'],
+  issues: ['issue']
+}
+
 /** `host/owner/repo` of an item, as workspace repositories and repository filters name it. */
 export const repositoryOf = (item: AttentionItem): string => `${item.host}/${item.repository}`
 
@@ -115,17 +127,28 @@ export type QueueEntry = { item: AttentionItem; account: AttentionSource['accoun
 
 export type QueueGroups = Record<AttentionGroup | 'set-aside', QueueEntry[]>
 
-/** Every account's items in the scope that match the query, by group, set-aside ones apart, most pressing first. */
+/**
+ * Every account's items of the kinds shown, in the scope, that match the query: by group, set-aside
+ * ones apart, most pressing first.
+ */
 export function queueGroups(
   sources: readonly AttentionSource[],
   scope: QueueScope,
+  filter: ItemFilter,
   query: string,
   workspaceRepositories: readonly string[],
   now: number
 ): QueueGroups {
-  const groups: QueueGroups = { 'needs-you': [], waiting: [], quiet: [], 'set-aside': [] }
+  const groups: QueueGroups = {
+    'needs-you': [],
+    waiting: [],
+    quiet: [],
+    uncertain: [],
+    'set-aside': []
+  }
   for (const source of sources)
     for (const item of source.items) {
+      if (!KINDS[filter].includes(item.kind)) continue
       if (!inScope(item, scope, workspaceRepositories) || !matchesQuery(item, query)) continue
       const group = setAside(source.triage[item.key], item, now)
         ? 'set-aside'
@@ -137,7 +160,10 @@ export function queueGroups(
   return groups
 }
 
-/** How many items need the user, by `host/owner/repo`: what the side panel counts. */
+/**
+ * How many items need the user, by `host/owner/repo`: what the side panel counts. An issue the
+ * latest read didn't confirm shows, marked, but isn't counted: it may be closed or a task by now.
+ */
 export function needsYouByRepository(
   sources: readonly AttentionSource[],
   now: number
@@ -147,7 +173,9 @@ export function needsYouByRepository(
     for (const item of source.items) {
       const repository = repositoryOf(item)
       const needed =
-        attentionGroup(item, now) === 'needs-you' && !setAside(source.triage[item.key], item, now)
+        attentionGroup(item, now) === 'needs-you' &&
+        !(item.kind === 'issue' && !item.confirmed) &&
+        !setAside(source.triage[item.key], item, now)
           ? 1
           : 0
       counts.set(repository, (counts.get(repository) ?? 0) + needed)

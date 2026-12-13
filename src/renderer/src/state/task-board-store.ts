@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
+import type { TaskScope } from '@/components/tasks/visible-tasks'
 import type { TaskBoard } from '../../../shared/task-board-api'
 import { type BoardRepository, syncedRepositories, taskScopeKey } from './task-board-sync'
 import { useWorkspaceStore } from './workspace-store'
@@ -15,8 +16,7 @@ type TaskBoardState = {
   loading: boolean
   /** Why the last read failed as a whole. */
   error: string | null
-  /** A repository id, or null for every project of the workspace. */
-  scope: string | null
+  scope: TaskScope
   query: string
   hideDone: boolean
   groupByProject: boolean
@@ -27,7 +27,7 @@ type TaskBoardState = {
   /** The view closed: its tasks wait for the next open's confirmed read, and reads under way are dropped. */
   close: () => void
   refresh: () => void
-  setScope: (scope: string | null) => void
+  setScope: (scope: TaskScope) => void
   setQuery: (query: string) => void
   setHideDone: (hideDone: boolean) => void
   setGroupByProject: (groupByProject: boolean) => void
@@ -55,7 +55,10 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
           verified: true,
           loading: false,
           error: null,
-          scope: repositories.some((each) => each.id === scope) ? scope : null
+          scope:
+            scope.kind !== 'repository' || repositories.some((each) => each.id === scope.id)
+              ? scope
+              : { kind: 'workspace' }
         })
       })
       .catch(() => {
@@ -75,7 +78,7 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
       verified: false,
       loading: false,
       error: null,
-      scope: null
+      scope: { kind: 'workspace' }
     })
   }
   return {
@@ -85,7 +88,7 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
     verified: false,
     loading: false,
     error: null,
-    scope: null,
+    scope: { kind: 'workspace' },
     query: '',
     hideDone: false,
     groupByProject: false,

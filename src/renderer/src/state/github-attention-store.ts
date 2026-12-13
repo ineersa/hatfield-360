@@ -1,11 +1,18 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import { inWorkspace, repositoryOf, type QueueScope } from '../../../shared/github-attention'
+import {
+  inWorkspace,
+  type ItemFilter,
+  repositoryOf,
+  type QueueScope
+} from '../../../shared/github-attention'
 import type {
   AttentionGroup,
   AttentionItem,
   AttentionView,
   GitHubAccount,
+  IssueDetailsResult,
+  PinResult,
   TriageAction
 } from '../../../shared/github-attention-api'
 import { useTaskScopeKey } from './task-board-store'
@@ -30,7 +37,10 @@ type GitHubAttentionState = {
   /** Why the last Reviewed, Snooze or Undo didn't happen. */
   notice: string | null
   scope: QueueScope
+  filter: ItemFilter
   query: string
+  /** Issues' details by key, as read on expanding them; dropped with the view. */
+  details: Record<string, IssueDetailsResult | 'reading'>
   selected: string | null
   expanded: string | null
   collapsed: Record<QueueSection, boolean>
@@ -59,8 +69,18 @@ type GitHubAttentionState = {
   undoTriage: () => Promise<void>
   /** Focus moved as asked; the row it reached, if any, is the selected one. */
   focused: (key: string | null) => void
+  /** Reads an issue's whole body and comments, once per opening. */
+  readDetails: (account: GitHubAccount, key: string) => Promise<void>
+  /** Tracks a repository for the account, or stops; refreshes when it did. */
+  pin: (
+    account: GitHubAccount,
+    repository: string,
+    field: string | null,
+    pinned: boolean
+  ) => Promise<PinResult | null>
   tick: (now: number) => void
   setScope: (scope: QueueScope) => void
+  setFilter: (filter: ItemFilter) => void
   setQuery: (query: string) => void
   select: (key: string | null) => void
   setExpanded: (key: string | null) => void
@@ -95,7 +115,10 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     const has = (key: string | null): boolean =>
       key !== null && sources.some((source) => source.items.some((item) => item.key === key))
     const { scope, selected, expanded, undo } = get()
-    const repositories = sources.flatMap((source) => source.items.map(repositoryOf))
+    const repositories = sources.flatMap((source) => [
+      ...source.items.map(repositoryOf),
+      ...source.incoming.repositories.map((each) => `${source.account.host}/${each.repository}`)
+    ])
     set({
       view,
       error: null,
@@ -109,7 +132,9 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       undo:
         undo !== null && sources.some((source) => sameAccount(source.account, undo.account))
           ? undo
-          : null
+          : null,
+      // What was read may have changed: an expanded issue reads its details again.
+      details: {}
     })
   }
 
@@ -143,10 +168,18 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     error: null,
     notice: null,
     scope: { kind: 'all' },
+    filter: 'all',
     query: '',
+    details: {},
     selected: null,
     expanded: null,
-    collapsed: { 'needs-you': false, waiting: false, quiet: true, 'set-aside': true },
+    collapsed: {
+      'needs-you': false,
+      waiting: false,
+      quiet: true,
+      uncertain: false,
+      'set-aside': true
+    },
     undo: null,
     focus: null,
     now: Date.now(),
@@ -164,7 +197,8 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
         selected: null,
         expanded: null,
         undo: null,
-        focus: null
+        focus: null,
+        details: {}
       })
     },
     follow: (scopeKey) => {
@@ -244,8 +278,35 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       if (item !== undefined) await get().triage(undo.account, item, 'clear', undo.key)
     },
     focused: (key) => set({ focus: null, ...(key === null ? {} : { selected: key }) }),
+    readDetails: async (account, key) => {
+      if (get().details[key] !== undefined) return
+      const opened = session
+      set({ details: { ...get().details, [key]: 'reading' } })
+      let result: IssueDetailsResult
+      try {
+        result = await window.desktop.readIssueDetails({ account, key })
+      } catch {
+        result = { status: 'failed', message: 'The issue couldn’t be read.' }
+      }
+      if (opened === session) set({ details: { ...get().details, [key]: result } })
+    },
+    pin: async (account, repository, field, pinned) => {
+      const opened = session
+      let result: PinResult
+      try {
+        result = await (pinned
+          ? window.desktop.pinRepository({ account, repository, field })
+          : window.desktop.unpinRepository({ account, repository }))
+      } catch {
+        result = { status: 'invalid', message: 'The repository couldn’t be changed.' }
+      }
+      if (opened !== session) return null
+      if (result.status === 'done') void get().refresh()
+      return result
+    },
     tick: (now) => set({ now }),
     setScope: (scope) => set({ scope }),
+    setFilter: (filter) => set({ filter }),
     setQuery: (query) => set({ query }),
     select: (key) => set({ selected: key }),
     setExpanded: (key) => set({ expanded: key, ...(key === null ? {} : { selected: key }) }),
