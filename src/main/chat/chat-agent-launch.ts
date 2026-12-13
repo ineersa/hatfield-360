@@ -155,9 +155,7 @@ export function hatfieldAgentCommand(
   appVersion: string,
   shell?: ShellCommand,
   /** More `hatfield acp` options, such as `--tools=read`. */
-  acpOptions: string[] = [],
-  /** Variables Hatfield must not get, from the app, the profile or a startup file. */
-  unsetEnv: readonly string[] = []
+  acpOptions: string[] = []
 ): ChatAgentCommand {
   const command = agentShellCommand(
     {
@@ -166,13 +164,12 @@ export function hatfieldAgentCommand(
     },
     cwd,
     shell,
-    { quietStartup: true, unsetEnv }
+    { quietStartup: true }
   )
   const env = {
     ...terminalEnvironment(process.env, { platform: process.platform, appVersion }),
     ...profile.env
   }
-  for (const key of unsetEnv) delete env[key]
   if (process.platform === 'win32') return { ...command, env }
   // Startup files must neither print to stdout nor read stdin: both carry the agent protocol.
   return {

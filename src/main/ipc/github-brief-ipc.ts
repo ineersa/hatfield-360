@@ -3,36 +3,47 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { QueueScope } from '../../shared/github-attention'
 import { briefBasis, briefEntries } from '../../shared/github-brief'
 import {
   type BriefItem,
   type BriefPreviewResult,
+  type BriefRequest,
   type BriefResult,
   GITHUB_BRIEF_CHANNELS
 } from '../../shared/github-brief-api'
 import { isPlainObject } from '../../shared/plain-object'
-import { CHAT_PROVIDERS, type ChatProvider } from '../../shared/settings-api'
+import type { AgentProfile } from '../../shared/agent-api'
 import { agentsStopped } from '../chat/acp-agent-process'
-import { claudeAgentCommand, hatfieldAgentCommand } from '../chat/chat-agent-launch'
+import { claudeAgentCommand } from '../chat/chat-agent-launch'
 import { runOneTurn, TurnRefused } from '../chat/one-turn-agent'
-import { briefItems, briefPoints, briefPrompt, GITHUB_AUTH_ENV } from '../github/attention-brief'
+import {
+  briefAgentRefusal,
+  briefItems,
+  briefPoints,
+  briefPrompt,
+  GITHUB_AUTH_ENV
+} from '../github/attention-brief'
 import { readAttention } from '../github/attention-store'
 import { settingsStore } from '../settings/settings-store'
 import { handleTrusted } from './trusted-ipc'
 
-type ChatChoice = { provider: ChatProvider; model: string; effort: string }
+/** The chat agent a brief runs on: Claude Code from its launch profile, on the chat's model and effort. */
+type BriefAgent = {
+  profile: AgentProfile
+  model: string
+  effort: string
+  /** All of it, to tell whether it changed: the user confirmed sending to this agent. */
+  bound: string
+}
 
 /** What a window was shown and may send once: the snapshot, and what it was taken from. */
 type Preview = {
   id: string
-  request: BriefRequestChecked
+  request: BriefRequest
   items: BriefItem[]
   basis: string
-  choice: ChatChoice
+  agent: BriefAgent
 }
-
-type BriefRequestChecked = { scope: QueueScope; query: string }
 
 /** Each window's last preview, by its webContents id. */
 const previews = new Map<number, Preview>()
@@ -40,13 +51,15 @@ const previews = new Map<number, Preview>()
 const requested = new Map<number, object>()
 /** Each window's running brief, by its webContents id: only that window may stop it. */
 const running = new Map<number, AbortController>()
+/** Windows whose previews and brief are dropped once they are destroyed. */
+const watched = new Set<number>()
 /** Briefs not yet answered: quitting waits for their agents. */
 const answering = new Set<Promise<unknown>>()
 let quitting = false
 
 const LIMIT = 300
 
-function checkedRequest(request: unknown): BriefRequestChecked {
+function checkedRequest(request: unknown): BriefRequest {
   const invalid = new Error('Invalid brief request.')
   if (!isPlainObject(request) || !isPlainObject(request['scope'])) throw invalid
   const { query } = request
@@ -58,21 +71,28 @@ function checkedRequest(request: unknown): BriefRequestChecked {
   throw invalid
 }
 
-async function chatChoice(): Promise<ChatChoice> {
+/** The agent from Settings now, or why a brief can't run on it; nothing is started. */
+async function briefAgent(): Promise<BriefAgent | { refused: string }> {
   const { values } = await settingsStore.view()
-  const provider = values['chat.provider']
-  return provider === 'hatfield'
-    ? {
-        provider,
-        model: values['chat.hatfield.model'],
-        effort: values['chat.hatfield.effort']
-      }
-    : { provider, model: values['chat.model'], effort: values['chat.effort'] }
+  let profile: AgentProfile
+  try {
+    profile = await settingsStore.agentProfile('claude')
+  } catch {
+    return {
+      refused:
+        'The Claude launch profile in settings.json can’t be used, so nothing was sent. Fix it in Settings.'
+    }
+  }
+  const refused = briefAgentRefusal(values['chat.provider'], profile)
+  if (refused !== null) return { refused }
+  const model = values['chat.model']
+  const effort = values['chat.effort']
+  return { profile, model, effort, bound: JSON.stringify([profile, model, effort]) }
 }
 
 /** The snapshot of the request's visible Needs you items, from the queue of the accounts gh confirms now. */
 async function snapshot(
-  request: BriefRequestChecked
+  request: BriefRequest
 ): Promise<
   | { status: 'ready'; items: BriefItem[]; omitted: number; basis: string; readAt: string }
   | Exclude<BriefPreviewResult, { status: 'ready' }>
@@ -102,26 +122,47 @@ async function snapshot(
   }
 }
 
+/** Forgets the window's preview and stops its brief once it is gone. */
+function watch(sender: Electron.WebContents): void {
+  if (watched.has(sender.id)) return
+  const { id } = sender
+  watched.add(id)
+  sender.once('destroyed', () => {
+    watched.delete(id)
+    forget(id)
+  })
+}
+
+/** Drops the window's preview and any still being prepared, and stops its brief. */
+function forget(id: number): void {
+  requested.delete(id)
+  previews.delete(id)
+  running.get(id)?.abort()
+}
+
 async function preview(sender: Electron.WebContents, raw: unknown): Promise<BriefPreviewResult> {
   const request = checkedRequest(raw)
   // A new preview replaces the last one, and stops a brief still running for this window.
   const mine = {}
+  forget(sender.id)
   requested.set(sender.id, mine)
-  previews.delete(sender.id)
-  running.get(sender.id)?.abort()
-  const [taken, choice] = await Promise.all([snapshot(request), chatChoice()])
+  watch(sender)
+  // An agent the brief can't run on is refused before GitHub is read.
+  const agent = await briefAgent()
+  if ('refused' in agent) return { status: 'unavailable', message: agent.refused }
+  const taken = await snapshot(request)
   if (taken.status !== 'ready') return taken
-  if (requested.get(sender.id) !== mine)
+  if (quitting || sender.isDestroyed() || requested.get(sender.id) !== mine)
     return { status: 'unavailable', message: 'A newer brief replaced this one.' }
   const id = randomUUID()
-  previews.set(sender.id, { id, request, items: taken.items, basis: taken.basis, choice })
+  previews.set(sender.id, { id, request, items: taken.items, basis: taken.basis, agent })
   return {
     status: 'ready',
     preview: {
       previewId: id,
-      provider: CHAT_PROVIDERS.find(({ value }) => value === choice.provider)?.name ?? '',
-      model: choice.model,
-      effort: choice.effort,
+      provider: 'Claude Code',
+      model: agent.model,
+      effort: agent.effort,
       items: taken.items,
       omitted: taken.omitted,
       readAt: taken.readAt,
@@ -130,16 +171,9 @@ async function preview(sender: Electron.WebContents, raw: unknown): Promise<Brie
   }
 }
 
-const sameChoice = (a: ChatChoice, b: ChatChoice): boolean =>
-  a.provider === b.provider && a.model === b.model && a.effort === b.effort
-
 /** Fixed words for an agent that failed: its own message could quote paths, settings or tokens. */
-const AGENT_FAILED: Record<ChatProvider, string> = {
-  claude:
-    'Claude Code couldn’t write the brief. Check that it is installed and logged in (run claude in a terminal and use /login), and the Claude launch profile in Settings.',
-  hatfield:
-    'Hatfield couldn’t write the brief. It needs Hatfield 0.2.1 or later, which can run without tools, and a working Hatfield launch profile in Settings.'
-}
+const AGENT_FAILED =
+  'Claude Code couldn’t write the brief. Check that it is installed and logged in (run claude in a terminal and use /login), and the Claude launch profile in Settings.'
 
 const STOPPED: Partial<Record<string, string>> = {
   refusal: 'The model declined to write the brief.',
@@ -147,36 +181,29 @@ const STOPPED: Partial<Record<string, string>> = {
   max_turn_requests: 'The agent stopped before it finished the brief. Try again.'
 }
 
-/** Sends the preview to the chat agent from Settings, in an empty folder of its own, with no tool. */
+/**
+ * Sends the preview to Claude Code from the profile the user confirmed, in an empty folder of its
+ * own, with no tool and without gh's credentials.
+ */
 async function brief(
   sender: Electron.WebContents,
   shown: Preview,
   signal: AbortSignal
 ): Promise<BriefResult> {
-  const { provider, model, effort } = shown.choice
+  const { profile, model, effort } = shown.agent
   const cwd = await mkdtemp(join(tmpdir(), 'hatfield-360-brief-'))
   try {
     if (signal.aborted) return { status: 'cancelled' }
-    const command =
-      provider === 'hatfield'
-        ? hatfieldAgentCommand(
-            await settingsStore.agentProfile('hatfield'),
-            cwd,
-            app.getVersion(),
-            undefined,
-            ['--tools=none'],
-            GITHUB_AUTH_ENV
-          )
-        : await claudeAgentCommand(
-            await settingsStore.agentProfile('claude'),
-            cwd,
-            app.getVersion(),
-            app.getPath('userData'),
-            GITHUB_AUTH_ENV
-          )
+    const command = await claudeAgentCommand(
+      profile,
+      cwd,
+      app.getVersion(),
+      app.getPath('userData'),
+      GITHUB_AUTH_ENV
+    )
     const reply = await runOneTurn(
       { command, cwd },
-      { purpose: 'attention-brief', provider, prompt: briefPrompt(shown.items), model, effort },
+      { purpose: 'attention-brief', prompt: briefPrompt(shown.items), model, effort },
       signal
     )
     if (reply.stopReason === 'cancelled' || signal.aborted || sender.isDestroyed())
@@ -198,10 +225,10 @@ async function brief(
     if (signal.aborted) return { status: 'cancelled' }
     return {
       status: 'failed',
-      message: error instanceof TurnRefused ? error.message : AGENT_FAILED[provider]
+      message: error instanceof TurnRefused ? error.message : AGENT_FAILED
     }
   } finally {
-    // The agent's folder goes once it has exited: Hatfield deletes its temporary session first.
+    // The agent's folder goes once the agent has exited.
     void agentsStopped().then(() => rm(cwd, { recursive: true, force: true }))
   }
 }
@@ -219,21 +246,19 @@ async function run(sender: Electron.WebContents, previewId: unknown): Promise<Br
   const controller = new AbortController()
   running.get(sender.id)?.abort()
   running.set(sender.id, controller)
-  const closed = (): void => controller.abort()
-  sender.once('destroyed', closed)
   try {
-    const [now, choice] = await Promise.all([snapshot(shown.request), chatChoice()])
+    const [now, agent] = await Promise.all([snapshot(shown.request), briefAgent()])
     if (controller.signal.aborted) return { status: 'cancelled' }
     if (
       now.status !== 'ready' ||
       now.basis !== shown.basis ||
       JSON.stringify(now.items) !== JSON.stringify(shown.items) ||
-      !sameChoice(choice, shown.choice)
+      'refused' in agent ||
+      agent.bound !== shown.agent.bound
     )
       return { status: 'changed' }
     return await brief(sender, shown, controller.signal)
   } finally {
-    sender.off('destroyed', closed)
     if (running.get(sender.id) === controller) running.delete(sender.id)
   }
 }
@@ -260,17 +285,14 @@ export function registerGitHubBriefIpc(): void {
   handleTrusted(GITHUB_BRIEF_CHANNELS.run, (event, previewId) =>
     fixed(answered(run(event.sender, previewId)), 'The brief couldn’t be written.')
   )
-  handleTrusted(GITHUB_BRIEF_CHANNELS.cancel, (event) => {
-    requested.delete(event.sender.id)
-    previews.delete(event.sender.id)
-    running.get(event.sender.id)?.abort()
-  })
+  handleTrusted(GITHUB_BRIEF_CHANNELS.cancel, (event) => forget(event.sender.id))
 }
 
 /** Stops every brief, refuses those that arrive later, and resolves once their agents have exited. */
 export async function endAttentionBriefs(): Promise<void> {
   quitting = true
   previews.clear()
+  requested.clear()
   for (const controller of running.values()) controller.abort()
   await Promise.allSettled(answering)
   await agentsStopped()

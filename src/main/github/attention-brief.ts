@@ -1,6 +1,8 @@
 import type { QueueEntry } from '../../shared/github-attention'
 import type { BriefItem, BriefPoint } from '../../shared/github-brief-api'
+import type { AgentProfile } from '../../shared/agent-api'
 import { isPlainObject } from '../../shared/plain-object'
+import type { ChatProvider } from '../../shared/settings-api'
 import { githubText } from './github-text'
 
 /** gh's own credentials, which a briefing agent never inherits from the app or a shell startup file. */
@@ -11,6 +13,22 @@ export const GITHUB_AUTH_ENV: readonly string[] = [
   'GITHUB_ENTERPRISE_TOKEN'
 ]
 
+/**
+ * Why a brief can't run on the chat agent from Settings, or null when it can. Hatfield adds its own
+ * instruction files to every session, and a Claude Code profile's arguments could add folders,
+ * tools, servers or instructions: a brief must have none of them.
+ */
+export function briefAgentRefusal(
+  provider: ChatProvider,
+  claude: Pick<AgentProfile, 'args'>
+): string | null {
+  if (provider === 'hatfield')
+    return 'Brief me isn’t available with Hatfield as the chat agent: Hatfield adds its own instruction files to every session, so a brief couldn’t be kept to the items shown. Nothing was sent.'
+  return claude.args.length > 0
+    ? 'Brief me runs Claude Code only from a launch profile without arguments, since arguments could give it folders, tools, servers or instructions. Nothing was sent. The profile is in Settings → Agent launch profiles.'
+    : null
+}
+
 const TITLE_LIMIT = 200
 const QUOTE_LIMIT = 500
 const LOGIN_LIMIT = 40
@@ -20,25 +38,55 @@ const MAX_SOURCES = 5
 /** A longer answer is not a brief: it is refused unread. */
 const REPLY_LIMIT = 20_000
 
+/** Format characters (zero-width, direction-changing), which could split or hide text: removed. */
+const FORMAT = /\p{Cf}/gu
+/** Control and line-separator characters: read as spaces. */
+const BREAKS = /[\p{Cc}\p{Zl}\p{Zp}]/gu
+const TAG = /<\/?[a-z][^>]*>/gi
 const MARKDOWN_LINK = /!?\[([^\]]*)\]\([^)]*\)/g
 const LINK = /\b(?:[a-z][\w+.-]*:\/\/|www\.)\S+/gi
-const TAG = /<\/?[a-z][^>]*>/gi
-/** Control, format (zero-width, direction-changing) and line-separator characters, which could hide text. */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu
+/** A link without its scheme: a host with a path or port, an IP address, localhost. */
+const BARE_LINK =
+  /\b(?:(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z\d-]*[a-z\d](?::\d{1,5})?\/[^\s,;)\]]*|(?:[a-z\d-]+\.)+[a-z\d-]+:\d{2,5}\b[^\s,;)\]]*|(?:\d{1,3}\.){3}\d{1,3}\b[^\s,;)\]]*|localhost\b[^\s,;)\]]*)/gi
+/** Paths of a machine: a drive's, a network share's, rooted (/, ~/, ./, ../, $HOME/), or relative with folders. */
+const PATHS: readonly RegExp[] = [
+  /\b[a-z]:[\\/][^\s"'<>|`,;)\]]*/gi,
+  /\\\\[^\s"'<>|`,;)\]]+/g,
+  /(?<![\w.~/\\-])(?:~[\w.-]*|\.{1,2}|\$\{?\w+\}?|%\w+%)?[\\/][\w.~$%@+-][^\s"'<>|`,;)\]]*/g,
+  /\b[\w.-]+(?:[\\/][\w.@%+-]+){2,}/g
+]
+/** A credential written as a setting, variable or header: `password: x`, `GH_TOKEN=x`, `Authorization: Basic x`. */
+const SECRET_SETTING =
+  /\b((?:[a-z\d]+[_-])+(?:key|token|secret|password|passwd|pwd|pass)|(?:proxy-)?authorization|password|passwd|pwd|passphrase|secret|apikey|token|cookie)(["']?\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?[^\s,;]+/gi
+const BASIC_CREDENTIAL = /\b(basic|digest)\s+(?=[a-z\d+/]*[\d+/=])[a-z\d+/]{8,}={0,2}/gi
+/** A long run of letters and digits, as keys and tokens of no known shape are. */
+const KEY_SHAPED = /(?<![\w+/=-])(?=[\w+/=-]*\d)(?=[\w+/=-]*[a-z])[\w+/=-]{32,}/gi
 
 /**
- * Text from GitHub or the agent as one plain line: no links (a link's text is kept), tags, hidden
- * characters or token-shaped strings, cut at `limit` characters.
+ * Text from GitHub or the agent as one plain line without links (a link's text is kept), paths,
+ * tags, hidden characters, or credential- and key-shaped strings. Nothing of the original is cut.
  */
-export function plainText(text: string, limit: number): string {
-  const clean = githubText(
-    text.replace(TAG, ' ').replace(MARKDOWN_LINK, '$1').replace(LINK, '[link]')
-  )
-    .replace(HIDDEN, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  return clean.length > limit ? `${clean.slice(0, limit - 1).trimEnd()}…` : clean
+function plainLine(text: string): string {
+  let clean = text
+    .normalize('NFKC')
+    .replace(FORMAT, '')
+    .replace(BREAKS, ' ')
+    .replace(TAG, ' ')
+    .replace(MARKDOWN_LINK, '$1')
+    .replace(LINK, '[link]')
+  clean = githubText(clean)
+    .replace(SECRET_SETTING, '$1$2[redacted]')
+    .replace(BASIC_CREDENTIAL, '$1 [redacted]')
+    .replace(BARE_LINK, '[link]')
+  for (const path of PATHS) clean = clean.replace(path, '[path]')
+  return clean.replace(KEY_SHAPED, '[redacted]').replace(/\s+/g, ' ').trim()
 }
+
+const cut = (text: string, limit: number): string =>
+  text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text
+
+/** `plainLine`, cut at `limit` characters once everything unsafe is gone. */
+export const plainText = (text: string, limit: number): string => cut(plainLine(text), limit)
 
 const DAY = /^\d{4}-\d{2}-\d{2}/
 
@@ -137,9 +185,9 @@ export function briefPoints(reply: string, items: readonly BriefItem[]): BriefPo
       ? refs.flatMap((ref) => (typeof ref === 'string' ? (byRef.get(ref.trim()) ?? []) : []))
       : []
     const sources = [...new Set(cited.map((item) => item.key))].slice(0, MAX_SOURCES)
-    // A ref named in the text reads as the item it stands for.
-    const text = plainText(
-      point['text'].replace(/\bS\d{1,3}\b/g, (ref) => {
+    // A ref named in the text reads as the item it stands for, put in once the text is clean.
+    const text = cut(
+      plainLine(point['text']).replace(/\bS\d{1,3}\b/g, (ref) => {
         const item = byRef.get(ref)
         return item ? `${item.repository}#${item.number}` : ref
       }),

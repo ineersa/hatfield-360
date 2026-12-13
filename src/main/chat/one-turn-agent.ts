@@ -7,7 +7,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import type { ChatConfigId, ChatConfigOption } from '../../shared/chat-agent-api'
 import { isPlainObject } from '../../shared/plain-object'
-import type { ChatProvider, CommitMessageProvider } from '../../shared/settings-api'
+import type { CommitMessageProvider } from '../../shared/settings-api'
 import {
   type AcpAgentProcess,
   requireHatfieldSystemPrompt,
@@ -31,7 +31,8 @@ const CANCELLED: RequestPermissionResponse = { outcome: { outcome: 'cancelled' }
 /**
  * What one turn takes: the prompt, the settings it runs on, and what it may use. A commit message
  * may ask for a file's diff, and may run on Hatfield; hunk answers run on Claude Code and may read
- * the repository. An Attention brief may use nothing at all, and runs only on the model chosen.
+ * the repository. An Attention brief runs on Claude Code too, may use nothing at all, and runs
+ * only on the model and effort chosen.
  */
 export type AgentTurn = {
   prompt: string
@@ -44,7 +45,7 @@ export type AgentTurn = {
       diff: (path: string) => Promise<string>
     }
   | { purpose: 'hunk-answers' }
-  | { purpose: 'attention-brief'; provider: ChatProvider }
+  | { purpose: 'attention-brief' }
 )
 
 /** How the agent ended the turn, and the text it answered with. */
@@ -118,14 +119,23 @@ export class TurnRefused extends Error {}
 /** A tool-free turn whose agent calls a tool anyway is not trusted with the rest of it. */
 const TOOL_CALLED = 'The agent tried to use a tool, so the turn was stopped and its answer dropped.'
 
-/** The setting value a tool-free turn must run on, refused when the agent doesn't offer it. */
-function requireOffered(options: ChatConfigOption[], configId: ChatConfigId, value: string): void {
+/**
+ * The setting a tool-free turn must run on, refused when the agent doesn't offer it, or (`applied`)
+ * doesn't run on it once set: the turn never runs on another model or effort.
+ */
+function requireSetting(
+  options: ChatConfigOption[],
+  configId: ChatConfigId,
+  value: string,
+  applied: boolean
+): void {
   const option = options.find((each) => each.id === configId)
-  // Effort is the model's to offer; a model is always chosen.
-  if (option === undefined && configId === 'effort') return
-  if (option?.options.some((choice) => choice.value === value)) return
+  if (
+    applied ? option?.currentValue === value : option?.options.some((each) => each.value === value)
+  )
+    return
   throw new TurnRefused(
-    `The chat ${configId} "${value}" from Settings isn't offered by the agent, so nothing was sent. Choose another in Settings.`
+    `Claude Code can’t run on the chat ${configId} "${value}" from Settings, so nothing was sent. Choose another in Settings.`
   )
 }
 
@@ -143,7 +153,7 @@ export async function runOneTurn(
   signal: AbortSignal
 ): Promise<AgentReply> {
   if (signal.aborted) return STOPPED
-  const agentProvider = turn.purpose === 'hunk-answers' ? 'claude' : turn.provider
+  const agentProvider = turn.purpose === 'commit-message' ? turn.provider : 'claude'
   const toolFree = turn.purpose === 'attention-brief'
   const refused = new AbortController()
   const calledTool = new Promise<never>((_resolve, reject) =>
@@ -222,7 +232,7 @@ export async function runOneTurn(
               cwd,
               additionalDirectories: [],
               instructions: '',
-              purpose: turn.purpose === 'attention-brief' ? 'attention-brief' : 'commit-message'
+              purpose: 'commit-message'
             })
           : newSessionRequest({
               cwd,
@@ -240,8 +250,7 @@ export async function runOneTurn(
       ['effort', turn.effort]
     ]
     for (const [configId, value] of wanted) {
-      // Empty is Hatfield's default model or effort, which the session starts with.
-      if (toolFree && value !== '') requireOffered(options, configId, value)
+      if (toolFree) requireSetting(options, configId, value, false)
       const option = options.find((each) => each.id === configId)
       if (!option || option.currentValue === value) continue
       // A value the agent doesn't offer leaves its own default.
@@ -256,6 +265,8 @@ export async function runOneTurn(
       if (response === STOP) return STOPPED
       options = chatConfigOptions(response.configOptions)
     }
+    if (toolFree)
+      for (const [configId, value] of wanted) requireSetting(options, configId, value, true)
     sessionId = session.sessionId
     const response = await step(
       agent.request('session/prompt', {

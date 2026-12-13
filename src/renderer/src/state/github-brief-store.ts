@@ -1,5 +1,8 @@
 import { create } from 'zustand'
-import type { BriefPoint, BriefPreview, BriefRequest } from '../../../shared/github-brief-api'
+import { useGitHubAttentionStore } from '@/state/github-attention-store'
+import { useSettingsStore } from '@/state/settings-store'
+import type { BriefPoint, BriefPreview } from '../../../shared/github-brief-api'
+import { briefBasis, briefEntries } from '../../../shared/github-brief'
 
 export type BriefPhase =
   | { kind: 'closed' }
@@ -15,14 +18,13 @@ type GitHubBriefState = {
   phase: BriefPhase
   /** The accounts and scope the brief was asked for; another one discards it. */
   owner: string | null
+  /** Everything the preview was taken from: it is sent only while all of it is unchanged. */
+  consent: string | null
   /** The search the brief was asked for: whether it is out of date is judged with it. */
   query: string
-  /**
-   * Shows what a brief of the request would send; sends nothing. With no Needs you item on screen
-   * (`visible`), main isn't asked.
-   */
-  prepare: (request: BriefRequest, owner: string, visible: number) => Promise<void>
-  /** Sends what the confirmation shows. */
+  /** Shows what a brief of the Needs you items on screen would send; sends nothing. */
+  prepare: () => Promise<void>
+  /** Sends what the confirmation shows, unless what it was taken from has changed. */
   send: () => Promise<void>
   /** Closes the brief, stopping one under way: its answer, if it comes, is dropped. */
   close: () => void
@@ -34,21 +36,56 @@ let generation = 0
 const CHANGED =
   'The queue, the GitHub account or the chat agent changed since the preview, so nothing was sent. Brief again to see what would be sent now.'
 
+const STALE =
+  'What Needs you shows, or the chat agent in Settings, changed since the preview, so it can’t be sent. Brief again to see what would be sent now.'
+
+/**
+ * The window as a brief would take it now: the accounts and scope (`owner`), and everything a
+ * preview depends on (`consent`): those, the search, whether Needs you is open, its items as sent
+ * and the chat agent's settings. Read from the stores, so it is never older than they are.
+ */
+function windowNow(): { owner: string; consent: string; visible: number; query: string } {
+  const { view, scope, query, collapsed, now } = useGitHubAttentionStore.getState()
+  const sources = view?.status === 'ready' ? view.sources : []
+  const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
+  const owner = JSON.stringify([sources.map(({ account }) => account), scope])
+  const open = query.trim() !== '' || !collapsed['needs-you']
+  const entries = open ? briefEntries(sources, scope, query, workspace, now).entries : []
+  const { values } = useSettingsStore.getState()
+  const agent = [
+    values['chat.provider'],
+    values['chat.model'],
+    values['chat.effort'],
+    values['agents.claude']
+  ]
+  return {
+    owner,
+    consent: JSON.stringify([owner, query, open, briefBasis(sources, entries), agent]),
+    visible: entries.length,
+    query
+  }
+}
+
+const cancel = (): void => void window.desktop.cancelAttentionBrief().catch(() => undefined)
+
 export const useGitHubBriefStore = create<GitHubBriefState>((set, get) => ({
   phase: { kind: 'closed' },
   owner: null,
+  consent: null,
   query: '',
-  prepare: async (request, owner, visible) => {
+  prepare: async () => {
     get().close()
     const mine = ++generation
+    const { owner, consent, visible, query } = windowNow()
     if (visible === 0) {
-      set({ phase: { kind: 'empty' }, owner, query: request.query })
+      set({ phase: { kind: 'empty' }, owner, query })
       return
     }
-    set({ phase: { kind: 'preparing' }, owner, query: request.query })
+    set({ phase: { kind: 'preparing' }, owner, consent, query })
+    const { scope } = useGitHubAttentionStore.getState()
     let result
     try {
-      result = await window.desktop.previewAttentionBrief(request)
+      result = await window.desktop.previewAttentionBrief({ scope, query })
     } catch {
       if (mine === generation)
         set({ phase: { kind: 'failed', message: 'The brief couldn’t be prepared.' } })
@@ -60,11 +97,15 @@ export const useGitHubBriefStore = create<GitHubBriefState>((set, get) => ({
     else set({ phase: { kind: 'failed', message: result.message } })
   },
   send: async () => {
-    const { phase } = get()
+    const { phase, consent } = get()
     if (phase.kind !== 'confirm') return
+    if (windowNow().consent !== consent) {
+      stale()
+      return
+    }
     const mine = generation
     const { preview } = phase
-    set({ phase: { kind: 'running', preview } })
+    set({ phase: { kind: 'running', preview }, consent: null })
     let result
     try {
       result = await window.desktop.runAttentionBrief(preview.previewId)
@@ -87,8 +128,30 @@ export const useGitHubBriefStore = create<GitHubBriefState>((set, get) => ({
   close: () => {
     const { phase } = get()
     generation++
-    if (phase.kind === 'preparing' || phase.kind === 'confirm' || phase.kind === 'running')
-      void window.desktop.cancelAttentionBrief().catch(() => undefined)
-    set({ phase: { kind: 'closed' }, owner: null })
+    if (phase.kind === 'preparing' || phase.kind === 'confirm' || phase.kind === 'running') cancel()
+    set({ phase: { kind: 'closed' }, owner: null, consent: null })
   }
 }))
+
+/** A preview that no longer matches the window: main forgets it, and it can't be sent. */
+function stale(): void {
+  generation++
+  cancel()
+  useGitHubBriefStore.setState({ phase: { kind: 'failed', message: STALE }, consent: null })
+}
+
+/**
+ * Checked on every change of the queue's view or of Settings, as it happens: another account or
+ * scope discards the brief, and any other change of what a preview was taken from voids it.
+ */
+function follow(): void {
+  const { phase, owner, consent } = useGitHubBriefStore.getState()
+  if (phase.kind === 'closed') return
+  const now = windowNow()
+  if (owner !== null && now.owner !== owner) useGitHubBriefStore.getState().close()
+  else if ((phase.kind === 'preparing' || phase.kind === 'confirm') && now.consent !== consent)
+    stale()
+}
+
+useGitHubAttentionStore.subscribe(follow)
+useSettingsStore.subscribe(follow)

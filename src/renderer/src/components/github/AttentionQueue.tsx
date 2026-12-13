@@ -123,6 +123,8 @@ function Unavailable(): React.JSX.Element | null {
   return null
 }
 
+const brief = (): void => void useGitHubBriefStore.getState().prepare()
+
 /**
  * The GitHub view's main area: the signed-in user's open pull requests, grouped by who has to act,
  * most pressing first. Rows expand in place; Reviewed and Snooze set one aside on this machine.
@@ -144,6 +146,9 @@ export function AttentionQueue(): React.JSX.Element {
   const rows = useRef(new Map<string, HTMLButtonElement>())
   const list = useRef<HTMLDivElement>(null)
   useAttentionView()
+
+  // Leaving the view ends its brief: main forgets the preview, and a late answer is dropped.
+  useEffect(() => () => useGitHubBriefStore.getState().close(), [])
 
   // A triage or Undo rendered: focus goes to the row it named, or to the list when that's gone.
   useEffect(() => {
@@ -173,13 +178,8 @@ export function AttentionQueue(): React.JSX.Element {
         ? 'Current workspace'
         : scope.repository.slice(scope.repository.indexOf('/') + 1)
 
-  // The brief covers the Needs you items on screen, for the accounts and scope shown.
-  const briefOwner = JSON.stringify([sources.map(({ account }) => account), scope])
-  const needsYou = open('needs-you') ? groups['needs-you'] : []
-  // Out of date is judged on what the brief was asked for, not the search or sections shown now.
+  // A brief is out of date judged on what it was asked for, not the search or sections shown now.
   const briefQuery = useGitHubBriefStore((state) => state.query)
-  const brief = (): void =>
-    void useGitHubBriefStore.getState().prepare({ scope, query }, briefOwner, needsYou.length)
   const unfiltered = queueGroups(sources, scope, '', workspace, now)
   const sectionOf = (key: string): QueueSection | undefined =>
     SECTIONS.find(({ section }) => unfiltered[section].some((entry) => entry.item.key === key))
@@ -269,7 +269,6 @@ export function AttentionQueue(): React.JSX.Element {
         )}
         <Unavailable />
         <AttentionBrief
-          owner={briefOwner}
           basis={briefBasis(
             sources,
             briefEntries(sources, scope, briefQuery, workspace, now).entries

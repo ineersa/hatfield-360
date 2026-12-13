@@ -90,12 +90,4 @@ it('gives an Attention brief no tool, server, setting, folder or instructions of
       }
     }
   })
-  const hatfield = hatfieldSessionRequest({
-    cwd: '/tmp/brief',
-    additionalDirectories: [],
-    instructions: '',
-    purpose: 'attention-brief'
-  })
-  expect(hatfield.mcpServers).toEqual([])
-  expect(appended(hatfield)).toBe(ATTENTION_BRIEF_SYSTEM_PROMPT)
 })

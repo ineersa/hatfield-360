@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { QueueEntry } from '../../shared/github-attention'
 import type { AttentionItem, AttentionResponse } from '../../shared/github-attention-api'
-import { briefItems, briefPoints, briefPrompt, plainText } from './attention-brief'
+import {
+  briefAgentRefusal,
+  briefItems,
+  briefPoints,
+  briefPrompt,
+  plainText
+} from './attention-brief'
 
 const account = { host: 'github.com', login: 'octo' }
 
@@ -57,6 +63,35 @@ describe('plainText', () => {
     expect(plainText(`use ${fake} here`, 200)).toBe('use [redacted] here')
     expect(plainText('x'.repeat(50), 10)).toBe(`${'x'.repeat(9)}…`)
   })
+
+  it('withholds paths of a machine and links without a scheme, and keeps repository references', () => {
+    expect(
+      plainText(
+        'Logs in /home/dev/app/run.log, ~/notes.txt, ./scripts/x.sh, ../up/y, C:\\Users\\dev\\key.pem, \\\\nas\\share\\f, $HOME/.config/gh/hosts.yml and src/main/index.ts; see internal.example.com/wiki/page, 10.0.0.12:8080, localhost:3000/admin, db.corp.example:5432 (acme/widgets#3, and/or 1/2)',
+        500
+      )
+    ).toBe(
+      'Logs in [path], [path], [path], [path], [path], [path], [path] and [path]; see [link], [link], [link], [link] (acme/widgets#3, and/or 1/2)'
+    )
+  })
+
+  it('redacts credentials written as settings or headers, long keys, and tokens split or disguised', () => {
+    // Made-up values in the shapes that matter.
+    const key = 'k9'.repeat(20)
+    const split = `ghp_${'a1'.repeat(9)}\u200b${'a1'.repeat(9)}`
+    expect(
+      plainText(
+        `password: hunter2, Authorization: Basic dXNlcjpwYXNz, api_key="abc123"; key ${key}; ${split}; \uff48\uff54\uff54\uff50\uff53\uff1a\uff0f\uff0fevil.example\uff0fx`,
+        500
+      )
+    ).toBe(
+      'password: [redacted], Authorization: [redacted], api_key=[redacted]; key [redacted]; [redacted]; [link]'
+    )
+  })
+
+  it('cuts only once everything unsafe is gone', () => {
+    expect(plainText(`${'/home/dev/'.repeat(5)}secret.txt done`, 12)).toBe('[path] done')
+  })
 })
 
 describe('briefItems', () => {
@@ -92,6 +127,17 @@ describe('briefItems', () => {
     const sent = JSON.stringify(items)
     for (const leak of ['https://', 'Signature', 'lint', '/pull/', 'marks', 'checks'])
       expect(sent).not.toContain(leak)
+  })
+
+  it('sends no path, link or credential from a title or reply', () => {
+    const [item] = briefItems([
+      entry(7, {
+        title: 'Crash reading /Users/dev/.ssh/id_ed25519 from ci.example.org/logs/1',
+        quote: response({ body: 'Set GH_TOKEN=abc123def and see ~/work/app/.env' })
+      })
+    ])
+    expect(item?.title).toBe('Crash reading [path] from [link]')
+    expect(item?.quote?.text).toBe('Set GH_TOKEN=[redacted] and see [path]')
   })
 })
 
@@ -145,6 +191,19 @@ describe('briefPoints', () => {
     ).toEqual([{ text: 'Open this [link]', sources: ['github.com/acme/widgets#8'] }])
   })
 
+  it('withholds paths and links the agent writes, but not the items its refs name', () => {
+    expect(
+      briefPoints(
+        JSON.stringify({
+          points: [{ text: 'S1 fails in /home/dev/x.log, see ci.example.org/run/2', refs: ['S1'] }]
+        }),
+        items
+      )
+    ).toEqual([
+      { text: 'acme/widgets#7 fails in [path], see [link]', sources: ['github.com/acme/widgets#7'] }
+    ])
+  })
+
   it('shows nothing of an answer that is not a brief: prose, a refusal, broken or oversized JSON', () => {
     for (const reply of [
       'I can’t help with that.',
@@ -162,5 +221,17 @@ describe('briefPoints', () => {
       refs: ['S1']
     }))
     expect(briefPoints(JSON.stringify({ points }), items)).toHaveLength(6)
+  })
+})
+
+describe('briefAgentRefusal', () => {
+  it('refuses Hatfield, and Claude Code from a profile with arguments', () => {
+    expect(briefAgentRefusal('hatfield', { args: [] })).toMatch(
+      /^Brief me isn’t available with Hatfield/
+    )
+    expect(briefAgentRefusal('claude', { args: ['--add-dir', '/tmp'] })).toMatch(
+      /^Brief me runs Claude Code only from a launch profile without arguments/
+    )
+    expect(briefAgentRefusal('claude', { args: [] })).toBeNull()
   })
 })

@@ -58,14 +58,12 @@ function SentItem({ item }: { item: BriefItem }): React.JSX.Element {
  * with their sources, or why there is none. Closing it leaves the queue as it was.
  */
 export function AttentionBrief({
-  owner,
   basis,
   now,
   present,
   onBrief,
   onReveal
 }: {
-  owner: string
   /** The basis of the visible Needs you items now: a brief of another one is out of date. */
   basis: string
   now: number
@@ -77,14 +75,8 @@ export function AttentionBrief({
   onReveal: (key: string) => void
 }): React.JSX.Element | null {
   const phase = useGitHubBriefStore((state) => state.phase)
-  const briefOwner = useGitHubBriefStore((state) => state.owner)
   const card = useRef<HTMLElement>(null)
   const store = useGitHubBriefStore.getState
-
-  // Another account or scope: the brief, and any answer still on its way, is for something else.
-  useEffect(() => {
-    if (briefOwner !== null && briefOwner !== owner) store().close()
-  }, [briefOwner, owner, store])
 
   // A new step takes focus while the user is with the brief (on Brief me, in the card, or nowhere),
   // never from a row or the search they moved to while the agent worked.

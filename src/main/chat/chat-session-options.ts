@@ -119,17 +119,15 @@ export function hatfieldSessionRequest({
   instructions,
   purpose
 }: Pick<SessionSetup, 'cwd' | 'additionalDirectories' | 'instructions'> & {
-  purpose: 'chat' | 'map' | 'commit-message' | 'attention-brief'
+  purpose: 'chat' | 'map' | 'commit-message'
 }): NewSessionRequest {
   const folders = otherFolders(additionalDirectories)
   const text =
     purpose === 'commit-message'
       ? HATFIELD_COMMIT_MESSAGE_SYSTEM_PROMPT
-      : purpose === 'attention-brief'
-        ? ATTENTION_BRIEF_SYSTEM_PROMPT
-        : purpose === 'chat'
-          ? chatAppend([CHAT_INTRO, folders].filter(Boolean).join('\n\n'), instructions)
-          : folders
+      : purpose === 'chat'
+        ? chatAppend([CHAT_INTRO, folders].filter(Boolean).join('\n\n'), instructions)
+        : folders
   return {
     cwd,
     mcpServers: [],
