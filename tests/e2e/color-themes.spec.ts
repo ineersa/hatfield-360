@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { parse } from 'jsonc-parser'
 import { clickMenuItem } from './app-menu'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+import { settingsWritten } from './settings-file'
 
 const windowBackground = (app: ElectronApplication) =>
   app.evaluate(({ BrowserWindow }) =>
@@ -73,15 +74,15 @@ test('app, editor and terminal themes come from settings.json and switch live fr
         await expect.poll(() => windowBackground(app)).toBe('#26282c')
         // These are the three defaults, so their keys leave settings.json, apart from the agent
         // isolation the launcher adds.
-        await expect
-          .poll(async (): Promise<unknown> => {
-            const parsed: unknown = parse(await readFile(settings, 'utf8'))
-            if (typeof parsed !== 'object' || parsed === null) return parsed
-            return Object.fromEntries(
-              Object.entries(parsed).filter(([key]) => !key.startsWith('agents.'))
-            )
-          })
-          .toEqual({ 'terminal.gpuAcceleration': false })
+        await settingsWritten(page, 'terminal.gpuAcceleration', false)
+        const parsed: unknown = parse(await readFile(settings, 'utf8'))
+        expect(
+          typeof parsed === 'object' && parsed !== null
+            ? Object.fromEntries(
+                Object.entries(parsed).filter(([key]) => !key.startsWith('agents.'))
+              )
+            : parsed
+        ).toEqual({ 'terminal.gpuAcceleration': false })
         await saveScreenshot(page, 'theme-islands-dark-settings')
 
         await settingsPage.getByRole('button', { name: 'Close Settings' }).click()

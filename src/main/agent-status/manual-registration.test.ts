@@ -92,9 +92,18 @@ it.skipIf(process.platform !== 'linux')(
           session: undefined
         }
       ])
+      // The server notices a dead owner on its own check; it says so when it retires the launch.
+      const ended = new Promise<unknown>((resolve) => {
+        const stop = server.subscribe((change) => {
+          if (change.kind !== 'manual-ended') return
+          stop()
+          resolve(change)
+        })
+      })
       process.kill(first.pid, 'SIGKILL')
       children.delete(first.pid)
-      await expect.poll(() => server.snapshot(), { timeout: 3000 }).toEqual([])
+      expect(await ended).toEqual({ launchId: result.launchId, kind: 'manual-ended', exited: true })
+      expect(server.snapshot()).toEqual([])
       const second = await owner(shell)
       const next = await send({ ...request, owner: second, instanceId: randomUUID() })
       expect(next).toMatchObject({ ok: true })
@@ -113,6 +122,5 @@ it.skipIf(process.platform !== 'linux')(
       other.kill()
       await server.stop()
     }
-  },
-  10_000
+  }
 )

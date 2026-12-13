@@ -56,7 +56,11 @@ test('entries move and copy by dragging, Cut, Copy and Paste, and drops from out
 
         // A drag onto a folder moves the entry there, which is then selected.
         await item(page, 'a.md').dragTo(item(page, 'drafts'))
-        await expect(item(page, 'a.md')).toHaveAttribute('aria-selected', 'true')
+        // The drag's mousedown selects the root's a.md: wait for the moved row inside drafts.
+        await expect(
+          tree(page).locator('[aria-level="3"][aria-label="a.md"][aria-selected="true"]')
+        ).toBeVisible()
+        await expect(tree(page).locator('[aria-level="2"][aria-label="a.md"]')).toHaveCount(0)
         expect(await listed(drafts)).toEqual(['a.md', 'd.md'])
         expect(await listed(root)).toEqual(['archive', 'b.md', 'c.md', 'd.md', 'drafts'])
 

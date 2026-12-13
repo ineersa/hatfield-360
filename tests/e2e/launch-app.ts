@@ -35,25 +35,17 @@ const isolatedAgents = (home: string) => ({
 })
 
 /**
- * Puts them into the launch's settings.json. A test's own keeps its text: what it lacks goes right
- * after the opening brace, so a profile the test sets is the one that runs. One the app can't read as
- * a JSON object (a folder the test made unreadable on purpose, a broken document) is left as it is.
+ * `text` with them added, if it is a settings document the app reads as a JSON object. A test's own
+ * keeps its text: what it lacks goes right after the opening brace, so a profile the test sets is
+ * the one that runs. One the app can't read as an object (a broken document) is left as it is.
  */
-async function isolateAgents(userDataDir: string, home: string): Promise<void> {
-  const file = join(userDataDir, 'settings.json')
+function withIsolatedAgents(text: string, home: string): string {
   const settings = isolatedAgents(home)
-  const own = await readFile(file, 'utf8').catch(() => undefined)
-  if (own === undefined) {
-    await writeFile(file, JSON.stringify(settings), { flag: 'wx' }).catch((error: unknown) => {
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
-    })
-    return
-  }
   // Read as the app does, comments and trailing commas included.
-  const document = own.trim() === '' ? '{}' : own
+  const document = text.trim() === '' ? '{}' : text
   const errors: ParseError[] = []
   const tree = parseTree(document, errors, { allowTrailingComma: true })
-  if (errors.length > 0 || tree?.type !== 'object') return
+  if (errors.length > 0 || tree?.type !== 'object') return text
   const present = new Set(
     (tree.children ?? []).map((property) => {
       const key: unknown = property.children?.[0]?.value
@@ -61,37 +53,72 @@ async function isolateAgents(userDataDir: string, home: string): Promise<void> {
     })
   )
   const missing = Object.entries(settings).filter(([key]) => !present.has(key))
-  if (missing.length === 0) return
+  if (missing.length === 0) return text
   const added = JSON.stringify(Object.fromEntries(missing)).slice(1, -1)
   const head = document.slice(0, tree.offset + 1)
   const rest = document.slice(tree.offset + 1)
-  await writeFile(file, `${head}${added}${tree.children?.length ? ',' : ' '}${rest}`)
+  return `${head}${added}${tree.children?.length ? ',' : ' '}${rest}`
+}
+
+/** Puts them into the launch's settings.json; a file the app can't read (a folder made on purpose) is left alone. */
+async function isolateAgents(userDataDir: string, home: string): Promise<void> {
+  const file = join(userDataDir, 'settings.json')
+  const own = await readFile(file, 'utf8').catch(() => undefined)
+  if (own === undefined) {
+    await writeFile(file, JSON.stringify(isolatedAgents(home)), { flag: 'wx' }).catch(
+      (error: unknown) => {
+        if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
+      }
+    )
+    return
+  }
+  const isolated = withIsolatedAgents(own, home)
+  if (isolated !== own) await writeFile(file, isolated)
+}
+
+/** The agent home of each running launch, by its user data folder. */
+const agentHomes = new Map<string, string>()
+
+/**
+ * Replaces a running launch's settings.json with `text` in one write, keeping the agent isolation the
+ * launcher added: a plain write drops it, and the app would then run the runner's own agents.
+ */
+export async function writeSettings(userDataDir: string, text: string): Promise<void> {
+  const home = agentHomes.get(userDataDir)
+  if (home === undefined) throw new Error(`No app is running with ${userDataDir}`)
+  await writeFile(join(userDataDir, 'settings.json'), withIsolatedAgents(text, home))
 }
 
 /** Whether the app under test is the packaged executable (release smoke tests) rather than the build. */
 export const testingPackagedApp = packagedExecutable !== undefined
 
+type LaunchOptions = {
+  userDataDir?: string | null
+  env?: Record<string, string>
+  extraArgs?: string[]
+  recordVideo?: { dir: string; size: { width: number; height: number } }
+}
+
+/** A running app and its window; `close` quits it and removes what the launch made. */
+export type LaunchedApp = { app: ElectronApplication; page: Page; close: () => Promise<void> }
+
 /**
- * Launches the app with a hidden window, runs `body`, and always closes the app. Each launch gets its
- * own app data folder (so tests never touch the user's), unless `userDataDir` is passed to share one
- * across restarts, or is null to let the app choose its own (with `env` redirecting where that is).
+ * Launches the app with a hidden window. Each launch gets its own app data folder (so tests never
+ * touch the user's), unless `userDataDir` is passed to share one across restarts, or is null to let
+ * the app choose its own (with `env` redirecting where that is). Tests that share one app across
+ * several of them launch it with this; the rest use withApp.
  */
-export async function withApp(
-  body: (app: ElectronApplication, page: Page) => Promise<void>,
-  options: {
-    userDataDir?: string | null
-    env?: Record<string, string>
-    extraArgs?: string[]
-    recordVideo?: { dir: string; size: { width: number; height: number } }
-  } = {}
-): Promise<void> {
+export async function launchApp(options: LaunchOptions = {}): Promise<LaunchedApp> {
   const [ownDir, cleanup] =
     options.userDataDir === undefined
       ? await makeTempDir('user-data')
       : [options.userDataDir, async () => {}]
   // An empty home for the launch: AGY's catalog is read under its profile's HOME, Claude's under the app's CLAUDE_CONFIG_DIR.
   const [agentHome, cleanAgentHome] = await makeTempDir('agent-home')
-  if (ownDir !== null) await isolateAgents(ownDir, agentHome)
+  if (ownDir !== null) {
+    await isolateAgents(ownDir, agentHome)
+    agentHomes.set(ownDir, agentHome)
+  }
   // Test terminals run the user's real shell: keep what they type out of the user's history.
   const [historyDir, cleanHistory] = await makeTempDir('shell-history')
   const app = await electron.launch({
@@ -112,18 +139,43 @@ export async function withApp(
       APP_BACKGROUND_LAUNCH: '1'
     }
   })
-  try {
-    await body(app, await app.firstWindow())
-  } finally {
+  const close = async (): Promise<void> => {
     await app.close()
+    if (ownDir !== null) agentHomes.delete(ownDir)
     await cleanup()
     await cleanHistory()
     await cleanAgentHome()
   }
+  try {
+    return { app, page: await app.firstWindow(), close }
+  } catch (error) {
+    await close()
+    throw error
+  }
 }
 
-/** Saves visual evidence to test-results/; nothing compares it to a baseline. */
+/** Launches the app (see launchApp), runs `body`, and always closes the app. */
+export async function withApp(
+  body: (app: ElectronApplication, page: Page) => Promise<void>,
+  options: LaunchOptions = {}
+): Promise<void> {
+  const { app, page, close } = await launchApp(options)
+  try {
+    await body(app, page)
+  } finally {
+    await close()
+  }
+}
+
+/** Whether saveScreenshot writes anything: screenshots are for a person or agent inspecting the UI. */
+const screenshots = process.env.E2E_SCREENSHOTS === '1' || process.env.E2E_AGENT_DEMO === '1'
+
+/**
+ * Saves visual evidence to test-results/ when E2E_SCREENSHOTS=1 (or E2E_AGENT_DEMO=1); nothing
+ * compares it to a baseline, so a routine run skips it.
+ */
 export async function saveScreenshot(page: Page, name: string): Promise<void> {
+  if (!screenshots) return
   // Under xvfb a hidden window's first capture can fail or hang until a frame is composited, so each attempt is short.
   await expect(async () => {
     await page.screenshot({

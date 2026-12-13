@@ -2,7 +2,9 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import type { ProjectWorktrees } from '../../shared/worktree-api'
 import { WorktreeStore } from './worktree-store'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'hatfield-worktree-store-')))
@@ -43,29 +45,46 @@ async function follow(folder: string): Promise<WorktreeStore> {
   return store
 }
 
-/** The linked worktrees' folder names the store lists for its one project, or its status. */
-function listed(watched: WorktreeStore): string[] | string {
-  const project = watched.view()[0]
+/** The linked worktrees' folder names listed for the one project, or its status. */
+function listed(projects: ProjectWorktrees[]): string[] | string {
+  const project = projects[0]
   if (project?.status !== 'git') return project?.status ?? 'none'
   return project.worktrees.filter((worktree) => !worktree.project).map((worktree) => worktree.name)
 }
 
-// The store follows file system events; each step waits for git's change to show, never a fixed time.
-const settles = { timeout: 3000 }
+/**
+ * Resolves once the store reports `expected` to its listeners (or already lists it): the store
+ * follows git through file system events, so each step waits for that report, never a fixed time.
+ */
+function reports(watched: WorktreeStore, expected: string[] | string): Promise<void> {
+  return new Promise((resolve) => {
+    const check = (projects: ProjectWorktrees[]): void => {
+      if (!isDeepStrictEqual(listed(projects), expected)) return
+      stop()
+      resolve()
+    }
+    const stop = watched.onChange(check)
+    check(watched.view())
+  })
+}
 
-describe('WorktreeStore follows git', { timeout: 20_000 }, () => {
+describe('WorktreeStore follows git', () => {
   it('keeps finding worktrees after the last linked one was removed', async () => {
     const repo = makeRepo('readd')
     const watched = await follow(repo)
     git(repo, 'worktree', 'add', '-q', '--detach', join(root, 'readd-a'))
-    await expect.poll(() => listed(watched), settles).toEqual(['readd-a'])
+    await reports(watched, ['readd-a'])
+    expect(listed(watched.view())).toEqual(['readd-a'])
     // Removing the last one deletes .git/worktrees; adding recreates it.
     git(repo, 'worktree', 'remove', join(root, 'readd-a'))
-    await expect.poll(() => listed(watched), settles).toEqual([])
+    await reports(watched, [])
+    expect(listed(watched.view())).toEqual([])
     git(repo, 'worktree', 'add', '-q', '--detach', join(root, 'readd-b'))
-    await expect.poll(() => listed(watched), settles).toEqual(['readd-b'])
+    await reports(watched, ['readd-b'])
+    expect(listed(watched.view())).toEqual(['readd-b'])
     git(repo, 'worktree', 'add', '-q', '--detach', join(root, 'readd-c'))
-    await expect.poll(() => listed(watched), settles).toEqual(['readd-b', 'readd-c'])
+    await reports(watched, ['readd-b', 'readd-c'])
+    expect(listed(watched.view())).toEqual(['readd-b', 'readd-c'])
   })
 
   it('recovers when a broken repository is fixed, also one broken before it was followed', async () => {
@@ -73,15 +92,18 @@ describe('WorktreeStore follows git', { timeout: 20_000 }, () => {
     const head = join(repo, '.git', 'HEAD')
     const watched = await follow(repo)
     writeFileSync(head, 'not a ref\n')
-    await expect.poll(() => listed(watched), settles).toBe('error')
+    await reports(watched, 'error')
+    expect(listed(watched.view())).toBe('error')
     writeFileSync(head, 'ref: refs/heads/main\n')
-    await expect.poll(() => listed(watched), settles).toEqual([])
+    await reports(watched, [])
+    expect(listed(watched.view())).toEqual([])
 
     writeFileSync(head, 'not a ref\n')
     const later = await follow(repo)
-    expect(listed(later)).toBe('error')
+    expect(listed(later.view())).toBe('error')
     writeFileSync(head, 'ref: refs/heads/main\n')
-    await expect.poll(() => listed(later), settles).toEqual([])
+    await reports(later, [])
+    expect(listed(later.view())).toEqual([])
   })
 
   it("sees a bare repository's first linked worktree", async () => {
@@ -90,8 +112,9 @@ describe('WorktreeStore follows git', { timeout: 20_000 }, () => {
     const seed = makeRepo('seed')
     git(seed, 'push', '-q', bare, 'main')
     const watched = await follow(bare)
-    expect(listed(watched)).toEqual([])
+    expect(listed(watched.view())).toEqual([])
     git(bare, 'worktree', 'add', '-q', '--detach', join(root, 'bare-feature'))
-    await expect.poll(() => listed(watched), settles).toEqual(['bare-feature'])
+    await reports(watched, ['bare-feature'])
+    expect(listed(watched.view())).toEqual(['bare-feature'])
   })
 })

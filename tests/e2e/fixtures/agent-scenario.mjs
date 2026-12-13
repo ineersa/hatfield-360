@@ -40,7 +40,6 @@ const send = (event) =>
   new Promise((resolve, reject) => {
     const socket = createConnection({ path }, () => socket.write(`${JSON.stringify(event)}\n`))
     let buffer = ''
-    socket.setTimeout(1000, () => socket.destroy(new Error('No status reply')))
     socket.setEncoding('utf8')
     socket.on('error', reject)
     socket.on('end', () => reject(new Error('Incomplete status reply')))

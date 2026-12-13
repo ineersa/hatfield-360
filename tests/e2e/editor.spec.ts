@@ -3,7 +3,13 @@ import { chmod, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promise
 import { join } from 'node:path'
 import { clickMenuItem } from './app-menu'
 import { editor, item, lines, openFile, showView, tab, tabs, typeAtEnd } from './editor-page'
-import { makeTempDir, requireFolderPermissions, saveScreenshot, withApp } from './launch-app'
+import {
+  makeTempDir,
+  requireFolderPermissions,
+  saveScreenshot,
+  withApp,
+  writeSettings
+} from './launch-app'
 import { CLIPBOARD_TAG, keepUserClipboard } from './user-clipboard'
 import { seedWorkspace } from './workspace-seed'
 
@@ -235,14 +241,16 @@ test('edits save to disk, survive switching views, and an unsaved tab asks befor
 
         await lines(page).click()
         await page.keyboard.press('ControlOrMeta+S')
-        await expect.poll(onDisk).toBe('first line\nsecond line')
+        // The tab is marked saved once main has written the file.
         await expect(tab(page, 'notes.txt')).toBeVisible()
+        expect(await onDisk()).toBe('first line\nsecond line')
 
         // File > Save saves the active tab too.
         await typeAtEnd(page, '!')
+        await expect(tab(page, 'notes.txt, unsaved')).toBeVisible()
         await clickMenuItem(electronApp, 'save-file')
-        await expect.poll(onDisk).toBe('first line\nsecond line!')
         await expect(tab(page, 'notes.txt')).toBeVisible()
+        expect(await onDisk()).toBe('first line\nsecond line!')
 
         // Closing with unsaved changes asks; Cancel keeps the tab and its changes.
         await typeAtEnd(page, ' draft')
@@ -416,8 +424,8 @@ test('the editor follows the editor theme and font settings as they change', asy
         // The context menu is a popup in the app theme's popover colour.
         await expectMenuBackground(page, 'rgb(38, 40, 44)')
 
-        await writeFile(
-          join(userData, 'settings.json'),
+        await writeSettings(
+          userData,
           JSON.stringify({
             'workbench.colorTheme': 'islands-light',
             'editor.colorTheme': 'islands-light',
