@@ -14,21 +14,15 @@ import type { ItemFilter } from '../../shared/github-attention'
 import { isPlainObject } from '../../shared/plain-object'
 import { type BriefAgentSelection, briefAgentOf, sameBriefAgent } from '../../shared/github-brief'
 import { CHAT_PROVIDERS, type ChatProvider, type Settings } from '../../shared/settings-api'
-import type { AgentProfile } from '../../shared/agent-api'
 import { agentsStopped } from '../chat/acp-agent-process'
-import {
-  type ChatAgentCommand,
-  claudeAgentCommand,
-  hatfieldAgentCommand
-} from '../chat/chat-agent-launch'
-import { runOneTurn, TurnRefused } from '../chat/one-turn-agent'
+import { briefAgentCommand } from '../chat/chat-agent-launch'
+import { runOneTurn, SetupStopped, TurnRefused } from '../chat/one-turn-agent'
 import {
   BriefAgentRevision,
   briefAgentRefusal,
   briefPoints,
   briefPrompt,
-  briefSnapshot,
-  GITHUB_AUTH_ENV
+  briefSnapshot
 } from '../github/attention-brief'
 import { readAttention } from '../github/attention-store'
 import { settingsStore } from '../settings/settings-store'
@@ -188,27 +182,6 @@ const AGENT_FAILED: Record<ChatProvider, string> = {
     'Hatfield couldn’t write the brief. Check that it is installed, recent enough to keep a brief isolated (update it if not) and able to reach its model, and the Hatfield launch profile in Settings.'
 }
 
-/**
- * The selected agent's command from its launch profile, executable and arguments as Settings have
- * them, without gh's credentials. Hatfield runs temporary and without tools.
- */
-async function briefCommand(
-  provider: ChatProvider,
-  profile: AgentProfile,
-  cwd: string
-): Promise<ChatAgentCommand> {
-  return provider === 'hatfield'
-    ? hatfieldAgentCommand(
-        profile,
-        cwd,
-        app.getVersion(),
-        undefined,
-        ['--tools=none'],
-        GITHUB_AUTH_ENV
-      )
-    : claudeAgentCommand(profile, cwd, app.getVersion(), app.getPath('userData'), GITHUB_AUTH_ENV)
-}
-
 const STOPPED: Partial<Record<string, string>> = {
   refusal: 'The model declined to write the brief.',
   max_tokens: 'The brief was cut off before it was finished. Try again.',
@@ -238,7 +211,13 @@ async function brief(
         message: briefAgentRefusal(shown.agent, false) ?? AGENT_FAILED[provider]
       }
     if (!sameBriefAgent({ ...shown.agent, profile }, shown.agent)) return { status: 'changed' }
-    const command = await briefCommand(provider, profile, cwd)
+    const command = await briefAgentCommand(
+      provider,
+      profile,
+      cwd,
+      app.getVersion(),
+      app.getPath('userData')
+    )
     if (setup.aborted || agentRevision.value !== shown.revision) return { status: 'changed' }
     const reply = await runOneTurn(
       { command, cwd },
@@ -247,8 +226,7 @@ async function brief(
       setup
     )
     if (stop.aborted || sender.isDestroyed()) return { status: 'cancelled' }
-    if (setup.aborted && reply.stopReason === 'cancelled') return { status: 'changed' }
-    if (reply.stopReason === 'cancelled') return { status: 'cancelled' }
+    // The prompt may have been sent, so a turn the agent itself cancelled is never "nothing sent".
     if (reply.stopReason !== 'end_turn')
       return {
         status: 'failed',
@@ -264,7 +242,8 @@ async function brief(
       : { status: 'done', points }
   } catch (error) {
     if (stop.aborted) return { status: 'cancelled' }
-    if (setup.aborted) return { status: 'changed' }
+    // Only a setup stopped before the prompt was sent is a change with nothing sent.
+    if (error instanceof SetupStopped) return { status: 'changed' }
     return {
       status: 'failed',
       message: error instanceof TurnRefused ? error.message : AGENT_FAILED[provider]

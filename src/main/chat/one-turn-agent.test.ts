@@ -21,13 +21,15 @@ import { isPlainObject } from '../../shared/plain-object'
 import { ATTENTION_BRIEF_SYSTEM_PROMPT } from '../github/attention-brief'
 import type { ChatAgentCommand } from './chat-agent-launch'
 import { agentsStopped } from './acp-agent-process'
-import { hatfieldBriefSessionRequest, newSessionRequest } from './chat-session-options'
+import { newSessionRequest } from './chat-session-options'
 import type { ChatConfigId } from '../../shared/chat-agent-api'
 import {
   hatfieldConfigOptions,
   hatfieldIsolated,
+  oneTurnSessionRequest,
   requireBriefSetting,
   runOneTurn,
+  SetupStopped,
   TurnRefused
 } from './one-turn-agent'
 
@@ -224,8 +226,16 @@ it('refuses a brief on the recorded Hatfield, which promises no isolation, befor
   )
 })
 
-it('asks Hatfield for a brief session with only the brief’s instructions, in override mode', () => {
-  expect(hatfieldBriefSessionRequest('/brief')).toEqual({
+/** The session a brief on `provider` asks for. */
+const briefSession = (provider: 'claude' | 'hatfield') =>
+  oneTurnSessionRequest(
+    { purpose: 'attention-brief', provider, prompt: BRIEF_PROMPT, model: '', effort: '' },
+    '/brief',
+    []
+  )
+
+it('asks Hatfield for a brief session with only the brief’s instructions, in override mode, and keeps its other turns appending', () => {
+  expect(briefSession('hatfield')).toEqual({
     cwd: '/brief',
     mcpServers: [],
     systemPrompt: {
@@ -233,6 +243,59 @@ it('asks Hatfield for a brief session with only the brief’s instructions, in o
       content: [{ type: 'text', text: ATTENTION_BRIEF_SYSTEM_PROMPT }]
     }
   })
+  // Claude Code's brief: its own system prompt in place of Claude Code's, no setting sources.
+  expect(briefSession('claude')).toMatchObject({
+    cwd: '/brief',
+    mcpServers: [],
+    _meta: {
+      systemPrompt: ATTENTION_BRIEF_SYSTEM_PROMPT,
+      claudeCode: { options: { tools: [], strictMcpConfig: true, settingSources: [] } }
+    }
+  })
+  expect(
+    oneTurnSessionRequest(
+      {
+        purpose: 'commit-message',
+        provider: 'hatfield',
+        prompt: '',
+        model: '',
+        effort: '',
+        diff: async () => ''
+      },
+      '/repo',
+      []
+    ).systemPrompt?.mode
+  ).toBe('append')
+})
+
+it('reports a brief stopped by a settings change before its prompt apart from one the user stopped', async () => {
+  const turn = {
+    purpose: 'attention-brief',
+    provider: 'hatfield',
+    prompt: BRIEF_PROMPT,
+    model: MODEL,
+    effort: 'low'
+  } as const
+  const settingsChange = new AbortController()
+  settingsChange.abort()
+  await expect(
+    runOneTurn(
+      { command: replayed('commit-message'), cwd },
+      turn,
+      new AbortController().signal,
+      settingsChange.signal
+    )
+  ).rejects.toBeInstanceOf(SetupStopped)
+  const stopped = new AbortController()
+  stopped.abort()
+  await expect(
+    runOneTurn(
+      { command: replayed('commit-message'), cwd },
+      turn,
+      stopped.signal,
+      settingsChange.signal
+    )
+  ).resolves.toEqual({ stopReason: 'cancelled', text: '' })
 })
 
 it('holds a brief to the model and effort chosen: empty is Hatfield’s default, anything else must be offered and applied', async () => {

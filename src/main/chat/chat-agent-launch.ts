@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { AgentProfile } from '../../shared/agent-api'
+import type { ChatProvider } from '../../shared/settings-api'
+import { GITHUB_AUTH_ENV } from '../github/attention-brief'
 import { agentShellCommand, expandHome } from '../terminal/agent-shell-command'
 import type { ShellCommand } from '../terminal/default-shell'
 import { findOnShellPath } from '../terminal/shell-lookup'
@@ -186,4 +188,23 @@ export function hatfieldAgentCommand(
     ],
     env
   }
+}
+
+/**
+ * An Attention brief's agent from the selected provider's launch profile, executable and arguments
+ * as Settings have them, without gh's credentials: Claude Code as `claudeAgentCommand` runs it,
+ * Hatfield temporary and without tools.
+ */
+export async function briefAgentCommand(
+  provider: ChatProvider,
+  profile: AgentProfile,
+  cwd: string,
+  appVersion: string,
+  userData: string,
+  /** The user's shell, which Hatfield runs through. */
+  shell?: ShellCommand
+): Promise<ChatAgentCommand> {
+  return provider === 'hatfield'
+    ? hatfieldAgentCommand(profile, cwd, appVersion, shell, ['--tools=none'], GITHUB_AUTH_ENV)
+    : claudeAgentCommand(profile, cwd, appVersion, userData, GITHUB_AUTH_ENV)
 }

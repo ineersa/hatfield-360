@@ -17,8 +17,25 @@ type AgentShellOptions = {
    * so startup files print to stderr and read nothing, and the program gets both back.
    */
   quietStartup?: boolean
-  /** Variables removed after the startup files ran, which may have exported them. */
+  /**
+   * Variables the program must not get. They are removed at the program's own exec, after the
+   * startup files and the `cd` ran: a startup file may export them, make them readonly or set a
+   * hook that exports them again on `cd`.
+   */
   unsetEnv?: readonly string[]
+}
+
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/** `env` at its fixed path, which no startup file's function, alias or PATH can stand in for. */
+const ENV = '/usr/bin/env'
+
+/** The words that start the program without the variables, as `env -u` does. */
+function withoutVariables(names: readonly string[]): string {
+  if (names.length === 0) return ''
+  if (!names.every((name) => VARIABLE_NAME.test(name)))
+    throw new Error('A variable to remove has an invalid name.')
+  return `${ENV} ${names.map((name) => `-u ${name}`).join(' ')} -- `
 }
 
 /** The profile run through the user's interactive shell from `cwd`, so its startup files set PATH. */
@@ -36,6 +53,7 @@ export function agentShellCommand(
     return { file, args }
   }
   const restore = quietStartup ? ' 1>&3 3>&- 0<&4 4<&-' : ''
+  const without = withoutVariables(unsetEnv)
   switch (basename(shell.file)) {
     case 'bash':
     case 'zsh':
@@ -44,7 +62,7 @@ export function agentShellCommand(
         args: [
           ...shell.args,
           '-ic',
-          `${unsetEnv.map((name) => `unset ${name}; `).join('')}cd -- "$1" && shift && exec -- "$@"${restore}`,
+          `cd -- "$1" && shift && exec -- ${without}"$@"${restore}`,
           'hatfield-360',
           cwd,
           executable,
@@ -57,7 +75,7 @@ export function agentShellCommand(
         args: [
           ...shell.args,
           '-ic',
-          `${unsetEnv.map((name) => `set -e ${name}; `).join('')}cd -- $argv[1]; and exec -- $argv[2..-1]${restore}`,
+          `cd -- $argv[1]; and exec -- ${without}$argv[2..-1]${restore}`,
           '--',
           cwd,
           executable,

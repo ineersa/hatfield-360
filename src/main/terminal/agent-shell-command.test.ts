@@ -25,7 +25,7 @@ it('runs a profile with a home-relative script and keeps the startup quiet when 
     unsetEnv: ['ANTHROPIC_API_KEY']
   })
   expect(quiet.args.slice(1)).toEqual([
-    'unset ANTHROPIC_API_KEY; cd -- "$1" && shift && exec -- "$@" 1>&3 3>&- 0<&4 4<&-',
+    'cd -- "$1" && shift && exec -- /usr/bin/env -u ANTHROPIC_API_KEY -- "$@" 1>&3 3>&- 0<&4 4<&-',
     'hatfield-360',
     '/projects/app',
     'php',
@@ -35,4 +35,16 @@ it('runs a profile with a home-relative script and keeps the startup quiet when 
   expect(agentShellCommand(profile, '/projects/app', zsh).args[1]).toBe(
     'cd -- "$1" && shift && exec -- "$@"'
   )
+})
+
+it('removes the variables at the program’s own exec, after cd, in Fish too', () => {
+  const fish = { file: '/usr/bin/fish', args: [] }
+  const profile = { executable: 'hatfield', args: [] }
+  expect(
+    agentShellCommand(profile, '/projects/app', fish, { unsetEnv: ['GH_TOKEN', 'GITHUB_TOKEN'] })
+      .args[1]
+  ).toBe('cd -- $argv[1]; and exec -- /usr/bin/env -u GH_TOKEN -u GITHUB_TOKEN -- $argv[2..-1]')
+  expect(() =>
+    agentShellCommand(profile, '/projects/app', fish, { unsetEnv: ['GH_TOKEN; true'] })
+  ).toThrow('A variable to remove has an invalid name.')
 })

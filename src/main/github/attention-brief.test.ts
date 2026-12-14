@@ -326,6 +326,29 @@ describe('briefAgentRefusal', () => {
     expect(briefAgentRefusal(hatfield, false)).toMatch(/^The Hatfield launch profile/)
   })
 
+  it('refuses a model or effort shaped like a credential, for either agent, without quoting it', () => {
+    // Made-up sentinels in the shapes githubText knows.
+    const token = `ghp_${'A'.repeat(36)}`
+    const key = `sk-${'b'.repeat(24)}`
+    for (const selection of [
+      { ...claude, model: token },
+      { ...claude, effort: key },
+      { ...hatfield, model: `acme/${token}` },
+      { ...hatfield, effort: `Bearer ${'c'.repeat(24)}` }
+    ]) {
+      const refusal = briefAgentRefusal(selection, true)
+      expect(refusal).toMatch(
+        /chat model or effort in Settings looks like a credential, so nothing was sent/
+      )
+      for (const secret of [token, key, 'c'.repeat(24)]) expect(refusal).not.toContain(secret)
+    }
+    // Ordinary ids, with a provider and a slash, still run.
+    expect(
+      briefAgentRefusal({ ...hatfield, model: 'zai/glm-5.3-flash', effort: 'high' }, true)
+    ).toBeNull()
+    expect(briefAgentRefusal({ ...claude, model: 'claude-opus-5-5[1m]' }, true)).toBeNull()
+  })
+
   it('lets Hatfield on with a usable profile run, its arguments included: it is asked about isolation itself', () => {
     expect(
       briefAgentRefusal(

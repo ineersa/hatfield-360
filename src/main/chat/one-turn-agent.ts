@@ -1,6 +1,8 @@
 import {
   type InitializeResponse,
+  type McpServer as AcpMcpServer,
   McpOverAcpProvider,
+  type NewSessionRequest,
   type RequestPermissionResponse
 } from '@agentclientprotocol/sdk/unstable'
 import { fromMcpServer } from '@agentclientprotocol/sdk/experimental/mcp-server'
@@ -126,6 +128,9 @@ const allowed = (turn: AgentTurn, tool: unknown): boolean =>
 /** Why the app itself refused a turn, in its own words: fit to show as it is. */
 export class TurnRefused extends Error {}
 
+/** `setup` was cancelled before the prompt was sent: the agent got nothing of it. */
+export class SetupStopped extends Error {}
+
 /** A tool-free turn whose agent calls a tool anyway is not trusted with the rest of it. */
 const TOOL_CALLED = 'The agent tried to use a tool, so the turn was stopped and its answer dropped.'
 
@@ -174,14 +179,46 @@ export function hatfieldIsolated(initialized: InitializeResponse): boolean {
 const HATFIELD_NOT_ISOLATED =
   'This Hatfield can’t promise a brief session without its own instructions, tools or history, so nothing was sent. Update Hatfield, or choose Claude Code as the chat agent in Settings.'
 
+/** The provider a turn runs on: hunk answers only ever on Claude Code. */
+const turnProvider = (turn: AgentTurn): ChatProvider =>
+  turn.purpose === 'commit-message' || turn.purpose === 'attention-brief' ? turn.provider : 'claude'
+
+/**
+ * The session a turn asks for: a brief on Hatfield its isolated override session, Hatfield's other
+ * turns its appending one, and Claude Code's its own.
+ */
+export function oneTurnSessionRequest(
+  turn: AgentTurn,
+  cwd: string,
+  mcpServers: AcpMcpServer[]
+): NewSessionRequest {
+  if (turnProvider(turn) === 'claude')
+    return newSessionRequest({
+      cwd,
+      additionalDirectories: [],
+      instructions: '',
+      mcpServers,
+      purpose: turn.purpose
+    })
+  return turn.purpose === 'attention-brief'
+    ? hatfieldBriefSessionRequest(cwd)
+    : hatfieldSessionRequest({
+        cwd,
+        additionalDirectories: [],
+        instructions: '',
+        purpose: 'commit-message'
+      })
+}
+
 /** The agent to start: its command and its folder. */
 type OneTurnAgent = { command: ChatAgentCommand; cwd: string }
 
 /**
  * Starts the agent, has it answer one prompt and stops it: nothing runs between turns.
- * Cancelling `signal` returns at once, `cancelled`, without waiting for the agent; so does
- * cancelling `setup`, but only until the prompt is sent. Hatfield gets the diffs in its prompt
- * instead of the file_diff tool, which it can't be offered.
+ * Cancelling `signal` returns at once, `cancelled`, without waiting for the agent. Cancelling
+ * `setup` before the prompt is sent rejects at once with `SetupStopped`; once it is sent, `setup`
+ * changes nothing. Hatfield gets the diffs in its prompt instead of the file_diff tool, which it
+ * can't be offered.
  */
 export async function runOneTurn(
   { command, cwd }: OneTurnAgent,
@@ -189,12 +226,12 @@ export async function runOneTurn(
   signal: AbortSignal,
   setup?: AbortSignal
 ): Promise<AgentReply> {
-  const stopped = (): boolean => signal.aborted || setup?.aborted === true
-  if (stopped()) return STOPPED
-  const agentProvider =
-    turn.purpose === 'commit-message' || turn.purpose === 'attention-brief'
-      ? turn.provider
-      : 'claude'
+  const unprompted = (): void => {
+    if (setup?.aborted === true) throw new SetupStopped()
+  }
+  if (signal.aborted) return STOPPED
+  unprompted()
+  const agentProvider = turnProvider(turn)
   const toolFree = turn.purpose === 'attention-brief'
   const refused = new AbortController()
   const calledTool = new Promise<never>((_resolve, reject) =>
@@ -237,9 +274,10 @@ export async function runOneTurn(
   const stop = new Promise<typeof STOP>((resolve) =>
     signal.addEventListener('abort', () => resolve(STOP), { once: true })
   )
-  const setupStop = new Promise<typeof STOP>((resolve) =>
-    setup?.addEventListener('abort', () => resolve(STOP), { once: true })
+  const setupStop = new Promise<never>((_resolve, reject) =>
+    setup?.addEventListener('abort', () => reject(new SetupStopped()), { once: true })
   )
+  setupStop.catch(() => undefined)
   /** The request's outcome, or the agent's exit when it went away under it; a stop wins over both. */
   const step = async <T>(request: Promise<T>, prompted = false): Promise<T | typeof STOP> => {
     try {
@@ -278,25 +316,7 @@ export async function runOneTurn(
           ]
         : []
     const session = await step(
-      agent.request(
-        'session/new',
-        agentProvider === 'hatfield' && toolFree
-          ? hatfieldBriefSessionRequest(cwd)
-          : agentProvider === 'hatfield'
-            ? hatfieldSessionRequest({
-                cwd,
-                additionalDirectories: [],
-                instructions: '',
-                purpose: 'commit-message'
-              })
-            : newSessionRequest({
-                cwd,
-                additionalDirectories: [],
-                instructions: '',
-                mcpServers,
-                purpose: turn.purpose
-              })
-      )
+      agent.request('session/new', oneTurnSessionRequest(turn, cwd, mcpServers))
     )
     if (session === STOP) return STOPPED
     let options = chatConfigOptions(session.configOptions)
@@ -324,7 +344,8 @@ export async function runOneTurn(
       for (const [configId, value] of wanted)
         requireBriefSetting(agentProvider, options, configId, value, true)
     // A stop that came with the last answer still keeps the prompt from being sent.
-    if (stopped()) return STOPPED
+    if (signal.aborted) return STOPPED
+    unprompted()
     sessionId = session.sessionId
     const response = await step(
       agent.request('session/prompt', {

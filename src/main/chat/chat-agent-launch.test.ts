@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { GITHUB_AUTH_ENV } from '../github/attention-brief'
-import { chatAgentCommand, hatfieldAgentCommand, writeClaudeShim } from './chat-agent-launch'
+import {
+  briefAgentCommand,
+  chatAgentCommand,
+  hatfieldAgentCommand,
+  writeClaudeShim
+} from './chat-agent-launch'
 
 /** Bash with startup files, whatever the developer's own shell is. */
 const BASH = { file: '/bin/bash', args: [] }
@@ -200,7 +205,7 @@ console.log(JSON.stringify({
 
 describe.skipIf(process.platform === 'win32')('an agent started without gh’s credentials', () => {
   /** Prints the gh credentials it got, by name. */
-  const PRINT = `console.log(JSON.stringify({ args: process.argv.slice(2), env: ${JSON.stringify(GITHUB_AUTH_ENV)}.filter((name) => name in process.env) }))\n`
+  const PRINT = `console.log(JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), env: ${JSON.stringify(GITHUB_AUTH_ENV)}.filter((name) => name in process.env) }))\n`
 
   async function prepared(root: string): Promise<{ home: string; cwd: string; script: string }> {
     const home = join(root, 'home')
@@ -217,29 +222,59 @@ describe.skipIf(process.platform === 'win32')('an agent started without gh’s c
     return { home, cwd, script }
   }
 
-  it('gets none from the app, the Hatfield profile or a startup file, and runs with --tools=none', async () => {
+  it('reaches a Hatfield brief from none of the app, the profile or a startup file, even readonly or re-exported on cd', async () => {
     await withRoot(async (root) => {
       const { home, cwd, script } = await prepared(root)
-      const command = hatfieldAgentCommand(
+      // Made-up markers. A readonly variable can't be unset; a cd that exports again runs after
+      // any unset made before it.
+      await writeFile(
+        join(home, '.bashrc'),
+        [
+          'export GH_TOKEN=marker',
+          'readonly GH_TOKEN',
+          'cd() { builtin cd "$@" && export GITHUB_TOKEN=marker; }',
+          ''
+        ].join('\n')
+      )
+      const command = await briefAgentCommand(
+        'hatfield',
         {
           executable: process.execPath,
-          args: [script],
-          env: { GH_ENTERPRISE_TOKEN: 'from-profile' }
+          args: [script, '--profile-flag'],
+          env: { GH_ENTERPRISE_TOKEN: 'marker' }
         },
         cwd,
         '1.0.0',
-        BASH,
-        ['--tools=none'],
-        GITHUB_AUTH_ENV
+        join(root, 'user-data'),
+        BASH
       )
       expect(Object.keys(command.env).filter((name) => GITHUB_AUTH_ENV.includes(name))).toEqual([])
       const { stdout, code } = await run(command.file, command.args, {
-        cwd,
-        env: { ...command.env, HOME: home, GITHUB_ENTERPRISE_TOKEN: 'from-app' },
+        cwd: root,
+        env: { ...command.env, HOME: home, GITHUB_ENTERPRISE_TOKEN: 'marker' },
         input: ''
       })
       expect(code).toBe(0)
-      expect(JSON.parse(stdout)).toEqual({ args: ['acp', '--temporary', '--tools=none'], env: [] })
+      expect(JSON.parse(stdout)).toEqual({
+        args: ['--profile-flag', 'acp', '--temporary', '--tools=none'],
+        cwd,
+        env: []
+      })
+    })
+  })
+
+  it('reaches a Claude Code brief from none of the app or the profile', async () => {
+    await withRoot(async (root) => {
+      const { cwd } = await prepared(root)
+      const { env } = await briefAgentCommand(
+        'claude',
+        { executable: process.execPath, args: [], env: { GITHUB_TOKEN: 'marker' } },
+        cwd,
+        '1.0.0',
+        join(root, 'user-data')
+      )
+      expect(Object.keys(env).filter((name) => GITHUB_AUTH_ENV.includes(name))).toEqual([])
+      expect(env['CLAUDE_CODE_EXECUTABLE']).toBe(process.execPath)
     })
   })
 
@@ -258,7 +293,7 @@ describe.skipIf(process.platform === 'win32')('an agent started without gh’s c
         input: ''
       })
       expect(code).toBe(0)
-      expect(JSON.parse(stdout)).toEqual({ args: [], env: [] })
+      expect(JSON.parse(stdout)).toEqual({ args: [], cwd, env: [] })
       const { env } = chatAgentCommand(
         '/opt/claude',
         '1.0.0',
