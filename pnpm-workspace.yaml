@@ -9,3 +9,6 @@ allowBuilds:
   core-js: false
   # Its install script only warns about dependents' version ranges (pulled in by Intelephense).
   protobufjs: false
+overrides:
+  # Monaco 37.6.1 pins DOMPurify 3.4.15 (GHSA-hrxw-jjj6-2g2j and others); remove once @codingame/monaco-vscode-api depends on >=3.5.0.
+  '@codingame/monaco-vscode-api@37.6.1>dompurify': 3.5.1
