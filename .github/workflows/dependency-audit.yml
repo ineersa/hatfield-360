@@ -1,0 +1,32 @@
+name: Dependency audit
+
+# Weekly advisory check of the whole lockfile, dev dependencies included (Electron and the bundled libraries
+# are dev dependencies). It reads the lockfile only: nothing is installed, no package script runs, and it
+# is independent of PRs, releases and `pnpm verify`. How to triage: README, Development workflow.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+      # Lists every level in the run summary; fails for high or critical advisories or an audit that didn't complete.
+      - name: Audit the lockfile
+        run: |
+          set +e
+          pnpm audit --json > "$RUNNER_TEMP/audit.json"
+          status=$?
+          set -e
+          node scripts/dependency-audit-report.mjs "$RUNNER_TEMP/audit.json" "$status"
