@@ -183,8 +183,9 @@ async function preview(sender: Electron.WebContents, raw: unknown): Promise<Brie
 const AGENT_FAILED: Record<ChatProvider, string> = {
   claude:
     'Claude Code couldn’t write the brief. Check that it is installed and logged in (run claude in a terminal and use /login), and the Claude launch profile in Settings.',
+  // An older Hatfield may exit on `--tools=none` before it can be asked about isolation.
   hatfield:
-    'Hatfield couldn’t write the brief. Check that it is installed and can reach its model, and the Hatfield launch profile in Settings.'
+    'Hatfield couldn’t write the brief. Check that it is installed, recent enough to keep a brief isolated (update it if not) and able to reach its model, and the Hatfield launch profile in Settings.'
 }
 
 /**
