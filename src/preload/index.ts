@@ -24,6 +24,7 @@ import { STASH_CHANNELS } from '../shared/stash-api'
 import { TASK_BOARD_CHANNELS } from '../shared/task-board-api'
 import { REVIEW_CHANNELS } from '../shared/review-api'
 import { GITHUB_ATTENTION_CHANNELS } from '../shared/github-attention-api'
+import { GITHUB_BRIEF_CHANNELS } from '../shared/github-brief-api'
 import { COMMIT_MESSAGE_CHANNELS } from '../shared/commit-message-api'
 import { DIAGNOSTICS_CHANNELS } from '../shared/diagnostics-api'
 import { SOURCE_CONTROL_CHANNELS, type HunkOpenTarget } from '../shared/source-control-api'
@@ -169,6 +170,9 @@ const desktopApi: DesktopApi = {
   unpinRepository: (request) => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.unpin, request),
   readIssueDetails: (request) =>
     ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.issueDetails, request),
+  previewAttentionBrief: (request) => ipcRenderer.invoke(GITHUB_BRIEF_CHANNELS.preview, request),
+  runAttentionBrief: (previewId) => ipcRenderer.invoke(GITHUB_BRIEF_CHANNELS.run, previewId),
+  cancelAttentionBrief: () => ipcRenderer.invoke(GITHUB_BRIEF_CHANNELS.cancel),
   listBranches: (root) => ipcRenderer.invoke(BRANCH_CHANNELS.list, root),
   previewSwitch: (root, branch) => ipcRenderer.invoke(BRANCH_CHANNELS.preview, root, branch),
   switchBranch: (root, branch) => ipcRenderer.invoke(BRANCH_CHANNELS.switch, root, branch),

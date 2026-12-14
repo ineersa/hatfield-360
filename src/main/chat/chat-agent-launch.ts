@@ -77,12 +77,14 @@ async function removeStaleShims(directory: string, current: string): Promise<voi
 export async function writeClaudeShim(
   profile: Pick<AgentProfile, 'executable' | 'args'>,
   directory: string,
-  shell?: ShellCommand
+  shell?: ShellCommand,
+  /** More variables startup files must not pass on, such as gh's tokens. */
+  unsetEnv: readonly string[] = []
 ): Promise<string> {
   const command = agentShellCommand(profile, SESSION_FOLDER, shell, {
     quietStartup: true,
     // Startup files may export an API key, which would bill the API.
-    unsetEnv: BILLING_KEYS
+    unsetEnv: [...BILLING_KEYS, ...unsetEnv]
   })
   const words = [command.file, ...command.args].map((word) =>
     // The folder the adapter started the shim in, fixed before startup files can cd elsewhere.
@@ -109,13 +111,14 @@ export async function writeClaudeShim(
 export function chatAgentCommand(
   claude: string,
   appVersion: string,
-  profileEnv: Record<string, string> = {}
+  profileEnv: Record<string, string> = {},
+  unsetEnv: readonly string[] = []
 ): ChatAgentCommand {
   const env = {
     ...terminalEnvironment(process.env, { platform: process.platform, appVersion }),
     ...profileEnv
   }
-  for (const key of BILLING_KEYS) delete env[key]
+  for (const key of [...BILLING_KEYS, ...unsetEnv]) delete env[key]
   env.ELECTRON_RUN_AS_NODE = '1'
   env.CLAUDE_CODE_EXECUTABLE = claude
   return { file: process.execPath, args: [adapterScript()], env }
@@ -130,14 +133,16 @@ export async function claudeAgentCommand(
   cwd: string,
   appVersion: string,
   /** The app's data folder; shims go in its private `agent-shims` folder. */
-  userData: string
+  userData: string,
+  /** Variables the agent must not get, from the app, the profile or a startup file. */
+  unsetEnv: readonly string[] = []
 ): Promise<ChatAgentCommand> {
   const claude = agentScriptOverridden()
     ? 'claude'
     : profile.args.length && process.platform !== 'win32'
-      ? await writeClaudeShim(profile, join(userData, 'agent-shims'))
+      ? await writeClaudeShim(profile, join(userData, 'agent-shims'), undefined, unsetEnv)
       : await resolveClaude(profile, cwd)
-  return chatAgentCommand(claude, appVersion, profile.env)
+  return chatAgentCommand(claude, appVersion, profile.env, unsetEnv)
 }
 
 /**

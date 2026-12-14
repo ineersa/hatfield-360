@@ -14,7 +14,7 @@ import {
   workflowField,
   workflowStageOf
 } from '../tasks/task-workflow'
-import { githubText } from './github-text'
+import { githubText, REPOSITORY_NAME, safeRepository } from './github-text'
 import {
   actorOf,
   AUTHOR,
@@ -38,16 +38,6 @@ export const OWNED_QUERY = `query($after:String){viewer{login repositories(first
 const text = (value: unknown): value is string => typeof value === 'string'
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-
-/** `owner/repo`, as GitHub names repositories. */
-const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
-
-/**
- * Whether `name` is a repository name this app keeps, shows, sends over IPC or asks GitHub about:
- * `owner/repo`, and nothing in it shaped like a credential (a token can fit GitHub's name rules).
- */
-export const safeRepository = (name: unknown): name is string =>
-  text(name) && name.length <= 200 && REPOSITORY_NAME.test(name) && githubText(name) === name
 
 function parse(json: string): unknown {
   try {

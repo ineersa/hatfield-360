@@ -21,6 +21,7 @@ import { registerEditorIpc } from './ipc/editor-ipc'
 import { registerFilesSessionIpc } from './ipc/files-session-ipc'
 import { registerFileTreeIpc } from './ipc/file-tree-ipc'
 import { registerGitHubAttentionIpc } from './ipc/github-attention-ipc'
+import { endAttentionBriefs, registerGitHubBriefIpc } from './ipc/github-brief-ipc'
 import { registerKeybindingsIpc } from './ipc/keybindings-ipc'
 import { registerMemorySearchIpc } from './ipc/memory-search-ipc'
 import { registerMailboxIpc } from './ipc/mailbox-ipc'
@@ -72,6 +73,7 @@ void app.whenReady().then(async () => {
   registerTerminalIpc()
   registerWebLinkIpc()
   registerGitHubAttentionIpc()
+  registerGitHubBriefIpc()
   registerAgentIpc()
   registerMemorySearchIpc()
   registerMailboxIpc()
@@ -104,6 +106,7 @@ app.on('before-quit', (event) => {
   quitting = true
   const chatEnded = chatAgentHost.endAndWait()
   const commitMessagesEnded = endCommitMessageAgents()
+  const briefsEnded = endAttentionBriefs()
   // Teardown changes live agent mappings; finish accepted checkpoints before ending processes.
   void workspaceStore
     .freezeTerminals()
@@ -129,6 +132,7 @@ app.on('before-quit', (event) => {
           .catch((error: unknown) => console.error('Closing workspace store failed:', error)),
         chatEnded,
         commitMessagesEnded,
+        briefsEnded,
         terminalSessions.killAll(),
         languageServerSessions.stopAll()
       ])

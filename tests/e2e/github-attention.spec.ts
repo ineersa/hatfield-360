@@ -3,6 +3,7 @@ import { accessSync, constants } from 'node:fs'
 import { readFile, symlink, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+import { settingsWritten } from './settings-file'
 
 const viewButton = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name, exact: true })
@@ -125,5 +126,66 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
     await cleanBin()
     await cleanHome()
     await cleanUserData()
+  }
+})
+
+test('Brief me refuses, before reading GitHub, an agent it can’t keep to the items shown, and a preview it never made', async () => {
+  const [home, cleanHome] = await makeTempDir('home')
+  // git, sh and the login shell, nothing else: no gh and no agent, so nothing can be read or sent.
+  const [bin, cleanBin] = await makeTempDir('bin')
+  for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  try {
+    await withApp(
+      async (_app, page) => {
+        const preview = (): Promise<unknown> =>
+          page.evaluate<unknown>(
+            "window.desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '', basis: '' })"
+          )
+
+        await settingsWritten(page, 'chat.provider', 'hatfield')
+        expect(await preview()).toEqual({
+          status: 'unavailable',
+          message: expect.stringMatching(
+            /^Brief me isn’t available with Hatfield as the chat agent/
+          )
+        })
+
+        await settingsWritten(page, 'chat.provider', 'claude')
+        await settingsWritten(page, 'agents.claude', {
+          executable: 'claude',
+          args: ['--add-dir', '/'],
+          env: {}
+        })
+        expect(await preview()).toEqual({
+          status: 'unavailable',
+          message: expect.stringMatching(
+            /^Brief me runs Claude Code only from a launch profile without arguments/
+          )
+        })
+
+        // An agent it can run on: only now is gh asked, and without it there is nothing to brief.
+        await settingsWritten(page, 'agents.claude', { executable: 'claude', args: [], env: {} })
+        expect(await preview()).toEqual({
+          status: 'unavailable',
+          message: 'gh isn’t signed in, so there is nothing to brief.'
+        })
+
+        expect(
+          await page.evaluate<unknown>(
+            "window.desktop.runAttentionBrief('a preview this window was never shown')"
+          )
+        ).toEqual({ status: 'changed' })
+        // A window must name the queue it shows: main previews no other.
+        await expect(
+          page.evaluate<unknown>(
+            "window.desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '' })"
+          )
+        ).rejects.toThrow('The brief couldn’t be prepared.')
+      },
+      { env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') } }
+    )
+  } finally {
+    await cleanBin()
+    await cleanHome()
   }
 })

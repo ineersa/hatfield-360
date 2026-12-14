@@ -3,6 +3,7 @@ import {
   COMMIT_MESSAGE_SYSTEM_PROMPT,
   HATFIELD_COMMIT_MESSAGE_SYSTEM_PROMPT
 } from '../git/commit-message-context'
+import { ATTENTION_BRIEF_SYSTEM_PROMPT } from '../github/attention-brief'
 
 /** The workspace map and hunk answers only read. */
 export const READ_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob']
@@ -51,8 +52,9 @@ type SessionSetup = {
   /**
    * The map turn runs read-only, without the chat's prompt or tools. A commit message has no
    * built-in tool and a short prompt of its own in place of Claude Code's, so its turn starts fast.
+   * An Attention brief has no tool at all and a prompt of its own.
    */
-  purpose: 'chat' | 'map' | 'commit-message' | 'hunk-answers'
+  purpose: 'chat' | 'map' | 'commit-message' | 'hunk-answers' | 'attention-brief'
 }
 
 /**
@@ -76,9 +78,11 @@ export function newSessionRequest({
     _meta: {
       ...(purpose === 'commit-message'
         ? { systemPrompt: COMMIT_MESSAGE_SYSTEM_PROMPT }
-        : append
-          ? { systemPrompt: { append } }
-          : {}),
+        : purpose === 'attention-brief'
+          ? { systemPrompt: ATTENTION_BRIEF_SYSTEM_PROMPT }
+          : append
+            ? { systemPrompt: { append } }
+            : {}),
       claudeCode: {
         options: {
           persistSession: false,
