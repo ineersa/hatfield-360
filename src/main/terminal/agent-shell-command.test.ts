@@ -48,3 +48,27 @@ it('removes the variables at the program’s own exec, after cd, in Fish too', (
     agentShellCommand(profile, '/projects/app', fish, { unsetEnv: ['GH_TOKEN; true'] })
   ).toThrow('A variable to remove has an invalid name.')
 })
+
+it('starts a program whose path has "=" through a fixed sh, which env can’t take for an assignment', () => {
+  const profile = { executable: '/opt/demo=wrapper', args: ['--flag'] }
+  const zsh = { file: '/bin/zsh', args: [] }
+  expect(agentShellCommand(profile, '/projects/app', zsh, { unsetEnv: ['GH_TOKEN'] }).args[1]).toBe(
+    `cd -- "$1" && shift && exec -- /usr/bin/env -u GH_TOKEN -- /bin/sh -c 'exec "$@"' sh "$@"`
+  )
+  expect(
+    agentShellCommand(
+      profile,
+      '/projects/app',
+      { file: '/usr/bin/fish', args: [] },
+      {
+        unsetEnv: ['GH_TOKEN']
+      }
+    ).args[1]
+  ).toBe(
+    `cd -- $argv[1]; and exec -- /usr/bin/env -u GH_TOKEN -- /bin/sh -c 'exec "$@"' sh $argv[2..-1]`
+  )
+  // Without variables to remove there is no env, and nothing to mistake.
+  expect(agentShellCommand(profile, '/projects/app', zsh).args[1]).toBe(
+    'cd -- "$1" && shift && exec -- "$@"'
+  )
+})

@@ -1,5 +1,15 @@
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -205,7 +215,7 @@ console.log(JSON.stringify({
 
 describe.skipIf(process.platform === 'win32')('an agent started without gh’s credentials', () => {
   /** Prints the gh credentials it got, by name. */
-  const PRINT = `console.log(JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), env: ${JSON.stringify(GITHUB_AUTH_ENV)}.filter((name) => name in process.env) }))\n`
+  const PRINT = `console.log(JSON.stringify({ program: process.argv0, args: process.argv.slice(2), cwd: process.cwd(), env: ${JSON.stringify(GITHUB_AUTH_ENV)}.filter((name) => name in process.env) }))\n`
 
   async function prepared(root: string): Promise<{ home: string; cwd: string; script: string }> {
     const home = join(root, 'home')
@@ -256,7 +266,55 @@ describe.skipIf(process.platform === 'win32')('an agent started without gh’s c
       })
       expect(code).toBe(0)
       expect(JSON.parse(stdout)).toEqual({
+        program: process.execPath,
         args: ['--profile-flag', 'acp', '--temporary', '--tools=none'],
+        cwd,
+        env: []
+      })
+    })
+  })
+
+  it('runs a profile executable whose path has "=" as that program, with its arguments, folder and no credentials', async () => {
+    await withRoot(async (root) => {
+      const { home, cwd, script } = await prepared(root)
+      // A harmless name env would read as an assignment: a link to the Node running the tests.
+      const program = join(root, 'node=wrapper')
+      await symlink(process.execPath, program)
+      const command = await briefAgentCommand(
+        'hatfield',
+        { executable: program, args: [script, '--profile-flag'], env: {} },
+        cwd,
+        '1.0.0',
+        join(root, 'user-data'),
+        BASH
+      )
+      const hatfield = await run(command.file, command.args, {
+        cwd: root,
+        env: { ...command.env, HOME: home, GH_TOKEN: 'marker' },
+        input: ''
+      })
+      expect(hatfield.code).toBe(0)
+      expect(JSON.parse(hatfield.stdout)).toEqual({
+        program,
+        args: ['--profile-flag', 'acp', '--temporary', '--tools=none'],
+        cwd,
+        env: []
+      })
+      const shim = await writeClaudeShim(
+        { executable: program, args: [script] },
+        join(root, 'shims'),
+        BASH,
+        GITHUB_AUTH_ENV
+      )
+      const claude = await run(shim, ['--from-adapter'], {
+        cwd,
+        env: { ...process.env, HOME: home, GITHUB_TOKEN: 'marker' },
+        input: ''
+      })
+      expect(claude.code).toBe(0)
+      expect(JSON.parse(claude.stdout)).toEqual({
+        program,
+        args: ['--from-adapter'],
         cwd,
         env: []
       })
@@ -293,7 +351,7 @@ describe.skipIf(process.platform === 'win32')('an agent started without gh’s c
         input: ''
       })
       expect(code).toBe(0)
-      expect(JSON.parse(stdout)).toEqual({ args: [], cwd, env: [] })
+      expect(JSON.parse(stdout)).toEqual({ program: process.execPath, args: [], cwd, env: [] })
       const { env } = chatAgentCommand(
         '/opt/claude',
         '1.0.0',

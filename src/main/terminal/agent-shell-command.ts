@@ -30,12 +30,19 @@ const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 /** `env` at its fixed path, which no startup file's function, alias or PATH can stand in for. */
 const ENV = '/usr/bin/env'
 
+/**
+ * `env` takes a command word with `=` in it for an assignment, even after `--`. Such a program is
+ * started by a fixed, non-interactive `sh`, which reads no startup file and gets every word as an
+ * argument, so it runs the path as it is.
+ */
+const LITERAL_EXEC = `/bin/sh -c 'exec "$@"' sh `
+
 /** The words that start the program without the variables, as `env -u` does. */
-function withoutVariables(names: readonly string[]): string {
+function withoutVariables(names: readonly string[], executable: string): string {
   if (names.length === 0) return ''
   if (!names.every((name) => VARIABLE_NAME.test(name)))
     throw new Error('A variable to remove has an invalid name.')
-  return `${ENV} ${names.map((name) => `-u ${name}`).join(' ')} -- `
+  return `${ENV} ${names.map((name) => `-u ${name}`).join(' ')} -- ${executable.includes('=') ? LITERAL_EXEC : ''}`
 }
 
 /** The profile run through the user's interactive shell from `cwd`, so its startup files set PATH. */
@@ -53,7 +60,7 @@ export function agentShellCommand(
     return { file, args }
   }
   const restore = quietStartup ? ' 1>&3 3>&- 0<&4 4<&-' : ''
-  const without = withoutVariables(unsetEnv)
+  const without = withoutVariables(unsetEnv, executable)
   switch (basename(shell.file)) {
     case 'bash':
     case 'zsh':
