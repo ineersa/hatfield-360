@@ -123,12 +123,22 @@ export function GitHubPanel(): React.JSX.Element {
   const workspaceCount = [...counts]
     .filter(([repository]) => inWorkspace(repository, workspace))
     .reduce((sum, [, count]) => sum + count, 0)
-  const repositories = [...counts].toSorted(
+  const scope = useGitHubAttentionStore((state) => state.scope)
+  // A repository picked on Repositories stays the scope on Attention, listed even with nothing to count.
+  const scoped =
+    scope.kind === 'repository' &&
+    ![...counts.keys()].some((key) => inWorkspace(key, [scope.repository]))
+      ? [[scope.repository, 0] as const]
+      : []
+  const repositories = [...counts, ...scoped].toSorted(
     ([a, countA], [b, countB]) => countB - countA || a.localeCompare(b)
   )
   const multipleHosts = new Set(sources.map((source) => source.account.host)).size > 1
   // Health is counted only as read for this opening: never from another account or session.
-  const overview = health?.status === 'ready' ? overviewRows(sources, health.sources, now) : []
+  const overview =
+    destination === 'repositories'
+      ? overviewRows(sources, health?.status === 'ready' ? health.sources : [], now)
+      : []
   const failing = failingRows(overview).length
   const label = (repository: string): string =>
     // The host only tells repositories apart when there is more than one.

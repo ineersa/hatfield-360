@@ -113,7 +113,10 @@ function workLine(row: OverviewRow): string {
 }
 
 function Verdict({ row }: { row: OverviewRow }): React.JSX.Element {
-  const { label, Icon, tone } = VERDICTS[row.verdict]
+  const loading = useRepositoryHealthStore((state) => state.view === null && state.error === null)
+  const { Icon, tone, ...shown } = VERDICTS[row.verdict]
+  // Until main answers this opening, nothing is said of a default branch read before.
+  const label = loading && row.verdict === 'unread' ? 'Reading…' : shown.label
   return (
     <span
       className={cn('flex items-center gap-1.5', row.confirmed ? tone : 'text-muted-foreground')}
@@ -291,13 +294,14 @@ function Freshness({
   now
 }: {
   sources: readonly AttentionSource[]
-  health: readonly RepositoryHealthSource[]
+  /** Null until main answers this opening. */
+  health: readonly RepositoryHealthSource[] | null
   now: number
 }): React.JSX.Element {
   return (
     <ul className="type-hint flex flex-col">
       {sources.map((source) => {
-        const read = health.find(
+        const read = health?.find(
           (each) =>
             each.account.host === source.account.host && each.account.login === source.account.login
         )
@@ -307,7 +311,8 @@ function Freshness({
             : `synced ${agoText(Date.parse(at), now)}`
         return (
           <li key={`${source.account.host} ${source.account.login}`}>
-            {source.account.login} · default branches {synced(read?.syncedAt)}
+            {source.account.login} · default branches{' '}
+            {health === null ? 'reading…' : synced(read?.syncedAt)}
             {read !== undefined && staleRead(read.syncedAt, now) && read.syncedAt !== null
               ? ' (stale)'
               : ''}{' '}
@@ -426,7 +431,7 @@ export function RepositoriesView(): React.JSX.Element {
           ].filter((each) => each !== null)
         })}
         {attention?.status === 'ready' ? (
-          <Freshness sources={sources} health={health} now={now} />
+          <Freshness sources={sources} health={view === null ? null : health} now={now} />
         ) : null}
         <section aria-label="Repository health" className="flex flex-col gap-1">
           <h2 className="type-section-title">Repository health</h2>
