@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { separatorOf } from '@/components/editor/editor-tab-labels'
 import { terminalTabControllers } from '@/components/terminal/terminal-tab-controllers'
+import { useSettingsStore } from './settings-store'
 import { useTerminalStore } from './terminal-store'
 import { useWorkspaceStore } from './workspace-store'
 import { useWorktreeStore } from './worktree-store'
@@ -12,7 +13,7 @@ type MemorySearchState = {
   /** What had focus before the popup opened, to give it back on close. */
   returnFocus: HTMLElement | null
   /**
-   * Opens the popup for `project`, or for the active terminal's project, else the first one.
+   * Does nothing while memory search is off in Settings. Opens the popup for `project`, or for the active terminal's project, else the first one.
    * Focus goes back to `returnFocus` on close, or to what has focus now.
    */
   open: (project?: string, returnFocus?: HTMLElement | null) => void
@@ -50,6 +51,7 @@ export const useMemorySearchStore = create<MemorySearchState>((set, get) => ({
   project: null,
   returnFocus: null,
   open: (project, returnFocus) => {
+    if (!useSettingsStore.getState().values['memory.enabled']) return
     const focused = returnFocus ?? document.activeElement
     set({
       project: project ?? activeProject(),

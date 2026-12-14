@@ -1,5 +1,6 @@
 import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
-import { AGENT_PROVIDER_LIST, AGENT_PROVIDERS } from '../../../../shared/agent-api'
+import { useEnabledAgentProviders } from '@/state/settings-store'
+import { AGENT_PROVIDERS } from '../../../../shared/agent-api'
 import { SquareTerminal } from 'lucide-react'
 import { type ReactNode, useRef } from 'react'
 import { focusActiveTerminal } from '@/components/terminal/use-terminal-commands'
@@ -23,6 +24,7 @@ export function OpenTerminalMenuContent({
 }): React.JSX.Element {
   const openTerminal = useTerminalStore((state) => state.openTerminal)
   const openedTerminal = useRef(false)
+  const providers = useEnabledAgentProviders()
   return (
     <ContextMenuContent
       onCloseAutoFocus={(event) => {
@@ -48,7 +50,7 @@ export function OpenTerminalMenuContent({
       </ContextMenuItem>
       {project === undefined
         ? null
-        : AGENT_PROVIDER_LIST.map((provider) => (
+        : providers.map((provider) => (
             <ContextMenuItem
               key={provider}
               disabled={disabled}

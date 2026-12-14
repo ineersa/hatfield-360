@@ -7,21 +7,22 @@ import { reportCatalogFailures } from './catalog-failure-notice'
 
 /**
  * What the catalog covers: the workspace's project folders and the repositories inside multi-repo
- * ones, never linked worktrees. It reloads when this changes.
+ * ones, never linked worktrees, read for the harnesses main has on (`agents`). It reloads when this
+ * changes; `[]` is a workspace without projects.
  */
 export function recentCatalogScope(
   folders: WorkspaceView['folders'],
-  projects: Record<string, ProjectWorktrees>
+  projects: Record<string, ProjectWorktrees>,
+  agents: string
 ): string {
-  return JSON.stringify(
-    folders
-      .filter((folder) => folder.kind === 'project')
-      .map(({ path, missing }) => [
-        path,
-        missing,
-        (projects[path]?.repositories ?? []).map((repository) => repository.folder)
-      ])
-  )
+  const covered = folders
+    .filter((folder) => folder.kind === 'project')
+    .map(({ path, missing }) => [
+      path,
+      missing,
+      (projects[path]?.repositories ?? []).map((repository) => repository.folder)
+    ])
+  return covered.length === 0 ? '[]' : JSON.stringify([covered, agents])
 }
 
 type CatalogState = {

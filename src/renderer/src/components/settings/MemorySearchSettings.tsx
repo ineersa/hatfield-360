@@ -9,6 +9,39 @@ const inputClass =
 
 /** Where memory search finds Librarian: its MCP endpoint, a request time limit and an optional token. */
 export function MemorySearchSettings(): React.JSX.Element {
+  const enabled = useSettingsStore((state) => state.values['memory.enabled'])
+  const editable = useSettingsStore((state) => state.editable)
+  const update = useSettingsStore((state) => state.update)
+
+  return (
+    <section className="flex flex-col gap-2 py-4" aria-label="Memory search">
+      <div>
+        <h2 className="type-section-title">Memory search</h2>
+        <p className="type-description">
+          Search Memory (Ctrl+K / ⌘K) asks a Librarian server for the observations and reflections
+          agents kept in a project. Turned off, Search Memory is removed and the app never calls
+          Librarian.
+        </p>
+      </div>
+      <div className="flex items-center gap-2">
+        <label className="type-description flex flex-1 cursor-pointer items-center gap-3 has-disabled:cursor-default has-disabled:opacity-50">
+          <input
+            type="checkbox"
+            checked={enabled}
+            disabled={!editable}
+            onChange={(event) => void update('memory.enabled', event.target.checked)}
+            className="size-4 shrink-0 accent-primary"
+          />
+          Use Librarian memory search
+        </label>
+        <ResetButton settingKey="memory.enabled" label="Librarian memory search" />
+      </div>
+      {enabled && <LibrarianConnection />}
+    </section>
+  )
+}
+
+function LibrarianConnection(): React.JSX.Element {
   const url = useSettingsStore((state) => state.values['memory.librarianUrl'])
   const timeout = useSettingsStore((state) => state.values['memory.librarianTimeoutSeconds'])
   const tokenVariable = useSettingsStore((state) => state.values['memory.librarianTokenVariable'])
@@ -35,14 +68,7 @@ export function MemorySearchSettings(): React.JSX.Element {
   }
 
   return (
-    <section className="flex flex-col gap-2 py-4" aria-label="Memory search">
-      <div>
-        <h2 className="type-section-title">Memory search</h2>
-        <p className="type-description">
-          Search Memory (Ctrl+K / ⌘K) asks a Librarian server for the observations and reflections
-          agents kept in a project. Leave the endpoint empty to turn it off.
-        </p>
-      </div>
+    <>
       <form
         key={JSON.stringify([url, tokenVariable])}
         onSubmit={(event) => void save(event)}
@@ -112,6 +138,6 @@ export function MemorySearchSettings(): React.JSX.Element {
         />
         <ResetButton settingKey="memory.librarianTimeoutSeconds" label="Librarian time limit" />
       </div>
-    </section>
+    </>
   )
 }

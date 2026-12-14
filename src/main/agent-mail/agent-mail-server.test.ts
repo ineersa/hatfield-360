@@ -434,7 +434,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     for (const cleanup of cleanups.splice(0).toReversed()) await cleanup()
   })
 
-  async function setup(options: { cap?: number } = {}) {
+  async function setup(options: { cap?: number; off?: MailProvider } = {}) {
     let now = 1_000_000_000
     let records: WorkerRecord[] = []
     let recordsReadable = true
@@ -479,6 +479,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
             folder: folders.find((folder) => folder.path === entry.folder?.path)
           })),
       cap: () => options.cap ?? 4,
+      enabled: (provider) => provider !== options.off,
       loadRecords: async () => {
         if (!recordsReadable) throw new Error('Cannot read worker records')
         return records
@@ -1090,6 +1091,15 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     const off = await setup({ cap: 0 })
     const gamma = await off.lead('gamma')
     expect(await off.ask(gamma, start)).toMatchObject({ ok: false, error: 'workers-off' })
+
+    // A harness turned off in Settings runs no worker; the others still do.
+    const noAgy = await setup({ off: 'agy' })
+    const delta = await noAgy.lead('delta')
+    expect(await noAgy.ask(delta, { ...start, provider: 'agy' })).toMatchObject({
+      ok: false,
+      error: 'provider-off'
+    })
+    await noAgy.startWorker(delta)
   })
 
   it('delivers mail between two workers and copies it to their lead, and refuses it while the lead is closed', async () => {

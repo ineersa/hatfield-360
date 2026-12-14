@@ -1,9 +1,6 @@
 import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
-import {
-  AGENT_PROVIDER_LIST,
-  AGENT_PROVIDERS,
-  type AgentProvider
-} from '../../../../shared/agent-api'
+import { useEnabledAgentProviders } from '@/state/settings-store'
+import { AGENT_PROVIDERS, type AgentProvider } from '../../../../shared/agent-api'
 import type { Terminal } from '@xterm/xterm'
 import {
   Clipboard,
@@ -60,6 +57,7 @@ export function TerminalContextMenu({
 }): React.JSX.Element {
   const keymap = useKeymapStore((state) => state.shell)
   const [launchable, setLaunchable] = useState(false)
+  const providers = useEnabledAgentProviders()
   const [rearrangeable, setRearrangeable] = useState(false)
   const [isZoomed, setIsZoomed] = useState(false)
   const [hasSelection, setHasSelection] = useState(false)
@@ -121,8 +119,8 @@ export function TerminalContextMenu({
           {isZoomed ? 'Unzoom Pane' : 'Zoom Pane'}
           <ContextMenuShortcut>{terminalShortcutLabel(keymap, 'toggle-zoom')}</ContextMenuShortcut>
         </ContextMenuItem>
-        <ContextMenuSeparator />
-        {AGENT_PROVIDER_LIST.map((provider) => (
+        {providers.length > 0 && <ContextMenuSeparator />}
+        {providers.map((provider) => (
           <ContextMenuItem
             key={provider}
             disabled={!launchable}

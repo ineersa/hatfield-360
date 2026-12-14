@@ -212,6 +212,22 @@ describe('parseSettings', () => {
     })
   })
 
+  it('turns a harness and memory search off for false and for any value that is not a boolean, which it reports', () => {
+    const text = JSON.stringify({
+      'agents.hatfield.enabled': false,
+      'agents.agy.enabled': 'no',
+      'memory.enabled': false
+    })
+    const parsed = parseSettings(text, DEFAULT_SETTINGS)
+    expect(parsed.values['agents.hatfield.enabled']).toBe(false)
+    expect(parsed.values['agents.claude.enabled']).toBe(true)
+    expect(parsed.values['agents.agy.enabled']).toBe(false)
+    expect(parsed.values['memory.enabled']).toBe(false)
+    expect(parsed.problems).toEqual([
+      '"agents.agy.enabled" must be true or false; it is off until fixed.'
+    ])
+  })
+
   it('clamps font sizes and line heights and keeps the last good value for wrong values, naming each problem', () => {
     const text = JSON.stringify({
       'app.fontSize': 'big',

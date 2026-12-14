@@ -31,6 +31,7 @@ import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
 import { mainErrorMessage } from '@/lib/main-error-message'
 import { useMemorySearchStore } from '@/state/memory-search-store'
+import { useEnabledAgentProviders, useSettingsStore } from '@/state/settings-store'
 import { notify } from '@/state/notification-store'
 import { recentCatalogScope, useRecentSessionStore } from '@/state/recent-session-store'
 import { useShellLayoutStore } from '@/state/shell-layout-store'
@@ -414,7 +415,8 @@ function useRecentCatalog(): {
   const catalog = useRecentSessionStore((state) => state.catalog)
   const load = useRecentSessionStore((state) => state.load)
   const generation = workspace?.terminalGeneration ?? 0
-  const scope = recentCatalogScope(workspace?.folders ?? [], projects)
+  const agents = useSettingsStore((state) => state.agentsInMain)
+  const scope = recentCatalogScope(workspace?.folders ?? [], projects, agents)
   const key = JSON.stringify([generation, scope])
   useEffect(() => {
     if (useRecentSessionStore.getState().catalog?.key !== key) void load(generation, scope)
@@ -497,13 +499,15 @@ function MemorySearch({
   const hits = result?.status === 'ok' ? result.hits : []
   const canOpen = !pending && !searching && hits.length > 0
   const terms = queryTerms(shown?.search.query ?? '')
+  const enabledAgents = useEnabledAgentProviders()
   const sources = hits.map((hit) =>
     memorySource(
       hit,
       project,
       sessions,
       catalog?.sessions ?? [],
-      catalog?.scopeAliases ?? new Map<string, string>()
+      catalog?.scopeAliases ?? new Map<string, string>(),
+      enabledAgents
     )
   )
   const openSource = (source: MemorySource | undefined): void => {

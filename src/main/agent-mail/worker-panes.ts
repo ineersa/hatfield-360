@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { app, type WebContents } from 'electron'
 import { AGENT_CHANNELS, type AgentProvider, type AgentWorkerRequest } from '../../shared/agent-api'
-import { DEFAULT_SETTINGS } from '../../shared/settings-api'
+import { agentEnabled, DEFAULT_SETTINGS, type Settings } from '../../shared/settings-api'
 import type { WorkspaceView } from '../../shared/workspace-api'
 import { launchPane } from '../agent-status/agent-sessions'
 import { settingsStore } from '../settings/settings-store'
@@ -72,12 +72,12 @@ function send(owner: WebContents, request: AgentWorkerRequest): void {
 
 /** Workers as panes of the lead's window, started from the Settings profiles. */
 export function workerPanes(): WorkerHost {
-  let cap = DEFAULT_SETTINGS['agents.workersPerLead']
-  const applyCap = ({ values }: { values: { 'agents.workersPerLead': number } }) => {
-    cap = values['agents.workersPerLead']
+  let settings = DEFAULT_SETTINGS
+  const apply = ({ values }: { values: Settings }) => {
+    settings = values
   }
-  settingsStore.onChange(applyCap)
-  void settingsStore.view().then(applyCap, () => undefined)
+  settingsStore.onChange(apply)
+  void settingsStore.view().then(apply, () => undefined)
   const records = workerRecordsFile(() => join(app.getPath('userData'), 'closed-workers.json'))
   return {
     launch: (request) => {
@@ -154,7 +154,8 @@ export function workerPanes(): WorkerHost {
         ]
       })
     },
-    cap: () => cap,
+    cap: () => settings['agents.workersPerLead'],
+    enabled: (provider) => agentEnabled(settings, provider),
     loadRecords: records.load,
     saveRecords: records.save
   }

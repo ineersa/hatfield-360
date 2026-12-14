@@ -59,6 +59,8 @@ export type WorkerHost = {
   recent: (sessionId?: string) => Promise<SavedConversation[]>
   /** Open workers allowed per lead; 0 turns workers off. */
   cap: () => number
+  /** False for a harness turned off in Settings: no worker runs on it. */
+  enabled: (provider: MailProvider) => boolean
   loadRecords: () => Promise<WorkerRecord[]>
   saveRecords: (records: WorkerRecord[]) => Promise<void>
 }

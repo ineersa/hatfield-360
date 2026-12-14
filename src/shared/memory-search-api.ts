@@ -34,7 +34,7 @@ type MemorySearchRequest = {
 }
 
 type Unavailable =
-  /** No Librarian URL in Settings. */
+  /** Memory search is off in Settings, or has no Librarian URL. */
   | { status: 'unconfigured' }
   /** A newer search from this window replaced this one. */
   | { status: 'superseded' }

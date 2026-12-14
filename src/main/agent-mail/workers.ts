@@ -427,6 +427,7 @@ export class Workers {
     if (lead.host.cap() <= 0) return refused(request.id, 'workers-off')
     const { provider } = request
     if (!isProvider(provider)) return refused(request.id, 'unknown-provider')
+    if (!lead.host.enabled(provider)) return refused(request.id, 'provider-off')
     const folder = (await lead.host.folders()).find((entry) => entry.name === request.folder)
     if (!folder) return refused(request.id, 'unknown-folder')
     let session: string | undefined
@@ -476,6 +477,7 @@ export class Workers {
     const folders = await lead.host.folders()
     const record = this.#closed?.find(lead.session, request.name.trim().toLowerCase())
     if (!record) return refused(request.id, 'unknown-worker')
+    if (!lead.host.enabled(record.provider)) return refused(request.id, 'provider-off')
     if (
       this.#claimed(record.provider, record.sessionId, record.path, this.#mail.live())?.open ||
       this.#mail.names.isHeld(record.name)

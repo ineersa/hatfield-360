@@ -1,12 +1,13 @@
 import type { AgentProvider } from '../../shared/agent-api'
 import type { RecentCatalog, RecentConversation } from '../../shared/recent-conversation'
+import { agentEnabled } from '../../shared/settings-api'
 import type { WorkspaceView } from '../../shared/workspace-api'
 import { worktreeStore } from '../git/worktree-store'
 import { settingsStore } from '../settings/settings-store'
 import { agyDataDir } from '../agent-status/provider-data-dir'
 import { listAgyCatalog } from './agy-catalog'
 import { listClaudeCatalog } from './claude-catalog'
-import { findHatfieldSession, listHatfieldCatalog } from './hatfield-catalog'
+import { findHatfieldSession, hatfieldScopeAliases, listHatfieldCatalog } from './hatfield-catalog'
 
 /** Recent history of the workspace's folders, newest first: what the sidebar's Recent list shows. */
 export async function listRecentCatalog(
@@ -16,7 +17,10 @@ export async function listRecentCatalog(
 ): Promise<RecentCatalog> {
   const projects = worktreeStore.view()
   const now = Date.now()
-  const wanted = (one: AgentProvider): boolean => provider === undefined || provider === one
+  const { values } = await settingsStore.view()
+  // A harness turned off is neither read nor run, and reports no error.
+  const wanted = (one: AgentProvider): boolean =>
+    (provider === undefined || provider === one) && agentEnabled(values, one)
   const [claude, hatfield, agy] = await Promise.all([
     !wanted('claude')
       ? Promise.resolve({ sessions: [], errors: [] })
@@ -28,7 +32,11 @@ export async function listRecentCatalog(
           })
         ),
     !wanted('hatfield')
-      ? Promise.resolve({ sessions: [], errors: [], scopeAliases: new Map<string, string>() })
+      ? // Turned off, its panes still running are matched by the folders' real paths.
+        (provider === undefined || provider === 'hatfield'
+          ? hatfieldScopeAliases(folders, projects)
+          : Promise.resolve(new Map<string, string>())
+        ).then((scopeAliases) => ({ sessions: [], errors: [], scopeAliases }))
       : settingsStore.agentProfile('hatfield').then(
           (profile) => listHatfieldCatalog(folders, projects, profile, now),
           // The catalog runs the profile's program: with no usable profile nothing is run.

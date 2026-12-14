@@ -290,6 +290,8 @@ const ERRORS: Record<string, string> = {
   'no-session':
     "Your session hasn't reported to Hatfield 360 yet. Try again after your current turn.",
   'unknown-provider': 'The provider must be "claude", "hatfield" or "agy".',
+  'provider-off':
+    'That provider is turned off in Hatfield 360 Settings. Use another one, or ask the user to turn it on.',
   'unknown-folder':
     'That is not a project folder of the open workspace. Run list_peers to see the folders you can use.',
   'unknown-worker':

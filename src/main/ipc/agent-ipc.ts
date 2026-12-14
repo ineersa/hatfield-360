@@ -107,6 +107,8 @@ export function registerAgentIpc(): void {
         throw error
       }
     }
+    // A harness turned off fails here, before any of its history is read.
+    await settingsStore.agentProfile(provider)
     const folders = (await workspaceStore.view()).folders.filter((folder) => !folder.missing)
     let cwd: string
     let project: string | null

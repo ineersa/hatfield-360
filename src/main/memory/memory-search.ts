@@ -9,7 +9,7 @@ const SEARCH_LIMIT = 50
 
 async function librarianEndpoint(): Promise<LibrarianEndpoint | null> {
   const { values } = await settingsStore.view()
-  const url = values['memory.librarianUrl']
+  const url = values['memory.enabled'] ? values['memory.librarianUrl'] : ''
   if (!url) return null
   const variable = values['memory.librarianTokenVariable']
   const token = variable ? process.env[variable] : undefined
