@@ -13,7 +13,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useTerminalStore } from '@/state/terminal-store'
-import { AGENT_PROVIDER_LIST, AGENT_PROVIDERS } from '../../../../shared/agent-api'
+import { useEnabledAgentProviders } from '@/state/settings-store'
+import { AGENT_PROVIDERS } from '../../../../shared/agent-api'
 import { agentFolders } from '../../../../shared/project-repositories'
 import type { WorkspaceFolder } from '../../../../shared/workspace-api'
 import type { ProjectWorktrees } from '../../../../shared/worktree-api'
@@ -46,6 +47,7 @@ function SessionItems({
   onOpen: () => void
 }): React.JSX.Element {
   const openTerminal = useTerminalStore((state) => state.openTerminal)
+  const providers = useEnabledAgentProviders()
   const { cwd, project } = target
   return (
     <>
@@ -58,7 +60,7 @@ function SessionItems({
         <SquareTerminal aria-hidden />
         Open Terminal
       </DropdownMenuItem>
-      {AGENT_PROVIDER_LIST.map((provider) => (
+      {providers.map((provider) => (
         <DropdownMenuItem
           key={provider}
           disabled={project === null || cwd === null}

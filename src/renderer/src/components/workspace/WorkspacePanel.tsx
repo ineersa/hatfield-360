@@ -56,6 +56,7 @@ import {
 } from '@/components/workspace/WorkspaceNotices'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import { notify } from '@/state/notification-store'
+import { useSettingsStore } from '@/state/settings-store'
 import { useShellLayoutStore } from '@/state/shell-layout-store'
 import { useWorktreeStore } from '@/state/worktree-store'
 import type { WorkspaceFolder } from '../../../../shared/workspace-api'
@@ -405,6 +406,7 @@ function ProjectRow({
   const collapsed = useWorktreeStore((state) => state.collapsed[folder.path] === true)
   const toggleCollapsed = useWorktreeStore((state) => state.toggleCollapsed)
   const row = useRef<HTMLLIElement>(null)
+  const memorySearch = useSettingsStore((state) => state.values['memory.enabled'])
   const checkout =
     project?.status === 'git' ? project.worktrees.find((worktree) => worktree.project) : undefined
   const foldable = !folder.missing && (hasChildRows(project) || hasSessions)
@@ -465,7 +467,7 @@ function ProjectRow({
               ) : null}
               {folder.missing ? (
                 <span className="type-hint ml-auto shrink-0 text-error">missing</span>
-              ) : (
+              ) : !memorySearch ? null : (
                 <button
                   type="button"
                   // The row's menu has Search Memory… for the keyboard.
@@ -496,13 +498,15 @@ function ProjectRow({
           focusMemorySearch()
         }}
       >
-        <ContextMenuItem
-          disabled={folder.missing}
-          onSelect={() => useMemorySearchStore.getState().open(folder.path, row.current)}
-        >
-          <Search aria-hidden />
-          Search Memory…
-        </ContextMenuItem>
+        {memorySearch && (
+          <ContextMenuItem
+            disabled={folder.missing}
+            onSelect={() => useMemorySearchStore.getState().open(folder.path, row.current)}
+          >
+            <Search aria-hidden />
+            Search Memory…
+          </ContextMenuItem>
+        )}
         <ContextMenuItem onSelect={() => void setFolderMultiRepo(folder.path, !folder.multiRepo)}>
           <FolderGit2 aria-hidden />
           {folder.multiRepo ? 'Unmark as Multi-Repo Folder' : 'Mark as Multi-Repo Folder'}
@@ -528,6 +532,7 @@ export function WorkspacePanel(): React.JSX.Element {
   const workspace = useWorkspaceStore((state) => state.workspace)
   const addFolder = useWorkspaceStore((state) => state.addFolder)
   const keymap = useKeymapStore((state) => state.shell)
+  const memorySearch = useSettingsStore((state) => state.values['memory.enabled'])
 
   const allFolders = workspace?.folders ?? []
   const folders = allFolders.filter((folder) => folder.kind === 'project')
@@ -615,24 +620,26 @@ export function WorkspacePanel(): React.JSX.Element {
             <Plus className="size-4.5" strokeWidth={1.75} aria-hidden />
           </button>
         </NewSessionMenu>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label="Search Memory"
-              onClick={() => useMemorySearchStore.getState().open()}
-              className="flex size-icon-button items-center justify-center rounded-button text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              <Search className="size-4.5" strokeWidth={1.75} aria-hidden />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">
-            Search Memory{' '}
-            <span className="ml-1 text-tooltip-muted-foreground">
-              {appShortcutLabel(keymap, 'search-memory')}
-            </span>
-          </TooltipContent>
-        </Tooltip>
+        {memorySearch && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="Search Memory"
+                onClick={() => useMemorySearchStore.getState().open()}
+                className="flex size-icon-button items-center justify-center rounded-button text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <Search className="size-4.5" strokeWidth={1.75} aria-hidden />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              Search Memory{' '}
+              <span className="ml-1 text-tooltip-muted-foreground">
+                {appShortcutLabel(keymap, 'search-memory')}
+              </span>
+            </TooltipContent>
+          </Tooltip>
+        )}
         <Tooltip>
           <TooltipTrigger asChild>
             <button

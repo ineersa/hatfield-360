@@ -156,6 +156,9 @@ const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = 
   'agents.hatfield': checkAgentProfile,
   'agents.claude': checkAgentProfile,
   'agents.agy': checkAgentProfile,
+  'agents.hatfield.enabled': flag,
+  'agents.claude.enabled': flag,
+  'agents.agy.enabled': flag,
   'agents.workersPerLead': wholeNumber(WORKERS_PER_LEAD_RANGE, 'must be a whole number'),
   'agents.hatfieldRestoreDelaySeconds': inRange(RESTORE_DELAY_RANGE),
   'chat.provider': oneOf(CHAT_PROVIDERS.map(({ value }) => value)),
@@ -172,6 +175,7 @@ const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = 
     typeof value === 'string' && value.length <= COMMIT_MESSAGE_INSTRUCTIONS_LIMIT
       ? { value }
       : { problem: `must be text of at most ${COMMIT_MESSAGE_INSTRUCTIONS_LIMIT} characters` },
+  'memory.enabled': flag,
   'memory.librarianUrl': librarianUrl,
   'memory.librarianTimeoutSeconds': wholeNumber(
     LIBRARIAN_TIMEOUT_RANGE,

@@ -1,5 +1,6 @@
 import type { AgentProvider } from '../../shared/agent-api'
 import type { RecentCatalog, RecentConversation } from '../../shared/recent-conversation'
+import { agentEnabled } from '../../shared/settings-api'
 import type { WorkspaceView } from '../../shared/workspace-api'
 import { worktreeStore } from '../git/worktree-store'
 import { settingsStore } from '../settings/settings-store'
@@ -16,7 +17,10 @@ export async function listRecentCatalog(
 ): Promise<RecentCatalog> {
   const projects = worktreeStore.view()
   const now = Date.now()
-  const wanted = (one: AgentProvider): boolean => provider === undefined || provider === one
+  const { values } = await settingsStore.view()
+  // A harness turned off is neither read nor run, and reports no error.
+  const wanted = (one: AgentProvider): boolean =>
+    (provider === undefined || provider === one) && agentEnabled(values, one)
   const [claude, hatfield, agy] = await Promise.all([
     !wanted('claude')
       ? Promise.resolve({ sessions: [], errors: [] })

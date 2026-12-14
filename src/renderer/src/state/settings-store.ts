@@ -1,7 +1,9 @@
 import { create } from 'zustand'
 import { mainErrorMessage } from '@/lib/main-error-message'
 import { followNotice, notify } from '@/state/notification-store'
+import { AGENT_PROVIDER_LIST, type AgentProvider } from '../../../shared/agent-api'
 import {
+  agentEnabled,
   DEFAULT_SETTINGS,
   type SettingKey,
   type Settings,
@@ -75,3 +77,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     openFile: () => window.desktop.openSettingsFile().catch(failed)
   }
 })
+
+/** The harnesses turned on in Settings, in the order menus list them. */
+export function useEnabledAgentProviders(): AgentProvider[] {
+  const values = useSettingsStore((state) => state.values)
+  return AGENT_PROVIDER_LIST.filter((provider) => agentEnabled(values, provider))
+}

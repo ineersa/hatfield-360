@@ -85,8 +85,9 @@ async function briefAgent(): Promise<BriefAgent | { refused: string }> {
     profile = await settingsStore.agentProfile('claude')
   } catch {
     return {
-      refused:
-        'The Claude launch profile in settings.json can’t be used, so nothing was sent. Fix it in Settings.'
+      refused: (await settingsStore.agentEnabled('claude'))
+        ? 'The Claude launch profile in settings.json can’t be used, so nothing was sent. Fix it in Settings.'
+        : 'Claude is turned off in Settings, so nothing was sent.'
     }
   }
   const refused = briefAgentRefusal(values['chat.provider'], profile)

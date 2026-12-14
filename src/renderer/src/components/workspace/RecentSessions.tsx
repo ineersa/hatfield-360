@@ -12,6 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/class-names'
 import { useMemorySearchStore } from '@/state/memory-search-store'
 import { notify } from '@/state/notification-store'
+import { useSettingsStore } from '@/state/settings-store'
 import {
   RECENT_CONVERSATION_MS,
   type RecentConversation,
@@ -138,6 +139,7 @@ export function RecentSessions({
   now: number
 }): React.JSX.Element | null {
   const [expanded, setExpanded] = useState(false)
+  const memorySearch = useSettingsStore((state) => state.values['memory.enabled'])
   const listId = useId()
   const [shown, setShown] = useState(5)
   const recent = sessions.filter((session) => session.lastModified > now - RECENT_CONVERSATION_MS)
@@ -181,7 +183,7 @@ export function RecentSessions({
             </button>
           </li>
         ) : null}
-        {expanded && remaining === 0 && project !== null ? (
+        {expanded && remaining === 0 && project !== null && memorySearch ? (
           <li>
             <button
               type="button"

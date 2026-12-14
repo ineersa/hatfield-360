@@ -112,6 +112,7 @@ export type MailError =
   | 'cap-reached'
   | 'no-session'
   | 'unknown-provider'
+  | 'provider-off'
   | 'unknown-folder'
   | 'unknown-worker'
   | 'not-your-worker'
@@ -156,6 +157,7 @@ const MAIL_ERRORS: readonly unknown[] = [
   'cap-reached',
   'no-session',
   'unknown-provider',
+  'provider-off',
   'unknown-folder',
   'unknown-worker',
   'not-your-worker',

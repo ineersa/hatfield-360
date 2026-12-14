@@ -1,4 +1,4 @@
-import type { AgentProfile } from './agent-api'
+import type { AgentProfile, AgentProvider } from './agent-api'
 import type { AgentSound } from './agent-sound-catalog'
 import type { Notice } from './notice'
 import type { APP_THEMES } from './themes/app-theme-catalog'
@@ -10,6 +10,10 @@ export type Settings = {
   'agents.hatfield': AgentProfile
   'agents.claude': AgentProfile
   'agents.agy': AgentProfile
+  /** Off for a harness the user doesn't have: the app never starts, reads or offers it. */
+  'agents.hatfield.enabled': boolean
+  'agents.claude.enabled': boolean
+  'agents.agy.enabled': boolean
   /** How many open workers one assistant may have started; 0 turns workers off. */
   'agents.workersPerLead': number
   /** Seconds between restored Hatfield sessions starting after a restart; 0 starts them back to back. */
@@ -36,6 +40,8 @@ export type Settings = {
   'git.commitMessage.hatfield.effort': string
   /** The user's own rules for commit messages, added to the agent's prompt. */
   'git.commitMessage.instructions': string
+  /** Off removes Search Memory: nothing ever calls Librarian. */
+  'memory.enabled': boolean
   /** Librarian's full HTTP(S) MCP endpoint for memory search; empty turns memory search off. */
   'memory.librarianUrl': string
   /** How long one memory search or recall may take, in seconds. */
@@ -71,6 +77,10 @@ export type Settings = {
 }
 
 export type SettingKey = keyof Settings
+
+/** Whether the harness is turned on in Settings. */
+export const agentEnabled = (values: Settings, provider: AgentProvider): boolean =>
+  values[`agents.${provider}.enabled`]
 
 /** The agent behind the workspace chat, launched from its profile in Settings. */
 export type ChatProvider = 'claude' | 'hatfield'
@@ -135,6 +145,9 @@ export const DEFAULT_SETTINGS: Settings = {
   'agents.hatfield': { executable: 'hatfield', args: [], env: {} },
   'agents.claude': { executable: 'claude', args: [], env: {} },
   'agents.agy': { executable: 'agy', args: [], env: {} },
+  'agents.hatfield.enabled': true,
+  'agents.claude.enabled': true,
+  'agents.agy.enabled': true,
   'agents.workersPerLead': 4,
   'agents.hatfieldRestoreDelaySeconds': 1.5,
   'chat.provider': 'claude',
@@ -148,6 +161,7 @@ export const DEFAULT_SETTINGS: Settings = {
   'git.commitMessage.hatfield.model': '',
   'git.commitMessage.hatfield.effort': '',
   'git.commitMessage.instructions': '',
+  'memory.enabled': true,
   // Librarian's standard local endpoint; empty turns memory search off.
   'memory.librarianUrl': 'http://127.0.0.1:8093/_mcp',
   'memory.librarianTimeoutSeconds': 30,

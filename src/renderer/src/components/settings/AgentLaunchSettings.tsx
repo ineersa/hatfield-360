@@ -30,6 +30,8 @@ function parsedJson(text: string): unknown {
 
 function ProfileFields({ provider }: { provider: AgentProvider }): React.JSX.Element {
   const key = `agents.${provider}` as const
+  const enabledKey = `agents.${provider}.enabled` as const
+  const enabled = useSettingsStore((state) => state.values[enabledKey])
   const profile = useSettingsStore((state) => state.values[key])
   const editable = useSettingsStore((state) => state.editable)
   const update = useSettingsStore((state) => state.update)
@@ -66,57 +68,78 @@ function ProfileFields({ provider }: { provider: AgentProvider }): React.JSX.Ele
   }
 
   return (
-    <form
-      key={JSON.stringify(profile)}
-      onSubmit={(event) => void save(event)}
-      className="flex flex-col gap-2 py-3"
-    >
-      <h3 className="type-section-title">{label}</h3>
-      <label className="type-description">
-        {label} executable
-        <input
-          name="executable"
-          defaultValue={profile.executable}
-          required
-          disabled={!editable}
-          className={`${inputClass} h-control`}
-        />
-      </label>
-      <label className="type-description">
-        {label} arguments (JSON array)
-        <input
-          name="args"
-          defaultValue={JSON.stringify(profile.args)}
-          required
-          disabled={!editable}
-          className={`${inputClass} h-control`}
-        />
-      </label>
-      <label className="type-description">
-        {label} environment (JSON object)
-        <input
-          name="env"
-          defaultValue={JSON.stringify(profile.env)}
-          disabled={!editable}
-          className={`${inputClass} h-control`}
-        />
-      </label>
-      {error && (
-        <p role="alert" className="type-hint text-error">
-          {error}
+    <div className="flex flex-col gap-2 py-3">
+      <div className="flex items-center gap-2">
+        <label className="flex flex-1 cursor-pointer items-center gap-3 has-disabled:cursor-default has-disabled:opacity-50">
+          <input
+            type="checkbox"
+            aria-label={`Use ${label}`}
+            checked={enabled}
+            disabled={!editable}
+            onChange={(event) => void update(enabledKey, event.target.checked)}
+            className="size-4 shrink-0 accent-primary"
+          />
+          <h3 className="type-section-title">{label}</h3>
+        </label>
+        <ResetButton settingKey={enabledKey} label={`Use ${label}`} />
+      </div>
+      {enabled ? (
+        <form
+          key={JSON.stringify(profile)}
+          onSubmit={(event) => void save(event)}
+          className="flex flex-col gap-2"
+        >
+          <label className="type-description">
+            {label} executable
+            <input
+              name="executable"
+              defaultValue={profile.executable}
+              required
+              disabled={!editable}
+              className={`${inputClass} h-control`}
+            />
+          </label>
+          <label className="type-description">
+            {label} arguments (JSON array)
+            <input
+              name="args"
+              defaultValue={JSON.stringify(profile.args)}
+              required
+              disabled={!editable}
+              className={`${inputClass} h-control`}
+            />
+          </label>
+          <label className="type-description">
+            {label} environment (JSON object)
+            <input
+              name="env"
+              defaultValue={JSON.stringify(profile.env)}
+              disabled={!editable}
+              className={`${inputClass} h-control`}
+            />
+          </label>
+          {error && (
+            <p role="alert" className="type-hint text-error">
+              {error}
+            </p>
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={!editable}
+              className="type-button h-control rounded-button bg-primary px-3 text-primary-foreground hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
+            >
+              Save {label} profile
+            </button>
+            <ResetButton settingKey={key} label={`${label} launch profile`} />
+          </div>
+        </form>
+      ) : (
+        <p className="type-hint">
+          {label} is off: the app doesn&apos;t start it, read its sessions or offer it.
         </p>
       )}
-      <div className="flex items-center gap-2">
-        <button
-          type="submit"
-          disabled={!editable}
-          className="type-button h-control rounded-button bg-primary px-3 text-primary-foreground hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
-        >
-          Save {label} profile
-        </button>
-        <ResetButton settingKey={key} label={`${label} launch profile`} />
-      </div>
-    </form>
+    </div>
   )
 }
 
@@ -125,6 +148,7 @@ export function AgentLaunchSettings(): React.JSX.Element {
   const restoreDelay = useSettingsStore(
     (state) => state.values['agents.hatfieldRestoreDelaySeconds']
   )
+  const hatfield = useSettingsStore((state) => state.values['agents.hatfield.enabled'])
   const editable = useSettingsStore((state) => state.editable)
   const update = useSettingsStore((state) => state.update)
   return (
@@ -136,9 +160,10 @@ export function AgentLaunchSettings(): React.JSX.Element {
         [&quot;-i&quot;, &quot;claude&quot;]. Relative paths with a separator start from the launch
         folder. Arguments are passed literally, not interpreted as shell source, except that a
         leading ~/ means your home folder. Environment adds variables to the agent&apos;s
-        environment. A model or reasoning option (--model, --effort, --reasoning) isn&apos;t
-        accepted: it would replace each resumed conversation&apos;s own choice. On Windows, use a
-        native .exe, not a command or PowerShell shim.
+        environment. Turn off an agent you don&apos;t have: the app then never starts it, reads its
+        sessions or offers it. A model or reasoning option (--model, --effort, --reasoning)
+        isn&apos;t accepted: it would replace each resumed conversation&apos;s own choice. On
+        Windows, use a native .exe, not a command or PowerShell shim.
       </p>
       {AGENT_PROVIDER_LIST.map((provider) => (
         <ProfileFields key={provider} provider={provider} />
@@ -177,25 +202,29 @@ export function AgentLaunchSettings(): React.JSX.Element {
         these profiles, and gets their results. This is how many it may have open at once; 0 turns
         workers off.
       </p>
-      <div className="flex items-center gap-2 pt-3">
-        <span className="type-description">Hatfield restore delay (seconds)</span>
-        <NumberStepper
-          label="Hatfield restore delay (seconds)"
-          value={restoreDelay}
-          range={RESTORE_DELAY_RANGE}
-          disabled={!editable}
-          onChange={(next) => void update('agents.hatfieldRestoreDelaySeconds', next)}
-        />
-        <ResetButton
-          settingKey="agents.hatfieldRestoreDelaySeconds"
-          label="Hatfield restore delay"
-        />
-      </div>
-      <p className="type-hint">
-        After a restart, restored Hatfield sessions start one at a time, this far apart, so they
-        don&apos;t all load the machine at once. The active tab&apos;s start first; 0 starts them
-        back to back.
-      </p>
+      {hatfield && (
+        <>
+          <div className="flex items-center gap-2 pt-3">
+            <span className="type-description">Hatfield restore delay (seconds)</span>
+            <NumberStepper
+              label="Hatfield restore delay (seconds)"
+              value={restoreDelay}
+              range={RESTORE_DELAY_RANGE}
+              disabled={!editable}
+              onChange={(next) => void update('agents.hatfieldRestoreDelaySeconds', next)}
+            />
+            <ResetButton
+              settingKey="agents.hatfieldRestoreDelaySeconds"
+              label="Hatfield restore delay"
+            />
+          </div>
+          <p className="type-hint">
+            After a restart, restored Hatfield sessions start one at a time, this far apart, so they
+            don&apos;t all load the machine at once. The active tab&apos;s start first; 0 starts
+            them back to back.
+          </p>
+        </>
+      )}
     </section>
   )
 }

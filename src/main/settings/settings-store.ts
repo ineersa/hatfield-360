@@ -1,6 +1,11 @@
 import { app } from 'electron'
 import { AGENT_PROVIDERS, type AgentProfile, type AgentProvider } from '../../shared/agent-api'
-import { DEFAULT_SETTINGS, type SettingKey, type SettingsView } from '../../shared/settings-api'
+import {
+  agentEnabled,
+  DEFAULT_SETTINGS,
+  type SettingKey,
+  type SettingsView
+} from '../../shared/settings-api'
 import {
   checkSettingValue,
   parseSettings,
@@ -39,16 +44,25 @@ class SettingsStore extends UserConfigFile<SettingsState, SettingsView> {
   /**
    * The provider's launch profile. Every launch takes it from here: a profile settings.json sets
    * but that can't be used fails the launch, so the default program never stands in for the
-   * user's own, which may be a sandbox wrapper.
+   * user's own, which may be a sandbox wrapper. A harness turned off fails it too.
    */
   async agentProfile(provider: AgentProvider): Promise<AgentProfile> {
     const { values } = await this.view()
+    if (!agentEnabled(values, provider))
+      throw new Error(
+        `${AGENT_PROVIDERS[provider]} is turned off in Settings, so nothing is started.`
+      )
     const key: AgentProfileKey = `agents.${provider}`
     if (this.state.unusableProfiles.includes(key))
       throw new Error(
         `The ${AGENT_PROVIDERS[provider]} launch profile in settings.json can't be used, so nothing is started. Fix it in Settings.`
       )
     return values[key]
+  }
+
+  /** False for a harness turned off in Settings: nothing of it is read or run. */
+  async agentEnabled(provider: AgentProvider): Promise<boolean> {
+    return agentEnabled((await this.view()).values, provider)
   }
 
   /** Writes one setting into settings.json (null resets it) and applies it right away. */

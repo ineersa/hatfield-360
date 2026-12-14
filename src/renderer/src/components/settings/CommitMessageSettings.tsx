@@ -132,6 +132,7 @@ function HatfieldChoices(): React.JSX.Element {
 export function CommitMessageSettings(): React.JSX.Element {
   const instructions = useSettingsStore((state) => state.values['git.commitMessage.instructions'])
   const provider = useSettingsStore((state) => state.values['git.commitMessage.provider'])
+  const hatfield = useSettingsStore((state) => state.values['agents.hatfield.enabled'])
   const editable = useSettingsStore((state) => state.editable)
   const update = useSettingsStore((state) => state.update)
   const [error, setError] = useState<string | null>(null)
@@ -164,7 +165,10 @@ export function CommitMessageSettings(): React.JSX.Element {
         choices={COMMIT_MESSAGE_PROVIDERS}
       />
       {provider === 'hatfield' ? (
-        <HatfieldChoices />
+        // Its models are read from a Hatfield session, which a harness turned off never starts.
+        hatfield ? (
+          <HatfieldChoices />
+        ) : null
       ) : (
         <>
           <SettingPicker
