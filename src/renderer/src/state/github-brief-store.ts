@@ -2,7 +2,13 @@ import { create } from 'zustand'
 import { useGitHubAttentionStore } from '@/state/github-attention-store'
 import { useSettingsStore } from '@/state/settings-store'
 import type { BriefPoint, BriefPreview, BriefSelection } from '../../../shared/github-brief-api'
-import { briefBasis, briefEntries } from '../../../shared/github-brief'
+import {
+  type BriefAgentSelection,
+  briefAgentOf,
+  briefBasis,
+  briefEntries,
+  sameBriefAgent
+} from '../../../shared/github-brief'
 
 export type BriefPhase =
   | { kind: 'closed' }
@@ -19,7 +25,7 @@ type GitHubBriefState = {
   /** The accounts and scope the brief was asked for; another one discards it. */
   owner: string | null
   /** Everything the preview was taken from: it is sent only while all of it is unchanged. */
-  consent: string | null
+  consent: Consent | null
   /** The scope, filter and search the brief was asked for: whether it is out of date is judged with them. */
   request: BriefSelection | null
   /** Shows what a brief of the Needs you items on screen would send; sends nothing. */
@@ -29,6 +35,15 @@ type GitHubBriefState = {
   /** Closes the brief, stopping one under way: its answer, if it comes, is dropped. */
   close: () => void
 }
+
+/**
+ * What a preview was taken from: the window's queue as text (`queue`), and the chat agent selected
+ * in Settings, compared in place so its launch profile is never copied into text.
+ */
+type Consent = { queue: string; agent: BriefAgentSelection }
+
+const sameConsent = (a: Consent | null, b: Consent): boolean =>
+  a !== null && a.queue === b.queue && sameBriefAgent(a.agent, b.agent)
 
 /** Each brief asked for; an answer for an earlier one is dropped. */
 let generation = 0
@@ -45,12 +60,12 @@ const STALE =
 /**
  * The window as a brief would take it now: the accounts and scope (`owner`), and everything a
  * preview depends on (`consent`): those, the filter and search, whether Needs you is open, its
- * items as sent, when they were read, and the chat agent's settings. Read from the stores, so it is
- * never older than they are.
+ * items as sent, when they were read, and the selected chat agent's switch, profile, model and
+ * effort (no other setting). Read from the stores, so it is never older than they are.
  */
 function windowNow(): {
   owner: string
-  consent: string
+  consent: Consent
   visible: number
   request: BriefSelection
   basis: string
@@ -63,16 +78,12 @@ function windowNow(): {
   const open = query.trim() !== '' || !collapsed['needs-you']
   const entries = open ? briefEntries(sources, request, workspace, now).entries : []
   const basis = briefBasis(sources, entries)
-  const { values } = useSettingsStore.getState()
-  const agent = [
-    values['chat.provider'],
-    values['chat.model'],
-    values['chat.effort'],
-    values['agents.claude']
-  ]
   return {
     owner,
-    consent: JSON.stringify([owner, filter, query, open, basis, agent]),
+    consent: {
+      queue: JSON.stringify([owner, filter, query, open, basis]),
+      agent: briefAgentOf(useSettingsStore.getState().values)
+    },
     visible: entries.length,
     request,
     basis
@@ -106,7 +117,7 @@ export const useGitHubBriefStore = create<GitHubBriefState>((set, get) => ({
     }
     if (mine !== generation) return
     if (result.status === 'ready') {
-      if (windowNow().consent === consent)
+      if (sameConsent(consent, windowNow().consent))
         set({ phase: { kind: 'confirm', preview: result.preview } })
       else stale()
     } else if (result.status === 'changed') {
@@ -118,7 +129,7 @@ export const useGitHubBriefStore = create<GitHubBriefState>((set, get) => ({
   send: async () => {
     const { phase, consent } = get()
     if (phase.kind !== 'confirm') return
-    if (windowNow().consent !== consent) {
+    if (!sameConsent(consent, windowNow().consent)) {
       stale()
       return
     }
@@ -168,7 +179,10 @@ function follow(): void {
   if (phase.kind === 'closed') return
   const now = windowNow()
   if (owner !== null && now.owner !== owner) useGitHubBriefStore.getState().close()
-  else if ((phase.kind === 'preparing' || phase.kind === 'confirm') && now.consent !== consent)
+  else if (
+    (phase.kind === 'preparing' || phase.kind === 'confirm') &&
+    !sameConsent(consent, now.consent)
+  )
     stale()
 }
 

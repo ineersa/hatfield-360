@@ -1,10 +1,15 @@
 import type { QueueEntry } from '../../shared/github-attention'
 import type { AttentionSource } from '../../shared/github-attention-api'
-import { briefBasis, briefEntries } from '../../shared/github-brief'
+import {
+  type BriefAgentSelection,
+  briefAgentOf,
+  briefBasis,
+  briefEntries,
+  sameBriefAgent
+} from '../../shared/github-brief'
 import type { BriefItem, BriefPoint, BriefRequest } from '../../shared/github-brief-api'
-import type { AgentProfile } from '../../shared/agent-api'
 import { isPlainObject } from '../../shared/plain-object'
-import type { ChatProvider } from '../../shared/settings-api'
+import { CHAT_PROVIDERS, type Settings } from '../../shared/settings-api'
 import { githubText, safeRepository } from './github-text'
 
 /** gh's own credentials, which a briefing agent never inherits from the app or a shell startup file. */
@@ -16,17 +21,24 @@ export const GITHUB_AUTH_ENV: readonly string[] = [
 ]
 
 /**
- * Why a brief can't run on the chat agent from Settings, or null when it can. Hatfield adds its own
- * instruction files to every session, and a Claude Code profile's arguments could add folders,
- * tools, servers or instructions: a brief must have none of them.
+ * Why a brief can't run on the chat agent selected in Settings, or null when it can; only that agent
+ * is looked at. It must be on with a usable profile. Hatfield adds its own instruction files to
+ * every session, and a Claude Code profile's arguments could add folders, tools, servers or
+ * instructions: a brief must have none of them.
  */
 export function briefAgentRefusal(
-  provider: ChatProvider,
-  claude: Pick<AgentProfile, 'args'>
+  selection: BriefAgentSelection,
+  profileUsable: boolean
 ): string | null {
-  if (provider === 'hatfield')
-    return 'Brief me isn’t available with Hatfield as the chat agent: Hatfield adds its own instruction files to every session, so a brief couldn’t be kept to the items shown. Nothing was sent.'
-  return claude.args.length > 0
+  const name =
+    CHAT_PROVIDERS.find(({ value }) => value === selection.provider)?.name ?? 'The chat agent'
+  if (!selection.enabled)
+    return `${name} is turned off in Settings, so nothing was sent. Turn it on, or choose another chat agent in Settings.`
+  if (!profileUsable)
+    return `The ${name} launch profile in settings.json can’t be used, so nothing was sent. Fix it in Settings.`
+  if (selection.provider === 'hatfield')
+    return 'Brief me isn’t available with Hatfield as the chat agent yet: Hatfield adds its own instruction files to every session, so a brief couldn’t be kept to the items shown. Nothing was sent.'
+  return selection.profile.args.length > 0
     ? 'Brief me runs Claude Code only from a launch profile without arguments, since arguments could give it folders, tools, servers or instructions. Nothing was sent. The profile is in Settings → Agent launch profiles.'
     : null
 }
@@ -243,4 +255,28 @@ export function briefSnapshot(
   })
   const readAt = readTimes.toSorted()[0] ?? ''
   return { status: 'ready', items, omitted, unconfirmed, readAt, basis }
+}
+
+/**
+ * Counts changes of the chat agent selected in Settings, as Settings change: its switch, profile,
+ * model or effort, or another agent selected. Turning it off and on again counts twice; other
+ * settings don't count. The first Settings seen are where counting starts.
+ */
+export class BriefAgentRevision {
+  #last: BriefAgentSelection | null = null
+  #value = 0
+
+  get value(): number {
+    return this.#value
+  }
+
+  /** Takes Settings as they are now; true when the selected agent changed since the last ones. */
+  saw(values: Settings): boolean {
+    const next = briefAgentOf(values)
+    const last = this.#last
+    this.#last = next
+    if (last === null || sameBriefAgent(last, next)) return false
+    this.#value++
+    return true
+  }
 }

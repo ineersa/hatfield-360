@@ -6,9 +6,11 @@ import type {
   GitHubAccount,
   PullRequestItem
 } from '../../shared/github-attention-api'
-import { briefBasis, briefEntries } from '../../shared/github-brief'
+import { type BriefAgentSelection, briefBasis, briefEntries } from '../../shared/github-brief'
+import { DEFAULT_SETTINGS, type Settings } from '../../shared/settings-api'
 import type { BriefSelection } from '../../shared/github-brief-api'
 import {
+  BriefAgentRevision,
   briefAgentRefusal,
   briefItems,
   briefPoints,
@@ -294,14 +296,58 @@ describe('briefPoints', () => {
 })
 
 describe('briefAgentRefusal', () => {
-  it('refuses Hatfield, and Claude Code from a profile with arguments', () => {
-    expect(briefAgentRefusal('hatfield', { args: [] })).toMatch(
-      /^Brief me isn’t available with Hatfield/
+  const claude: BriefAgentSelection = {
+    provider: 'claude',
+    enabled: true,
+    profile: { executable: 'claude', args: [], env: {} },
+    model: 'haiku',
+    effort: 'medium'
+  }
+  const hatfield: BriefAgentSelection = { ...claude, provider: 'hatfield', model: '', effort: '' }
+
+  it('lets Claude Code from a profile without arguments run, and refuses one with arguments', () => {
+    expect(briefAgentRefusal(claude, true)).toBeNull()
+    expect(
+      briefAgentRefusal(
+        { ...claude, profile: { ...claude.profile, args: ['--add-dir', '/tmp'] } },
+        true
+      )
+    ).toMatch(/^Brief me runs Claude Code only from a launch profile without arguments/)
+  })
+
+  it('names the selected agent when it is off or its profile can’t be used, before anything else', () => {
+    expect(briefAgentRefusal({ ...claude, enabled: false }, true)).toMatch(
+      /^Claude Code is turned off in Settings/
     )
-    expect(briefAgentRefusal('claude', { args: ['--add-dir', '/tmp'] })).toMatch(
-      /^Brief me runs Claude Code only from a launch profile without arguments/
+    expect(briefAgentRefusal({ ...hatfield, enabled: false }, true)).toMatch(
+      /^Hatfield is turned off in Settings/
     )
-    expect(briefAgentRefusal('claude', { args: [] })).toBeNull()
+    expect(briefAgentRefusal(claude, false)).toMatch(/^The Claude Code launch profile/)
+    expect(briefAgentRefusal(hatfield, false)).toMatch(/^The Hatfield launch profile/)
+  })
+
+  it('says Hatfield can’t keep a brief isolated yet, whatever its profile', () => {
+    expect(briefAgentRefusal(hatfield, true)).toMatch(/^Brief me isn’t available with Hatfield/)
+  })
+})
+
+const settings = (changes: Partial<Settings> = {}): Settings => ({
+  ...DEFAULT_SETTINGS,
+  'chat.provider': 'claude',
+  ...changes
+})
+
+describe('BriefAgentRevision', () => {
+  it('counts the selected agent turned off and on again twice, and other settings not at all', () => {
+    const revision = new BriefAgentRevision()
+    expect(revision.saw(settings())).toBe(false)
+    expect(
+      revision.saw(settings({ 'agents.hatfield.enabled': false, 'terminal.fontSize': 20 }))
+    ).toBe(false)
+    expect(revision.value).toBe(0)
+    expect(revision.saw(settings({ 'agents.claude.enabled': false }))).toBe(true)
+    expect(revision.saw(settings())).toBe(true)
+    expect(revision.value).toBe(2)
   })
 })
 

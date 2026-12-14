@@ -144,15 +144,18 @@ type OneTurnAgent = { command: ChatAgentCommand; cwd: string }
 
 /**
  * Starts the agent, has it answer one prompt and stops it: nothing runs between turns.
- * Cancelling `signal` returns at once, `cancelled`, without waiting for the agent. Hatfield gets
- * the diffs in its prompt instead of the file_diff tool, which it can't be offered.
+ * Cancelling `signal` returns at once, `cancelled`, without waiting for the agent; so does
+ * cancelling `setup`, but only until the prompt is sent. Hatfield gets the diffs in its prompt
+ * instead of the file_diff tool, which it can't be offered.
  */
 export async function runOneTurn(
   { command, cwd }: OneTurnAgent,
   turn: AgentTurn,
-  signal: AbortSignal
+  signal: AbortSignal,
+  setup?: AbortSignal
 ): Promise<AgentReply> {
-  if (signal.aborted) return STOPPED
+  const stopped = (): boolean => signal.aborted || setup?.aborted === true
+  if (stopped()) return STOPPED
   const agentProvider = turn.purpose === 'commit-message' ? turn.provider : 'claude'
   const toolFree = turn.purpose === 'attention-brief'
   const refused = new AbortController()
@@ -196,10 +199,19 @@ export async function runOneTurn(
   const stop = new Promise<typeof STOP>((resolve) =>
     signal.addEventListener('abort', () => resolve(STOP), { once: true })
   )
+  const setupStop = new Promise<typeof STOP>((resolve) =>
+    setup?.addEventListener('abort', () => resolve(STOP), { once: true })
+  )
   /** The request's outcome, or the agent's exit when it went away under it; a stop wins over both. */
-  const step = async <T>(request: Promise<T>): Promise<T | typeof STOP> => {
+  const step = async <T>(request: Promise<T>, prompted = false): Promise<T | typeof STOP> => {
     try {
-      return await Promise.race([request, exited, stop, calledTool])
+      return await Promise.race([
+        request,
+        exited,
+        stop,
+        calledTool,
+        ...(prompted ? [] : [setupStop])
+      ])
     } catch (error) {
       if (process.connectionLost.aborted) await Promise.race([exited, stop])
       throw error
@@ -267,12 +279,15 @@ export async function runOneTurn(
     }
     if (toolFree)
       for (const [configId, value] of wanted) requireSetting(options, configId, value, true)
+    // A stop that came with the last answer still keeps the prompt from being sent.
+    if (stopped()) return STOPPED
     sessionId = session.sessionId
     const response = await step(
       agent.request('session/prompt', {
         sessionId,
         prompt: [{ type: 'text', text: turn.prompt }]
-      })
+      }),
+      true
     )
     return response === STOP ? STOPPED : { stopReason: response.stopReason, text }
   } finally {
