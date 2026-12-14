@@ -23,6 +23,9 @@ const CLOCK_MS = 60_000
 
 export type QueueSection = AttentionGroup | 'set-aside'
 
+/** The GitHub view's two destinations: the queue of what needs the user, and the overview. */
+export type GitHubDestination = 'attention' | 'repositories'
+
 /** The last Reviewed or Snooze, which Undo takes back. */
 type TriageUndo = { account: GitHubAccount; key: string; title: string; done: string }
 
@@ -34,6 +37,8 @@ type GitHubAttentionState = {
   error: string | null
   /** Why the last Reviewed, Snooze or Undo didn't happen. */
   notice: string | null
+  destination: GitHubDestination
+  /** Shared by both destinations; the filter, search and selection are Attention's own. */
   scope: QueueScope
   filter: ItemFilter
   query: string
@@ -79,6 +84,7 @@ type GitHubAttentionState = {
     pinned: boolean
   ) => Promise<PinResult | null>
   tick: (now: number) => void
+  setDestination: (destination: GitHubDestination) => void
   setScope: (scope: QueueScope) => void
   setFilter: (filter: ItemFilter) => void
   setQuery: (query: string) => void
@@ -118,7 +124,9 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     const { scope, selected, expanded, undo } = get()
     const repositories = sources.flatMap((source) => [
       ...source.items.map(repositoryOf),
-      ...source.incoming.repositories.map((each) => `${source.account.host}/${each.repository}`)
+      ...source.incoming.repositories.map((each) => `${source.account.host}/${each.repository}`),
+      // Repositories lists every owned repository, also those Attention has nothing from.
+      ...source.incoming.owned.map((each) => `${source.account.host}/${each.repository}`)
     ])
     set({
       view,
@@ -170,6 +178,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     refreshing: false,
     error: null,
     notice: null,
+    destination: 'attention',
     scope: { kind: 'all' },
     filter: 'all',
     query: '',
@@ -316,6 +325,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       return result
     },
     tick: (now) => set({ now }),
+    setDestination: (destination) => set({ destination }),
     setScope: (scope) => set({ scope }),
     setFilter: (filter) => set({ filter }),
     setQuery: (query) => set({ query }),

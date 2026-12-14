@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { FilesPanel } from '@/components/files/FilesPanel'
-import { AttentionQueue } from '@/components/github/AttentionQueue'
+import { GitHubMain } from '@/components/github/GitHubMain'
 import { GitHubPanel } from '@/components/github/GitHubPanel'
 import { GitMainEmpty } from '@/components/git/GitMainEmpty'
 import { GitPanel } from '@/components/git/GitPanel'
@@ -82,10 +82,10 @@ export const SHELL_VIEWS: readonly ShellView[] = [
   {
     id: 'github',
     label: 'GitHub',
-    description: 'Your open pull requests, incoming issues and who has to act',
+    description: 'Your open pull requests, incoming issues, and your repositories’ health',
     Icon: GitPullRequest,
     Panel: GitHubPanel,
-    Main: AttentionQueue,
+    Main: GitHubMain,
     mainPlaceholder: ''
   }
 ]

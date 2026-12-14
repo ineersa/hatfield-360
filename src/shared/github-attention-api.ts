@@ -61,6 +61,10 @@ export type AttentionChecks = {
   total: number
   /** The head commit has more checks than were read. */
   partial: boolean
+  /** How many checks read passed: a rollup's success with none of them may be only skipped checks. */
+  passed: number
+  /** Failing only because checks were cancelled: every check read that didn't pass, all read. */
+  cancelled: boolean
 }
 
 /** What every entry of the queue has, pull request or issue. */

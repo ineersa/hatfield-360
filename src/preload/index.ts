@@ -22,6 +22,7 @@ import { SHELL_LAYOUT_CHANNELS } from '../shared/shell-layout-api'
 import { BRANCH_CHANNELS } from '../shared/branch-api'
 import { STASH_CHANNELS } from '../shared/stash-api'
 import { TASK_BOARD_CHANNELS } from '../shared/task-board-api'
+import { REPOSITORY_HEALTH_CHANNELS } from '../shared/repository-health-api'
 import { REVIEW_CHANNELS } from '../shared/review-api'
 import { GITHUB_ATTENTION_CHANNELS } from '../shared/github-attention-api'
 import { COMMIT_MESSAGE_CHANNELS } from '../shared/commit-message-api'
@@ -162,6 +163,8 @@ const desktopApi: DesktopApi = {
   dropStash: (root, id) => ipcRenderer.invoke(STASH_CHANNELS.drop, root, id),
   repositoryReview: (root) => ipcRenderer.invoke(REVIEW_CHANNELS.repository, root),
   listPullRequests: (root) => ipcRenderer.invoke(REVIEW_CHANNELS.pullRequests, root),
+  readRepositoryHealth: () => ipcRenderer.invoke(REPOSITORY_HEALTH_CHANNELS.read),
+  refreshRepositoryHealth: () => ipcRenderer.invoke(REPOSITORY_HEALTH_CHANNELS.refresh),
   readAttention: () => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.read),
   refreshAttention: () => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.refresh),
   triageAttention: (request) => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.triage, request),

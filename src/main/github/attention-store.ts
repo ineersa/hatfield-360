@@ -551,6 +551,61 @@ export async function trackedTaskSources(): Promise<PinnedTaskSource[]> {
   )
 }
 
+/** The repositories whose default branches an account's Repositories view reads, and `gh`. */
+export type HealthTargets =
+  | { status: 'no-gh' }
+  | { status: 'signed-out' }
+  | { status: 'failed'; message: string }
+  | {
+      status: 'ready'
+      gh: string
+      accounts: { account: GitHubAccount; repositories: string[] }[]
+    }
+
+/**
+ * For each account gh confirms now, the repositories it pins, then those it owns (most recently
+ * updated first), each once: archived ones have no default branch to judge. Asks GitHub only who
+ * is signed in; what discovery last found is reused.
+ */
+export async function healthTargets(): Promise<HealthTargets> {
+  await Promise.allSettled(refreshing.values())
+  const gh = await findGh(homedir())
+  if (gh === null) return { status: 'no-gh' }
+  const signedIn = await signedInAccounts(gh)
+  if ('failed' in signedIn) return { status: 'failed', message: signedIn.failed }
+  if (signedIn.length === 0) return { status: 'signed-out' }
+  const states = await load()
+  return {
+    status: 'ready',
+    gh,
+    accounts: signedIn.map((account) => {
+      const state = stateFor(states, account)
+      const archived = new Set([
+        ...state.incoming.owned
+          .filter((each) => each.archived)
+          .map((each) => each.repository.toLowerCase()),
+        ...Object.entries(state.incoming.repositories)
+          .filter(([, each]) => each.excluded === 'archived')
+          .map(([key]) => key)
+      ])
+      const names = [
+        ...state.pins.map((pin) => pin.repository),
+        ...state.incoming.owned.map((each) => each.repository)
+      ].filter((name) => safeRepository(name) && !archived.has(name.toLowerCase()))
+      const seen = new Set<string>()
+      return {
+        account,
+        repositories: names.filter((name) => {
+          const key = name.toLowerCase()
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
+      }
+    })
+  }
+}
+
 /** One listed issue's whole body and latest comments, read for the account gh confirms now. */
 export async function readIssueDetails(request: unknown): Promise<IssueDetailsResult> {
   const account = requestAccount(request)
