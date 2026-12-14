@@ -326,8 +326,13 @@ describe('briefAgentRefusal', () => {
     expect(briefAgentRefusal(hatfield, false)).toMatch(/^The Hatfield launch profile/)
   })
 
-  it('says Hatfield can’t keep a brief isolated yet, whatever its profile', () => {
-    expect(briefAgentRefusal(hatfield, true)).toMatch(/^Brief me isn’t available with Hatfield/)
+  it('lets Hatfield on with a usable profile run, its arguments included: it is asked about isolation itself', () => {
+    expect(
+      briefAgentRefusal(
+        { ...hatfield, profile: { ...hatfield.profile, args: ['--profile', 'work'] } },
+        true
+      )
+    ).toBeNull()
   })
 })
 

@@ -217,6 +217,32 @@ describe.skipIf(process.platform === 'win32')('an agent started without gh’s c
     return { home, cwd, script }
   }
 
+  it('gets none from the app, the Hatfield profile or a startup file, and runs with --tools=none', async () => {
+    await withRoot(async (root) => {
+      const { home, cwd, script } = await prepared(root)
+      const command = hatfieldAgentCommand(
+        {
+          executable: process.execPath,
+          args: [script],
+          env: { GH_ENTERPRISE_TOKEN: 'from-profile' }
+        },
+        cwd,
+        '1.0.0',
+        BASH,
+        ['--tools=none'],
+        GITHUB_AUTH_ENV
+      )
+      expect(Object.keys(command.env).filter((name) => GITHUB_AUTH_ENV.includes(name))).toEqual([])
+      const { stdout, code } = await run(command.file, command.args, {
+        cwd,
+        env: { ...command.env, HOME: home, GITHUB_ENTERPRISE_TOKEN: 'from-app' },
+        input: ''
+      })
+      expect(code).toBe(0)
+      expect(JSON.parse(stdout)).toEqual({ args: ['acp', '--temporary', '--tools=none'], env: [] })
+    })
+  })
+
   it('gets none from the app, the Claude profile or a startup file', async () => {
     await withRoot(async (root) => {
       const { home, cwd, script } = await prepared(root)

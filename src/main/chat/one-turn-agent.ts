@@ -1,4 +1,5 @@
 import {
+  type InitializeResponse,
   McpOverAcpProvider,
   type RequestPermissionResponse
 } from '@agentclientprotocol/sdk/unstable'
@@ -7,7 +8,11 @@ import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import type { ChatConfigId, ChatConfigOption } from '../../shared/chat-agent-api'
 import { isPlainObject } from '../../shared/plain-object'
-import type { CommitMessageProvider } from '../../shared/settings-api'
+import {
+  CHAT_PROVIDERS,
+  type ChatProvider,
+  type CommitMessageProvider
+} from '../../shared/settings-api'
 import {
   type AcpAgentProcess,
   requireHatfieldSystemPrompt,
@@ -15,7 +20,12 @@ import {
   stopAcpAgent
 } from './acp-agent-process'
 import type { ChatAgentCommand } from './chat-agent-launch'
-import { hatfieldSessionRequest, newSessionRequest, READ_TOOLS } from './chat-session-options'
+import {
+  hatfieldBriefSessionRequest,
+  hatfieldSessionRequest,
+  newSessionRequest,
+  READ_TOOLS
+} from './chat-session-options'
 import { chatConfigOptions } from './chat-session-updates'
 
 const FILE_DIFF_TOOL = 'file_diff'
@@ -31,8 +41,8 @@ const CANCELLED: RequestPermissionResponse = { outcome: { outcome: 'cancelled' }
 /**
  * What one turn takes: the prompt, the settings it runs on, and what it may use. A commit message
  * may ask for a file's diff, and may run on Hatfield; hunk answers run on Claude Code and may read
- * the repository. An Attention brief runs on Claude Code too, may use nothing at all, and runs
- * only on the model and effort chosen.
+ * the repository. An Attention brief runs on the chat agent (Hatfield only when it promises an
+ * isolated session), may use nothing at all, and runs only on the model and effort chosen.
  */
 export type AgentTurn = {
   prompt: string
@@ -45,7 +55,7 @@ export type AgentTurn = {
       diff: (path: string) => Promise<string>
     }
   | { purpose: 'hunk-answers' }
-  | { purpose: 'attention-brief' }
+  | { purpose: 'attention-brief'; provider: ChatProvider }
 )
 
 /** How the agent ended the turn, and the text it answered with. */
@@ -124,20 +134,45 @@ const TOOL_CALLED = 'The agent tried to use a tool, so the turn was stopped and 
  * doesn't run on it once set: the turn never runs on another model or effort.
  */
 function requireSetting(
+  provider: ChatProvider,
   options: ChatConfigOption[],
   configId: ChatConfigId,
   value: string,
   applied: boolean
 ): void {
+  // Hatfield's settings left empty mean its own default; Claude Code's always name one.
+  if (provider === 'hatfield' && value === '') return
   const option = options.find((each) => each.id === configId)
   if (
     applied ? option?.currentValue === value : option?.options.some((each) => each.value === value)
   )
     return
+  const name = CHAT_PROVIDERS.find(({ value: each }) => each === provider)?.name ?? provider
   throw new TurnRefused(
-    `Claude Code can’t run on the chat ${configId} "${value}" from Settings, so nothing was sent. Choose another in Settings.`
+    `${name} can’t run on the chat ${configId} chosen in Settings, so nothing was sent. Choose another in Settings.`
   )
 }
+
+/** The only extension field an isolated Hatfield sets on its override capability. */
+const HATFIELD_ISOLATION = 'hatfield.isolation'
+
+/**
+ * Whether Hatfield promises an isolated session: its override system prompt mode carries
+ * `_meta["hatfield.isolation"]` exactly `{"version": 1}`. Then a session gets only the client's
+ * instructions and prompt: none of Hatfield's own context, tools, extensions or history. Anything
+ * else (append only, an override without it, another shape or version) is no promise.
+ */
+export function hatfieldIsolated(initialized: InitializeResponse): boolean {
+  const { _meta: meta = null } =
+    initialized.agentCapabilities?.sessionCapabilities?.systemPrompt?.mode?.override ?? {}
+  const isolation = isPlainObject(meta) ? meta[HATFIELD_ISOLATION] : undefined
+  return (
+    isPlainObject(isolation) && Object.keys(isolation).length === 1 && isolation['version'] === 1
+  )
+}
+
+const HATFIELD_NOT_ISOLATED =
+  'This Hatfield can’t promise a brief session without its own instructions, tools or history, so nothing was sent. Update Hatfield, or choose Claude Code as the chat agent in Settings.'
 
 /** The agent to start: its command and its folder. */
 type OneTurnAgent = { command: ChatAgentCommand; cwd: string }
@@ -156,7 +191,10 @@ export async function runOneTurn(
 ): Promise<AgentReply> {
   const stopped = (): boolean => signal.aborted || setup?.aborted === true
   if (stopped()) return STOPPED
-  const agentProvider = turn.purpose === 'commit-message' ? turn.provider : 'claude'
+  const agentProvider =
+    turn.purpose === 'commit-message' || turn.purpose === 'attention-brief'
+      ? turn.provider
+      : 'claude'
   const toolFree = turn.purpose === 'attention-brief'
   const refused = new AbortController()
   const calledTool = new Promise<never>((_resolve, reject) =>
@@ -226,7 +264,10 @@ export async function runOneTurn(
       })
     )
     if (initialized === STOP) return STOPPED
-    if (agentProvider === 'hatfield') requireHatfieldSystemPrompt(initialized)
+    // A brief never runs on a Hatfield that only appends to its own instructions.
+    if (toolFree && agentProvider === 'hatfield') {
+      if (!hatfieldIsolated(initialized)) throw new TurnRefused(HATFIELD_NOT_ISOLATED)
+    } else if (agentProvider === 'hatfield') requireHatfieldSystemPrompt(initialized)
     const mcpServers =
       turn.purpose === 'commit-message' && agentProvider !== 'hatfield'
         ? [
@@ -239,20 +280,22 @@ export async function runOneTurn(
     const session = await step(
       agent.request(
         'session/new',
-        agentProvider === 'hatfield'
-          ? hatfieldSessionRequest({
-              cwd,
-              additionalDirectories: [],
-              instructions: '',
-              purpose: 'commit-message'
-            })
-          : newSessionRequest({
-              cwd,
-              additionalDirectories: [],
-              instructions: '',
-              mcpServers,
-              purpose: turn.purpose
-            })
+        agentProvider === 'hatfield' && toolFree
+          ? hatfieldBriefSessionRequest(cwd)
+          : agentProvider === 'hatfield'
+            ? hatfieldSessionRequest({
+                cwd,
+                additionalDirectories: [],
+                instructions: '',
+                purpose: 'commit-message'
+              })
+            : newSessionRequest({
+                cwd,
+                additionalDirectories: [],
+                instructions: '',
+                mcpServers,
+                purpose: turn.purpose
+              })
       )
     )
     if (session === STOP) return STOPPED
@@ -262,7 +305,7 @@ export async function runOneTurn(
       ['effort', turn.effort]
     ]
     for (const [configId, value] of wanted) {
-      if (toolFree) requireSetting(options, configId, value, false)
+      if (toolFree) requireSetting(agentProvider, options, configId, value, false)
       const option = options.find((each) => each.id === configId)
       if (!option || option.currentValue === value) continue
       // A value the agent doesn't offer leaves its own default.
@@ -278,7 +321,8 @@ export async function runOneTurn(
       options = chatConfigOptions(response.configOptions)
     }
     if (toolFree)
-      for (const [configId, value] of wanted) requireSetting(options, configId, value, true)
+      for (const [configId, value] of wanted)
+        requireSetting(agentProvider, options, configId, value, true)
     // A stop that came with the last answer still keeps the prompt from being sent.
     if (stopped()) return STOPPED
     sessionId = session.sessionId

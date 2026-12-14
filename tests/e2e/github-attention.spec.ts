@@ -174,14 +174,18 @@ test('Brief me refuses, before reading GitHub, a selected agent that is off or c
             "window.desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '', basis: '' })"
           )
 
-        // Only the selected agent counts: Claude Code off is no matter while Hatfield is selected.
+        // Only the selected agent counts: with Claude Code off, Hatfield with arguments goes on to
+        // GitHub (which, without gh, has nothing to brief); no agent starts for a preview.
         await settingsWritten(page, 'agents.claude.enabled', false)
         await settingsWritten(page, 'chat.provider', 'hatfield')
+        await settingsWritten(page, 'agents.hatfield', {
+          executable: 'hatfield',
+          args: ['--synthetic-flag'],
+          env: {}
+        })
         expect(await preview()).toEqual({
           status: 'unavailable',
-          message: expect.stringMatching(
-            /^Brief me isn’t available with Hatfield as the chat agent/
-          )
+          message: 'gh isn’t signed in, so there is nothing to brief.'
         })
         await settingsWritten(page, 'agents.hatfield.enabled', false)
         expect(await preview()).toEqual({

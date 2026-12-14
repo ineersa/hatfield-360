@@ -13,9 +13,14 @@ import {
 import type { ItemFilter } from '../../shared/github-attention'
 import { isPlainObject } from '../../shared/plain-object'
 import { type BriefAgentSelection, briefAgentOf, sameBriefAgent } from '../../shared/github-brief'
-import { CHAT_PROVIDERS, type Settings } from '../../shared/settings-api'
+import { CHAT_PROVIDERS, type ChatProvider, type Settings } from '../../shared/settings-api'
+import type { AgentProfile } from '../../shared/agent-api'
 import { agentsStopped } from '../chat/acp-agent-process'
-import { claudeAgentCommand } from '../chat/chat-agent-launch'
+import {
+  type ChatAgentCommand,
+  claudeAgentCommand,
+  hatfieldAgentCommand
+} from '../chat/chat-agent-launch'
 import { runOneTurn, TurnRefused } from '../chat/one-turn-agent'
 import {
   BriefAgentRevision,
@@ -175,8 +180,33 @@ async function preview(sender: Electron.WebContents, raw: unknown): Promise<Brie
 }
 
 /** Fixed words for an agent that failed: its own message could quote paths, settings or tokens. */
-const AGENT_FAILED =
-  'Claude Code couldn’t write the brief. Check that it is installed and logged in (run claude in a terminal and use /login), and the Claude launch profile in Settings.'
+const AGENT_FAILED: Record<ChatProvider, string> = {
+  claude:
+    'Claude Code couldn’t write the brief. Check that it is installed and logged in (run claude in a terminal and use /login), and the Claude launch profile in Settings.',
+  hatfield:
+    'Hatfield couldn’t write the brief. Check that it is installed and can reach its model, and the Hatfield launch profile in Settings.'
+}
+
+/**
+ * The selected agent's command from its launch profile, executable and arguments as Settings have
+ * them, without gh's credentials. Hatfield runs temporary and without tools.
+ */
+async function briefCommand(
+  provider: ChatProvider,
+  profile: AgentProfile,
+  cwd: string
+): Promise<ChatAgentCommand> {
+  return provider === 'hatfield'
+    ? hatfieldAgentCommand(
+        profile,
+        cwd,
+        app.getVersion(),
+        undefined,
+        ['--tools=none'],
+        GITHUB_AUTH_ENV
+      )
+    : claudeAgentCommand(profile, cwd, app.getVersion(), app.getPath('userData'), GITHUB_AUTH_ENV)
+}
 
 const STOPPED: Partial<Record<string, string>> = {
   refusal: 'The model declined to write the brief.',
@@ -185,9 +215,10 @@ const STOPPED: Partial<Record<string, string>> = {
 }
 
 /**
- * Sends the preview to Claude Code from its launch profile in Settings, in an empty folder of its
- * own, with no tool and without gh's credentials. The profile is read for the launch itself;
- * `revision` proves it is the agent the user confirmed.
+ * Sends the preview to the selected chat agent from its launch profile in Settings, in an empty
+ * folder of its own, with no tool and without gh's credentials; Hatfield only once it promises an
+ * isolated session. The profile is read for the launch itself; `revision` proves it is the agent
+ * the user confirmed.
  */
 async function brief(
   sender: Electron.WebContents,
@@ -195,8 +226,6 @@ async function brief(
   { stop, setup }: { stop: AbortSignal; setup: AbortSignal }
 ): Promise<BriefResult> {
   const { provider, model, effort } = shown.agent
-  // Until Hatfield can promise an isolated session, nothing but Claude Code is ever started.
-  if (provider !== 'claude') return { status: 'changed' }
   const cwd = await mkdtemp(join(tmpdir(), 'hatfield-360-brief-'))
   try {
     const profile = await settingsStore.agentProfile(provider).catch(() => null)
@@ -205,20 +234,14 @@ async function brief(
     if (profile === null)
       return {
         status: 'failed',
-        message: briefAgentRefusal(shown.agent, false) ?? AGENT_FAILED
+        message: briefAgentRefusal(shown.agent, false) ?? AGENT_FAILED[provider]
       }
     if (!sameBriefAgent({ ...shown.agent, profile }, shown.agent)) return { status: 'changed' }
-    const command = await claudeAgentCommand(
-      profile,
-      cwd,
-      app.getVersion(),
-      app.getPath('userData'),
-      GITHUB_AUTH_ENV
-    )
+    const command = await briefCommand(provider, profile, cwd)
     if (setup.aborted || agentRevision.value !== shown.revision) return { status: 'changed' }
     const reply = await runOneTurn(
       { command, cwd },
-      { purpose: 'attention-brief', prompt: briefPrompt(shown.items), model, effort },
+      { purpose: 'attention-brief', provider, prompt: briefPrompt(shown.items), model, effort },
       stop,
       setup
     )
@@ -243,7 +266,7 @@ async function brief(
     if (setup.aborted) return { status: 'changed' }
     return {
       status: 'failed',
-      message: error instanceof TurnRefused ? error.message : AGENT_FAILED
+      message: error instanceof TurnRefused ? error.message : AGENT_FAILED[provider]
     }
   } finally {
     // The agent's folder goes once the agent has exited.

@@ -22,9 +22,10 @@ export const GITHUB_AUTH_ENV: readonly string[] = [
 
 /**
  * Why a brief can't run on the chat agent selected in Settings, or null when it can; only that agent
- * is looked at. It must be on with a usable profile. Hatfield adds its own instruction files to
- * every session, and a Claude Code profile's arguments could add folders, tools, servers or
- * instructions: a brief must have none of them.
+ * is looked at. It must be on with a usable profile. A Claude Code profile's arguments could add
+ * folders, tools, servers or instructions, which a brief must have none of. Hatfield's arguments go
+ * before `acp --temporary --tools=none`; whether it keeps a session isolated is asked of Hatfield
+ * itself when the brief is sent.
  */
 export function briefAgentRefusal(
   selection: BriefAgentSelection,
@@ -36,9 +37,7 @@ export function briefAgentRefusal(
     return `${name} is turned off in Settings, so nothing was sent. Turn it on, or choose another chat agent in Settings.`
   if (!profileUsable)
     return `The ${name} launch profile in settings.json can’t be used, so nothing was sent. Fix it in Settings.`
-  if (selection.provider === 'hatfield')
-    return 'Brief me isn’t available with Hatfield as the chat agent yet: Hatfield adds its own instruction files to every session, so a brief couldn’t be kept to the items shown. Nothing was sent.'
-  return selection.profile.args.length > 0
+  return selection.provider === 'claude' && selection.profile.args.length > 0
     ? 'Brief me runs Claude Code only from a launch profile without arguments, since arguments could give it folders, tools, servers or instructions. Nothing was sent. The profile is in Settings → Agent launch profiles.'
     : null
 }
