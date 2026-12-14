@@ -8,7 +8,7 @@ import type {
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { type GhRun, runGh, SIGNED_OUT_EXIT } from '../git/review'
-import { githubText } from './github-text'
+import { githubText, safeRepository } from './github-text'
 import {
   carriedOver,
   incomingIssues,
@@ -19,7 +19,6 @@ import {
   OWNED_MAX_PAGES,
   OWNED_QUERY,
   ownedPage,
-  safeRepository,
   storedRepository
 } from './incoming-issues'
 

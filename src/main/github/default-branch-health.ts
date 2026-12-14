@@ -6,8 +6,7 @@ import type {
   LatestRelease,
   RepositoryHealth
 } from '../../shared/repository-health-api'
-import { githubText } from './github-text'
-import { safeRepository } from './incoming-issues'
+import { githubText, safeRepository } from './github-text'
 import { connection, kept, type Shape } from './pull-request-attention'
 
 /** Repositories per request, and checks read on each HEAD: past these, the rollup still counts them. */

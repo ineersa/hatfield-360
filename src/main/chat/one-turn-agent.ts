@@ -31,7 +31,8 @@ const CANCELLED: RequestPermissionResponse = { outcome: { outcome: 'cancelled' }
 /**
  * What one turn takes: the prompt, the settings it runs on, and what it may use. A commit message
  * may ask for a file's diff, and may run on Hatfield; hunk answers run on Claude Code and may read
- * the repository.
+ * the repository. An Attention brief runs on Claude Code too, may use nothing at all, and runs
+ * only on the model and effort chosen.
  */
 export type AgentTurn = {
   prompt: string
@@ -44,6 +45,7 @@ export type AgentTurn = {
       diff: (path: string) => Promise<string>
     }
   | { purpose: 'hunk-answers' }
+  | { purpose: 'attention-brief' }
 )
 
 /** How the agent ended the turn, and the text it answered with. */
@@ -109,7 +111,33 @@ function diffServer(diff: (path: string) => Promise<string>): ReturnType<typeof 
 const allowed = (turn: AgentTurn, tool: unknown): boolean =>
   turn.purpose === 'commit-message'
     ? tool === FILE_DIFF_CALL
-    : typeof tool === 'string' && READ_TOOLS.includes(tool)
+    : turn.purpose === 'hunk-answers' && typeof tool === 'string' && READ_TOOLS.includes(tool)
+
+/** Why the app itself refused a turn, in its own words: fit to show as it is. */
+export class TurnRefused extends Error {}
+
+/** A tool-free turn whose agent calls a tool anyway is not trusted with the rest of it. */
+const TOOL_CALLED = 'The agent tried to use a tool, so the turn was stopped and its answer dropped.'
+
+/**
+ * The setting a tool-free turn must run on, refused when the agent doesn't offer it, or (`applied`)
+ * doesn't run on it once set: the turn never runs on another model or effort.
+ */
+function requireSetting(
+  options: ChatConfigOption[],
+  configId: ChatConfigId,
+  value: string,
+  applied: boolean
+): void {
+  const option = options.find((each) => each.id === configId)
+  if (
+    applied ? option?.currentValue === value : option?.options.some((each) => each.value === value)
+  )
+    return
+  throw new TurnRefused(
+    `Claude Code can’t run on the chat ${configId} "${value}" from Settings, so nothing was sent. Choose another in Settings.`
+  )
+}
 
 /** The agent to start: its command and its folder. */
 type OneTurnAgent = { command: ChatAgentCommand; cwd: string }
@@ -126,6 +154,14 @@ export async function runOneTurn(
 ): Promise<AgentReply> {
   if (signal.aborted) return STOPPED
   const agentProvider = turn.purpose === 'commit-message' ? turn.provider : 'claude'
+  const toolFree = turn.purpose === 'attention-brief'
+  const refused = new AbortController()
+  const calledTool = new Promise<never>((_resolve, reject) =>
+    refused.signal.addEventListener('abort', () => reject(new TurnRefused(TOOL_CALLED)), {
+      once: true
+    })
+  )
+  calledTool.catch(() => undefined)
   const provider = new McpOverAcpProvider()
   let sessionId: string | null = null
   let text = ''
@@ -135,6 +171,11 @@ export async function runOneTurn(
       .onNotification('session/update', ({ params }) => {
         const { update } = params
         if (
+          toolFree &&
+          (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
+        )
+          refused.abort()
+        if (
           params.sessionId === sessionId &&
           update.sessionUpdate === 'agent_message_chunk' &&
           update.content.type === 'text'
@@ -143,6 +184,7 @@ export async function runOneTurn(
       })
       // Only the turn's own tools exist in the session: they may run, nothing else.
       .onRequest('session/request_permission', ({ params }) => {
+        if (toolFree) refused.abort()
         if (params.sessionId !== sessionId) return CANCELLED
         if (!allowed(turn, toolName(params.toolCall))) return CANCELLED
         const allow = params.options.find((option) => option.kind === 'allow_once')
@@ -157,7 +199,7 @@ export async function runOneTurn(
   /** The request's outcome, or the agent's exit when it went away under it; a stop wins over both. */
   const step = async <T>(request: Promise<T>): Promise<T | typeof STOP> => {
     try {
-      return await Promise.race([request, exited, stop])
+      return await Promise.race([request, exited, stop, calledTool])
     } catch (error) {
       if (process.connectionLost.aborted) await Promise.race([exited, stop])
       throw error
@@ -208,6 +250,7 @@ export async function runOneTurn(
       ['effort', turn.effort]
     ]
     for (const [configId, value] of wanted) {
+      if (toolFree) requireSetting(options, configId, value, false)
       const option = options.find((each) => each.id === configId)
       if (!option || option.currentValue === value) continue
       // A value the agent doesn't offer leaves its own default.
@@ -222,6 +265,8 @@ export async function runOneTurn(
       if (response === STOP) return STOPPED
       options = chatConfigOptions(response.configOptions)
     }
+    if (toolFree)
+      for (const [configId, value] of wanted) requireSetting(options, configId, value, true)
     sessionId = session.sessionId
     const response = await step(
       agent.request('session/prompt', {

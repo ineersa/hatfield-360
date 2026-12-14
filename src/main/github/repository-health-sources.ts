@@ -6,8 +6,7 @@ import {
   type RepositoryHealthSource
 } from '../../shared/repository-health-api'
 import { keptRepository, repositoryHealth } from './default-branch-health'
-import { githubText } from './github-text'
-import { safeRepository } from './incoming-issues'
+import { githubText, safeRepository } from './github-text'
 import { problemValue } from './incoming-sources'
 
 /** A repository as last read: GitHub's answer kept, so a cached one is checked like a fresh one. */

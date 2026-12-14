@@ -12,13 +12,17 @@ import {
   useAttentionView,
   useGitHubAttentionStore
 } from '@/state/github-attention-store'
+import { useGitHubBriefStore } from '@/state/github-brief-store'
 import {
   counted,
   type ItemFilter,
   queueGroups,
-  type QueueEntry
+  type QueueEntry,
+  type QueueGroups
 } from '../../../../shared/github-attention'
 import type { AttentionSource } from '../../../../shared/github-attention-api'
+import { briefBasis, briefEntries } from '../../../../shared/github-brief'
+import { AttentionBrief, BriefButton } from './AttentionBrief'
 import { AttentionRow } from './AttentionRow'
 
 const SECTIONS: { section: QueueSection; title: string }[] = [
@@ -211,6 +215,8 @@ function Unavailable(): React.JSX.Element | null {
   return null
 }
 
+const brief = (): void => void useGitHubBriefStore.getState().prepare()
+
 /**
  * The GitHub view's main area: the signed-in user's open pull requests, grouped by who has to act,
  * most pressing first. Rows expand in place; Reviewed and Snooze set one aside on this machine.
@@ -233,6 +239,9 @@ export function AttentionQueue(): React.JSX.Element {
   const rows = useRef(new Map<string, HTMLButtonElement>())
   const list = useRef<HTMLDivElement>(null)
   useAttentionView()
+
+  // Leaving the view ends its brief: main forgets the preview, and a late answer is dropped.
+  useEffect(() => () => useGitHubBriefStore.getState().close(), [])
 
   // A triage or Undo rendered: focus goes to the row it named, or to the list when that's gone.
   useEffect(() => {
@@ -284,6 +293,26 @@ export function AttentionQueue(): React.JSX.Element {
         ? 'Current workspace'
         : scope.repository.slice(scope.repository.indexOf('/') + 1)
 
+  // A brief is out of date judged on what it was asked for, not the filter, search or sections
+  // shown now.
+  const briefRequest = useGitHubBriefStore((state) => state.request)
+  // Where a source is, pull request or issue, whatever the filter and search hide.
+  const unfiltered = queueGroups(sources, scope, 'all', '', workspace, now)
+  const sectionOf = (key: string): QueueSection | undefined =>
+    SECTIONS.find(({ section }) => unfiltered[section].some((entry) => entry.item.key === key))
+      ?.section
+  const reveal = (key: string): void => {
+    const section = sectionOf(key)
+    if (section === undefined) return
+    const shown = (groupsNow: QueueGroups): boolean =>
+      groupsNow[section].some((entry) => entry.item.key === key)
+    // Each of the filter and the search is cleared only when it is what hides the item.
+    store().reveal(key, section, {
+      clearQuery: !shown(queueGroups(sources, scope, 'all', query, workspace, now)),
+      showAll: !shown(queueGroups(sources, scope, filter, '', workspace, now))
+    })
+  }
+
   const focusRow = (key: string): void => {
     store().select(key)
     rows.current.get(key)?.focus()
@@ -334,6 +363,7 @@ export function AttentionQueue(): React.JSX.Element {
             </Button>
           ))}
         </ButtonGroup>
+        {view?.status === 'ready' ? <BriefButton onBrief={brief} /> : null}
         <Button
           size="sm"
           variant="ghost"
@@ -375,6 +405,17 @@ export function AttentionQueue(): React.JSX.Element {
           </Notice>
         )}
         <Unavailable />
+        <AttentionBrief
+          basis={
+            briefRequest === null
+              ? ''
+              : briefBasis(sources, briefEntries(sources, briefRequest, workspace, now).entries)
+          }
+          now={now}
+          present={(key) => sectionOf(key) !== undefined}
+          onBrief={brief}
+          onReveal={reveal}
+        />
         {sources.map((source) => (
           <SourceNotices
             key={`${source.account.host} ${source.account.login}`}

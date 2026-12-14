@@ -25,8 +25,8 @@ import { findGh, originOnGitHub, runGh } from '../git/review'
 import { worktreeStore } from '../git/worktree-store'
 import type { PinnedTaskSource } from '../tasks/task-board'
 import { taskWorkflowSource } from '../tasks/task-workflow'
-import { githubText } from './github-text'
-import { ISSUE_DETAILS_QUERY, issueDetails, safeRepository } from './incoming-issues'
+import { githubText, safeRepository } from './github-text'
+import { ISSUE_DETAILS_QUERY, issueDetails } from './incoming-issues'
 import {
   incomingComplete,
   type IncomingState,
@@ -98,6 +98,14 @@ function marksOf(value: unknown): AttentionTriage['marks'] | null {
   return { responseAt, changeRequests, failingChecks, conflicting }
 }
 
+/** Whether `key` names an item of a repository on `host` that is kept: never one named like a credential. */
+function itemKey(key: string, host: string): boolean {
+  const name = /^([^#]+)#[1-9]\d*$/.exec(key)?.[1]
+  return (
+    name !== undefined && name.startsWith(`${host}/`) && safeRepository(name.slice(host.length + 1))
+  )
+}
+
 function triageOf(value: unknown): AttentionTriage | null {
   if (!isPlainObject(value)) return null
   const { action, until } = value
@@ -125,7 +133,7 @@ function accountStateOf(value: unknown): AccountState | null {
     return null
   const entries = Object.entries(triage).flatMap(([key, entry]) => {
     const parsed = triageOf(entry)
-    return parsed === null ? [] : [[key, parsed] as const]
+    return parsed === null || !itemKey(key, host) ? [] : [[key, parsed] as const]
   })
   // Pages kept by an earlier version are cut down to what this one keeps, and made safe again.
   const kept = pages.map(keptPage)
