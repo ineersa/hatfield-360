@@ -9,6 +9,7 @@ import {
   type GitHubAccount
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
+import { type CheckState, checksVerdict, runState, statusState } from './check-evidence'
 import { githubText, safeRepository } from './github-text'
 
 /** github.com and `<tenant>.ghe.com`, the hosts the Git view's pull request actions know too. */
@@ -17,6 +18,9 @@ export const knownHost = (host: string): boolean =>
 
 /** GitHub logins, with the underscore of managed users' ones. */
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
+
+/** A login as gh confirms them; one read back from a file must be one too. */
+export const knownLogin = (login: string): boolean => LOGIN.test(login)
 
 const UNREADABLE_ACCOUNTS = 'gh reported its accounts in a form this app does not know.'
 
@@ -40,7 +44,7 @@ export function confirmedAccounts(json: string): GitHubAccount[] | { failed: str
     const entry: unknown = entries.find((each) => isPlainObject(each) && each['active'] === true)
     if (!isPlainObject(entry)) return []
     const { login, state } = entry
-    if (state === 'success' && typeof login === 'string' && LOGIN.test(login))
+    if (state === 'success' && typeof login === 'string' && knownLogin(login))
       return [{ host, login }]
     unconfirmed = true
     return []
@@ -95,9 +99,6 @@ const ROLLUP_STATES: Record<string, AttentionChecks['state']> = {
   PENDING: 'running',
   EXPECTED: 'running'
 }
-
-const FAILED_RUNS = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE'])
-const FAILED_STATUSES = new Set(['FAILURE', 'ERROR'])
 
 /**
  * Text as the queue keeps and shows it: links without their query strings and fragments (signed
@@ -337,33 +338,42 @@ export function responsesOf(
 
 /** The head commit's checks and the ids of its failing ones. */
 function checksOf(rollup: unknown, head: string): (AttentionChecks & { ids: string[] }) | null {
-  if (rollup === null) return { state: 'none', failing: [], total: 0, partial: false, ids: [] }
+  if (rollup === null)
+    return { state: 'none', failing: [], total: 0, partial: false, verdict: 'none', ids: [] }
   if (!isPlainObject(rollup) || !text(rollup['state'])) return null
   const contexts = connection(rollup['contexts'])
   if (contexts === null) return null
   const failing: string[] = []
   const ids: string[] = []
+  const states: CheckState[] = []
   for (const node of contexts.nodes) {
     if (!isPlainObject(node)) return null
     if (node['__typename'] === 'CheckRun') {
       if (!id(node['databaseId']) || !text(node['name'])) return null
-      if (text(node['conclusion']) && FAILED_RUNS.has(node['conclusion'])) {
+      const conclusion = node['conclusion']
+      // The read asks no status: a run without a conclusion hasn't finished.
+      const state = runState(conclusion, conclusion !== null && conclusion !== undefined)
+      states.push(state)
+      if (state === 'failed') {
         failing.push(node['name'])
         ids.push(`run:${node['databaseId']}`)
       }
     } else if (node['__typename'] === 'StatusContext') {
       if (!text(node['id']) || !text(node['context']) || !text(node['state'])) return null
-      if (FAILED_STATUSES.has(node['state'])) {
+      const state = statusState(node['state'])
+      states.push(state)
+      if (state === 'failed') {
         failing.push(node['context'])
         ids.push(`status:${node['id']}:${String(node['createdAt'])}`)
       }
-    }
+    } else states.push('unknown')
   }
   const state = ROLLUP_STATES[rollup['state']]
   if (state === undefined) return null
   // Failing checks past those read still mark the commit, so a new push that fails comes back.
   if (state === 'failing' && ids.length === 0) ids.push(`head:${head}`)
-  return { state, failing, total: contexts.total, partial: contexts.more, ids }
+  const verdict = checksVerdict(rollup['state'], states, !contexts.more)
+  return { state, failing, total: contexts.total, partial: contexts.more, verdict, ids }
 }
 
 const latest = (responses: AttentionResponse[]): AttentionResponse | null =>

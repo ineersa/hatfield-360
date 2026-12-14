@@ -262,15 +262,17 @@ function AccountSources({
  */
 export function ManageSourcesDialog({
   open,
-  onOpenChange
+  onOpenChange,
+  sources,
+  workspace
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The accounts the panel shows: on Repositories, only those its read confirms. */
+  sources: readonly AttentionSource[]
+  workspace: readonly string[]
 }): React.JSX.Element {
-  const view = useGitHubAttentionStore((state) => state.view)
   const now = useGitHubAttentionStore((state) => state.now)
-  const sources = view?.status === 'ready' ? view.sources : []
-  const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-3xl">

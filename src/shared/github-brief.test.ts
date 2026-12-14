@@ -28,7 +28,7 @@ const pr = (
   quote: null,
   responses: [],
   responsesPartial: false,
-  checks: { state: 'none', failing: [], total: 0, partial: false },
+  checks: { state: 'none', failing: [], total: 0, partial: false, verdict: 'none' },
   mergeable: 'clean',
   approvedBy: [],
   changesRequestedBy: [],

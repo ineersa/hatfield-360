@@ -48,7 +48,7 @@ function SectionCount({ entries }: { entries: readonly QueueEntry[] }): React.JS
   )
 }
 
-function Notice({
+export function Notice({
   tone,
   children
 }: {

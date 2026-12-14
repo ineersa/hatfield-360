@@ -39,7 +39,13 @@ const item = (number: number, changes: Partial<PullRequestItem> = {}): PullReque
   quote: null,
   responses: [],
   responsesPartial: false,
-  checks: { state: 'failing', failing: ['lint'], total: 3, partial: false },
+  checks: {
+    state: 'failing',
+    failing: ['lint'],
+    total: 3,
+    partial: false,
+    verdict: 'failing'
+  },
   mergeable: 'clean',
   approvedBy: [],
   changesRequestedBy: ['lin'],

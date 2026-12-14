@@ -1,0 +1,276 @@
+import { describe, expect, it } from 'vitest'
+import type {
+  AttentionChecks,
+  AttentionSource,
+  IncomingRepository,
+  PullRequestItem
+} from './github-attention-api'
+import type { HealthEntry, HeadChecksState, RepositoryHealthSource } from './repository-health-api'
+import {
+  confirmedView,
+  failingRows,
+  inOverviewScope,
+  overviewAccounts,
+  overviewReads,
+  overviewRows,
+  recentReleases
+} from './repository-overview'
+
+const NOW = Date.parse('2026-12-13T12:00:00Z')
+const ADA = { host: 'github.com', login: 'ada' }
+
+const checks = (changes: Partial<AttentionChecks> = {}): AttentionChecks => ({
+  state: 'passing',
+  failing: [],
+  total: 2,
+  partial: false,
+  verdict: 'passing',
+  ...changes
+})
+
+const pullRequest = (
+  repository: string,
+  number: number,
+  prChecks: AttentionChecks
+): PullRequestItem => ({
+  key: `github.com/${repository}#${number}`,
+  kind: 'pull-request',
+  host: 'github.com',
+  repository,
+  number,
+  title: `Change ${number}`,
+  url: `https://github.com/${repository}/pull/${number}`,
+  draft: false,
+  reason: 'awaiting-review',
+  quote: null,
+  responses: [],
+  responsesPartial: false,
+  checks: prChecks,
+  mergeable: 'clean',
+  approvedBy: [],
+  changesRequestedBy: [],
+  reviewsPartial: false,
+  activityAt: '2026-12-12T09:00:00Z',
+  marks: { responseAt: null, changeRequests: [], failingChecks: [], conflicting: false }
+})
+
+const pinned = (repository: string, excluded: IncomingRepository['excluded'] = null) => ({
+  repository,
+  owned: false,
+  pinned: true,
+  pinnedField: null,
+  readAt: null,
+  baselineAt: null,
+  evidence: null,
+  partial: false,
+  problem: null,
+  excluded
+})
+
+/** Ada owns a tool, an archived and an issues-off repository, pins two, and contributes to widgets. */
+const attention: AttentionSource = {
+  account: ADA,
+  syncedAt: '2026-12-13T11:58:00Z',
+  problem: null,
+  total: 2,
+  items: [
+    pullRequest(
+      'acme/widgets',
+      7,
+      checks({ state: 'failing', failing: ['lint'], verdict: 'failing' })
+    ),
+    pullRequest('ada/tool', 3, checks())
+  ],
+  triage: {},
+  incoming: {
+    syncedAt: '2026-12-13T11:58:00Z',
+    problem: null,
+    owned: [
+      { repository: 'ada/tool', fork: false, archived: false, issuesEnabled: true, openIssues: 1 },
+      { repository: 'ada/old', fork: false, archived: true, issuesEnabled: true, openIssues: 0 },
+      { repository: 'ada/quiet', fork: true, archived: false, issuesEnabled: false, openIssues: 0 }
+    ],
+    ownedTotal: 3,
+    repositories: [pinned('acme/gears'), pinned('acme/legacy', 'archived')]
+  }
+}
+
+const entry = (
+  repository: string,
+  state: HeadChecksState,
+  release: string | null = null
+): HealthEntry => ({
+  repository,
+  readAt: '2026-12-13T11:59:00Z',
+  problem: null,
+  health: {
+    repository,
+    archived: false,
+    issuesEnabled: true,
+    openPullRequests: 1,
+    openIssues: 0,
+    branch: {
+      name: 'main',
+      oid: 'c'.repeat(40),
+      committedAt: '2026-12-12T08:00:00Z',
+      url: `https://github.com/${repository}/commit/${'c'.repeat(40)}`,
+      checks: { state, total: 1, partial: false, passed: state === 'passing' ? 1 : 0, problems: [] }
+    },
+    release:
+      release === null ? null : { tag: 'v1.0.0', name: 'v1.0.0', publishedAt: release, url: null }
+  }
+})
+
+const health = (changes: Partial<RepositoryHealthSource> = {}): RepositoryHealthSource => ({
+  account: ADA,
+  syncedAt: '2026-12-13T11:59:00Z',
+  problem: null,
+  entries: [
+    entry('ada/tool', 'failing', '2026-10-01T00:00:00Z'),
+    (() => {
+      const quiet = entry('ada/quiet', 'passing', '2026-12-10T00:00:00Z')
+      return quiet.health === null
+        ? quiet
+        : { ...quiet, health: { ...quiet.health, issuesEnabled: false } }
+    })(),
+    { repository: 'acme/gears', readAt: null, health: null, problem: null }
+  ],
+  unread: 0,
+  ...changes
+})
+
+const summary = (rows: ReturnType<typeof overviewRows>) =>
+  rows.map((row) => `${row.repository}:${row.role}:${row.verdict}:${row.confirmed}`)
+
+describe('overviewRows', () => {
+  it('lists each repository once, owned ones by HEAD even with your pull requests in them, archived last', () => {
+    const rows = overviewRows([attention], [health()], NOW)
+    expect(summary(rows)).toEqual([
+      'acme/widgets:contribution:failing:true',
+      'ada/tool:owned:failing:true',
+      'acme/gears:pinned:unread:false',
+      'ada/quiet:owned:passing:true',
+      'acme/legacy:pinned:archived:true',
+      'ada/old:owned:archived:true'
+    ])
+    const tool = rows.find((row) => row.repository === 'ada/tool')
+    // Its pull request passes; the default branch is what the row is judged on.
+    expect(tool?.pullRequests.map((each) => each.number)).toEqual([3])
+    const quiet = rows.find((row) => row.repository === 'ada/quiet')
+    expect([quiet?.issuesEnabled, quiet?.fork]).toEqual([false, true])
+    expect(rows.find((row) => row.repository === 'ada/old')?.entry).toBeNull()
+  })
+
+  it('shows nothing of an account gh no longer confirms, nor before the default branches answer', () => {
+    // gh switched from ada to lin: ada's queue is still shown by Attention, not here.
+    const lin = health({ account: { ...ADA, login: 'lin' } })
+    expect(overviewRows([attention], [lin], NOW)).toEqual([])
+    expect(overviewAccounts([attention], [lin]).unmatched).toEqual([{ ...ADA, login: 'lin' }])
+    expect(overviewRows([attention], [], NOW)).toEqual([])
+  })
+
+  it('doesn’t count a verdict an earlier, failed or stale read gave', () => {
+    const counted = (sources: RepositoryHealthSource[], source = attention) =>
+      failingRows(overviewRows([source], sources, NOW)).map((row) => row.repository)
+    expect(counted([health()])).toEqual(['acme/widgets', 'ada/tool'])
+    // Read long ago, past the limit since: the account's latest refresh doesn't make it current.
+    const old = { ...entry('ada/tool', 'failing'), readAt: '2026-12-13T09:00:00Z' }
+    expect(counted([health({ entries: [old] })])).toEqual(['acme/widgets'])
+    const kept = { ...entry('ada/tool', 'failing'), problem: 'GitHub could not be reached.' }
+    expect(counted([health({ entries: [kept] })])).toEqual(['acme/widgets'])
+    expect(counted([health()], { ...attention, problem: { kind: 'rate-limited' } })).toEqual([
+      'ada/tool'
+    ])
+  })
+
+  it('confirms a contribution passing only when every pull request was read', () => {
+    const partial = {
+      ...attention,
+      total: 4,
+      items: [...attention.items, pullRequest('acme/docs', 9, checks())]
+    }
+    const rows = overviewRows([partial], [health()], NOW)
+    expect(summary(rows.filter((row) => row.role === 'contribution'))).toEqual([
+      'acme/widgets:contribution:failing:true',
+      'acme/docs:contribution:passing:false'
+    ])
+  })
+
+  it('scopes to a repository Attention has nothing from, or the workspace', () => {
+    const rows = overviewRows([attention], [health()], NOW)
+    const inScope = (scope: Parameters<typeof inOverviewScope>[1]) =>
+      rows
+        .filter((row) => inOverviewScope(row, scope, ['github.com/ADA/tool']))
+        .map((row) => row.repository)
+    expect(inScope({ kind: 'repository', repository: 'github.com/ada/quiet' })).toEqual([
+      'ada/quiet'
+    ])
+    expect(inScope({ kind: 'workspace' })).toEqual(['ada/tool'])
+  })
+
+  it('lists the latest stable release of owned and pinned repositories of the last 30 days', () => {
+    const rows = overviewRows([attention], [health()], NOW)
+    expect(
+      recentReleases(rows, NOW).map((each) => `${each.row.repository}:${each.confirmed}`)
+    ).toEqual(['ada/quiet:true'])
+  })
+})
+
+const queue = (...logins: [string, string][]) => ({
+  status: 'ready' as const,
+  workspaceRepositories: [],
+  sources: logins.map(([host, login]) => ({ ...attention, account: { host, login } }))
+})
+const kept = (result: ReturnType<typeof confirmedView>) =>
+  result?.status === 'ready'
+    ? result.sources.map(({ account }) => `${account.host} ${account.login}`)
+    : (result?.status ?? null)
+
+describe('confirmedView', () => {
+  it('drops what gh no longer confirms: another account, a host gone, a sign-out', () => {
+    const lin = health({ account: { ...ADA, login: 'lin' } })
+    // gh switched from ada to lin: nothing of ada stays, lin's queue is read next.
+    expect(
+      kept(confirmedView(queue(['github.com', 'ada']), { status: 'ready', sources: [lin] }))
+    ).toEqual([])
+    const both = queue(['github.com', 'ada'], ['acme.ghe.com', 'ada'])
+    expect(kept(confirmedView(both, { status: 'ready', sources: [health()] }))).toEqual([
+      'github.com ada'
+    ])
+    expect(kept(confirmedView(both, { status: 'signed-out' }))).toBe('signed-out')
+    expect(kept(confirmedView(both, { status: 'no-gh' }))).toBe('no-gh')
+  })
+
+  it('keeps the queue when gh confirms it, or when the read failed and confirms nothing', () => {
+    expect(
+      confirmedView(queue(['github.com', 'ada']), { status: 'ready', sources: [health()] })
+    ).toBeNull()
+    expect(
+      confirmedView(queue(['github.com', 'ada']), { status: 'failed', message: 'x' })
+    ).toBeNull()
+    expect(confirmedView({ status: 'signed-out' }, { status: 'signed-out' })).toBeNull()
+  })
+})
+
+describe('overviewReads', () => {
+  it('asks for default branches never read or stale, within the limit, and for stale or missing pull requests', () => {
+    const old = { ...entry('ada/quiet', 'passing'), readAt: '2026-12-13T09:00:00Z' }
+    const source = health({
+      entries: [entry('ada/tool', 'failing'), old, ...health().entries.slice(2)]
+    })
+    expect(overviewReads([attention], [source], NOW)).toEqual({
+      pullRequests: false,
+      branches: ['github.com/ada/quiet', 'github.com/acme/gears']
+    })
+    const past = health({
+      entries: Array.from({ length: 101 }, (_, index) => entry(`ada/r${index}`, 'passing')).map(
+        (each, index) => (index === 100 ? { ...each, readAt: null } : each)
+      )
+    })
+    expect(overviewReads([attention], [past], NOW).branches).toEqual([])
+    const stale = { ...attention, syncedAt: '2026-12-13T11:00:00Z' }
+    expect(overviewReads([stale], [health()], NOW).pullRequests).toBe(true)
+    const lin = health({ account: { ...ADA, login: 'lin' }, entries: [] })
+    expect(overviewReads([attention], [lin], NOW)).toEqual({ pullRequests: true, branches: [] })
+  })
+})

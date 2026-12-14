@@ -136,7 +136,7 @@ function repositoryStateOf(value: unknown): RepositoryState | null {
   }
 }
 
-function problemValue(value: unknown): AttentionProblem | null {
+export function problemValue(value: unknown): AttentionProblem | null {
   if (!isPlainObject(value)) return null
   const { kind, message } = value
   if (kind === 'rate-limited' || kind === 'offline') return { kind }
@@ -178,7 +178,7 @@ export function problemOf(run: GhRun): AttentionProblem {
   return { kind: 'failed', message: `gh exited with ${run.exitCode ?? 'no code'}.` }
 }
 
-const problemText = (problem: AttentionProblem): string =>
+export const problemText = (problem: AttentionProblem): string =>
   problem.kind === 'rate-limited'
     ? 'GitHub’s rate limit is used up.'
     : problem.kind === 'offline'

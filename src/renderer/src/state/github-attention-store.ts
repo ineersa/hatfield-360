@@ -16,12 +16,17 @@ import type {
   PinResult,
   TriageAction
 } from '../../../shared/github-attention-api'
+import type { RepositoryHealthView } from '../../../shared/repository-health-api'
+import { confirmedView } from '../../../shared/repository-overview'
 import { useTaskScopeKey } from './task-board-store'
 
 /** How often ages, Quiet and snoozes are judged again while the view is open; GitHub isn't read. */
 const CLOCK_MS = 60_000
 
 export type QueueSection = AttentionGroup | 'set-aside'
+
+/** The GitHub view's two destinations: the queue of what needs the user, and the overview. */
+export type GitHubDestination = 'attention' | 'repositories'
 
 /** The last Reviewed or Snooze, which Undo takes back. */
 type TriageUndo = { account: GitHubAccount; key: string; title: string; done: string }
@@ -34,6 +39,8 @@ type GitHubAttentionState = {
   error: string | null
   /** Why the last Reviewed, Snooze or Undo didn't happen. */
   notice: string | null
+  destination: GitHubDestination
+  /** Shared by both destinations; the filter, search and selection are Attention's own. */
   scope: QueueScope
   filter: ItemFilter
   query: string
@@ -58,6 +65,12 @@ type GitHubAttentionState = {
   /** Reads on opening, and again when the workspace's repositories settle or change. */
   follow: (scopeKey: string | null) => void
   refresh: () => Promise<void>
+  /**
+   * Drops at once what gh no longer confirms, by what a read of the default branches just found
+   * (an account signed out of, a host gone, another account signed in to), with the scope,
+   * selection and details that were its; then reads main's view again, once for each change.
+   */
+  reconcile: (health: RepositoryHealthView) => void
   /** Sets the item aside, or brings it back, then moves focus to `focusAfter`. */
   triage: (
     account: GitHubAccount,
@@ -79,6 +92,7 @@ type GitHubAttentionState = {
     pinned: boolean
   ) => Promise<PinResult | null>
   tick: (now: number) => void
+  setDestination: (destination: GitHubDestination) => void
   setScope: (scope: QueueScope) => void
   setFilter: (filter: ItemFilter) => void
   setQuery: (query: string) => void
@@ -98,6 +112,8 @@ type GitHubAttentionState = {
 
 /** Each opening of the view; an answer for an earlier one is dropped. */
 let session = 0
+/** The last view {@link GitHubAttentionState.reconcile} made, so the same change reads main once. */
+let reconciled: string | null = null
 
 /** An issue's details belong to the account they were read for, not only to the issue's key. */
 export const detailsKey = (account: GitHubAccount, key: string): string =>
@@ -127,7 +143,9 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     const { scope, selected, expanded, undo } = get()
     const repositories = sources.flatMap((source) => [
       ...source.items.map(repositoryOf),
-      ...source.incoming.repositories.map((each) => `${source.account.host}/${each.repository}`)
+      ...source.incoming.repositories.map((each) => `${source.account.host}/${each.repository}`),
+      // Repositories lists every owned repository, also those Attention has nothing from.
+      ...source.incoming.owned.map((each) => `${source.account.host}/${each.repository}`)
     ])
     set({
       view,
@@ -179,6 +197,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     refreshing: false,
     error: null,
     notice: null,
+    destination: 'attention',
     scope: { kind: 'all' },
     filter: 'all',
     query: '',
@@ -222,6 +241,20 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       // Until git has looked at every project the workspace's repositories aren't known: the first
       // read doesn't wait for them, and the one after they settle picks them up.
       if (before === undefined || scopeKey !== null) void readAgain()
+    },
+    reconcile: (health) => {
+      const { view } = get()
+      const confirmed = view === null ? null : confirmedView(view, health)
+      if (confirmed === null) return
+      apply(confirmed)
+      const kept =
+        confirmed.status === 'ready'
+          ? confirmed.sources.map(({ account }) => `${account.host} ${account.login}`).join(',')
+          : confirmed.status
+      const key = `${session} ${kept}`
+      if (key === reconciled) return
+      reconciled = key
+      void request(() => window.desktop.readAttention())
     },
     refresh: async () => {
       set({ refreshing: true })
@@ -325,6 +358,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       return result
     },
     tick: (now) => set({ now }),
+    setDestination: (destination) => set({ destination }),
     setScope: (scope) => set({ scope }),
     setFilter: (filter) => set({ filter }),
     setQuery: (query) => set({ query }),

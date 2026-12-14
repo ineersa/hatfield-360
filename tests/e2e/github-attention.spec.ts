@@ -99,6 +99,38 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         ).toHaveCount(0)
         await saveScreenshot(page, 'github-attention-no-gh')
 
+        // Repositories is the view's other destination: same scope, Attention's filter kept.
+        const panel = sidePanel(page, 'GitHub')
+        await panel.getByRole('button', { name: 'Current workspace' }).click()
+        const destinations = panel.getByRole('list', { name: 'GitHub destinations' })
+        await destinations.getByRole('button', { name: 'Repositories' }).click()
+        await expect(destinations.getByRole('button', { name: 'Repositories' })).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        )
+        await expect(main.getByRole('heading', { name: 'Repositories', level: 1 })).toBeVisible()
+        await expect(main.getByRole('heading', { name: 'Attention', level: 1 })).toHaveCount(0)
+        await expect(main).toContainText('Repositories reads through the GitHub CLI, gh')
+        await expect(main).toContainText('Current workspace')
+        // Without an account nothing is judged: no row, no failure count.
+        await expect(
+          main.getByRole('region', { name: 'Repository health' }).getByRole('listitem')
+        ).toHaveCount(0)
+        await expect(
+          destinations.getByRole('button', { name: 'Repositories' })
+        ).not.toHaveAttribute('aria-description')
+        await saveScreenshot(page, 'github-repositories-no-gh')
+        await destinations.getByRole('button', { name: 'Attention' }).click()
+        await expect(main.getByRole('heading', { name: 'Attention', level: 1 })).toBeVisible()
+        await expect(panel.getByRole('button', { name: 'Current workspace' })).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        )
+        await expect(show.getByRole('button', { name: 'Issues', exact: true })).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        )
+
         // The panel collapses on its own; the queue stays.
         await viewButton(page, 'GitHub').click()
         await expect(sidePanel(page, 'GitHub')).toHaveCount(0)

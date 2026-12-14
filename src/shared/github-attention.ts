@@ -169,15 +169,17 @@ export const counted = (item: AttentionItem): boolean => item.kind !== 'issue' |
 /** A queue read this long ago is read again when the view opens. */
 const STALE_AFTER_MS = 5 * 60_000
 
+/** Whether a read was never made, or not for a while: what the views read again on opening. */
+export const staleRead = (syncedAt: string | null, now: number): boolean =>
+  syncedAt === null || now - Date.parse(syncedAt) > STALE_AFTER_MS
+
 /**
  * Whether an account's pull requests or incoming issues were never read, or not for a while: each
  * is judged on its own, so a cache from before issues were read counts as unread.
  */
 export const attentionStale = (sources: readonly AttentionSource[], now: number): boolean =>
   sources.some((source) =>
-    [source.syncedAt, source.incoming.syncedAt].some(
-      (syncedAt) => syncedAt === null || now - Date.parse(syncedAt) > STALE_AFTER_MS
-    )
+    [source.syncedAt, source.incoming.syncedAt].some((syncedAt) => staleRead(syncedAt, now))
   )
 
 /** How many items need the user, by `host/owner/repo`: what the side panel counts. */

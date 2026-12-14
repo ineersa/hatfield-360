@@ -44,7 +44,13 @@ const entry = (number: number, changes: Partial<PullRequestItem> = {}): QueueEnt
     quote: response(),
     responses: [response()],
     responsesPartial: false,
-    checks: { state: 'failing', failing: ['lint'], total: 3, partial: false },
+    checks: {
+      state: 'failing',
+      failing: ['lint'],
+      total: 3,
+      partial: false,
+      verdict: 'failing'
+    },
     mergeable: 'clean',
     approvedBy: [],
     changesRequestedBy: ['lin'],
