@@ -97,10 +97,15 @@ test('a harness and Librarian turned off in Settings are neither offered nor run
         await useHatfield.check()
         await expect(settings.getByLabel('Hatfield executable')).toBeVisible()
         await expect(chatAgent.getByRole('radio')).toHaveCount(2)
+        // Recent is read again by itself, now running Hatfield, whose catalog fails.
+        const reason = 'Hatfield: could not read the app catalog (exit 255: No catalog here.).'
+        const bell = page.getByRole('navigation', { name: 'Tool windows' })
+        await bell.getByRole('button', { name: 'Notifications (1)' }).click()
+        await expect(
+          page.getByRole('complementary', { name: 'Notifications panel' })
+        ).toContainText(reason)
         await settingsWritten(page, 'agents.agy.enabled', false)
-        expect(await recentErrors()).toEqual([
-          'Hatfield: could not read the app catalog (exit 255: No catalog here.).'
-        ])
+        expect(await recentErrors()).toEqual([reason])
       },
       { userDataDir: userData }
     )

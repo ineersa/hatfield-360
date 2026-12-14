@@ -24,7 +24,9 @@ export function memorySource(
   project: string,
   live: readonly AgentSession[],
   recent: readonly RecentConversation[],
-  scopeAliases: ReadonlyMap<string, string>
+  scopeAliases: ReadonlyMap<string, string>,
+  /** The harnesses on in Settings: a session of another can't be resumed. */
+  enabled?: readonly AgentProvider[]
 ): MemorySource {
   const { provider } = hit
   if (!provider) return { kind: 'unknown', provider }
@@ -40,6 +42,7 @@ export function memorySource(
     (candidate) => candidate.process === 'running' && matches(candidate, candidate.project)
   )
   if (session) return { kind: 'live', session }
+  if (enabled && !enabled.includes(provider)) return { kind: 'unknown', provider }
   const entry = recent.find((candidate) => matches(candidate, candidate.project))
   if (entry) return { kind: 'history', entry }
   const id = provider === 'hatfield' ? hit.sessionId : hit.sessionId.toLowerCase()

@@ -57,6 +57,20 @@ describe('memorySource', () => {
     })
   })
 
+  it('offers no resume for a session of a harness turned off, but still its running pane', () => {
+    const entry = recent({ provider: 'claude', providerSessionId: CLAUDE_ID })
+    const running = live({ provider: 'claude', providerSessionId: CLAUDE_ID })
+    const hit = { provider: 'claude' as const, sessionId: CLAUDE_ID, at: 5 }
+    expect(memorySource(hit, PROJECT, [], [entry], new Map(), ['hatfield'])).toEqual({
+      kind: 'unknown',
+      provider: 'claude'
+    })
+    expect(memorySource(hit, PROJECT, [running], [entry], new Map(), ['hatfield'])).toEqual({
+      kind: 'live',
+      session: running
+    })
+  })
+
   it('prefers a running pane to Recent history and ignores exited panes', () => {
     const entry = recent({ provider: 'claude', providerSessionId: CLAUDE_ID })
     const exited = live({ provider: 'claude', providerSessionId: CLAUDE_ID, process: 'exited' })

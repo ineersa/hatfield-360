@@ -17,6 +17,8 @@ type SettingsState = {
   loaded: boolean
   customized: SettingKey[]
   editable: boolean
+  /** The harnesses on in main's own settings, which Recent is read with: set only by main's answers. */
+  agentsInMain: string
   /** Loads settings and follows every save of settings.json; returns the unsubscribe. */
   connect: () => () => void
   /** null resets the setting to its default. Resolves to whether main saved it. */
@@ -39,7 +41,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     action: { label: 'Open settings.json', run: () => void get().openFile() }
   }))
   const apply = ({ values, customized, editable, notice }: SettingsView): void => {
-    set({ values, loaded: true, customized, editable })
+    set({
+      values,
+      loaded: true,
+      customized,
+      editable,
+      agentsInMain: AGENT_PROVIDER_LIST.filter((provider) => agentEnabled(values, provider)).join()
+    })
     showNotice(notice)
   }
   return {
@@ -47,6 +55,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     loaded: false,
     customized: [],
     editable: true,
+    agentsInMain: AGENT_PROVIDER_LIST.join(),
     connect: () => {
       const unsubscribe = window.desktop.subscribeSettings(apply)
       window.desktop.getSettings().then(apply, failed)
