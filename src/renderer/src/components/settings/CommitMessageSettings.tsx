@@ -132,7 +132,8 @@ function HatfieldChoices(): React.JSX.Element {
 export function CommitMessageSettings(): React.JSX.Element {
   const instructions = useSettingsStore((state) => state.values['git.commitMessage.instructions'])
   const provider = useSettingsStore((state) => state.values['git.commitMessage.provider'])
-  const hatfield = useSettingsStore((state) => state.values['agents.hatfield.enabled'])
+  // Main's own value: the read would be refused while the switch is still being saved.
+  const hatfield = useSettingsStore((state) => state.agentsInMain.split(',').includes('hatfield'))
   const editable = useSettingsStore((state) => state.editable)
   const update = useSettingsStore((state) => state.update)
   const [error, setError] = useState<string | null>(null)

@@ -7,7 +7,7 @@ import { settingsStore } from '../settings/settings-store'
 import { agyDataDir } from '../agent-status/provider-data-dir'
 import { listAgyCatalog } from './agy-catalog'
 import { listClaudeCatalog } from './claude-catalog'
-import { findHatfieldSession, listHatfieldCatalog } from './hatfield-catalog'
+import { findHatfieldSession, hatfieldScopeAliases, listHatfieldCatalog } from './hatfield-catalog'
 
 /** Recent history of the workspace's folders, newest first: what the sidebar's Recent list shows. */
 export async function listRecentCatalog(
@@ -32,7 +32,11 @@ export async function listRecentCatalog(
           })
         ),
     !wanted('hatfield')
-      ? Promise.resolve({ sessions: [], errors: [], scopeAliases: new Map<string, string>() })
+      ? // Turned off, its panes still running are matched by the folders' real paths.
+        (provider === undefined || provider === 'hatfield'
+          ? hatfieldScopeAliases(folders, projects)
+          : Promise.resolve(new Map<string, string>())
+        ).then((scopeAliases) => ({ sessions: [], errors: [], scopeAliases }))
       : settingsStore.agentProfile('hatfield').then(
           (profile) => listHatfieldCatalog(folders, projects, profile, now),
           // The catalog runs the profile's program: with no usable profile nothing is run.

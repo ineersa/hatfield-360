@@ -386,6 +386,24 @@ export async function findHatfieldSession(
   return undefined
 }
 
+/**
+ * The real path of each catalog folder reached through a symlink, without reading or running
+ * Hatfield: a running pane reports the real path, also while Hatfield is turned off.
+ */
+export async function hatfieldScopeAliases(
+  folders: WorkspaceView['folders'],
+  projects: ProjectWorktrees[]
+): Promise<Map<string, string>> {
+  const aliases = new Map<string, string>()
+  await Promise.all(
+    [...catalogScopes(folders, projects).keys()].map(async (cwd) => {
+      const canonical = await realpath(cwd).catch(() => cwd)
+      if (canonical !== cwd) aliases.set(cwd, canonical)
+    })
+  )
+  return aliases
+}
+
 export async function listHatfieldCatalog(
   folders: WorkspaceView['folders'],
   projects: ProjectWorktrees[],

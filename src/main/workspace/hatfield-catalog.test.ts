@@ -4,6 +4,7 @@ import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   findHatfieldSession,
+  hatfieldScopeAliases,
   hatfieldCatalogCommand,
   isMissingHatfieldCatalog,
   listHatfieldCatalog,
@@ -152,6 +153,27 @@ it('matches canonical and symlinked Hatfield keys without merging distinct numer
       JSON.stringify(['hatfield', '42', alias])
     ])
     expect(keys.has(JSON.stringify(['hatfield', '42', join(root, 'other')]))).toBe(false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('maps a project opened through a symlink to its real path without a Hatfield profile', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'hatfield-aliases-')))
+  try {
+    await mkdir(join(root, 'real'))
+    await symlink(join(root, 'real'), join(root, 'link'))
+    const folder = (name: string) => ({
+      name,
+      path: join(root, name),
+      kind: 'project' as const,
+      missing: false,
+      multiRepo: false,
+      excluded: []
+    })
+    expect(await hatfieldScopeAliases([folder('link'), folder('real')], [])).toEqual(
+      new Map([[join(root, 'link'), join(root, 'real')]])
+    )
   } finally {
     await rm(root, { recursive: true, force: true })
   }
