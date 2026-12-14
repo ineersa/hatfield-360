@@ -133,7 +133,7 @@ const TOOL_CALLED = 'The agent tried to use a tool, so the turn was stopped and 
  * The setting a tool-free turn must run on, refused when the agent doesn't offer it, or (`applied`)
  * doesn't run on it once set: the turn never runs on another model or effort.
  */
-function requireSetting(
+export function requireBriefSetting(
   provider: ChatProvider,
   options: ChatConfigOption[],
   configId: ChatConfigId,
@@ -305,7 +305,7 @@ export async function runOneTurn(
       ['effort', turn.effort]
     ]
     for (const [configId, value] of wanted) {
-      if (toolFree) requireSetting(agentProvider, options, configId, value, false)
+      if (toolFree) requireBriefSetting(agentProvider, options, configId, value, false)
       const option = options.find((each) => each.id === configId)
       if (!option || option.currentValue === value) continue
       // A value the agent doesn't offer leaves its own default.
@@ -322,7 +322,7 @@ export async function runOneTurn(
     }
     if (toolFree)
       for (const [configId, value] of wanted)
-        requireSetting(agentProvider, options, configId, value, true)
+        requireBriefSetting(agentProvider, options, configId, value, true)
     // A stop that came with the last answer still keeps the prompt from being sent.
     if (stopped()) return STOPPED
     sessionId = session.sessionId
