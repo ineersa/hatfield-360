@@ -9,8 +9,9 @@ import type { HealthEntry, HeadChecksState, RepositoryHealthSource } from './rep
 import {
   failingRows,
   inOverviewScope,
+  overviewAccounts,
+  overviewReads,
   overviewRows,
-  pullRequestVerdict,
   recentReleases
 } from './repository-overview'
 
@@ -22,8 +23,7 @@ const checks = (changes: Partial<AttentionChecks> = {}): AttentionChecks => ({
   failing: [],
   total: 2,
   partial: false,
-  passed: 2,
-  cancelled: false,
+  verdict: 'passing',
   ...changes
 })
 
@@ -73,7 +73,11 @@ const attention: AttentionSource = {
   problem: null,
   total: 2,
   items: [
-    pullRequest('acme/widgets', 7, checks({ state: 'failing', failing: ['lint'] })),
+    pullRequest(
+      'acme/widgets',
+      7,
+      checks({ state: 'failing', failing: ['lint'], verdict: 'failing' })
+    ),
     pullRequest('ada/tool', 3, checks())
   ],
   triage: {},
@@ -156,23 +160,38 @@ describe('overviewRows', () => {
     expect(rows.find((row) => row.repository === 'ada/old')?.entry).toBeNull()
   })
 
-  it('shows no health read for another account', () => {
-    const rows = overviewRows([attention], [health({ account: { ...ADA, login: 'lin' } })], NOW)
-    expect(
-      rows.filter((row) => row.role !== 'contribution' && !row.archived).map((row) => row.verdict)
-    ).toEqual(['unread', 'unread', 'unread'])
+  it('shows nothing of an account gh no longer confirms, nor before the default branches answer', () => {
+    // gh switched from ada to lin: ada's queue is still shown by Attention, not here.
+    const lin = health({ account: { ...ADA, login: 'lin' } })
+    expect(overviewRows([attention], [lin], NOW)).toEqual([])
+    expect(overviewAccounts([attention], [lin]).unmatched).toEqual([{ ...ADA, login: 'lin' }])
+    expect(overviewRows([attention], [], NOW)).toEqual([])
   })
 
   it('doesn’t count a verdict an earlier, failed or stale read gave', () => {
     const counted = (sources: RepositoryHealthSource[], source = attention) =>
       failingRows(overviewRows([source], sources, NOW)).map((row) => row.repository)
     expect(counted([health()])).toEqual(['acme/widgets', 'ada/tool'])
-    expect(counted([health({ syncedAt: '2026-12-13T11:00:00Z' })])).toEqual(['acme/widgets'])
-    expect(counted([health({ problem: { kind: 'offline' } })])).toEqual(['acme/widgets'])
+    // Read long ago, past the limit since: the account's latest refresh doesn't make it current.
+    const old = { ...entry('ada/tool', 'failing'), readAt: '2026-12-13T09:00:00Z' }
+    expect(counted([health({ entries: [old] })])).toEqual(['acme/widgets'])
     const kept = { ...entry('ada/tool', 'failing'), problem: 'GitHub could not be reached.' }
     expect(counted([health({ entries: [kept] })])).toEqual(['acme/widgets'])
     expect(counted([health()], { ...attention, problem: { kind: 'rate-limited' } })).toEqual([
       'ada/tool'
+    ])
+  })
+
+  it('confirms a contribution passing only when every pull request was read', () => {
+    const partial = {
+      ...attention,
+      total: 4,
+      items: [...attention.items, pullRequest('acme/docs', 9, checks())]
+    }
+    const rows = overviewRows([partial], [health()], NOW)
+    expect(summary(rows.filter((row) => row.role === 'contribution'))).toEqual([
+      'acme/widgets:contribution:failing:true',
+      'acme/docs:contribution:passing:false'
     ])
   })
 
@@ -190,17 +209,31 @@ describe('overviewRows', () => {
 
   it('lists the latest stable release of owned and pinned repositories of the last 30 days', () => {
     const rows = overviewRows([attention], [health()], NOW)
-    expect(recentReleases(rows, NOW).map((each) => each.row.repository)).toEqual(['ada/quiet'])
+    expect(
+      recentReleases(rows, NOW).map((each) => `${each.row.repository}:${each.confirmed}`)
+    ).toEqual(['ada/quiet:true'])
   })
 })
 
-describe('pullRequestVerdict', () => {
-  it('names a failure, cancellation or pass only on evidence read', () => {
-    expect(pullRequestVerdict(checks({ state: 'failing', failing: ['lint'] }))).toBe('failing')
-    expect(pullRequestVerdict(checks({ state: 'failing', cancelled: true }))).toBe('cancelled')
-    expect(pullRequestVerdict(checks({ state: 'failing' }))).toBe('unknown')
-    expect(pullRequestVerdict(checks({ passed: 0 }))).toBe('skipped')
-    expect(pullRequestVerdict(checks({ passed: 0, partial: true }))).toBe('unknown')
-    expect(pullRequestVerdict(checks({ state: 'none', total: 0, passed: 0 }))).toBe('none')
+describe('overviewReads', () => {
+  it('asks for default branches never read or stale, within the limit, and for stale or missing pull requests', () => {
+    const old = { ...entry('ada/quiet', 'passing'), readAt: '2026-12-13T09:00:00Z' }
+    const source = health({
+      entries: [entry('ada/tool', 'failing'), old, ...health().entries.slice(2)]
+    })
+    expect(overviewReads([attention], [source], NOW)).toEqual({
+      pullRequests: false,
+      branches: ['github.com/ada/quiet', 'github.com/acme/gears']
+    })
+    const past = health({
+      entries: Array.from({ length: 101 }, (_, index) => entry(`ada/r${index}`, 'passing')).map(
+        (each, index) => (index === 100 ? { ...each, readAt: null } : each)
+      )
+    })
+    expect(overviewReads([attention], [past], NOW).branches).toEqual([])
+    const stale = { ...attention, syncedAt: '2026-12-13T11:00:00Z' }
+    expect(overviewReads([stale], [health()], NOW).pullRequests).toBe(true)
+    const lin = health({ account: { ...ADA, login: 'lin' }, entries: [] })
+    expect(overviewReads([attention], [lin], NOW)).toEqual({ pullRequests: true, branches: [] })
   })
 })

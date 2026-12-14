@@ -3,21 +3,22 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { GitHubAccount } from '../../shared/github-attention-api'
-import { isPlainObject } from '../../shared/plain-object'
 import { HEALTH_READ_LIMIT, type RepositoryHealthView } from '../../shared/repository-health-api'
 import { writeFileAtomic } from '../files/atomic-write'
 import { type GhRun, runGh } from '../git/review'
 import { healthTargets } from './attention-store'
 import { HEALTH_BATCH, healthAnswer, healthQuery } from './default-branch-health'
 import { problemOf, problemText } from './incoming-sources'
-import { knownHost } from './pull-request-attention'
 import {
+  accountKey,
   entryRead,
   type HealthState,
   healthPruned,
   healthSource,
-  healthStateOf,
-  NO_HEALTH
+  healthFile,
+  healthStatesOf,
+  NO_HEALTH,
+  UNKNOWN_ANSWER
 } from './repository-health-sources'
 
 /**
@@ -25,11 +26,6 @@ import {
  * read. Private to the user; nothing in it goes back to GitHub.
  */
 const FILE_NAME = 'github-repositories.json'
-const FILE_VERSION = 1
-
-const UNKNOWN_ANSWER = 'GitHub answered for another account, or in a form this app does not know.'
-
-const accountKey = (account: GitHubAccount): string => `${account.host} ${account.login}`
 
 let states: Map<string, HealthState> | null = null
 let loading: Promise<Map<string, HealthState>> | null = null
@@ -39,20 +35,17 @@ const refreshing = new Map<string, Promise<void>>()
 
 const file = (): string => join(app.getPath('userData'), FILE_NAME)
 
+/**
+ * The file read back: each account checked again ({@link healthStateOf}), and the file written
+ * again when that left anything out, so nothing unchecked stays on disk.
+ */
 function load(): Promise<Map<string, HealthState>> {
   if (states) return Promise.resolve(states)
   loading ??= readFile(file(), 'utf8')
     .then((contents) => {
-      const data: unknown = JSON.parse(contents)
-      const saved = isPlainObject(data) && Array.isArray(data['accounts']) ? data['accounts'] : []
-      return new Map(
-        saved.flatMap((each) => {
-          if (!isPlainObject(each)) return []
-          const { host, login } = each
-          if (typeof host !== 'string' || !knownHost(host) || typeof login !== 'string') return []
-          return [[accountKey({ host, login }), healthStateOf(each)] as const]
-        })
-      )
+      const loaded = healthStatesOf(contents)
+      if (healthFile(loaded) !== contents) void save(loaded).catch(() => undefined)
+      return loaded
     })
     .catch(() => new Map<string, HealthState>())
     .then((loaded) => (states = loaded))
@@ -60,11 +53,7 @@ function load(): Promise<Map<string, HealthState>> {
 }
 
 function save(saved: Map<string, HealthState>): Promise<void> {
-  const accounts = [...saved].map(([key, state]) => {
-    const [host = '', login = ''] = key.split(' ')
-    return { host, login, ...state }
-  })
-  const contents = `${JSON.stringify({ version: FILE_VERSION, accounts })}\n`
+  const contents = healthFile(saved)
   writing = writing
     .catch(() => undefined)
     .then(async () => {

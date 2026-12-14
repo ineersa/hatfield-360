@@ -54,6 +54,19 @@ export type AttentionMarks = {
   conflicting: boolean
 }
 
+/**
+ * What a commit's checks show, by the evidence read (the rules are in `check-evidence`):
+ * `none` when no checks are reported, which says nothing of whether Actions is on.
+ */
+export type ChecksVerdict =
+  | 'failing'
+  | 'unknown'
+  | 'cancelled'
+  | 'running'
+  | 'none'
+  | 'skipped'
+  | 'passing'
+
 export type AttentionChecks = {
   state: 'passing' | 'failing' | 'running' | 'none'
   /** Names of the failing checks among those read. */
@@ -61,10 +74,8 @@ export type AttentionChecks = {
   total: number
   /** The head commit has more checks than were read. */
   partial: boolean
-  /** How many checks read passed: a rollup's success with none of them may be only skipped checks. */
-  passed: number
-  /** Failing only because checks were cancelled: every check read that didn't pass, all read. */
-  cancelled: boolean
+  /** The checks judged on the evidence read; `state` is the rollup's own word. */
+  verdict: ChecksVerdict
 }
 
 /** What every entry of the queue has, pull request or issue. */

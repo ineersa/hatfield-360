@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import { staleRead } from '../../../shared/github-attention'
 import type { RepositoryHealthView } from '../../../shared/repository-health-api'
+import { overviewReads } from '../../../shared/repository-overview'
 import { useGitHubAttentionStore } from './github-attention-store'
 
 type RepositoryHealthState = {
@@ -12,11 +12,17 @@ type RepositoryHealthState = {
   error: string | null
   /** The row whose details show, by `host/owner/repo`. */
   expanded: string | null
-  /** Reads what main has; GitHub too when that was never read or is stale. */
+  /** Reads what main has, then from GitHub what {@link RepositoryHealthState.catchUp} finds due. */
   open: () => Promise<void>
   close: () => void
   /** Reads main's copy again: what is owned or pinned may have changed. */
   read: () => Promise<void>
+  /**
+   * Reads from GitHub what this opening doesn't have current: stale pull requests or another
+   * account's, then default branches never read or stale. Each is asked for once an opening, so
+   * one that can't be read (no access, a failure) isn't asked for again until Refresh.
+   */
+  catchUp: () => Promise<void>
   /** Reads the default branches from GitHub again. */
   refresh: () => Promise<void>
   /** Reads pull requests, then default branches: the Repositories view's Refresh. */
@@ -28,6 +34,11 @@ type RepositoryHealthState = {
 let session = 0
 let issued = 0
 let applied = 0
+/** What this opening has asked GitHub for: `pull requests`, and default branches by key. */
+let asked = new Set<string>()
+/** Whether the Repositories view shows: nothing is read from GitHub once it is left. */
+let active = false
+const PULL_REQUESTS = 'pull requests'
 
 const FAILED = 'The repositories couldn’t be read.'
 
@@ -53,33 +64,48 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
     expanded: null,
     open: async () => {
       session++
+      asked = new Set()
+      active = true
       set({ view: null, error: null, refreshing: false })
       const opened = session
       await request(() => window.desktop.readRepositoryHealth())
-      const { view, refreshing } = get()
-      if (
-        opened === session &&
-        view?.status === 'ready' &&
-        !refreshing &&
-        view.sources.some((source) => staleRead(source.syncedAt, Date.now()))
-      )
-        await get().refresh()
+      if (opened === session) await get().catchUp()
     },
     close: () => {
       session++
+      asked = new Set()
+      active = false
       set({ view: null, error: null, refreshing: false })
     },
     read: () => request(() => window.desktop.readRepositoryHealth()),
-    refresh: async () => {
-      if (get().refreshing) return
+    catchUp: async () => {
       const opened = session
+      const { view, refreshing } = get()
+      const attention = useGitHubAttentionStore.getState()
+      if (view?.status !== 'ready' || attention.view?.status !== 'ready' || refreshing) return
+      const due = overviewReads(attention.view.sources, view.sources, Date.now())
+      if (due.pullRequests && !asked.has(PULL_REQUESTS)) {
+        asked.add(PULL_REQUESTS)
+        // The queue's new answer reads this again ({@link useRepositoryHealth}).
+        if (!attention.refreshing) await attention.refresh()
+        return
+      }
+      const branches = due.branches.filter((key) => !asked.has(key))
+      if (branches.length === 0 || opened !== session) return
+      for (const key of branches) asked.add(key)
+      await get().refresh()
+    },
+    refresh: async () => {
+      const opened = session
+      if (get().refreshing || !active) return
       set({ refreshing: true })
       await request(() => window.desktop.refreshRepositoryHealth())
       if (opened === session) set({ refreshing: false })
     },
     refreshAll: async () => {
+      const opened = session
       await useGitHubAttentionStore.getState().refresh()
-      await get().refresh()
+      if (opened === session) await get().refresh()
     },
     setExpanded: (key) => set({ expanded: key })
   }
@@ -87,8 +113,8 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
 
 /**
  * Reads the default branches while the Repositories view is on screen, never before: nothing is
- * read at startup or while only Attention shows. What is owned or pinned is read again from main
- * whenever the GitHub view's accounts or sources change.
+ * read at startup or while only Attention shows. When the queue's answer changes (accounts, pins,
+ * owned repositories, pull requests), main's copy is read again and what is now due caught up.
  */
 export function useRepositoryHealth(): void {
   const attention = useGitHubAttentionStore((state) => state.view)
@@ -98,6 +124,10 @@ export function useRepositoryHealth(): void {
   }, [])
   useEffect(() => {
     const store = useRepositoryHealthStore.getState()
-    if (attention?.status === 'ready' && store.view !== null && !store.refreshing) void store.read()
+    if (attention === null || store.view === null) return
+    const opened = session
+    void store
+      .read()
+      .then(() => (opened === session ? useRepositoryHealthStore.getState().catchUp() : undefined))
   }, [attention])
 }

@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { HEALTH_READ_LIMIT } from '../../shared/repository-health-api'
 import { healthAnswer } from './default-branch-health'
 import {
+  accountKey,
   entryRead,
+  healthFile,
   type HealthState,
   healthPruned,
   healthSource,
-  healthStateOf,
+  healthStatesOf,
   NO_HEALTH
 } from './repository-health-sources'
 
@@ -59,8 +61,10 @@ function answered(rollup: string | null): Record<string, unknown> | null {
   return healthAnswer(json, 1)?.repositories[0] ?? null
 }
 
-/** A state as the app saves it, read back as it is on start. */
-const saved = (state: HealthState): HealthState => healthStateOf(JSON.parse(JSON.stringify(state)))
+/** A state as the app saves it, read back from the file as it is on start. */
+const saved = (state: HealthState): HealthState =>
+  healthStatesOf(healthFile(new Map([[accountKey(ACCOUNT), state]]))).get(accountKey(ACCOUNT)) ??
+  NO_HEALTH
 
 const failingBefore = saved({
   syncedAt: EARLIER,
@@ -141,6 +145,140 @@ describe('default branches across reads', () => {
       }
     })
     expect(Object.keys(tainted.entries)).toEqual(['ada/tool'])
-    expect(healthStateOf({ entries: 'nope' })).toEqual(NO_HEALTH)
+    expect(
+      healthStatesOf('{"accounts":[{"host":"github.com","login":"ada","entries":"nope"}]}')
+    ).toEqual(new Map([[accountKey(ACCOUNT), NO_HEALTH]]))
+  })
+})
+
+// Made-up markers standing for what must never be kept: a signed link, a raw error, unknown states.
+const SIGNED = 'SENTINEL-SIGNED'
+const RAW = 'SENTINEL-RAW'
+
+/** A release as GitHub could answer it, read through the batch parser and stored. */
+function storedRelease(latestRelease: Record<string, unknown>) {
+  const answer = answered('SUCCESS')
+  return entryRead({
+    repository: 'ada/tool',
+    before: undefined,
+    answer: answer === null ? null : { ...answer, latestRelease },
+    failed: null,
+    host: ACCOUNT.host,
+    now: NOW
+  })
+}
+
+const STABLE = {
+  tagName: 'v1.2.0',
+  name: 'Faster start',
+  publishedAt: '2026-12-01T10:00:00Z',
+  isDraft: false,
+  isPrerelease: false
+}
+
+describe('the cache file', () => {
+  it('stores only what was validated: no unsafe tag, unexpected link or raw state, before and after reload', () => {
+    const signed = storedRelease({
+      ...STABLE,
+      url: `https://objects.example.com/v1.2.0?X-Amz-Signature=${SIGNED}`
+    })
+    const unsafeTag = storedRelease({
+      ...STABLE,
+      tagName: `v1/../${RAW}`,
+      url: `https://github.com/ada/tool/releases/tag/v1/../${RAW}`
+    })
+    const fileOf = (entry: HealthState['entries'][string]) =>
+      healthFile(
+        new Map([
+          [accountKey(ACCOUNT), { syncedAt: NOW, problem: null, entries: { 'ada/tool': entry } }]
+        ])
+      )
+    const file = fileOf(signed)
+    expect(file).not.toContain(SIGNED)
+    expect(fileOf(unsafeTag)).not.toContain(RAW)
+    expect(signed.answer?.['latestRelease']).toEqual({
+      ...STABLE,
+      url: null,
+      publishedAt: '2026-12-01T10:00:00.000Z'
+    })
+    expect(unsafeTag.answer?.['latestRelease']).toBeNull()
+    // Read back and written again, it is the same file.
+    const reloaded = healthStatesOf(file)
+    expect(healthFile(reloaded)).toBe(file)
+    expect(shown(reloaded.get(accountKey(ACCOUNT)) ?? NO_HEALTH)).toEqual([
+      { repository: 'ada/tool', readAt: NOW, state: 'passing', problem: null }
+    ])
+  })
+
+  it('cleans a file written before: raw links, states and errors read back are dropped, the rest checked again', () => {
+    const answer = answered('SUCCESS')
+    const raw = JSON.stringify({
+      version: 1,
+      accounts: [
+        {
+          host: 'github.com',
+          login: 'ada',
+          syncedAt: NOW,
+          problem: { kind: 'failed', message: `gh: ${RAW}` },
+          entries: {
+            'ada/tool': {
+              repository: 'ada/tool',
+              readAt: NOW,
+              problem: `HTTP 401 ${RAW}`,
+              answer: {
+                ...answer,
+                latestRelease: {
+                  ...STABLE,
+                  url: `https://github.com/ada/tool/releases/tag/v1.2.0?token=${SIGNED}`
+                },
+                defaultBranchRef: {
+                  name: 'main',
+                  target: {
+                    __typename: 'Commit',
+                    oid: 'b'.repeat(40),
+                    committedDate: EARLIER,
+                    statusCheckRollup: {
+                      state: 'SUCCESS',
+                      contexts: {
+                        totalCount: 2,
+                        nodes: [
+                          {
+                            __typename: 'CheckRun',
+                            name: 'build',
+                            status: 'COMPLETED',
+                            conclusion: 'SUCCESS',
+                            checkSuite: { workflowRun: null }
+                          },
+                          {
+                            __typename: 'CheckRun',
+                            name: 'lint',
+                            status: 'COMPLETED',
+                            conclusion: `${RAW}_STATE`,
+                            checkSuite: { workflowRun: null }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        { host: 'evil.example', login: 'ada', syncedAt: NOW, problem: null, entries: {} }
+      ]
+    })
+    const reloaded = healthStatesOf(raw)
+    const file = healthFile(reloaded)
+    expect(file).not.toContain(SIGNED)
+    expect(file).not.toContain(RAW)
+    expect([...reloaded.keys()]).toEqual([accountKey(ACCOUNT)])
+    const state = reloaded.get(accountKey(ACCOUNT)) ?? NO_HEALTH
+    expect(state.problem).toBeNull()
+    // An unknown conclusion beside a pass contradicts the rollup's success: not a pass.
+    expect(shown(state)).toEqual([
+      { repository: 'ada/tool', readAt: NOW, state: 'unknown', problem: null }
+    ])
+    expect(healthSource(ACCOUNT, state, ['ada/tool']).entries[0]?.health?.release?.url).toBeNull()
   })
 })

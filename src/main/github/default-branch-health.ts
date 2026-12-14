@@ -2,10 +2,16 @@ import { isPlainObject } from '../../shared/plain-object'
 import type {
   HeadCheck,
   HeadChecks,
-  HeadCheckState,
   LatestRelease,
   RepositoryHealth
 } from '../../shared/repository-health-api'
+import {
+  type CheckState,
+  checksVerdict,
+  ROLLUP_STATES,
+  runState,
+  statusState
+} from './check-evidence'
 import { githubText, safeRepository } from './github-text'
 import { connection, kept, type Shape } from './pull-request-attention'
 
@@ -66,8 +72,8 @@ const ANSWERED: Shape = {
   }
 }
 
-/** A repository's answer as kept, fresh or read back from the cache; null when there is none. */
-export const keptRepository = (value: unknown): Record<string, unknown> | null => {
+/** A repository's answer cut to the fields asked for, texts made safe; null when there is none. */
+const keptRepository = (value: unknown): Record<string, unknown> | null => {
   const repository = kept(value, ANSWERED)
   return isPlainObject(repository) ? repository : null
 }
@@ -104,34 +110,18 @@ export function healthAnswer(
 const text = (value: unknown): value is string => typeof value === 'string'
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-const date = (value: unknown): value is string => text(value) && !Number.isNaN(Date.parse(value))
 
-const RUN_STATES: Record<string, HeadCheckState> = {
-  SUCCESS: 'passed',
-  FAILURE: 'failed',
-  TIMED_OUT: 'failed',
-  STARTUP_FAILURE: 'failed',
-  ACTION_REQUIRED: 'failed',
-  CANCELLED: 'cancelled',
-  NEUTRAL: 'skipped',
-  SKIPPED: 'skipped',
-  STALE: 'skipped'
+/** A date as GitHub gives it, in one form; null when it isn't one. */
+function dateOf(value: unknown): string | null {
+  if (!text(value) || !/^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:\d{2})$/.test(value)) return null
+  const time = Date.parse(value)
+  return Number.isNaN(time) ? null : new Date(time).toISOString()
 }
-
-const STATUS_STATES: Record<string, HeadCheckState> = {
-  SUCCESS: 'passed',
-  FAILURE: 'failed',
-  ERROR: 'failed',
-  PENDING: 'running',
-  EXPECTED: 'running'
-}
-
-const ROLLUP_STATES = new Set(['SUCCESS', 'FAILURE', 'ERROR', 'PENDING', 'EXPECTED'])
 
 /** Most pressing first: the order the checks that didn't pass are listed in. */
 const PROBLEM_ORDER: readonly HeadCheck['state'][] = ['failed', 'cancelled', 'unknown', 'running']
 
-type Read = { kind: HeadCheck['kind']; name: string; state: HeadCheckState; run: number | null }
+type Read = { kind: HeadCheck['kind']; name: string; state: CheckState; run: number | null }
 
 /** One check of the rollup, or null when it isn't one this app knows. */
 function checkOf(node: unknown): Read | null {
@@ -144,61 +134,71 @@ function checkOf(node: unknown): Read | null {
     const run = workflowRun === null ? null : workflowRun['databaseId']
     if (!text(name) || !text(status) || (conclusion !== null && !text(conclusion))) return null
     if (run !== null && !(count(run) && run > 0)) return null
-    const state =
-      status !== 'COMPLETED'
-        ? 'running'
-        : text(conclusion)
-          ? (RUN_STATES[conclusion] ?? 'unknown')
-          : 'unknown'
+    const state = runState(conclusion, status === 'COMPLETED')
     return { kind: run === null ? 'check' : 'actions', name, state, run }
   }
   if (node['__typename'] === 'StatusContext') {
     const { context, state } = node
     if (!text(context) || !text(state)) return null
-    return { kind: 'status', name: context, state: STATUS_STATES[state] ?? 'unknown', run: null }
+    return { kind: 'status', name: context, state: statusState(state), run: null }
   }
   return null
 }
 
+const STORED_STATUS: Partial<Record<CheckState, string>> = {
+  passed: 'SUCCESS',
+  failed: 'FAILURE',
+  running: 'PENDING'
+}
+const STORED_CONCLUSION: Partial<Record<CheckState, string>> = {
+  passed: 'SUCCESS',
+  failed: 'FAILURE',
+  cancelled: 'CANCELLED',
+  skipped: 'SKIPPED'
+}
+
+/** A check as stored: its state in the one form that reads back as it. */
+function storedCheck(read: Read): Record<string, unknown> {
+  if (read.kind === 'status')
+    return {
+      __typename: 'StatusContext',
+      context: read.name,
+      state: STORED_STATUS[read.state] ?? 'UNKNOWN'
+    }
+  return {
+    __typename: 'CheckRun',
+    name: read.name,
+    status: read.state === 'running' ? 'IN_PROGRESS' : 'COMPLETED',
+    conclusion: STORED_CONCLUSION[read.state] ?? null,
+    checkSuite: { workflowRun: read.run === null ? null : { databaseId: read.run } }
+  }
+}
+
+type HeadRead = { checks: HeadChecks; stored: Record<string, unknown> | null }
+
 /**
- * HEAD's checks, judged on the rollup GitHub keeps for the commit now (never on earlier runs): a
- * failure is named only when a check read failed, a cancellation only when every check that
- * didn't pass was read and cancelled, and success only with a passing check among those read.
+ * HEAD's checks by the rollup GitHub keeps for the commit now ({@link checksVerdict}), with the
+ * rollup as stored; null when it isn't in a form this app knows.
  */
 function headChecksOf(
   rollup: unknown,
   links: { run: (id: number) => string; commit: string }
-): HeadChecks | null {
-  if (rollup === null) return { state: 'none', total: 0, partial: false, passed: 0, problems: [] }
+): HeadRead | null {
+  if (rollup === null)
+    return {
+      checks: { state: 'none', total: 0, partial: false, passed: 0, problems: [] },
+      stored: null
+    }
   if (!isPlainObject(rollup) || !text(rollup['state']) || !ROLLUP_STATES.has(rollup['state']))
     return null
   const contexts = connection(rollup['contexts'])
-  if (contexts === null) return null
+  if (contexts === null || !count(contexts.total)) return null
   const reads: Read[] = []
   for (const node of contexts.nodes) {
     const read = checkOf(node)
     if (read === null) return null
     reads.push(read)
   }
-  const has = (state: HeadCheckState): boolean => reads.some((each) => each.state === state)
-  const passed = reads.filter((each) => each.state === 'passed').length
-  const unsettled = reads.filter((each) => each.state !== 'passed' && each.state !== 'skipped')
-  const verdict = rollup['state']
-  const state: HeadChecks['state'] = has('failed')
-    ? 'failing'
-    : verdict === 'FAILURE' || verdict === 'ERROR'
-      ? !contexts.more &&
-        unsettled.length > 0 &&
-        unsettled.every((each) => each.state === 'cancelled')
-        ? 'cancelled'
-        : 'unknown'
-      : verdict === 'PENDING' || verdict === 'EXPECTED' || has('running')
-        ? 'running'
-        : passed > 0
-          ? 'passing'
-          : contexts.more
-            ? 'unknown'
-            : 'skipped'
   const problems = PROBLEM_ORDER.flatMap((each) =>
     reads.flatMap((read): HeadCheck[] =>
       read.state === each
@@ -213,23 +213,46 @@ function headChecksOf(
         : []
     )
   )
-  return { state, total: contexts.total, partial: contexts.more, passed, problems }
+  return {
+    checks: {
+      state: checksVerdict(
+        rollup['state'],
+        reads.map((each) => each.state),
+        !contexts.more
+      ),
+      total: contexts.total,
+      partial: contexts.more,
+      passed: reads.filter((each) => each.state === 'passed').length,
+      problems
+    },
+    stored: {
+      state: rollup['state'],
+      contexts: { totalCount: contexts.total, nodes: reads.map(storedCheck) }
+    }
+  }
 }
 
-/** Tags this app shows and links to: plain version-like names, nothing shaped like a credential. */
-const SAFE_TAG = /^[A-Za-z0-9][A-Za-z0-9._+/-]{0,99}$/
+/**
+ * Tags this app shows and links to: plain version-like names, no `..` or empty path part, nothing
+ * shaped like a credential.
+ */
+const safeTag = (tag: string): boolean =>
+  /^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}(\/[A-Za-z0-9][A-Za-z0-9._+-]{0,99})*$/.test(tag) &&
+  tag.length <= 100 &&
+  !tag.includes('..') &&
+  githubText(tag) === tag
 
-/** GitHub's latest release, when it is published, not a draft nor a prerelease. */
+/** GitHub's latest release, when it is published, not a draft nor a prerelease, and its tag safe. */
 function releaseOf(value: unknown, page: string): LatestRelease | null {
   if (!isPlainObject(value)) return null
-  const { tagName, name, url, publishedAt, isDraft, isPrerelease } = value
+  const { tagName, name, url, isDraft, isPrerelease } = value
+  const publishedAt = dateOf(value['publishedAt'])
   if (
     !text(tagName) ||
-    !SAFE_TAG.test(tagName) ||
-    githubText(tagName) !== tagName ||
+    !safeTag(tagName) ||
     isDraft !== false ||
     isPrerelease !== false ||
-    !date(publishedAt)
+    publishedAt === null
   )
     return null
   const expected = `${page}/releases/tag/${tagName}`
@@ -241,16 +264,12 @@ function releaseOf(value: unknown, page: string): LatestRelease | null {
   }
 }
 
-/**
- * A repository's default branch, activity and latest release from its kept answer, or null when
- * the answer isn't one: another repository than `repository`, or fields in an unknown form. Links
- * are built for the account's `host` from what was checked, never taken from a check's provider.
- */
-export function repositoryHealth(
+/** A repository's health and its answer as stored, both from what was checked of it. */
+function healthRead(
   value: unknown,
   repository: string,
   host: string
-): RepositoryHealth | null {
+): { health: RepositoryHealth; stored: Record<string, unknown> } | null {
   if (!isPlainObject(value)) return null
   const { nameWithOwner, isArchived, hasIssuesEnabled, pullRequests, issues } = value
   if (
@@ -267,38 +286,89 @@ export function repositoryHealth(
   const page = `https://${host}/${nameWithOwner}`
   const ref = value['defaultBranchRef']
   let branch: RepositoryHealth['branch'] = null
+  let storedRef: Record<string, unknown> | null = null
   if (ref !== null && ref !== undefined) {
     if (!isPlainObject(ref) || !text(ref['name']) || ref['name'].length > 255) return null
     const target = ref['target']
+    const committedAt = isPlainObject(target) ? dateOf(target['committedDate']) : null
     if (
       !isPlainObject(target) ||
       target['__typename'] !== 'Commit' ||
       !text(target['oid']) ||
       !/^[0-9a-f]{40}$/.test(target['oid']) ||
-      !date(target['committedDate'])
+      committedAt === null
     )
       return null
-    const commit = `${page}/commit/${target['oid']}`
-    const checks = headChecksOf(target['statusCheckRollup'] ?? null, {
+    const oid = target['oid']
+    const commit = `${page}/commit/${oid}`
+    const head = headChecksOf(target['statusCheckRollup'] ?? null, {
       run: (id) => `${page}/actions/runs/${id}`,
       commit
     })
-    if (checks === null) return null
-    branch = {
+    if (head === null) return null
+    branch = { name: ref['name'], oid, committedAt, url: commit, checks: head.checks }
+    storedRef = {
       name: ref['name'],
-      oid: target['oid'],
-      committedAt: target['committedDate'],
-      url: commit,
-      checks
+      target: {
+        __typename: 'Commit',
+        oid,
+        committedDate: committedAt,
+        statusCheckRollup: head.stored
+      }
     }
   }
+  const release = releaseOf(value['latestRelease'], page)
   return {
-    repository: nameWithOwner,
-    archived: isArchived,
-    issuesEnabled: hasIssuesEnabled,
-    openPullRequests: pullRequests['totalCount'],
-    openIssues: issues['totalCount'],
-    branch,
-    release: releaseOf(value['latestRelease'], page)
+    health: {
+      repository: nameWithOwner,
+      archived: isArchived,
+      issuesEnabled: hasIssuesEnabled,
+      openPullRequests: pullRequests['totalCount'],
+      openIssues: issues['totalCount'],
+      branch,
+      release
+    },
+    stored: {
+      nameWithOwner,
+      isArchived,
+      hasIssuesEnabled,
+      pullRequests: { totalCount: pullRequests['totalCount'] },
+      issues: { totalCount: issues['totalCount'] },
+      defaultBranchRef: storedRef,
+      latestRelease:
+        release === null
+          ? null
+          : {
+              tagName: release.tag,
+              name: release.name,
+              url: release.url,
+              publishedAt: release.publishedAt,
+              isDraft: false,
+              isPrerelease: false
+            }
+    }
   }
 }
+
+/**
+ * A repository's default branch, activity and latest release from its answer, or null when the
+ * answer isn't one: another repository than `repository`, or fields in an unknown form. Links are
+ * built for the account's `host` from what was checked, never taken from a check's provider.
+ */
+export const repositoryHealth = (
+  value: unknown,
+  repository: string,
+  host: string
+): RepositoryHealth | null => healthRead(value, repository, host)?.health ?? null
+
+/**
+ * The answer as it is stored and sent nowhere else: only what {@link repositoryHealth} accepted,
+ * rebuilt from it. A release dropped as unsafe isn't kept, nor a link that wasn't the expected
+ * one, nor any state, date or field in another form. Null when it isn't an answer.
+ */
+export const storedAnswer = (
+  value: unknown,
+  repository: string,
+  host: string
+): Record<string, unknown> | null =>
+  healthRead(keptRepository(value), repository, host)?.stored ?? null

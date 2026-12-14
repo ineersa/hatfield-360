@@ -5,11 +5,15 @@ import {
   type HealthEntry,
   type RepositoryHealthSource
 } from '../../shared/repository-health-api'
-import { keptRepository, repositoryHealth } from './default-branch-health'
-import { githubText, safeRepository } from './github-text'
-import { problemValue } from './incoming-sources'
+import { repositoryHealth, storedAnswer } from './default-branch-health'
+import { safeRepository } from './github-text'
+import { problemText, problemValue } from './incoming-sources'
+import { knownHost } from './pull-request-attention'
 
-/** A repository as last read: GitHub's answer kept, so a cached one is checked like a fresh one. */
+/**
+ * A repository as last read: its answer as stored ({@link storedAnswer}), so a cached one is
+ * checked again like a fresh one and holds nothing that wasn't validated.
+ */
 type StoredEntry = {
   repository: string
   readAt: string | null
@@ -32,30 +36,63 @@ const text = (value: unknown): value is string => typeof value === 'string'
 const INACCESSIBLE = 'The signed-in account can’t read it, or it was renamed, moved or deleted.'
 const UNKNOWN_FORM = 'GitHub answered in a form this app does not know.'
 const PAST_LIMIT = `Not read: a refresh reads at most ${HEALTH_READ_LIMIT} repositories.`
+/** Why a refresh stopped, in the app's words: the only problem texts kept. */
+export const UNKNOWN_ANSWER =
+  'GitHub answered for another account, or in a form this app does not know.'
+const PROBLEMS: ReadonlySet<string> = new Set([
+  INACCESSIBLE,
+  UNKNOWN_FORM,
+  UNKNOWN_ANSWER,
+  problemText({ kind: 'rate-limited' }),
+  problemText({ kind: 'offline' }),
+  'gh is signed out.'
+])
+const knownProblem = (value: string): boolean =>
+  PROBLEMS.has(value) || /^gh exited with (\d{1,3}|no code)\.$/.test(value)
 
-function entryOf(value: unknown): StoredEntry | null {
+/** A time as the app writes it; null when it isn't one. */
+const timeOf = (value: unknown): string | null =>
+  text(value) &&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(value) &&
+  !Number.isNaN(Date.parse(value))
+    ? value
+    : null
+
+function entryOf(value: unknown, host: string): StoredEntry | null {
   if (!isPlainObject(value)) return null
-  const { repository, readAt, problem } = value
-  if (!safeRepository(repository) || (readAt !== null && !text(readAt))) return null
-  if (problem !== null && !text(problem)) return null
+  const { repository, problem } = value
+  if (!safeRepository(repository)) return null
+  const answer = storedAnswer(value['answer'], repository, host)
   return {
     repository,
-    readAt,
-    answer: keptRepository(value['answer']),
-    problem: problem === null ? null : githubText(problem)
+    // A read whose answer isn't kept is no read.
+    readAt: answer === null ? null : timeOf(value['readAt']),
+    answer,
+    problem: text(problem) && knownProblem(problem) ? problem : null
   }
 }
 
-/** Saved state read back; a damaged entry is dropped, the whole when it isn't one. */
-export function healthStateOf(value: unknown): HealthState {
+/** A refresh's problem read back: only one in the app's words. */
+function healthProblemOf(value: unknown): AttentionProblem | null {
+  const problem = problemValue(value)
+  return problem?.kind === 'failed' && !knownProblem(problem.message) ? null : problem
+}
+
+/**
+ * Saved state of an account on `host` read back: each answer checked and stored again as a fresh
+ * one would be, a damaged entry dropped, the whole when it isn't one.
+ */
+function healthStateOf(value: unknown, host: string): HealthState {
   if (!isPlainObject(value) || !isPlainObject(value['entries'])) return NO_HEALTH
-  const { syncedAt } = value
-  if (syncedAt !== null && !text(syncedAt)) return NO_HEALTH
   const entries = Object.values(value['entries']).flatMap((each) => {
-    const entry = entryOf(each)
+    const entry = entryOf(each, host)
     return entry === null ? [] : [[entry.repository.toLowerCase(), entry] as const]
   })
-  return { syncedAt, problem: problemValue(value['problem']), entries: Object.fromEntries(entries) }
+  return {
+    syncedAt: timeOf(value['syncedAt']),
+    problem: healthProblemOf(value['problem']),
+    entries: Object.fromEntries(entries)
+  }
 }
 
 /**
@@ -73,7 +110,7 @@ export function entryRead({
   repository: string
   before: StoredEntry | undefined
   /** Its part of the batch's answer; null when GitHub left it out. */
-  answer: Record<string, unknown> | null
+  answer: unknown
   /** Why the batch as a whole wasn't read, in the app's words. */
   failed: string | null
   host: string
@@ -87,8 +124,9 @@ export function entryRead({
   })
   if (failed !== null) return kept(failed)
   if (answer === null) return kept(INACCESSIBLE)
-  if (repositoryHealth(answer, repository, host) === null) return kept(UNKNOWN_FORM)
-  return { repository, readAt: now, answer, problem: null }
+  const stored = storedAnswer(answer, repository, host)
+  if (stored === null) return kept(UNKNOWN_FORM)
+  return { repository, readAt: now, answer: stored, problem: null }
 }
 
 /**
@@ -135,4 +173,38 @@ export const healthPruned = (state: HealthState, targets: readonly string[]): He
     ...state,
     entries: Object.fromEntries(Object.entries(state.entries).filter(([key]) => keys.has(key)))
   }
+}
+
+const FILE_VERSION = 1
+
+/** An account's key in the file and between refreshes: host and login. */
+export const accountKey = (account: GitHubAccount): string => `${account.host} ${account.login}`
+
+/** The cache file's contents for these accounts' states. */
+export function healthFile(saved: ReadonlyMap<string, HealthState>): string {
+  const accounts = [...saved].map(([key, state]) => {
+    const [host = '', login = ''] = key.split(' ')
+    return { host, login, ...state }
+  })
+  return `${JSON.stringify({ version: FILE_VERSION, accounts })}\n`
+}
+
+/** The cache file read back, by {@link accountKey}: an account on a host gh can't use is dropped. */
+export function healthStatesOf(contents: string): Map<string, HealthState> {
+  let data: unknown = null
+  try {
+    data = JSON.parse(contents)
+  } catch {
+    return new Map()
+  }
+  const saved = isPlainObject(data) && Array.isArray(data['accounts']) ? data['accounts'] : []
+  return new Map(
+    saved.flatMap((each) => {
+      if (!isPlainObject(each)) return []
+      const { host, login } = each
+      if (typeof host !== 'string' || !knownHost(host) || typeof login !== 'string') return []
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) return []
+      return [[accountKey({ host, login }), healthStateOf(each, host)] as const]
+    })
+  )
 }

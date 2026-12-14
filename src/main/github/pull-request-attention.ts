@@ -9,6 +9,7 @@ import {
   type GitHubAccount
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
+import { type CheckState, checksVerdict, runState, statusState } from './check-evidence'
 import { githubText, safeRepository } from './github-text'
 
 /** github.com and `<tenant>.ghe.com`, the hosts the Git view's pull request actions know too. */
@@ -95,11 +96,6 @@ const ROLLUP_STATES: Record<string, AttentionChecks['state']> = {
   PENDING: 'running',
   EXPECTED: 'running'
 }
-
-const FAILED_RUNS = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE'])
-/** Conclusions the rollup counts as success though nothing ran to pass. */
-const SKIPPED_RUNS = new Set(['NEUTRAL', 'SKIPPED', 'STALE'])
-const FAILED_STATUSES = new Set(['FAILURE', 'ERROR'])
 
 /**
  * Text as the queue keeps and shows it: links without their query strings and fragments (signed
@@ -340,56 +336,41 @@ export function responsesOf(
 /** The head commit's checks and the ids of its failing ones. */
 function checksOf(rollup: unknown, head: string): (AttentionChecks & { ids: string[] }) | null {
   if (rollup === null)
-    return {
-      state: 'none',
-      failing: [],
-      total: 0,
-      partial: false,
-      passed: 0,
-      cancelled: false,
-      ids: []
-    }
+    return { state: 'none', failing: [], total: 0, partial: false, verdict: 'none', ids: [] }
   if (!isPlainObject(rollup) || !text(rollup['state'])) return null
   const contexts = connection(rollup['contexts'])
   if (contexts === null) return null
   const failing: string[] = []
   const ids: string[] = []
-  let passed = 0
-  /** Checks read that neither passed nor were skipped, and whether each was cancelled. */
-  const unsettled: boolean[] = []
+  const states: CheckState[] = []
   for (const node of contexts.nodes) {
     if (!isPlainObject(node)) return null
     if (node['__typename'] === 'CheckRun') {
       if (!id(node['databaseId']) || !text(node['name'])) return null
       const conclusion = node['conclusion']
-      if (conclusion === 'SUCCESS') passed++
-      else if (!(text(conclusion) && SKIPPED_RUNS.has(conclusion)))
-        unsettled.push(conclusion === 'CANCELLED')
-      if (text(node['conclusion']) && FAILED_RUNS.has(node['conclusion'])) {
+      // The read asks no status: a run without a conclusion hasn't finished.
+      const state = runState(conclusion, conclusion !== null && conclusion !== undefined)
+      states.push(state)
+      if (state === 'failed') {
         failing.push(node['name'])
         ids.push(`run:${node['databaseId']}`)
       }
     } else if (node['__typename'] === 'StatusContext') {
       if (!text(node['id']) || !text(node['context']) || !text(node['state'])) return null
-      if (node['state'] === 'SUCCESS') passed++
-      else unsettled.push(false)
-      if (FAILED_STATUSES.has(node['state'])) {
+      const state = statusState(node['state'])
+      states.push(state)
+      if (state === 'failed') {
         failing.push(node['context'])
         ids.push(`status:${node['id']}:${String(node['createdAt'])}`)
       }
-    }
+    } else states.push('unknown')
   }
   const state = ROLLUP_STATES[rollup['state']]
   if (state === undefined) return null
   // Failing checks past those read still mark the commit, so a new push that fails comes back.
   if (state === 'failing' && ids.length === 0) ids.push(`head:${head}`)
-  const cancelled =
-    state === 'failing' &&
-    failing.length === 0 &&
-    !contexts.more &&
-    unsettled.length > 0 &&
-    unsettled.every(Boolean)
-  return { state, failing, total: contexts.total, partial: contexts.more, passed, cancelled, ids }
+  const verdict = checksVerdict(rollup['state'], states, !contexts.more)
+  return { state, failing, total: contexts.total, partial: contexts.more, verdict, ids }
 }
 
 const latest = (responses: AttentionResponse[]): AttentionResponse | null =>

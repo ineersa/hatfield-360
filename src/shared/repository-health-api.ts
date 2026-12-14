@@ -1,7 +1,7 @@
-import type { AttentionProblem, GitHubAccount } from './github-attention-api'
+import type { AttentionProblem, ChecksVerdict, GitHubAccount } from './github-attention-api'
 
-/** One check on a default branch's HEAD commit, as GitHub's rollup counts it. */
-export type HeadCheckState = 'failed' | 'cancelled' | 'running' | 'passed' | 'skipped' | 'unknown'
+/** One check on a default branch's HEAD commit. */
+type HeadCheckState = 'failed' | 'cancelled' | 'running' | 'passed' | 'skipped' | 'unknown'
 
 /** A check on HEAD that didn't pass: an Actions workflow run's job, another app's check, or a commit status. */
 export type HeadCheck = {
@@ -12,20 +12,8 @@ export type HeadCheck = {
   url: string
 }
 
-/**
- * The verdict on HEAD's checks. `failing`: a check read failed. `unknown`: the rollup reports a
- * failure no check read confirms, or success without a passing check among those read. `cancelled`
- * only when every check that didn't pass was read and cancelled. `none`: no checks reported, which
- * says nothing of whether Actions is on. `skipped`: every check read was skipped or neutral.
- */
-export type HeadChecksState =
-  | 'failing'
-  | 'unknown'
-  | 'cancelled'
-  | 'running'
-  | 'none'
-  | 'skipped'
-  | 'passing'
+/** The verdict on HEAD's checks, by the same rules as a pull request's. */
+export type HeadChecksState = ChecksVerdict
 
 export type HeadChecks = {
   state: HeadChecksState

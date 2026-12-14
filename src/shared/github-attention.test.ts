@@ -44,8 +44,7 @@ const item = (number: number, changes: Partial<PullRequestItem> = {}): PullReque
     failing: ['lint'],
     total: 3,
     partial: false,
-    passed: 2,
-    cancelled: false
+    verdict: 'failing'
   },
   mergeable: 'clean',
   approvedBy: [],

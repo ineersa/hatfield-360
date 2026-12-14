@@ -4,7 +4,7 @@
 
 ## Rows
 
-Per account `gh` confirms now (host and login), one row per repository:
+Per account `gh` confirms now (host and login), one row per repository. Rows show only for an account this opening's read of the default branches confirms and whose pull requests were read: until that read answers, nothing shows; if `gh` signs in as another account than Attention last read, nothing of the earlier one shows here and the new one's pull requests are read.
 
 - **Owned**: every repository discovery listed for the account in its last issues read ([incoming issues](github-attention.md#incoming-issues)), forks included, those with issues off too (shown as _issues off_, not as zero issues). Archived ones show as **Archived** after every active row, with no verdict.
 - **Pinned**: the repositories pinned under Manage sources. An archived pin shows as Archived too.
@@ -14,33 +14,38 @@ A repository that is owned or pinned and holds the user's pull requests is one r
 
 ## What a row is judged on
 
-- **Owned and pinned: the default branch's HEAD.** GitHub's check rollup for the HEAD commit as it is now (`statusCheckRollup`), and up to 50 of its checks. Runs on earlier commits never count, so a superseded failure doesn't alert. The verdict:
-  - **Failing**: a check read failed (failure, timeout, startup failure, action required, or a status in error).
-  - **Not confirmed**: the rollup reports a failure no check read explains, or success with no passing check among those read and more checks than were read.
-  - **Cancelled**: the rollup fails, every check read that didn't pass was cancelled, and every check was read.
+- **Owned and pinned: the default branch's HEAD.** GitHub's check rollup for the HEAD commit as it is now (`statusCheckRollup`), and up to 50 of its checks. Runs on earlier commits never count, so a superseded failure doesn't alert.
+- **Contributions: the user's own pull requests.** Each pull request's head commit, from the same read as Attention. With several pull requests the most pressing verdict leads. The row says _Your PR #n_ or _N PRs of yours_, never the default branch.
+- Both are judged by the same rules (`src/main/github/check-evidence.ts`), on the rollup and the checks read:
+  - **Failing**: a check read failed (failure, timeout, startup failure, or a status in failure or error).
+  - **Cancelled**: the rollup fails, every check was read, and each that didn't pass was cancelled; one skipped beside them makes it Not confirmed.
   - **Running**: the rollup is pending or a check read is still running.
-  - **No checks**: no checks are reported on HEAD. This isn't a pass, and doesn't say whether Actions is off.
-  - **Only skipped**: every check read was skipped, neutral or stale.
-  - **Passing**: the rollup succeeds and a check read passed.
+  - **Passing**: the rollup succeeds, a check read passed, and none read was cancelled or in a state this app doesn't know.
+  - **Only skipped**: the rollup succeeds and every check, all read, was skipped, neutral or stale.
+  - **No checks**: no checks are reported. This isn't a pass, and doesn't say whether Actions is off.
+  - **Not confirmed**: anything else: a failure no check read names, checks past those read, a check that waits on someone (action required), or checks that contradict the rollup.
   - A repository with no default branch says so.
-- **Contributions: the user's own pull requests.** Each pull request's head commit checks, from the same read as Attention: failing only with a named failing check, cancelled only when every check read that didn't pass was cancelled and all were read, passing only with a check that passed. With several pull requests the most pressing verdict leads. The row says _Your PR #n_ or _N PRs of yours_, never the default branch.
+- Attention's own reasons and failing checks are unchanged: the verdict is an extra field of the same read.
 - The details tell an **Actions run** (a check run of a GitHub Actions workflow run), another app's **check**, and a commit **status** apart, and link each only to the Actions run's page or the HEAD commit's page on the account's host, built from ids GitHub gave; a check provider's own link is never used.
 
 ## Freshness and confirmed counts
 
-- Default branches and pull requests are read apart, each with its own sync time shown. A verdict is **confirmed** only when its read is the latest, finished without a problem and under 5 minutes old; otherwise it shows _(not confirmed)_ and isn't counted. The side panel counts confirmed failing rows only, and only while Repositories has read this opening; a row never read says _Not read yet_.
-- A failed refresh keeps the earlier read of each repository, unconfirmed, and says why.
+- Default branches and pull requests are read apart, each with its own sync time shown. A verdict shows _(not confirmed)_, and isn't counted, unless it rests on a recent read that worked:
+  - a default branch: its own read (each repository keeps when it was read), under 5 minutes old, without a problem. One kept after a failed refresh, past the limit, or read long before is not confirmed, whatever the account's latest refresh did.
+  - a contribution: the account's pull requests read under 5 minutes ago without a problem, and all of them read; when GitHub counted more than were read, only a failure read is confirmed, and the view says how many were read.
+- The side panel counts confirmed failing rows in the scope picked, only on Repositories, from this opening's read. A row never read says _Not read yet_.
+- A failed refresh keeps the earlier read of each repository, unconfirmed, and says why. A failed listing of owned repositories, or one that stopped short, says so too.
 
 ## Reads
 
-- Nothing is read for Repositories at startup or while only Attention shows. Opening Repositories reads the default branches when they were never read or are over 5 minutes old; Refresh reads the pull requests (Attention's read), then the default branches.
+- Nothing is read for Repositories at startup or while only Attention shows. While Repositories shows, what isn't current is read once an opening: first the pull requests, when an account's are over 5 minutes old or weren't read; then the default branches, when one of those a refresh reads was never read (a new pin, a newly listed repository) or is over 5 minutes old. A repository that still can't be read isn't asked for again until Refresh, so a failure never loops; leaving Repositories stops it. Refresh reads the pull requests (Attention's read), then the default branches.
 - Default branches are read with `gh api graphql --hostname <host>`, 10 repositories a request (aliases, names passed as `-f` variables), one request after another, pinned repositories first, then owned ones most recently updated first, at most 100 a refresh; past that, the view says how many aren't read. Per repository: archived and issues flags, open pull request and issue counts, HEAD's oid, commit time, rollup state and up to 50 checks (name, status, conclusion, Actions run id), and the latest release. No run history, logs, check suites or per-repository commands.
 - A repository GitHub doesn't answer for (no access, renamed, deleted) keeps its earlier read, unconfirmed, with why; an answer for another login, or a failed request, stops the refresh and keeps the rest likewise.
-- The reads are kept in `userData/github-repositories.json` (readable by the user only): only the fields asked for, texts made safe like Attention's, by host and login. Only repositories owned or pinned now are shown, and only for an account `gh` confirms now.
+- The reads are kept in `userData/github-repositories.json` (readable by the user only), by host and login: each answer rebuilt from what was validated of it, never GitHub's own. A release dropped as unsafe isn't kept, a release link only when it is the expected one, check states in their known forms, problems only in the app's own words. The file is checked the same way when read back, and written again when that leaves anything out. Only repositories owned or pinned now are shown, and only for an account `gh` confirms now.
 
 ## Releases
 
-**Recent releases** lists, for owned and pinned repositories in scope, GitHub's latest release (`latestRelease`: published, not a draft, not a prerelease) when published in the last 30 days, newest first. It is the latest stable release of each repository, not a release feed: earlier releases aren't listed. A release whose tag isn't a plain version-like name is left out; its link shows only when it is the release's own page on the account's host.
+**Recent releases** lists, for owned and pinned repositories in scope, GitHub's latest release (`latestRelease`: published, not a draft, not a prerelease) when published in the last 30 days, newest first. It is the latest stable release of each repository, not a release feed: earlier releases aren't listed. One from a read that isn't confirmed is marked so, and with none, the view says whether repositories not read lately may still have one. A release whose tag isn't a plain version-like name (no `..`, nothing shaped like a credential) is left out; its link shows only when it is the release's own page on the account's host.
 
 ## Scope and navigation
 

@@ -17,7 +17,7 @@ import {
   needsYouByRepository,
   type QueueScope
 } from '../../../../shared/github-attention'
-import { failingRows, overviewRows } from '../../../../shared/repository-overview'
+import { failingRows, inOverviewScope, overviewRows } from '../../../../shared/repository-overview'
 
 const sameScope = (a: QueueScope, b: QueueScope): boolean =>
   a.kind === b.kind &&
@@ -139,7 +139,10 @@ export function GitHubPanel(): React.JSX.Element {
     destination === 'repositories'
       ? overviewRows(sources, health?.status === 'ready' ? health.sources : [], now)
       : []
-  const failing = failingRows(overview).length
+  // Counted as shown: in the scope picked.
+  const failing = failingRows(
+    overview.filter((row) => inOverviewScope(row, scope, workspace))
+  ).length
   const label = (repository: string): string =>
     // The host only tells repositories apart when there is more than one.
     multipleHosts ? repository : repository.slice(repository.indexOf('/') + 1)

@@ -30,9 +30,10 @@ import {
 } from '../../../../shared/repository-health-api'
 import {
   inOverviewScope,
+  overviewAccounts,
   type OverviewRow,
   overviewRows,
-  pullRequestVerdict,
+  pullRequestsRead,
   recentReleases,
   type RowVerdict
 } from '../../../../shared/repository-overview'
@@ -94,9 +95,7 @@ function targetLine(row: OverviewRow): string {
 
 function workLine(row: OverviewRow): string {
   const yours = row.pullRequests.length
-  const failing = row.pullRequests.filter(
-    (each) => pullRequestVerdict(each.checks) === 'failing'
-  ).length
+  const failing = row.pullRequests.filter((each) => each.checks.verdict === 'failing').length
   if (row.role === 'contribution')
     return `${plural(yours, 'PR')} of yours${failing > 0 ? ` · ${failing} failing` : ''}`
   const health = row.entry?.health ?? null
@@ -113,10 +112,7 @@ function workLine(row: OverviewRow): string {
 }
 
 function Verdict({ row }: { row: OverviewRow }): React.JSX.Element {
-  const loading = useRepositoryHealthStore((state) => state.view === null && state.error === null)
-  const { Icon, tone, ...shown } = VERDICTS[row.verdict]
-  // Until main answers this opening, nothing is said of a default branch read before.
-  const label = loading && row.verdict === 'unread' ? 'Reading…' : shown.label
+  const { Icon, tone, label } = VERDICTS[row.verdict]
   return (
     <span
       className={cn('flex items-center gap-1.5', row.confirmed ? tone : 'text-muted-foreground')}
@@ -140,7 +136,7 @@ function PullRequestLines({
   return (
     <ul className="flex flex-col gap-1">
       {pullRequests.map((each) => {
-        const verdict = VERDICTS[pullRequestVerdict(each.checks)]
+        const verdict = VERDICTS[each.checks.verdict]
         return (
           <li key={each.key} className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="min-w-48 flex-1 truncate">
@@ -161,17 +157,38 @@ function PullRequestLines({
 }
 
 /** What a row's verdict rests on: HEAD's checks that didn't pass, the user's pull requests, why not read. */
-function RowDetails({ row, now }: { row: OverviewRow; now: number }): React.JSX.Element {
+function RowDetails({
+  row,
+  now,
+  pullRequestsMissing
+}: {
+  row: OverviewRow
+  now: number
+  /** Open pull requests of the account not read: some may be in this repository. */
+  pullRequestsMissing: number
+}): React.JSX.Element {
   const health = row.entry?.health ?? null
   const branch = health?.branch ?? null
   return (
     <div className="flex flex-col gap-3 border-t border-separator px-3 py-2">
+      {row.role === 'contribution' && !row.confirmed ? (
+        <p className="type-description text-warning">
+          {pullRequestsMissing > 0
+            ? `${plural(pullRequestsMissing, 'open pull request')} of yours weren’t read: any here aren’t shown, so this isn’t confirmed.`
+            : 'Your pull requests weren’t read in the last 5 minutes, or the latest read failed: this isn’t confirmed.'}
+        </p>
+      ) : null}
       {row.entry?.problem ? (
         <p className="type-description text-warning">
           {row.entry.problem}
-          {health === null
+          {health === null || row.entry.readAt === null
             ? ''
-            : ` Shown is the read from ${agoText(Date.parse(row.entry.readAt ?? ''), now)}.`}
+            : ` Shown is the read from ${agoText(Date.parse(row.entry.readAt), now)}.`}
+        </p>
+      ) : row.role !== 'contribution' && !row.archived && !row.confirmed && health !== null ? (
+        <p className="type-description text-warning">
+          Read {agoText(Date.parse(row.entry?.readAt ?? ''), now)}, not in the last 5 minutes: this
+          isn’t confirmed.
         </p>
       ) : null}
       {row.archived ? (
@@ -242,7 +259,15 @@ function RowDetails({ row, now }: { row: OverviewRow; now: number }): React.JSX.
   )
 }
 
-function Row({ row, now }: { row: OverviewRow; now: number }): React.JSX.Element {
+function Row({
+  row,
+  now,
+  pullRequestsMissing
+}: {
+  row: OverviewRow
+  now: number
+  pullRequestsMissing: number
+}): React.JSX.Element {
   const expanded = useRepositoryHealthStore((state) => state.expanded === row.key)
   const setExpanded = useRepositoryHealthStore((state) => state.setExpanded)
   const [owner] = row.repository.split('/')
@@ -282,10 +307,18 @@ function Row({ row, now }: { row: OverviewRow; now: number }): React.JSX.Element
           {row.changedAt === null ? '' : agoText(Date.parse(row.changedAt), now)}
         </span>
       </button>
-      {expanded ? <RowDetails row={row} now={now} /> : null}
+      {expanded ? (
+        <RowDetails row={row} now={now} pullRequestsMissing={pullRequestsMissing} />
+      ) : null}
     </li>
   )
 }
+
+/** When a read was synced, and whether that is a while ago. */
+const synced = (at: string | null, now: number): string =>
+  at === null
+    ? 'not read yet'
+    : `synced ${agoText(Date.parse(at), now)}${staleRead(at, now) ? ' (stale)' : ''}`
 
 /** How each account's two reads went: the overview judges on both, each with its own time. */
 function Freshness({
@@ -294,29 +327,22 @@ function Freshness({
   now
 }: {
   sources: readonly AttentionSource[]
-  /** Null until main answers this opening. */
-  health: readonly RepositoryHealthSource[] | null
+  health: readonly RepositoryHealthSource[]
   now: number
 }): React.JSX.Element {
   return (
     <ul className="type-hint flex flex-col">
       {sources.map((source) => {
-        const read = health?.find(
+        const read = health.find(
           (each) =>
             each.account.host === source.account.host && each.account.login === source.account.login
         )
-        const synced = (at: string | null | undefined): string =>
-          at === null || at === undefined
-            ? 'not read yet'
-            : `synced ${agoText(Date.parse(at), now)}`
+        const { read: readCount, total } = pullRequestsRead(source)
         return (
           <li key={`${source.account.host} ${source.account.login}`}>
-            {source.account.login} · default branches{' '}
-            {health === null ? 'reading…' : synced(read?.syncedAt)}
-            {read !== undefined && staleRead(read.syncedAt, now) && read.syncedAt !== null
-              ? ' (stale)'
-              : ''}{' '}
-            · pull requests {synced(source.syncedAt)}
+            {source.account.login} · default branches {synced(read?.syncedAt ?? null, now)} · pull
+            requests {synced(source.syncedAt, now)}
+            {readCount < total ? `, ${readCount} of ${total} read` : ''}
           </li>
         )
       })}
@@ -348,9 +374,19 @@ export function RepositoriesView(): React.JSX.Element {
   const error = useRepositoryHealthStore((state) => state.error)
   const refreshing = useRepositoryHealthStore((state) => state.refreshing)
   const refreshAll = useRepositoryHealthStore((state) => state.refreshAll)
-  const sources = attention?.status === 'ready' ? attention.sources : []
   const workspace = attention?.status === 'ready' ? attention.workspaceRepositories : []
+  // Only what this opening's read confirms: nothing of an account gh no longer signs in as.
   const health = view?.status === 'ready' ? view.sources : []
+  const { shown: sources, unmatched } = overviewAccounts(
+    attention?.status === 'ready' ? attention.sources : [],
+    health
+  )
+  const missing = new Map(
+    sources.map((source) => {
+      const { read, total } = pullRequestsRead(source)
+      return [`${source.account.host} ${source.account.login}`, total - read] as const
+    })
+  )
   const rows = overviewRows(sources, health, now).filter((row) =>
     inOverviewScope(row, scope, workspace)
   )
@@ -392,11 +428,11 @@ export function RepositoriesView(): React.JSX.Element {
           Your repositories and pinned ones by their default branch’s latest checks; repositories
           you only contribute to by your own pull requests’ checks.
         </p>
-        {attention === null ? (
+        {attention === null || (attention.status === 'ready' && view === null && error === null) ? (
           <p className="type-description flex items-center gap-2">
-            <Spinner className="size-4" aria-hidden /> Looking for gh…
+            <Spinner className="size-4" aria-hidden /> Reading which accounts gh is signed in to…
           </p>
-        ) : attention.status !== 'ready' ? (
+        ) : attention.status !== 'ready' || (view !== null && view.status !== 'ready') ? (
           <Notice tone="warning">
             <p>
               Repositories reads through the GitHub CLI, gh, signed in to github.com or a GitHub
@@ -404,35 +440,80 @@ export function RepositoriesView(): React.JSX.Element {
             </p>
           </Notice>
         ) : null}
+        {unmatched.map((account) => (
+          <Notice key={`${account.host} ${account.login} unmatched`} tone="info">
+            <p>
+              gh is signed in as {account.login} on {account.host} now: its pull requests and
+              repositories show once they are read. Refresh reads them.
+            </p>
+          </Notice>
+        ))}
+        {sources.flatMap((source) => {
+          const { incoming, account } = source
+          const notices = [
+            incoming.problem === null ? null : (
+              <Notice key={`${account.login} discovery`} tone="warning">
+                <p>
+                  The latest listing of {account.login}’s repositories failed: those listed before
+                  show.
+                </p>
+              </Notice>
+            ),
+            incoming.ownedTotal > incoming.owned.length ? (
+              <Notice key={`${account.login} owned`} tone="info">
+                <p>
+                  {incoming.owned.length} of {incoming.ownedTotal} repositories {account.login} owns
+                  were listed: the others don’t show.
+                </p>
+              </Notice>
+            ) : null,
+            (missing.get(`${account.host} ${account.login}`) ?? 0) > 0 ? (
+              <Notice key={`${account.login} pull requests`} tone="info">
+                <p>
+                  {pullRequestsRead(source).read} of {pullRequestsRead(source).total} of{' '}
+                  {account.login}’s open pull requests were read: repositories of the others don’t
+                  show, and contributions aren’t confirmed unless failing.
+                </p>
+              </Notice>
+            ) : null
+          ]
+          return notices.filter((each) => each !== null)
+        })}
         {error === null ? null : (
           <Notice tone="error">
             <p>{error}</p>
           </Notice>
         )}
-        {health.flatMap((source) => {
-          const problem = problemWords(source)
-          return [
-            problem === null ? null : (
-              <Notice key={`${source.account.login} problem`} tone="warning">
-                <p>
-                  The latest read of {source.account.login}’s default branches failed: {problem}{' '}
-                  What shows was read before and isn’t confirmed.
-                </p>
-              </Notice>
-            ),
-            source.unread === 0 ? null : (
-              <Notice key={`${source.account.login} unread`} tone="info">
-                <p>
-                  {plural(source.unread, 'repository', 'repositories')} of {source.account.login}{' '}
-                  aren’t read: a refresh reads at most {HEALTH_READ_LIMIT}, pinned ones first.
-                </p>
-              </Notice>
+        {health
+          .filter((source) =>
+            sources.some(
+              (each) =>
+                each.account.login === source.account.login &&
+                each.account.host === source.account.host
             )
-          ].filter((each) => each !== null)
-        })}
-        {attention?.status === 'ready' ? (
-          <Freshness sources={sources} health={view === null ? null : health} now={now} />
-        ) : null}
+          )
+          .flatMap((source) => {
+            const problem = problemWords(source)
+            return [
+              problem === null ? null : (
+                <Notice key={`${source.account.login} problem`} tone="warning">
+                  <p>
+                    The latest read of {source.account.login}’s default branches failed: {problem}{' '}
+                    What shows was read before and isn’t confirmed.
+                  </p>
+                </Notice>
+              ),
+              source.unread === 0 ? null : (
+                <Notice key={`${source.account.login} unread`} tone="info">
+                  <p>
+                    {plural(source.unread, 'repository', 'repositories')} of {source.account.login}{' '}
+                    aren’t read: a refresh reads at most {HEALTH_READ_LIMIT}, pinned ones first.
+                  </p>
+                </Notice>
+              )
+            ].filter((each) => each !== null)
+          })}
+        {sources.length > 0 ? <Freshness sources={sources} health={health} now={now} /> : null}
         <section aria-label="Repository health" className="flex flex-col gap-1">
           <h2 className="type-section-title">Repository health</h2>
           {rows.length === 0 ? null : (
@@ -444,12 +525,17 @@ export function RepositoriesView(): React.JSX.Element {
               <span className="text-right">Updated</span>
             </div>
           )}
-          {rows.length === 0 && attention?.status === 'ready' ? (
+          {rows.length === 0 && sources.length > 0 ? (
             <p className="type-description px-3 py-2">No repositories in this scope.</p>
           ) : (
             <ul className="flex flex-col">
               {rows.map((row) => (
-                <Row key={row.key} row={row} now={now} />
+                <Row
+                  key={row.key}
+                  row={row}
+                  now={now}
+                  pullRequestsMissing={missing.get(`${row.account.host} ${row.account.login}`) ?? 0}
+                />
               ))}
             </ul>
           )}
@@ -460,11 +546,15 @@ export function RepositoriesView(): React.JSX.Element {
             The latest stable release of each repository you own or pin, when published in the last{' '}
             {RECENT_RELEASE_DAYS} days.
           </p>
-          {releases.length === 0 ? (
-            <p className="type-description">No recent releases in this scope.</p>
+          {sources.length === 0 ? null : releases.length === 0 ? (
+            <p className="type-description">
+              {rows.some((row) => row.role !== 'contribution' && !row.archived && !row.confirmed)
+                ? `None among the default branches read recently; those not read, or not lately, may have one.`
+                : `No stable release in the last ${RECENT_RELEASE_DAYS} days in this scope.`}
+            </p>
           ) : (
             <ul className="flex flex-col">
-              {releases.map(({ row, release }) => (
+              {releases.map(({ row, release, confirmed }) => (
                 <li
                   key={row.key}
                   className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-separator py-2"
@@ -478,7 +568,10 @@ export function RepositoriesView(): React.JSX.Element {
                       <span className="type-hint truncate">{release.name}</span>
                     )}
                   </span>
-                  <span className="type-hint">{agoText(Date.parse(release.publishedAt), now)}</span>
+                  <span className="type-hint">
+                    {agoText(Date.parse(release.publishedAt), now)}
+                    {confirmed ? '' : ' (not confirmed)'}
+                  </span>
                   {release.url === null ? null : (
                     <LinkButton url={release.url}>Open release</LinkButton>
                   )}

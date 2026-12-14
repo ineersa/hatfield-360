@@ -78,39 +78,13 @@ const release = (changes: Record<string, unknown>) =>
   )?.release ?? null
 
 describe('repositoryHealth', () => {
-  it('judges HEAD on its current rollup: a failure only when a check read failed', () => {
-    expect(
-      verdict({ state: 'SUCCESS', nodes: [run('build', 'SUCCESS'), run('lint', 'SKIPPED')] })
-    ).toBe('passing')
+  it('judges HEAD on its current rollup (the rules are in check-evidence.test)', () => {
     expect(
       verdict({ state: 'FAILURE', nodes: [run('build', 'FAILURE'), run('lint', 'SUCCESS')] })
     ).toBe('failing')
     expect(verdict({ state: 'ERROR', nodes: [status('ci/legacy', 'ERROR')] })).toBe('failing')
-    expect(verdict({ state: 'PENDING', nodes: [run('build', null), run('lint', 'SUCCESS')] })).toBe(
-      'running'
-    )
     // No checks at all says nothing about whether Actions is on: not a pass.
     expect(verdict(null)).toBe('none')
-  })
-
-  it('calls HEAD cancelled only when every check that didn’t pass was read and cancelled', () => {
-    expect(
-      verdict({ state: 'FAILURE', nodes: [run('build', 'CANCELLED'), run('lint', 'SUCCESS')] })
-    ).toBe('cancelled')
-    // Past the checks read, a failure may hide: the rollup's failure isn't explained.
-    expect(verdict({ state: 'FAILURE', nodes: [run('build', 'CANCELLED')], totalCount: 80 })).toBe(
-      'unknown'
-    )
-    expect(verdict({ state: 'FAILURE', nodes: [run('lint', 'SUCCESS')] })).toBe('unknown')
-  })
-
-  it('never takes skipped or unread checks for a pass', () => {
-    expect(
-      verdict({ state: 'SUCCESS', nodes: [run('build', 'SKIPPED'), run('docs', 'NEUTRAL')] })
-    ).toBe('skipped')
-    expect(verdict({ state: 'SUCCESS', nodes: [run('build', 'SKIPPED')], totalCount: 70 })).toBe(
-      'unknown'
-    )
   })
 
   it('links a failure to its Actions run or the commit, never to a check provider', () => {
@@ -162,10 +136,15 @@ describe('repositoryHealth', () => {
     expect(release({})).toEqual({
       tag: 'v1.2.0',
       name: 'Faster start',
-      publishedAt: '2026-12-01T10:00:00Z',
+      publishedAt: '2026-12-01T10:00:00.000Z',
       url: 'https://github.com/ada/tool/releases/tag/v1.2.0'
     })
     expect(release({ url: 'https://evil.example/ada/tool/releases/tag/v1.2.0' })?.url).toBeNull()
+    expect(
+      release({ url: 'https://github.com/ada/tool/releases/tag/v1.2.0?X-Amz-Signature=abc' })?.url
+    ).toBeNull()
+    expect(release({ tagName: 'v1/../../settings' })).toBeNull()
+    expect(release({ publishedAt: 'Tuesday' })).toBeNull()
     expect(release({ isPrerelease: true })).toBeNull()
     expect(release({ isDraft: true })).toBeNull()
     expect(release({ publishedAt: null })).toBeNull()

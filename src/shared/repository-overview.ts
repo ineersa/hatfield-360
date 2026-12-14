@@ -1,20 +1,20 @@
 import { inWorkspace, type QueueScope, staleRead } from './github-attention'
 import type {
-  AttentionChecks,
   AttentionSource,
+  ChecksVerdict,
   GitHubAccount,
   PullRequestItem
 } from './github-attention-api'
 import {
+  HEALTH_READ_LIMIT,
   type HealthEntry,
-  type HeadChecksState,
   type LatestRelease,
   RECENT_RELEASE_DAYS,
   type RepositoryHealthSource
 } from './repository-health-api'
 
 /** What a row's verdict is: HEAD's checks, the user's pull requests' checks, or why there is none. */
-export type RowVerdict = HeadChecksState | 'unread' | 'archived'
+export type RowVerdict = ChecksVerdict | 'unread' | 'archived'
 
 /**
  * A repository of the overview: one the account owns or pins (judged on its default branch), or
@@ -37,8 +37,10 @@ export type OverviewRow = {
   pullRequests: PullRequestItem[]
   verdict: RowVerdict
   /**
-   * The verdict stands on the latest read: not an earlier one kept after a failure, nor one older
-   * than the views read again after. Unconfirmed verdicts show, marked, but aren't counted.
+   * The verdict stands on a recent read that worked: for a default branch, its own read (not one
+   * kept after a failure or past the limit, nor older than 5 minutes); for pull requests, the
+   * account's latest read, recent, and with every pull request read unless one read fails.
+   * Unconfirmed verdicts show, marked, but aren't counted.
    */
   confirmed: boolean
   /** When what the verdict is about last changed: HEAD's commit, or the pull requests' activity. */
@@ -57,20 +59,60 @@ const RANK: Record<RowVerdict, number> = {
   archived: 8
 }
 
-/**
- * A pull request's checks as a verdict: a failure only when a failing check is named, a
- * cancellation only when every check that didn't pass was read and cancelled, success only with a
- * check that passed; what else the rollup says is unknown.
- */
-export function pullRequestVerdict(checks: AttentionChecks): HeadChecksState {
-  if (checks.state === 'failing')
-    return checks.failing.length > 0 ? 'failing' : checks.cancelled ? 'cancelled' : 'unknown'
-  if (checks.state === 'passing')
-    return checks.passed > 0 ? 'passing' : checks.partial ? 'unknown' : 'skipped'
-  return checks.state
+const accountKey = (account: GitHubAccount): string => `${account.host} ${account.login}`
+
+const healthOf = (
+  health: readonly RepositoryHealthSource[],
+  account: GitHubAccount
+): RepositoryHealthSource | undefined =>
+  health.find((each) => accountKey(each.account) === accountKey(account))
+
+/** How many of the account's open pull requests were read, of how many GitHub counted. */
+export function pullRequestsRead(source: AttentionSource): { read: number; total: number } {
+  const read = source.items.filter((item) => item.kind === 'pull-request').length
+  return { read, total: Math.max(read, source.total) }
 }
 
-const accountKey = (account: GitHubAccount): string => `${account.host} ${account.login}`
+/**
+ * The accounts the overview shows: those this opening's default-branch read confirms (gh signed in
+ * now) that the pull requests were read for too. `unmatched`: confirmed accounts whose pull
+ * requests aren't read, as when gh changed accounts since; nothing of them shows yet.
+ */
+export function overviewAccounts(
+  sources: readonly AttentionSource[],
+  health: readonly RepositoryHealthSource[]
+): { shown: AttentionSource[]; unmatched: GitHubAccount[] } {
+  return {
+    shown: sources.filter((source) => healthOf(health, source.account) !== undefined),
+    unmatched: health
+      .map((each) => each.account)
+      .filter(
+        (account) => !sources.some((source) => accountKey(source.account) === accountKey(account))
+      )
+  }
+}
+
+/**
+ * What the opening should read from GitHub to show what is current: the pull requests when an
+ * account's are stale or not read, and the default branches (as `host/owner/repo` in lower case)
+ * never read, or not for a while, among those a refresh reads.
+ */
+export function overviewReads(
+  sources: readonly AttentionSource[],
+  health: readonly RepositoryHealthSource[],
+  now: number
+): { pullRequests: boolean; branches: string[] } {
+  const { shown, unmatched } = overviewAccounts(sources, health)
+  return {
+    pullRequests: unmatched.length > 0 || shown.some((source) => staleRead(source.syncedAt, now)),
+    branches: health.flatMap((source) =>
+      source.entries
+        .slice(0, HEALTH_READ_LIMIT)
+        .filter((entry) => staleRead(entry.readAt, now))
+        .map((entry) => `${source.account.host}/${entry.repository}`.toLowerCase())
+    )
+  }
+}
 
 /** The most pressing verdict, unknown when there is none. */
 const worst = (verdicts: readonly RowVerdict[]): RowVerdict =>
@@ -80,18 +122,19 @@ type Draft = Omit<OverviewRow, 'verdict' | 'confirmed' | 'changedAt'>
 
 /**
  * Every repository of each account's overview: the ones it owns as discovery last listed them, the
- * ones it pins, and those of its open pull requests; each once. Health shows only for an account
- * both reads are for. Failures come first, archived repositories last.
+ * ones it pins, and those of its open pull requests; each once. Only accounts
+ * {@link overviewAccounts} shows: none before the default-branch read answers, nor one gh no
+ * longer confirms. Failures come first, archived repositories last.
  */
 export function overviewRows(
   sources: readonly AttentionSource[],
   health: readonly RepositoryHealthSource[],
   now: number
 ): OverviewRow[] {
-  return sources
-    .flatMap((source) => {
+  return overviewAccounts(sources, health)
+    .shown.flatMap((source) => {
       const { account } = source
-      const read = health.find((each) => accountKey(each.account) === accountKey(account))
+      const read = healthOf(health, account)
       const entries = new Map(
         (read?.entries ?? []).map((entry) => [entry.repository.toLowerCase(), entry])
       )
@@ -136,16 +179,16 @@ export function overviewRows(
           pullRequests: [...(known?.pullRequests ?? []), item]
         })
       }
-      const healthStale =
-        read === undefined || read.problem !== null || staleRead(read.syncedAt, now)
       const pullRequestsStale = source.problem !== null || staleRead(source.syncedAt, now)
+      const { read: readCount, total } = pullRequestsRead(source)
       return [...rows.values()].map((draft): OverviewRow => {
         if (draft.role === 'contribution') {
-          const verdict = worst(draft.pullRequests.map((each) => pullRequestVerdict(each.checks)))
+          const verdict = worst(draft.pullRequests.map((each) => each.checks.verdict))
           return {
             ...draft,
             verdict,
-            confirmed: !pullRequestsStale,
+            // Pull requests not read may be anywhere: only a failure read stands without them.
+            confirmed: !pullRequestsStale && (readCount >= total || verdict === 'failing'),
             changedAt:
               draft.pullRequests
                 .map((each) => each.activityAt)
@@ -168,7 +211,7 @@ export function overviewRows(
         return {
           ...row,
           verdict: known.branch?.checks.state ?? 'none',
-          confirmed: !healthStale && entry?.problem === null,
+          confirmed: entry?.problem === null && !staleRead(entry.readAt, now),
           changedAt: known.branch?.committedAt ?? null
         }
       })
@@ -196,7 +239,8 @@ export function inOverviewScope(
 export const failingRows = (rows: readonly OverviewRow[]): OverviewRow[] =>
   rows.filter((row) => row.confirmed && row.verdict === 'failing')
 
-export type RecentRelease = { row: OverviewRow; release: LatestRelease }
+/** A release with its row; `confirmed` when its read is the row's own, recent, that worked. */
+export type RecentRelease = { row: OverviewRow; release: LatestRelease; confirmed: boolean }
 
 /**
  * The latest release of each owned or pinned row, when published in the last
@@ -207,7 +251,9 @@ export function recentReleases(rows: readonly OverviewRow[], now: number): Recen
   return rows
     .flatMap((row): RecentRelease[] => {
       const release = row.entry?.health?.release ?? null
-      return release !== null && Date.parse(release.publishedAt) >= since ? [{ row, release }] : []
+      return release !== null && Date.parse(release.publishedAt) >= since
+        ? [{ row, release, confirmed: row.confirmed }]
+        : []
     })
     .toSorted((a, b) => b.release.publishedAt.localeCompare(a.release.publishedAt))
 }
