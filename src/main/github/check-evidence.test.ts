@@ -109,6 +109,10 @@ describe('check evidence', () => {
       [{ rollup: 'FAILURE', checks: ['CANCELLED'], total: 80 }, 'unknown'],
       [{ rollup: 'SUCCESS', checks: ['SKIPPED', 'NEUTRAL'] }, 'skipped'],
       [{ rollup: 'SUCCESS', checks: ['SKIPPED'], total: 70 }, 'unknown'],
+      // A pass among the checks read says nothing of those past them.
+      [{ rollup: 'SUCCESS', checks: ['SUCCESS'], total: 70 }, 'unknown'],
+      // A failure read stands, whatever wasn't read.
+      [{ rollup: 'FAILURE', checks: ['FAILURE'], total: 70 }, 'failing'],
       // Contradicts the rollup: neither a pass nor a failure.
       [{ rollup: 'SUCCESS', checks: ['SUCCESS', 'CANCELLED'] }, 'unknown'],
       // Waits on someone: not a failure.

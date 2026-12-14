@@ -176,7 +176,22 @@ const STABLE = {
   isPrerelease: false
 }
 
+/** The accounts read back from a cache file holding one under `login`, as it could be on disk. */
+const logins = (login: string) => [
+  ...healthStatesOf(
+    JSON.stringify({ version: 1, accounts: [{ host: 'github.com', login, entries: {} }] })
+  ).keys()
+]
+
 describe('the cache file', () => {
+  it('reads back an account under a login gh confirms, managed ones too, and nothing else', () => {
+    expect(logins('ada_acme')).toEqual(['github.com ada_acme'])
+    expect(logins('ada-lovelace')).toEqual(['github.com ada-lovelace'])
+    expect(logins('../ada')).toEqual([])
+    expect(logins('ada lovelace')).toEqual([])
+    expect(logins(['ghp', 'a'.repeat(36)].join('_'))).toEqual([])
+  })
+
   it('stores only what was validated: no unsafe tag, unexpected link or raw state, before and after reload', () => {
     const signed = storedRelease({
       ...STABLE,

@@ -19,6 +19,9 @@ export const knownHost = (host: string): boolean =>
 /** GitHub logins, with the underscore of managed users' ones. */
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 
+/** A login as gh confirms them; one read back from a file must be one too. */
+export const knownLogin = (login: string): boolean => LOGIN.test(login)
+
 const UNREADABLE_ACCOUNTS = 'gh reported its accounts in a form this app does not know.'
 
 /**
@@ -41,7 +44,7 @@ export function confirmedAccounts(json: string): GitHubAccount[] | { failed: str
     const entry: unknown = entries.find((each) => isPlainObject(each) && each['active'] === true)
     if (!isPlainObject(entry)) return []
     const { login, state } = entry
-    if (state === 'success' && typeof login === 'string' && LOGIN.test(login))
+    if (state === 'success' && typeof login === 'string' && knownLogin(login))
       return [{ host, login }]
     unconfirmed = true
     return []

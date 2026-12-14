@@ -54,7 +54,7 @@ export const ROLLUP_STATES: ReadonlySet<string> = new Set([
  * - cancelled only when the rollup fails, every check was read, and each that didn't pass was
  *   cancelled (one skipped beside them is not a cancellation);
  * - running while the rollup waits or a check read runs;
- * - passing only when the rollup succeeds, a check read passed and none read says otherwise;
+ * - passing only when the rollup succeeds, every check was read, one passed and none says otherwise;
  * - skipped only when the rollup succeeds and every check, all read, was skipped or neutral;
  * - unknown for the rest: a failure no check read names, partial or contradictory evidence.
  */
@@ -72,6 +72,7 @@ export function checksVerdict(
       : 'unknown'
   if (rollup === 'PENDING' || rollup === 'EXPECTED' || has('running')) return 'running'
   if (rollup !== 'SUCCESS' || has('cancelled') || has('unknown')) return 'unknown'
-  if (has('passed')) return 'passing'
-  return complete && checks.length > 0 ? 'skipped' : 'unknown'
+  // Checks past those read may be anything: success is only taken on all of them.
+  if (!complete || checks.length === 0) return 'unknown'
+  return has('passed') ? 'passing' : 'skipped'
 }

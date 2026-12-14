@@ -16,6 +16,8 @@ import type {
   PinResult,
   TriageAction
 } from '../../../shared/github-attention-api'
+import type { RepositoryHealthView } from '../../../shared/repository-health-api'
+import { confirmedView } from '../../../shared/repository-overview'
 import { useTaskScopeKey } from './task-board-store'
 
 /** How often ages, Quiet and snoozes are judged again while the view is open; GitHub isn't read. */
@@ -63,6 +65,12 @@ type GitHubAttentionState = {
   /** Reads on opening, and again when the workspace's repositories settle or change. */
   follow: (scopeKey: string | null) => void
   refresh: () => Promise<void>
+  /**
+   * Drops at once what gh no longer confirms, by what a read of the default branches just found
+   * (an account signed out of, a host gone, another account signed in to), with the scope,
+   * selection and details that were its; then reads main's view again, once for each change.
+   */
+  reconcile: (health: RepositoryHealthView) => void
   /** Sets the item aside, or brings it back, then moves focus to `focusAfter`. */
   triage: (
     account: GitHubAccount,
@@ -104,6 +112,8 @@ type GitHubAttentionState = {
 
 /** Each opening of the view; an answer for an earlier one is dropped. */
 let session = 0
+/** The last view {@link GitHubAttentionState.reconcile} made, so the same change reads main once. */
+let reconciled: string | null = null
 
 /** An issue's details belong to the account they were read for, not only to the issue's key. */
 export const detailsKey = (account: GitHubAccount, key: string): string =>
@@ -231,6 +241,20 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       // Until git has looked at every project the workspace's repositories aren't known: the first
       // read doesn't wait for them, and the one after they settle picks them up.
       if (before === undefined || scopeKey !== null) void readAgain()
+    },
+    reconcile: (health) => {
+      const { view } = get()
+      const confirmed = view === null ? null : confirmedView(view, health)
+      if (confirmed === null) return
+      apply(confirmed)
+      const kept =
+        confirmed.status === 'ready'
+          ? confirmed.sources.map(({ account }) => `${account.host} ${account.login}`).join(',')
+          : confirmed.status
+      const key = `${session} ${kept}`
+      if (key === reconciled) return
+      reconciled = key
+      void request(() => window.desktop.readAttention())
     },
     refresh: async () => {
       set({ refreshing: true })

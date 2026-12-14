@@ -17,7 +17,12 @@ import {
   needsYouByRepository,
   type QueueScope
 } from '../../../../shared/github-attention'
-import { failingRows, inOverviewScope, overviewRows } from '../../../../shared/repository-overview'
+import {
+  failingRows,
+  inOverviewScope,
+  overviewAccounts,
+  overviewRows
+} from '../../../../shared/repository-overview'
 
 const sameScope = (a: QueueScope, b: QueueScope): boolean =>
   a.kind === b.kind &&
@@ -116,7 +121,15 @@ export function GitHubPanel(): React.JSX.Element {
   const healthRefreshing = useRepositoryHealthStore((state) => state.refreshing)
   const [managing, setManaging] = useState(false)
   useAttentionView()
-  const sources = view?.status === 'ready' ? view.sources : []
+  const healthSources = health?.status === 'ready' ? health.sources : []
+  // On Repositories, only the accounts this opening's read confirms: none until it answers, so
+  // nothing of an account gh no longer signs in as shows in a name, count or source.
+  const sources =
+    view?.status !== 'ready'
+      ? []
+      : destination === 'repositories'
+        ? overviewAccounts(view.sources, healthSources).shown
+        : view.sources
   const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
   const counts = needsYouByRepository(sources, now)
   const total = [...counts.values()].reduce((sum, count) => sum + count, 0)
@@ -135,10 +148,7 @@ export function GitHubPanel(): React.JSX.Element {
   )
   const multipleHosts = new Set(sources.map((source) => source.account.host)).size > 1
   // Health is counted only as read for this opening: never from another account or session.
-  const overview =
-    destination === 'repositories'
-      ? overviewRows(sources, health?.status === 'ready' ? health.sources : [], now)
-      : []
+  const overview = destination === 'repositories' ? overviewRows(sources, healthSources, now) : []
   // Counted as shown: in the scope picked.
   const failing = failingRows(
     overview.filter((row) => inOverviewScope(row, scope, workspace))
@@ -285,7 +295,12 @@ export function GitHubPanel(): React.JSX.Element {
           </Button>
         </div>
       ) : null}
-      <ManageSourcesDialog open={managing} onOpenChange={setManaging} />
+      <ManageSourcesDialog
+        open={managing}
+        onOpenChange={setManaging}
+        sources={sources}
+        workspace={workspace}
+      />
     </div>
   )
 }

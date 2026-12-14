@@ -6,9 +6,9 @@ import {
   type RepositoryHealthSource
 } from '../../shared/repository-health-api'
 import { repositoryHealth, storedAnswer } from './default-branch-health'
-import { safeRepository } from './github-text'
+import { githubText, safeRepository } from './github-text'
 import { problemText, problemValue } from './incoming-sources'
-import { knownHost } from './pull-request-attention'
+import { knownHost, knownLogin } from './pull-request-attention'
 
 /**
  * A repository as last read: its answer as stored ({@link storedAnswer}), so a cached one is
@@ -203,7 +203,8 @@ export function healthStatesOf(contents: string): Map<string, HealthState> {
       if (!isPlainObject(each)) return []
       const { host, login } = each
       if (typeof host !== 'string' || !knownHost(host) || typeof login !== 'string') return []
-      if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) return []
+      // A login as gh confirms them (managed users' have an underscore), nothing shaped like a credential.
+      if (!knownLogin(login) || login.length > 100 || githubText(login) !== login) return []
       return [[accountKey({ host, login }), healthStateOf(each, host)] as const]
     })
   )

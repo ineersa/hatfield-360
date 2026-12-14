@@ -7,6 +7,7 @@ import type {
 } from './github-attention-api'
 import type { HealthEntry, HeadChecksState, RepositoryHealthSource } from './repository-health-api'
 import {
+  confirmedView,
   failingRows,
   inOverviewScope,
   overviewAccounts,
@@ -212,6 +213,42 @@ describe('overviewRows', () => {
     expect(
       recentReleases(rows, NOW).map((each) => `${each.row.repository}:${each.confirmed}`)
     ).toEqual(['ada/quiet:true'])
+  })
+})
+
+const queue = (...logins: [string, string][]) => ({
+  status: 'ready' as const,
+  workspaceRepositories: [],
+  sources: logins.map(([host, login]) => ({ ...attention, account: { host, login } }))
+})
+const kept = (result: ReturnType<typeof confirmedView>) =>
+  result?.status === 'ready'
+    ? result.sources.map(({ account }) => `${account.host} ${account.login}`)
+    : (result?.status ?? null)
+
+describe('confirmedView', () => {
+  it('drops what gh no longer confirms: another account, a host gone, a sign-out', () => {
+    const lin = health({ account: { ...ADA, login: 'lin' } })
+    // gh switched from ada to lin: nothing of ada stays, lin's queue is read next.
+    expect(
+      kept(confirmedView(queue(['github.com', 'ada']), { status: 'ready', sources: [lin] }))
+    ).toEqual([])
+    const both = queue(['github.com', 'ada'], ['acme.ghe.com', 'ada'])
+    expect(kept(confirmedView(both, { status: 'ready', sources: [health()] }))).toEqual([
+      'github.com ada'
+    ])
+    expect(kept(confirmedView(both, { status: 'signed-out' }))).toBe('signed-out')
+    expect(kept(confirmedView(both, { status: 'no-gh' }))).toBe('no-gh')
+  })
+
+  it('keeps the queue when gh confirms it, or when the read failed and confirms nothing', () => {
+    expect(
+      confirmedView(queue(['github.com', 'ada']), { status: 'ready', sources: [health()] })
+    ).toBeNull()
+    expect(
+      confirmedView(queue(['github.com', 'ada']), { status: 'failed', message: 'x' })
+    ).toBeNull()
+    expect(confirmedView({ status: 'signed-out' }, { status: 'signed-out' })).toBeNull()
   })
 })
 

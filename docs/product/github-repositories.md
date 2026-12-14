@@ -4,7 +4,7 @@
 
 ## Rows
 
-Per account `gh` confirms now (host and login), one row per repository. Rows show only for an account this opening's read of the default branches confirms and whose pull requests were read: until that read answers, nothing shows; if `gh` signs in as another account than Attention last read, nothing of the earlier one shows here and the new one's pull requests are read.
+Per account `gh` confirms now (host and login), one row per repository. Repositories shows only accounts this opening's read of the default branches confirms and whose pull requests were read: until that read answers, no row, repository name, scope label, count, account line or source shows, in the view or the side panel. When that read finds `gh` signed out, a host gone or another account signed in, the GitHub view drops what was the earlier account's (its queue, scope, selection and details) at once, Attention included, and reads its view again; the new account's pull requests are read next. A scope of a repository not shown says only that it isn't listed.
 
 - **Owned**: every repository discovery listed for the account in its last issues read ([incoming issues](github-attention.md#incoming-issues)), forks included, those with issues off too (shown as _issues off_, not as zero issues). Archived ones show as **Archived** after every active row, with no verdict.
 - **Pinned**: the repositories pinned under Manage sources. An archived pin shows as Archived too.
@@ -20,7 +20,7 @@ A repository that is owned or pinned and holds the user's pull requests is one r
   - **Failing**: a check read failed (failure, timeout, startup failure, or a status in failure or error).
   - **Cancelled**: the rollup fails, every check was read, and each that didn't pass was cancelled; one skipped beside them makes it Not confirmed.
   - **Running**: the rollup is pending or a check read is still running.
-  - **Passing**: the rollup succeeds, a check read passed, and none read was cancelled or in a state this app doesn't know.
+  - **Passing**: the rollup succeeds, every check was read, one passed, and none was cancelled or in a state this app doesn't know.
   - **Only skipped**: the rollup succeeds and every check, all read, was skipped, neutral or stale.
   - **No checks**: no checks are reported. This isn't a pass, and doesn't say whether Actions is off.
   - **Not confirmed**: anything else: a failure no check read names, checks past those read, a check that waits on someone (action required), or checks that contradict the rollup.
@@ -41,7 +41,7 @@ A repository that is owned or pinned and holds the user's pull requests is one r
 - Nothing is read for Repositories at startup or while only Attention shows. While Repositories shows, what isn't current is read once an opening: first the pull requests, when an account's are over 5 minutes old or weren't read; then the default branches, when one of those a refresh reads was never read (a new pin, a newly listed repository) or is over 5 minutes old. A repository that still can't be read isn't asked for again until Refresh, so a failure never loops; leaving Repositories stops it. Refresh reads the pull requests (Attention's read), then the default branches.
 - Default branches are read with `gh api graphql --hostname <host>`, 10 repositories a request (aliases, names passed as `-f` variables), one request after another, pinned repositories first, then owned ones most recently updated first, at most 100 a refresh; past that, the view says how many aren't read. Per repository: archived and issues flags, open pull request and issue counts, HEAD's oid, commit time, rollup state and up to 50 checks (name, status, conclusion, Actions run id), and the latest release. No run history, logs, check suites or per-repository commands.
 - A repository GitHub doesn't answer for (no access, renamed, deleted) keeps its earlier read, unconfirmed, with why; an answer for another login, or a failed request, stops the refresh and keeps the rest likewise.
-- The reads are kept in `userData/github-repositories.json` (readable by the user only), by host and login: each answer rebuilt from what was validated of it, never GitHub's own. A release dropped as unsafe isn't kept, a release link only when it is the expected one, check states in their known forms, problems only in the app's own words. The file is checked the same way when read back, and written again when that leaves anything out. Only repositories owned or pinned now are shown, and only for an account `gh` confirms now.
+- The reads are kept in `userData/github-repositories.json` (readable by the user only), by host and login (a login read back must be one `gh` confirms, managed users' underscore included, and nothing shaped like a credential): each answer rebuilt from what was validated of it, never GitHub's own. A release dropped as unsafe isn't kept, a release link only when it is the expected one, check states in their known forms, problems only in the app's own words. The file is checked the same way when read back, and written again when that leaves anything out. Only repositories owned or pinned now are shown, and only for an account `gh` confirms now.
 
 ## Releases
 

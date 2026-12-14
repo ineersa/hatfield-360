@@ -51,6 +51,8 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
       if (opened !== session || id < applied) return
       applied = id
       set({ view, error: null })
+      // The queue shows nothing gh no longer confirms either, whichever destination shows next.
+      useGitHubAttentionStore.getState().reconcile(view)
     } catch {
       // Main's message isn't shown: it could quote anything it read.
       if (opened === session && id >= applied) set({ error: FAILED })

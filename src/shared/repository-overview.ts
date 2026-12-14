@@ -1,6 +1,7 @@
 import { inWorkspace, type QueueScope, staleRead } from './github-attention'
 import type {
   AttentionSource,
+  AttentionView,
   ChecksVerdict,
   GitHubAccount,
   PullRequestItem
@@ -10,7 +11,8 @@ import {
   type HealthEntry,
   type LatestRelease,
   RECENT_RELEASE_DAYS,
-  type RepositoryHealthSource
+  type RepositoryHealthSource,
+  type RepositoryHealthView
 } from './repository-health-api'
 
 /** What a row's verdict is: HEAD's checks, the user's pull requests' checks, or why there is none. */
@@ -66,6 +68,25 @@ const healthOf = (
   account: GitHubAccount
 ): RepositoryHealthSource | undefined =>
   health.find((each) => accountKey(each.account) === accountKey(account))
+
+/**
+ * The GitHub view's queue without what gh no longer confirms, by what a read of the default
+ * branches just found: an account signed out of, a host gone, or another account signed in to.
+ * Null when it has nothing to drop, or when that read failed and so confirms nothing either way.
+ */
+export function confirmedView(
+  view: AttentionView,
+  health: RepositoryHealthView
+): AttentionView | null {
+  if (health.status === 'failed') return null
+  if (health.status !== 'ready')
+    return view.status === health.status ? null : { status: health.status }
+  if (view.status !== 'ready') return null
+  const sources = view.sources.filter(
+    (source) => healthOf(health.sources, source.account) !== undefined
+  )
+  return sources.length === view.sources.length ? null : { ...view, sources }
+}
 
 /** How many of the account's open pull requests were read, of how many GitHub counted. */
 export function pullRequestsRead(source: AttentionSource): { read: number; total: number } {

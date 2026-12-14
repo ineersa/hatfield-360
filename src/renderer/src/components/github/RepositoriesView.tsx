@@ -20,7 +20,7 @@ import { agoText } from '@/lib/elapsed-time'
 import { useGitHubAttentionStore } from '@/state/github-attention-store'
 import { useRepositoryHealth, useRepositoryHealthStore } from '@/state/repository-health-store'
 import { Notice } from './AttentionQueue'
-import { staleRead } from '../../../../shared/github-attention'
+import { inWorkspace, staleRead } from '../../../../shared/github-attention'
 import type { AttentionSource, PullRequestItem } from '../../../../shared/github-attention-api'
 import {
   HEALTH_READ_LIMIT,
@@ -387,17 +387,22 @@ export function RepositoriesView(): React.JSX.Element {
       return [`${source.account.host} ${source.account.login}`, total - read] as const
     })
   )
-  const rows = overviewRows(sources, health, now).filter((row) =>
-    inOverviewScope(row, scope, workspace)
-  )
+  const all = overviewRows(sources, health, now)
+  const rows = all.filter((row) => inOverviewScope(row, scope, workspace))
   const releases = recentReleases(rows, now)
   const busy = refreshing || attentionRefreshing
+  // A repository is named only once this opening's read shows it: never one of an account gh no
+  // longer confirms.
   const scopeLabel =
     scope.kind === 'all'
       ? 'All tracked'
       : scope.kind === 'workspace'
         ? 'Current workspace'
-        : scope.repository.slice(scope.repository.indexOf('/') + 1)
+        : all.some((row) => inWorkspace(row.key, [scope.repository]))
+          ? scope.repository.slice(scope.repository.indexOf('/') + 1)
+          : view === null
+            ? ''
+            : 'A repository not listed here'
 
   return (
     <div className="@container flex min-w-0 flex-1 flex-col">
