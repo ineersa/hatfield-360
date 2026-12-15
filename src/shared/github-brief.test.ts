@@ -6,7 +6,14 @@ import type {
   IssueItem,
   PullRequestItem
 } from './github-attention-api'
-import { BRIEF_ITEM_LIMIT, briefBasis, briefEntries } from './github-brief'
+import {
+  BRIEF_ITEM_LIMIT,
+  briefAgentOf,
+  briefBasis,
+  briefEntries,
+  sameBriefAgent
+} from './github-brief'
+import { DEFAULT_SETTINGS, type Settings } from './settings-api'
 
 const NOW = Date.parse('2026-12-13T12:00:00Z')
 const MARKS = { responseAt: null, changeRequests: [], failingChecks: [], conflicting: false }
@@ -189,5 +196,72 @@ describe('briefBasis', () => {
       [source(items, { account: { host: 'github.com', login: 'someone-else' } })]
     ])
       expect(basis(after)).not.toBe(before)
+  })
+})
+
+const settings = (changes: Partial<Settings> = {}): Settings => ({
+  ...DEFAULT_SETTINGS,
+  'chat.provider': 'claude',
+  'agents.claude': { executable: 'claude', args: [], env: { A: '1', B: '2' } },
+  'chat.model': 'haiku',
+  'chat.effort': 'medium',
+  ...changes
+})
+
+describe('briefAgentOf', () => {
+  it('takes only the selected agent: its switch, profile and chat model and effort', () => {
+    expect(
+      briefAgentOf(
+        settings({
+          'chat.provider': 'hatfield',
+          'agents.hatfield.enabled': false,
+          'agents.hatfield': { executable: 'hatfield', args: ['--x'], env: {} },
+          'chat.hatfield.model': 'acme/model-1',
+          'chat.hatfield.effort': 'high'
+        })
+      )
+    ).toEqual({
+      provider: 'hatfield',
+      enabled: false,
+      profile: { executable: 'hatfield', args: ['--x'], env: {} },
+      model: 'acme/model-1',
+      effort: 'high'
+    })
+  })
+})
+
+describe('sameBriefAgent', () => {
+  const before = briefAgentOf(settings())
+  const same = (changes: Partial<Settings>): boolean =>
+    sameBriefAgent(before, briefAgentOf(settings(changes)))
+
+  it('holds across other settings: the other agent, its switch and models, and unrelated ones', () => {
+    expect(
+      same({
+        'agents.hatfield.enabled': false,
+        'agents.hatfield': { executable: 'elsewhere', args: [], env: {} },
+        'chat.hatfield.model': 'acme/model-2',
+        'terminal.fontSize': 20
+      })
+    ).toBe(true)
+    // The same variables written in another order.
+    expect(
+      same({ 'agents.claude': { executable: 'claude', args: [], env: { B: '2', A: '1' } } })
+    ).toBe(true)
+  })
+
+  it('breaks on the selected agent: provider, switch, model, effort, executable, arguments or a variable', () => {
+    for (const changes of [
+      { 'chat.provider': 'hatfield' },
+      { 'agents.claude.enabled': false },
+      { 'chat.model': 'sonnet' },
+      { 'chat.effort': 'high' },
+      { 'agents.claude': { executable: 'wrapper', args: [], env: { A: '1', B: '2' } } },
+      { 'agents.claude': { executable: 'claude', args: ['--x'], env: { A: '1', B: '2' } } },
+      { 'agents.claude': { executable: 'claude', args: [], env: { A: '1', B: '3' } } },
+      { 'agents.claude': { executable: 'claude', args: [], env: { A: '1', C: '2' } } },
+      { 'agents.claude': { executable: 'claude', args: [], env: { A: '1' } } }
+    ] satisfies Partial<Settings>[])
+      expect(same(changes)).toBe(false)
   })
 })

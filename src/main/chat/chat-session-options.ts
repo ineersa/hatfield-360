@@ -134,3 +134,18 @@ export function hatfieldSessionRequest({
     ...(text ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text }] } } : {})
   }
 }
+
+/**
+ * A Hatfield Attention brief's session: the brief's own instructions in place of Hatfield's (the
+ * override mode, which an isolated Hatfield keeps to), no MCP servers and no other folder.
+ */
+export function hatfieldBriefSessionRequest(cwd: string): NewSessionRequest {
+  return {
+    cwd,
+    mcpServers: [],
+    systemPrompt: {
+      mode: 'override',
+      content: [{ type: 'text', text: ATTENTION_BRIEF_SYSTEM_PROMPT }]
+    }
+  }
+}

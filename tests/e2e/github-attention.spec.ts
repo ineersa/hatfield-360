@@ -161,7 +161,7 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
   }
 })
 
-test('Brief me refuses, before reading GitHub, an agent it can’t keep to the items shown, and a preview it never made', async () => {
+test('Brief me refuses, before reading GitHub, a selected agent that is off or can’t be kept to the items shown, and a preview it never made', async () => {
   const [home, cleanHome] = await makeTempDir('home')
   // git, sh and the login shell, nothing else: no gh and no agent, so nothing can be read or sent.
   const [bin, cleanBin] = await makeTempDir('bin')
@@ -174,15 +174,32 @@ test('Brief me refuses, before reading GitHub, an agent it can’t keep to the i
             "window.desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '', basis: '' })"
           )
 
+        // Only the selected agent counts: with Claude Code off, Hatfield with arguments goes on to
+        // GitHub (which, without gh, has nothing to brief); no agent starts for a preview.
+        await settingsWritten(page, 'agents.claude.enabled', false)
         await settingsWritten(page, 'chat.provider', 'hatfield')
+        await settingsWritten(page, 'agents.hatfield', {
+          executable: 'hatfield',
+          args: ['--synthetic-flag'],
+          env: {}
+        })
         expect(await preview()).toEqual({
           status: 'unavailable',
-          message: expect.stringMatching(
-            /^Brief me isn’t available with Hatfield as the chat agent/
-          )
+          message: 'gh isn’t signed in, so there is nothing to brief.'
+        })
+        await settingsWritten(page, 'agents.hatfield.enabled', false)
+        expect(await preview()).toEqual({
+          status: 'unavailable',
+          message: expect.stringMatching(/^Hatfield is turned off in Settings/)
         })
 
         await settingsWritten(page, 'chat.provider', 'claude')
+        expect(await preview()).toEqual({
+          status: 'unavailable',
+          message: expect.stringMatching(/^Claude Code is turned off in Settings/)
+        })
+        // Hatfield stays off: with Claude Code on, only Claude Code's own profile counts.
+        await settingsWritten(page, 'agents.claude.enabled', true)
         await settingsWritten(page, 'agents.claude', {
           executable: 'claude',
           args: ['--add-dir', '/'],
