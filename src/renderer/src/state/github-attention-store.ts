@@ -43,6 +43,8 @@ type GitHubAttentionState = {
   /** Shared by both destinations; the filter, search and selection are Attention's own. */
   scope: QueueScope
   filter: ItemFilter
+  /** Show only Dependabot alerts: a view of this window only, never part of what a brief takes. */
+  security: boolean
   query: string
   /** Issues' details by {@link detailsKey}, as read on expanding them; dropped with each view applied. */
   details: Record<string, IssueDetailsResult | 'reading'>
@@ -95,6 +97,7 @@ type GitHubAttentionState = {
   setDestination: (destination: GitHubDestination) => void
   setScope: (scope: QueueScope) => void
   setFilter: (filter: ItemFilter) => void
+  setSecurity: () => void
   setQuery: (query: string) => void
   select: (key: string | null) => void
   setExpanded: (key: string | null) => void
@@ -200,6 +203,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     destination: 'attention',
     scope: { kind: 'all' },
     filter: 'all',
+    security: false,
     query: '',
     details: {},
     generation: 0,
@@ -360,7 +364,8 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     tick: (now) => set({ now }),
     setDestination: (destination) => set({ destination }),
     setScope: (scope) => set({ scope }),
-    setFilter: (filter) => set({ filter }),
+    setFilter: (filter) => set({ filter, security: false }),
+    setSecurity: () => set({ security: true }),
     setQuery: (query) => set({ query }),
     select: (key) => set({ selected: key }),
     setExpanded: (key) => set({ expanded: key, ...(key === null ? {} : { selected: key }) }),
@@ -372,6 +377,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       set((state) => ({
         query: clearQuery ? '' : state.query,
         filter: showAll ? 'all' : state.filter,
+        security: false,
         collapsed: { ...state.collapsed, [section]: false },
         selected: key,
         expanded: key,

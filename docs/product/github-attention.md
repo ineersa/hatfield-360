@@ -1,6 +1,6 @@
 # GitHub Attention
 
-The GitHub view (activity bar, after Git) opens on **Attention**: the signed-in user's open pull requests in every repository, their own and upstream ones, cloned or not, and new issues others opened in the repositories they track, grouped by who has to act. It is not a notification inbox: nothing is marked read on GitHub, and nothing is ever written there. **All**, **Pull requests** and **Issues** pick which kinds show.
+The GitHub view (activity bar, after Git) opens on **Attention**: the signed-in user's open pull requests in every repository, their own and upstream ones, cloned or not, and new issues others opened in the repositories they track, grouped by who has to act. It is not a notification inbox: nothing is marked read on GitHub, and nothing is ever written there. **All**, **Pull requests** and **Issues** pick which kinds show; **Security** shows only [Dependabot alerts](#dependabot-alerts).
 
 ## Where the data comes from
 
@@ -60,6 +60,26 @@ Reviewed and Snooze (until 9:00 tomorrow, or a week) set an item aside on this m
 ## Filters
 
 All tracked (the default), Current workspace (repositories whose `origin` is on GitHub, compared ignoring case, once git has listed every project; it follows projects added or removed, not commits or branch switches) or one repository. Counts in the side panel are of items that need the user; _May be tasks_ never counts. Search matches title, repository and `#number`, and opens collapsed groups while it runs.
+
+## Dependabot alerts
+
+Open Dependabot security alerts of the repositories tracked for each account `gh` confirms now: its own (not archived) and those pinned under Manage sources, the same list [Repositories](github-repositories.md) judges, pinned first, at most 100 a refresh (past that, _skipped_). Repositories of the user's pull requests are never asked about unless owned or pinned. Alerts are private even in a public repository, so they are kept apart from everything else: never in the queue's cache, triage, counts, side panel or Brief me (All included), never sent to an agent, never on disk.
+
+**Reading.** One `gh api graphql --hostname <host>` request per 10 repositories, one after another, with `viewer { login }` in each: per repository whether alerts are on (`hasVulnerabilityAlertsEnabled`) and, under a separate alias so a flag the account can't read doesn't take the alerts with it, its open alerts (`vulnerabilityAlerts(states: [OPEN], first: 100)`): number, creation time, manifest path, dependency scope and relationship, the vulnerability's ecosystem, package, severity, vulnerable range, first patched version, and the advisory's GHSA id and summary. Nothing is written to GitHub. An answer for another login drops everything this refresh read for the account; a failure stops it, and what it didn't reach is _unavailable_. `gh` is asked again who is signed in before anything is kept, and only repositories still tracked are. Alerts are read each time the GitHub view opens, nothing earlier showing until GitHub answers, then on Refresh, and for repositories tracked since (a new pin, a discovery); leaving the view drops them on screen. Main keeps the latest read in memory until the app quits or `gh` stops confirming the account.
+
+**What a repository shows**, from GitHub's answer only, never from an error's words:
+
+- _Checked_: every open alert was read cleanly. None at all is the only evidence of **no open alerts**, and only when GitHub says alerts are on.
+- _Partly read_: more open alerts than were read, an alert in a form the app doesn't show (or a package name shaped like a credential), the same number twice, an error on its alerts, or alerts while GitHub says they are off. What shows isn't everything.
+- _Not enabled_: GitHub's flag says alerts are off. _No access_: GitHub refused the alerts themselves (`FORBIDDEN` on that repository's alerts). _Unavailable_: anything else, a failed or unknown answer included. _Not read yet_ and _skipped_ say so; Repositories says _Not tracked_ for a contribution.
+
+**Grouping.** By repository, then ecosystem and package; a package's severity is its most severe alert's. Repositories with the most severe packages come first. Critical and high packages show; moderate and low fold under _Show N moderate or low packages_. Counts name their unit (packages, alerts, repositories). A package shows how many of its alerts list a first patched version, never one version as fixing them all; expanding it lists each alert with its severity, summary, GHSA id, vulnerable range and first patched version as the advisory gives them (not the installed version), manifest, scope and directness when GitHub states them, and **View on GitHub**, a link the app builds as `https://<host>/<owner>/<repo>/security/dependabot/<number>`. Texts are made safe like the queue's: links lose query strings, `githubText` redacts credentials, summaries are cut at 300 characters; names and versions with control or direction-changing characters aren't shown.
+
+**Under All** the Dependabot section sits between Needs you and Waiting on others, collapsible, and only once something was read. **Under Security** it shows alone with _Not included in Brief me_ and a coverage list (how many repositories in scope were checked, and each one's state); Brief me isn't offered there, and Attention's brief consent and items are unchanged. Search matches repository, ecosystem, package, GHSA id and `#number`; scope (all, workspace, one repository) applies as for the queue.
+
+**Snooze** (until 9:00 tomorrow) sets a package's alerts shown aside on this machine, in memory until the app quits, with Undo, and _Show snoozed_ lists them with Restore. It holds only for the alerts snoozed, by account, repository and number, with the same advisory at no higher severity: a new alert, or a higher severity, shows. The alert stays open on GitHub.
+
+**Draft task** keeps a task title for a package on this screen only: a neutral default (_Review a Dependabot alert_), nothing of the alert filled in, editable until the GitHub view closes or its accounts change. Nothing is created, posted or sent, and saving says so.
 
 ## Brief me
 

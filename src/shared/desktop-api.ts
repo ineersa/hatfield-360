@@ -19,6 +19,7 @@ import type { SettingsApi } from './settings-api'
 import type { ShellLayoutApi } from './shell-layout-api'
 import type { SourceControlApi } from './source-control-api'
 import type { RepositoryHealthApi } from './repository-health-api'
+import type { DependabotApi } from './dependabot-api'
 import type { ReviewApi } from './review-api'
 import type { StashApi } from './stash-api'
 import type { TaskBoardApi } from './task-board-api'
@@ -58,6 +59,7 @@ export type DesktopApi = WorkspaceApi &
   GitHubAttentionApi &
   GitHubBriefApi &
   RepositoryHealthApi &
+  DependabotApi &
   CommitMessageApi &
   FileTreeApi &
   SearchApi &

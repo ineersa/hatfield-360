@@ -1,0 +1,202 @@
+import {
+  DEPENDABOT_SEVERITIES,
+  type DependabotAlert,
+  type DependabotCoverage,
+  type DependabotSeverity,
+  type DependabotSnooze,
+  type DependabotSource
+} from './dependabot-api'
+import { inWorkspace, type QueueScope } from './github-attention'
+import type { GitHubAccount } from './github-attention-api'
+
+const ECOSYSTEMS: Record<string, string> = {
+  ACTIONS: 'GitHub Actions',
+  COMPOSER: 'Composer',
+  ERLANG: 'Erlang',
+  GO: 'Go',
+  MAVEN: 'Maven',
+  NPM: 'npm',
+  NUGET: 'NuGet',
+  PIP: 'pip',
+  PUB: 'Pub',
+  RUBYGEMS: 'RubyGems',
+  RUST: 'Rust',
+  SWIFT: 'Swift'
+}
+
+/** GitHub's ecosystem name as people write it; an unknown one as GitHub gives it. */
+export const ecosystemLabel = (ecosystem: string): string => ECOSYSTEMS[ecosystem] ?? ecosystem
+
+/** Critical and high show at once; moderate and low fold under the ones that do. */
+export const pressing = (severity: DependabotSeverity): boolean =>
+  severity === 'critical' || severity === 'high'
+
+const rank = (severity: DependabotSeverity): number => DEPENDABOT_SEVERITIES.indexOf(severity)
+
+/** An alert's snooze key: `owner/repo#number`, in lower case. */
+const snoozeKey = (repository: string, alert: DependabotAlert): string =>
+  `${repository.toLowerCase()}#${alert.number}`
+
+/**
+ * Whether a snooze keeps the alert out of sight at `now`: it hasn't ended, and the alert is the one
+ * snoozed (same advisory) at no higher severity. Another alert number is never snoozed by it.
+ */
+function snoozed(
+  alert: DependabotAlert,
+  snooze: DependabotSnooze | undefined,
+  now: number
+): boolean {
+  return (
+    snooze !== undefined &&
+    Date.parse(snooze.until) > now &&
+    snooze.advisory === alert.advisory &&
+    rank(alert.severity) >= rank(snooze.severity)
+  )
+}
+
+/** The alerts of one dependency in one repository. */
+export type PackageGroup = {
+  /** Unique within the view: account, repository, ecosystem and package. */
+  id: string
+  ecosystem: string
+  package: string
+  /** The highest severity among its alerts shown. */
+  severity: DependabotSeverity
+  /** Shown alerts, most severe first. */
+  alerts: DependabotAlert[]
+  /** Its alerts snoozed now. */
+  snoozed: DependabotAlert[]
+}
+
+export type RepositoryGroup = {
+  /** `host/owner/repo`. */
+  key: string
+  account: GitHubAccount
+  repository: string
+  coverage: DependabotCoverage
+  /** Open alerts GitHub counted, snoozed or not; null when it didn't say. */
+  total: number | null
+  /** Packages with an alert shown, most severe first. */
+  packages: PackageGroup[]
+  /** Packages whose every alert is snoozed. */
+  snoozedPackages: PackageGroup[]
+}
+
+const groupOf = (
+  id: string,
+  alerts: DependabotAlert[],
+  hidden: DependabotAlert[]
+): PackageGroup | null => {
+  const first = alerts[0] ?? hidden[0]
+  if (first === undefined) return null
+  const all = [...alerts, ...hidden]
+  return {
+    id,
+    ecosystem: first.ecosystem,
+    package: first.package,
+    severity: all.reduce<DependabotSeverity>(
+      (top, each) => (rank(each.severity) < rank(top) ? each.severity : top),
+      'low'
+    ),
+    alerts,
+    snoozed: hidden
+  }
+}
+
+const bySeverity = (a: PackageGroup, b: PackageGroup): number =>
+  rank(a.severity) - rank(b.severity) ||
+  b.alerts.length - a.alerts.length ||
+  a.package.localeCompare(b.package) ||
+  a.ecosystem.localeCompare(b.ecosystem)
+
+function matches(repository: string, alert: DependabotAlert, words: readonly string[]): boolean {
+  const text =
+    `${repository} ${repository.split('/')[1] ?? ''} ${ecosystemLabel(alert.ecosystem)} ${alert.package} ${alert.advisory} #${alert.number}`.toLowerCase()
+  return words.every((word) => text.includes(word))
+}
+
+/**
+ * Every account's repositories in the scope, each with its alerts grouped by ecosystem and package,
+ * snoozed ones apart. A search keeps only the packages it matches (by repository, ecosystem,
+ * package, advisory id or `#number`) and the repositories that have one. Repositories with the
+ * most severe packages come first.
+ */
+export function dependabotGroups(
+  sources: readonly DependabotSource[],
+  scope: QueueScope,
+  query: string,
+  workspaceRepositories: readonly string[],
+  now: number
+): RepositoryGroup[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const groups = sources.flatMap((source) =>
+    source.repositories.flatMap((each): RepositoryGroup[] => {
+      const key = `${source.account.host}/${each.repository}`
+      if (scope.kind === 'workspace' && !inWorkspace(key, workspaceRepositories)) return []
+      if (scope.kind === 'repository' && !inWorkspace(key, [scope.repository])) return []
+      const byPackage = new Map<string, { shown: DependabotAlert[]; hidden: DependabotAlert[] }>()
+      for (const alert of each.alerts) {
+        if (words.length > 0 && !matches(each.repository, alert, words)) continue
+        const id = `${source.account.host} ${source.account.login} ${each.repository.toLowerCase()} ${alert.ecosystem} ${alert.package}`
+        const entry = byPackage.get(id) ?? { shown: [], hidden: [] }
+        if (snoozed(alert, source.snoozes[snoozeKey(each.repository, alert)], now))
+          entry.hidden.push(alert)
+        else entry.shown.push(alert)
+        byPackage.set(id, entry)
+      }
+      const packages = [...byPackage].flatMap(([id, { shown, hidden }]) => {
+        const group = groupOf(id, shown, hidden)
+        return group === null ? [] : [group]
+      })
+      if (words.length > 0 && packages.length === 0) return []
+      return [
+        {
+          key,
+          account: source.account,
+          repository: each.repository,
+          coverage: each.coverage,
+          total: each.total,
+          packages: packages.filter((group) => group.alerts.length > 0).toSorted(bySeverity),
+          snoozedPackages: packages
+            .filter((group) => group.alerts.length === 0)
+            .toSorted(bySeverity)
+        }
+      ]
+    })
+  )
+  const top = (group: RepositoryGroup): number => {
+    const first = group.packages[0]
+    return first === undefined ? DEPENDABOT_SEVERITIES.length : rank(first.severity)
+  }
+  return groups.toSorted(
+    (a, b) =>
+      top(a) - top(b) ||
+      b.packages.filter((each) => rank(each.severity) === top(b)).length -
+        a.packages.filter((each) => rank(each.severity) === top(a)).length ||
+      a.key.localeCompare(b.key)
+  )
+}
+
+/** How many packages of each severity are shown, most severe first, only those with any. */
+export function severityCounts(
+  packages: readonly PackageGroup[]
+): { severity: DependabotSeverity; count: number }[] {
+  return DEPENDABOT_SEVERITIES.flatMap((severity) => {
+    const count = packages.filter((each) => each.severity === severity).length
+    return count === 0 ? [] : [{ severity, count }]
+  })
+}
+
+/** How many of the package's alerts shown list a first patched version: never that one fixes all. */
+export const patchesListed = (group: PackageGroup): number =>
+  group.alerts.filter((each) => each.firstPatched !== null).length
+
+/** What the package's alerts shown say of it, when they all agree; null when they don't or don't say. */
+export function agreed<T>(
+  group: PackageGroup,
+  field: (alert: DependabotAlert) => T | null
+): T | null {
+  const values = new Set(group.alerts.map(field))
+  const [only] = values
+  return values.size === 1 && only !== undefined ? only : null
+}

@@ -17,9 +17,11 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
+import { useDependabotStore } from '@/state/dependabot-store'
 import { useGitHubAttentionStore } from '@/state/github-attention-store'
 import { useRepositoryHealth, useRepositoryHealthStore } from '@/state/repository-health-store'
-import { Notice } from './AttentionQueue'
+import { COVERAGE, SEVERITY, useDependabotSources } from './DependabotSection'
+import { Notice } from './Notice'
 import { inWorkspace, staleRead } from '../../../../shared/github-attention'
 import type { AttentionSource, PullRequestItem } from '../../../../shared/github-attention-api'
 import {
@@ -28,6 +30,7 @@ import {
   RECENT_RELEASE_DAYS,
   type RepositoryHealthSource
 } from '../../../../shared/repository-health-api'
+import { dependabotGroups, type RepositoryGroup } from '../../../../shared/dependabot-groups'
 import {
   inOverviewScope,
   overviewAccounts,
@@ -259,14 +262,71 @@ function RowDetails({
   )
 }
 
+const hint = (text: string): React.JSX.Element => (
+  <span className="type-hint px-3 py-2 @2xl:px-0">{text}</span>
+)
+
+/** Shows the repository's alerts on Attention, under Security, scoped to it and opened. */
+function showAlerts(row: OverviewRow, group: RepositoryGroup): void {
+  const attention = useGitHubAttentionStore.getState()
+  attention.setScope({ kind: 'repository', repository: row.key })
+  attention.setSecurity()
+  useDependabotStore.getState().showRepository(group.key.toLowerCase())
+  attention.setDestination('attention')
+}
+
+/**
+ * The row's Dependabot alerts, from the same read as Attention's: packages by their most severe
+ * alert, or why there is nothing to count. The checks verdict is never changed by it.
+ */
+function SecurityCell({
+  row,
+  group
+}: {
+  row: OverviewRow
+  group: RepositoryGroup | undefined
+}): React.JSX.Element {
+  if (row.role === 'contribution') return hint('Not tracked')
+  if (row.archived) return hint('Not read: archived')
+  if (group === undefined) return hint(COVERAGE.unread)
+  const [top] = group.packages
+  if (top === undefined)
+    return hint(
+      group.coverage === 'checked'
+        ? `No open alerts${group.snoozedPackages.length > 0 ? ' shown; some snoozed' : ''}`
+        : COVERAGE[group.coverage]
+    )
+  const count = group.packages.filter((each) => each.severity === top.severity).length
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      className="h-auto flex-col items-start gap-0 self-start py-1"
+      aria-label={`Security of ${row.repository}: ${count} ${top.severity} ${count === 1 ? 'package' : 'packages'}, ${plural(group.packages.length, 'package')} with alerts. Show in Attention`}
+      onClick={() => showAlerts(row, group)}
+    >
+      <span className={cn('flex items-center gap-1', SEVERITY[top.severity].tone)}>
+        {count} {top.severity}
+        <ChevronRight aria-hidden />
+      </span>
+      <span className="type-hint">
+        {plural(group.packages.length, 'package')}
+        {group.coverage === 'partial' ? ', partly read' : ''}
+      </span>
+    </Button>
+  )
+}
+
 function Row({
   row,
   now,
-  pullRequestsMissing
+  pullRequestsMissing,
+  security
 }: {
   row: OverviewRow
   now: number
   pullRequestsMissing: number
+  security: RepositoryGroup | undefined
 }): React.JSX.Element {
   const expanded = useRepositoryHealthStore((state) => state.expanded === row.key)
   const setExpanded = useRepositoryHealthStore((state) => state.setExpanded)
@@ -281,32 +341,35 @@ function Row({
       aria-label={row.repository}
       className={cn('rounded-component', expanded && 'bg-hover', row.archived && 'opacity-80')}
     >
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(expanded ? null : row.key)}
-        className="grid w-full grid-cols-[auto_1fr] items-start gap-x-2 gap-y-1 rounded-component px-3 py-2 text-left hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @2xl:grid-cols-[auto_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.4fr)_6rem]"
-      >
-        {expanded ? (
-          <ChevronDown className="mt-0.5 size-4 text-muted-foreground" aria-hidden />
-        ) : (
-          <ChevronRight className="mt-0.5 size-4 text-muted-foreground" aria-hidden />
-        )}
-        <span className="flex min-w-0 flex-col">
-          <span className="truncate">{name}</span>
-          <span className="type-hint truncate">{[owner, ...marks].join(' · ')}</span>
-        </span>
-        <span className="col-start-2 flex min-w-0 flex-col @2xl:col-start-auto">
-          <Verdict row={row} />
-          <span className="type-hint truncate">{targetLine(row)}</span>
-        </span>
-        <span className="type-description col-start-2 break-words @2xl:col-start-auto">
-          {workLine(row)}
-        </span>
-        <span className="type-hint col-start-2 @2xl:col-start-auto @2xl:text-right">
-          {row.changedAt === null ? '' : agoText(Date.parse(row.changedAt), now)}
-        </span>
-      </button>
+      <div className="flex flex-col @2xl:grid @2xl:grid-cols-[minmax(0,1fr)_9rem] @2xl:items-start">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(expanded ? null : row.key)}
+          className="grid w-full grid-cols-[auto_1fr] items-start gap-x-2 gap-y-1 rounded-component px-3 py-2 text-left hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @2xl:grid-cols-[auto_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.4fr)_6rem]"
+        >
+          {expanded ? (
+            <ChevronDown className="mt-0.5 size-4 text-muted-foreground" aria-hidden />
+          ) : (
+            <ChevronRight className="mt-0.5 size-4 text-muted-foreground" aria-hidden />
+          )}
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate">{name}</span>
+            <span className="type-hint truncate">{[owner, ...marks].join(' · ')}</span>
+          </span>
+          <span className="col-start-2 flex min-w-0 flex-col @2xl:col-start-auto">
+            <Verdict row={row} />
+            <span className="type-hint truncate">{targetLine(row)}</span>
+          </span>
+          <span className="type-description col-start-2 break-words @2xl:col-start-auto">
+            {workLine(row)}
+          </span>
+          <span className="type-hint col-start-2 @2xl:col-start-auto @2xl:text-right">
+            {row.changedAt === null ? '' : agoText(Date.parse(row.changedAt), now)}
+          </span>
+        </button>
+        <SecurityCell row={row} group={security} />
+      </div>
       {expanded ? (
         <RowDetails row={row} now={now} pullRequestsMissing={pullRequestsMissing} />
       ) : null}
@@ -390,6 +453,13 @@ export function RepositoriesView(): React.JSX.Element {
   const all = overviewRows(sources, health, now)
   const rows = all.filter((row) => inOverviewScope(row, scope, workspace))
   const releases = recentReleases(rows, now)
+  // Alerts come from the same read as Attention's, and only for accounts it confirms.
+  const dependabot = useDependabotSources()
+  const security = new Map(
+    dependabotGroups(dependabot, { kind: 'all' }, '', workspace, now).map(
+      (group) => [group.key.toLowerCase(), group] as const
+    )
+  )
   const busy = refreshing || attentionRefreshing
   // A repository is named only once this opening's read shows it: never one of an account gh no
   // longer confirms.
@@ -522,12 +592,15 @@ export function RepositoriesView(): React.JSX.Element {
         <section aria-label="Repository health" className="flex flex-col gap-1">
           <h2 className="type-section-title">Repository health</h2>
           {rows.length === 0 ? null : (
-            <div className="hidden grid-cols-[1rem_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.4fr)_6rem] gap-x-2 border-b border-separator px-3 pb-1 type-hint @2xl:grid">
-              <span />
-              <span>Repository</span>
-              <span>Latest checks</span>
-              <span>Active work</span>
-              <span className="text-right">Updated</span>
+            <div className="hidden grid-cols-[minmax(0,1fr)_9rem] border-b border-separator pb-1 type-hint @2xl:grid">
+              <div className="grid grid-cols-[1rem_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.4fr)_6rem] gap-x-2 px-3">
+                <span />
+                <span>Repository</span>
+                <span>Latest checks</span>
+                <span>Active work</span>
+                <span className="text-right">Updated</span>
+              </div>
+              <span>Security</span>
             </div>
           )}
           {rows.length === 0 && sources.length > 0 ? (
@@ -540,6 +613,7 @@ export function RepositoriesView(): React.JSX.Element {
                   row={row}
                   now={now}
                   pullRequestsMissing={missing.get(`${row.account.host} ${row.account.login}`) ?? 0}
+                  security={security.get(row.key.toLowerCase())}
                 />
               ))}
             </ul>
