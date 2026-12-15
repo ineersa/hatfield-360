@@ -121,9 +121,13 @@ describe('dependabotGroups', () => {
     expect(snoozed?.packages).toEqual([])
     expect(snoozed?.snoozedPackages.map((each) => each.snoozed.length)).toEqual([1])
     // A new alert of the same package isn't hidden by it, and the package shows again.
-    const newer = shown([alert(1), alert(5)], { 'ada/tool#1': snooze('high') })
+    // It is as severe as what it shows, not as the alert snoozed.
+    const newer = shown([alert(1, { severity: 'critical' }), alert(5, { severity: 'low' })], {
+      'ada/tool#1': snooze('critical')
+    })
     expect(newer?.packages[0]?.alerts.map((each) => each.number)).toEqual([5])
     expect(newer?.packages[0]?.snoozed.map((each) => each.number)).toEqual([1])
+    expect(newer?.packages[0]?.severity).toBe('low')
     // Raised to critical since, ended, or another advisory under the same number: shown.
     expect(
       shown([alert(1, { severity: 'critical' })], { 'ada/tool#1': snooze('high') })?.packages

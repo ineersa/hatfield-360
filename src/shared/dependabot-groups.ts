@@ -89,7 +89,8 @@ const groupOf = (
 ): PackageGroup | null => {
   const first = alerts[0] ?? hidden[0]
   if (first === undefined) return null
-  const all = [...alerts, ...hidden]
+  // A package with alerts shown is as severe as those; one wholly snoozed, as its snoozed ones.
+  const all = alerts.length > 0 ? alerts : hidden
   return {
     id,
     ecosystem: first.ecosystem,

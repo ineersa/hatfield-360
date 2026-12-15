@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
-import { refreshWithAlerts, useDependabotStore } from '@/state/dependabot-store'
+import { refreshWithAlerts } from '@/state/dependabot-store'
 import {
   type QueueSection,
   useAttentionView,
@@ -209,7 +209,6 @@ export function AttentionQueue(): React.JSX.Element {
   const scope = useGitHubAttentionStore((state) => state.scope)
   const filter = useGitHubAttentionStore((state) => state.filter)
   const security = useGitHubAttentionStore((state) => state.security)
-  const dependabotRefreshing = useDependabotStore((state) => state.refreshing)
   const query = useGitHubAttentionStore((state) => state.query)
   const selected = useGitHubAttentionStore((state) => state.selected)
   const expanded = useGitHubAttentionStore((state) => state.expanded)
@@ -361,7 +360,7 @@ export function AttentionQueue(): React.JSX.Element {
           size="sm"
           variant="ghost"
           aria-label="Refresh"
-          disabled={refreshing || dependabotRefreshing || view?.status === undefined}
+          disabled={refreshing || view?.status === undefined}
           onClick={() => void refreshWithAlerts()}
         >
           <RefreshCw aria-hidden />

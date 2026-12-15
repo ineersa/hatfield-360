@@ -116,11 +116,16 @@ const CLOSED = {
 } as const
 
 /** Every repository of the view, as asked of GitHub this opening. */
+/**
+ * The repositories a refresh read (whatever it found), as asked of GitHub this opening; one still
+ * unread became a target after the refresh began, and is left for {@link DependabotState.catchUp}.
+ */
 const markAsked = (view: DependabotView | null): void => {
   if (view?.status !== 'ready') return
   for (const source of view.sources)
     for (const each of source.repositories)
-      asked.add(`${source.account.host}/${each.repository}`.toLowerCase())
+      if (each.coverage !== 'unread')
+        asked.add(`${source.account.host}/${each.repository}`.toLowerCase())
 }
 
 export const useDependabotStore = create<DependabotState>((set, get) => {
@@ -168,14 +173,16 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
     catchUp: async () => {
       const { view, refreshing } = get()
       if (view?.status !== 'ready' || refreshing) return
-      const due = view.sources.some((source) =>
-        source.repositories.some(
-          (each) =>
-            each.coverage === 'unread' &&
-            !asked.has(`${source.account.host}/${each.repository}`.toLowerCase())
-        )
+      const due = view.sources.flatMap((source) =>
+        source.repositories
+          .filter((each) => each.coverage === 'unread')
+          .map((each) => `${source.account.host}/${each.repository}`.toLowerCase())
+          .filter((key) => !asked.has(key))
       )
-      if (due) await get().refresh()
+      if (due.length === 0) return
+      // Asked once an opening: one that still isn't read waits for Refresh, so nothing loops.
+      for (const key of due) asked.add(key)
+      await get().refresh()
     },
     reconcile: (accounts) => {
       const key = accountsOf(accounts)

@@ -535,20 +535,37 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
   const multipleHosts = new Set(sources.map((source) => source.account.host)).size > 1
   const open = searching || !collapsed
   const Chevron = open ? ChevronDown : ChevronRight
-  // Nothing to say under All until something was read: the queue's own notices say why.
-  if (!only && sources.every((source) => source.syncedAt === null) && !refreshing) return null
+  // Main couldn't say whose alerts to read: that is said, never taken for no repositories.
+  const unavailable =
+    view?.status === 'no-gh'
+      ? 'Dependabot alerts are read through gh, which isn’t on your shell’s PATH.'
+      : view?.status === 'signed-out'
+        ? 'gh isn’t signed in, so no Dependabot alerts were read.'
+        : view?.status === 'failed'
+          ? 'Dependabot alerts couldn’t be read: gh couldn’t say which account it is signed in to.'
+          : null
+  // Nothing to say under All until something was read or failed: the queue's own notices say why.
+  if (
+    !only &&
+    unavailable === null &&
+    sources.every((source) => source.syncedAt === null) &&
+    !refreshing
+  )
+    return null
   const empty =
     view === null || (refreshing && sources.every((source) => source.syncedAt === null))
       ? 'Reading Dependabot alerts…'
-      : searching
-        ? `No alerts match “${query.trim()}”.`
-        : inScope.length === 0
-          ? scope.kind === 'repository'
-            ? 'Not tracked: Dependabot alerts are read only for repositories you own or pin.'
-            : 'No repositories you own or pin in this scope.'
-          : unconfirmed === 0
-            ? `No open alerts in the ${repositoryCount(inScope.length)} checked.`
-            : `No alerts shown. ${unconfirmed} of ${inScope.length} ${inScope.length === 1 ? 'repository isn’t' : 'repositories aren’t'} confirmed: see which below${only ? '' : ' under Security'}.`
+      : unavailable !== null
+        ? unavailable
+        : searching
+          ? `No alerts match “${query.trim()}”.`
+          : inScope.length === 0
+            ? scope.kind === 'repository'
+              ? 'Not tracked: Dependabot alerts are read only for repositories you own or pin.'
+              : 'No repositories you own or pin in this scope.'
+            : unconfirmed === 0
+              ? `No open alerts in the ${repositoryCount(inScope.length)} checked.`
+              : `No alerts shown. ${unconfirmed} of ${inScope.length} ${inScope.length === 1 ? 'repository isn’t' : 'repositories aren’t'} confirmed: see which below${only ? '' : ' under Security'}.`
   return (
     <section aria-label="Dependabot" ref={list} className="flex flex-col gap-2">
       <h2>
@@ -562,9 +579,11 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
           <Chevron className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
           Dependabot
           <span className="type-hint">
-            {sources.every((source) => source.syncedAt === null)
-              ? 'not read yet'
-              : `${countedNoun(packages, 'package')} · ${countedNoun(alerts, 'alert')}${unconfirmed > 0 ? ` · ${unconfirmed} not confirmed` : ''}`}
+            {unavailable !== null
+              ? 'unavailable'
+              : sources.every((source) => source.syncedAt === null)
+                ? 'not read yet'
+                : `${countedNoun(packages, 'package')} · ${countedNoun(alerts, 'alert')}${unconfirmed > 0 ? ` · ${unconfirmed} not confirmed` : ''}`}
           </span>
           {refreshing ? (
             <Spinner className="size-3.5" aria-label="Reading Dependabot alerts" />
