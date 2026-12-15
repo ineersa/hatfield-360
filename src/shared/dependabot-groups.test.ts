@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest'
 import type { DependabotAlert, DependabotSnooze, DependabotSource } from './dependabot-api'
 import type { AttentionSource } from './github-attention-api'
 import {
+  catchUpDue,
   confirmedZero,
   dependabotGroups,
+  livePackages,
+  liveUndo,
+  packageId,
   patchesListed,
   severityCounts,
   statedText,
+  stillAsked,
+  trackedKeys,
   visibleDependabot
 } from './dependabot-groups'
 
@@ -327,5 +333,65 @@ describe('visibleDependabot', () => {
 
   it('shows nothing of an account the queue doesn’t confirm', () => {
     expect(visibleDependabot([read], [queue('eve', ['acme/gears'], [])])).toEqual([])
+  })
+})
+
+describe('what the screen keeps of a package after a read', () => {
+  const ADA = { host: 'github.com', login: 'ada' }
+  const snoozedRead = source(
+    [{ repository: 'ada/tool', alerts: [alert(1), alert(2, { package: 'sample-b' })] }],
+    {
+      'ada/tool#1': snooze('high')
+    }
+  )
+  /** The same repository read again without access: nothing of its alerts comes back. */
+  const revoked: DependabotSource = {
+    ...snoozedRead,
+    repositories: [{ repository: 'ada/tool', coverage: 'no-access', total: null, alerts: [] }]
+  }
+  const undo = { account: ADA, repository: 'ada/tool', alerts: [alert(1)] }
+
+  it('keeps Undo only while the alert it restores is still read, snoozed and not ended', () => {
+    expect(liveUndo(undo, [snoozedRead], NOW)).toBe(true)
+    expect(liveUndo(undo, [revoked], NOW)).toBe(false)
+    expect(liveUndo(undo, [{ ...snoozedRead, snoozes: {} }], NOW)).toBe(false)
+    expect(liveUndo(undo, [snoozedRead], Date.parse(TOMORROW))).toBe(false)
+    // Another advisory under the number, or another account.
+    expect(
+      liveUndo(
+        { ...undo, alerts: [{ number: 1, advisory: 'GHSA-zzzz-zzzz-zzzz' }] },
+        [snoozedRead],
+        NOW
+      )
+    ).toBe(false)
+    expect(liveUndo({ ...undo, account: { ...ADA, login: 'eve' } }, [snoozedRead], NOW)).toBe(false)
+  })
+
+  it('names only packages with an alert read now, so access lost takes their drafts and nothing else', () => {
+    const other = source([{ repository: 'ada/other', alerts: [alert(5, { package: 'sample-c' })] }])
+    const before = livePackages([snoozedRead, other])
+    expect(before.has(packageId(ADA, 'ada/tool', alert(1)))).toBe(true)
+    const after = livePackages([revoked, other])
+    expect([...after]).toEqual([packageId(ADA, 'ada/other', alert(5, { package: 'sample-c' }))])
+  })
+})
+
+describe('catch-up after unpinning and pinning again', () => {
+  it('reads a repository tracked again in the same opening, once', () => {
+    const unread: DependabotSource = {
+      ...source([]),
+      repositories: [{ repository: 'acme/gears', coverage: 'unread', total: null, alerts: [] }]
+    }
+    // Read once while pinned.
+    const asked = new Set(['github.com ada acme/gears'])
+    expect(catchUpDue([unread], asked)).toEqual([])
+    // Unpinned: what was asked of it is forgotten with it.
+    const kept = stillAsked(asked, [queue('ada', [], [])])
+    expect(kept.size).toBe(0)
+    // Pinned again, unread: due once more.
+    expect(trackedKeys([queue('ada', ['Acme/Gears'], [])]).has('github.com ada acme/gears')).toBe(
+      true
+    )
+    expect(catchUpDue([unread], kept)).toEqual(['github.com ada acme/gears'])
   })
 })

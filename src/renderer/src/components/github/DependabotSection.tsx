@@ -33,6 +33,7 @@ import type {
 } from '../../../../shared/dependabot-api'
 import {
   confirmedZero,
+  liveUndo,
   statedText,
   visibleDependabot,
   dependabotGroups,
@@ -536,17 +537,8 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
     (sum, group) => sum + group.snoozedPackages.reduce((n, pkg) => n + pkg.snoozed.length, 0),
     0
   )
-  // Undo only while its repository is still one shown, of an account still confirmed.
-  const undoShown =
-    undo !== null &&
-    sources.some(
-      (source) =>
-        source.account.host === undo.account.host &&
-        source.account.login === undo.account.login &&
-        source.repositories.some(
-          (each) => each.repository.toLowerCase() === undo.repository.toLowerCase()
-        )
-    )
+  // Undo only while what it would restore is still read, snoozed and shown for that account.
+  const undoShown = undo !== null && liveUndo(undo, sources, now)
   const multipleHosts = new Set(sources.map((source) => source.account.host)).size > 1
   const open = searching || !collapsed
   const Chevron = open ? ChevronDown : ChevronRight

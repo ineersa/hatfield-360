@@ -5,7 +5,15 @@ import type {
   DependabotSnoozeResult,
   DependabotView
 } from '../../../shared/dependabot-api'
-import { alertTargets } from '../../../shared/dependabot-groups'
+import {
+  catchUpDue,
+  liveUndo,
+  livePackages,
+  repositoryKey,
+  stillAsked,
+  trackedKeys,
+  visibleDependabot
+} from '../../../shared/dependabot-groups'
 import type { AttentionSource, GitHubAccount } from '../../../shared/github-attention-api'
 import { useGitHubAttentionStore } from './github-attention-store'
 
@@ -99,13 +107,8 @@ let snoozed = 0
 /** The queue's answer changed while a refresh ran: main's view is read again once it ends. */
 let stale = false
 
-/** A repository of an account: `host login owner/repo`, in lower case. */
-const repositoryKey = (account: GitHubAccount, repository: string): string =>
-  `${account.host} ${account.login} ${repository}`.toLowerCase()
-
-/** Whether a package id (`host login owner/repo ecosystem package`) is of a tracked repository. */
-const trackedPackage = (id: string, targets: ReadonlySet<string>): boolean =>
-  targets.has(id.split(' ').slice(0, 3).join(' ').toLowerCase())
+/** Counts changes of the queue's accounts: an answer asked for before one is dropped. */
+let epoch = 0
 
 const FAILED = 'Dependabot alerts couldn’t be read.'
 
@@ -145,24 +148,58 @@ const markAsked = (view: DependabotView | null): void => {
       if (each.coverage !== 'unread') asked.add(repositoryKey(source.account, each.repository))
 }
 
+/**
+ * A search typed under Security may name a package or an advisory: it doesn't outlive the alerts
+ * it searched, on reopening or under another account.
+ */
+function clearSecuritySearch(): void {
+  const attention = useGitHubAttentionStore.getState()
+  if (attention.security && attention.query !== '') attention.setQuery('')
+}
+
 export const useDependabotStore = create<DependabotState>((set, get) => {
+  /**
+   * Keeps what the screen holds of a package (a draft, the one open, Undo) only while it may be
+   * shown: its alert still read, for a repository and account the queue tracks now, and for Undo
+   * still snoozed. Access lost, an alert gone, a snooze ended: it goes; other drafts stay.
+   */
+  const settle = (): void => {
+    const { view, drafts, drafting, expandedPackage, undo } = get()
+    const attention = useGitHubAttentionStore.getState().view
+    const visible =
+      view?.status === 'ready' && attention?.status === 'ready'
+        ? visibleDependabot(view.sources, attention.sources)
+        : []
+    const live = livePackages(visible)
+    set({
+      drafts: Object.fromEntries(Object.entries(drafts).filter(([id]) => live.has(id))),
+      drafting: drafting !== null && live.has(drafting) ? drafting : null,
+      expandedPackage:
+        expandedPackage !== null && live.has(expandedPackage) ? expandedPackage : null,
+      undo: undo !== null && liveUndo(undo, visible, Date.now()) ? undo : null
+    })
+  }
+
   const request = async (call: () => Promise<DependabotView>): Promise<void> => {
     const id = ++issued
     const opened = session
+    const accounts = epoch
     const before = snoozed
     try {
       const view = await call()
-      if (opened !== session || id < applied) return
+      if (opened !== session || accounts !== epoch || id < applied) return
       applied = id
       set({ view, error: null })
+      settle()
       // Read before a snooze answered: its snoozes may be older than what is shown.
       if (before !== snoozed) void get().read()
     } catch {
       // Main's message isn't shown: it could quote anything it read. What was shown before isn't
       // confirmed any more, so it goes too.
-      if (opened !== session || id < applied) return
+      if (opened !== session || accounts !== epoch || id < applied) return
       applied = id
       set({ error: FAILED, view: null })
+      settle()
     }
   }
 
@@ -173,6 +210,7 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
       session++
       active = true
       stale = false
+      clearSecuritySearch()
       asked = new Set()
       accountsKey = null
       targetsKey = null
@@ -209,12 +247,7 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
     catchUp: async () => {
       const { view, refreshing } = get()
       if (view?.status !== 'ready' || refreshing) return
-      const due = view.sources.flatMap((source) =>
-        source.repositories
-          .filter((each) => each.coverage === 'unread')
-          .map((each) => repositoryKey(source.account, each.repository))
-          .filter((key) => !asked.has(key))
-      )
+      const due = catchUpDue(view.sources, asked)
       if (due.length === 0) return
       // Asked once an opening: one that still isn't read waits for Refresh, so nothing loops.
       for (const key of due) asked.add(key)
@@ -222,11 +255,9 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
     },
     reconcile: (sources) => {
       const accounts = sources.map((each) => each.account)
-      const targets = new Set(
-        sources.flatMap((source) =>
-          [...alertTargets(source)].map((repository) => repositoryKey(source.account, repository))
-        )
-      )
+      const targets = trackedKeys(sources)
+      // A repository unpinned, or of an account gone, is asked again once tracked again.
+      asked = stillAsked(asked, sources)
       const nextAccounts = accountsOf(accounts)
       const nextTargets = [...targets].toSorted().join(',')
       const first = accountsKey === null
@@ -234,9 +265,12 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
       const targetsChanged = !first && targetsKey !== nextTargets
       accountsKey = nextAccounts
       targetsKey = nextTargets
-      const { view, drafts, undo, drafting, expandedPackage, expanded, lower } = get()
+      const { view, expanded, lower } = get()
       if (accountsChanged) {
-        // Another account, or one gone: nothing drafted, opened or snoozed for the earlier ones stays.
+        // Another account, or one gone: nothing drafted, opened, searched or snoozed for the
+        // earlier ones stays, and nothing asked for them is shown when it comes.
+        epoch++
+        clearSecuritySearch()
         set({
           ...CLOSED,
           view:
@@ -259,24 +293,16 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
           return key === `${host}/${repository}`
         })
       set({
-        drafts: Object.fromEntries(
-          Object.entries(drafts).filter(([id]) => trackedPackage(id, targets))
-        ),
-        drafting: drafting !== null && trackedPackage(drafting, targets) ? drafting : null,
-        expandedPackage:
-          expandedPackage !== null && trackedPackage(expandedPackage, targets)
-            ? expandedPackage
-            : null,
-        undo:
-          undo !== null && targets.has(repositoryKey(undo.account, undo.repository)) ? undo : null,
         expanded: Object.fromEntries(
           Object.entries(expanded).filter(([key]) => trackedRepository(key))
         ),
         lower: Object.fromEntries(Object.entries(lower).filter(([key]) => trackedRepository(key)))
       })
+      settle()
     },
     snooze: async (account, repository, id, label, alerts, action, focusAfter) => {
       const opened = session
+      const accounts = epoch
       let result: DependabotSnoozeResult
       try {
         result = await window.desktop.snoozeDependabot({
@@ -289,7 +315,7 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
         result = { status: 'unavailable' }
       }
       const { view } = get()
-      if (opened !== session || view?.status !== 'ready') return
+      if (opened !== session || accounts !== epoch || view?.status !== 'ready') return
       if (result.status !== 'done') {
         set({
           notice:
@@ -312,6 +338,8 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
         undo: action === 'snooze' ? { account, repository, alerts, id, label } : null,
         focus: focusAfter
       })
+      // Answered after access was lost or the alerts changed: nothing of it stays.
+      settle()
     },
     undoSnooze: async () => {
       const { undo } = get()

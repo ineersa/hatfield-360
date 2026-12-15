@@ -138,7 +138,7 @@ export function dependabotGroups(
       const byPackage = new Map<string, { shown: DependabotAlert[]; hidden: DependabotAlert[] }>()
       for (const alert of each.alerts) {
         if (words.length > 0 && !matches(each.repository, alert, words)) continue
-        const id = `${source.account.host} ${source.account.login} ${each.repository.toLowerCase()} ${alert.ecosystem} ${alert.package}`
+        const id = packageId(source.account, each.repository, alert)
         const entry = byPackage.get(id) ?? { shown: [], hidden: [] }
         if (snoozed(alert, source.snoozes[snoozeKey(each.repository, alert)], now))
           entry.hidden.push(alert)
@@ -222,7 +222,7 @@ export const confirmedZero = (groups: readonly RepositoryGroup[]): boolean =>
  * The repositories alerts are read for, as main picks them from the queue's own read: those the
  * account pins and those it owns, archived ones left out; `owner/repo` in lower case.
  */
-export function alertTargets(source: AttentionSource): Set<string> {
+function alertTargets(source: AttentionSource): Set<string> {
   const { incoming } = source
   const archived = new Set([
     ...incoming.owned.filter((each) => each.archived).map((each) => each.repository.toLowerCase()),
@@ -271,3 +271,92 @@ export function visibleDependabot(
     ]
   })
 }
+
+/** A package of an account's repository, as the screen keys it: drafts, focus, the one open. */
+export const packageId = (
+  account: GitHubAccount,
+  repository: string,
+  alert: Pick<DependabotAlert, 'ecosystem' | 'package'>
+): string =>
+  `${account.host} ${account.login} ${repository.toLowerCase()} ${alert.ecosystem} ${alert.package}`
+
+/** A repository of an account, as reads are asked and tracked: `host login owner/repo`, lower case. */
+export const repositoryKey = (account: GitHubAccount, repository: string): string =>
+  `${account.host} ${account.login} ${repository}`.toLowerCase()
+
+/** Every repository the queue's accounts track now, by {@link repositoryKey}. */
+export const trackedKeys = (attention: readonly AttentionSource[]): Set<string> =>
+  new Set(
+    attention.flatMap((source) =>
+      [...alertTargets(source)].map((repository) => repositoryKey(source.account, repository))
+    )
+  )
+
+/**
+ * The packages with an alert read now, snoozed or not, by {@link packageId}: anything kept on screen
+ * for a package (a draft, the one open) is only for one of these. Pass what is visible.
+ */
+export const livePackages = (sources: readonly DependabotSource[]): Set<string> =>
+  new Set(
+    sources.flatMap((source) =>
+      source.repositories.flatMap((each) =>
+        each.alerts.map((alert) => packageId(source.account, each.repository, alert))
+      )
+    )
+  )
+
+/**
+ * Whether Undo of a snooze still has something to undo that may be shown: every alert it names is
+ * still read for that account and repository with the same advisory, and still snoozed, not ended.
+ * Access lost, an alert gone, a snooze ended or restored: no.
+ */
+export function liveUndo(
+  undo: {
+    account: GitHubAccount
+    repository: string
+    alerts: readonly Pick<DependabotAlert, 'number' | 'advisory'>[]
+  },
+  sources: readonly DependabotSource[],
+  now: number
+): boolean {
+  const source = sources.find(
+    (each) => each.account.host === undo.account.host && each.account.login === undo.account.login
+  )
+  const read = source?.repositories.find(
+    (each) => each.repository.toLowerCase() === undo.repository.toLowerCase()
+  )
+  if (source === undefined || read === undefined || undo.alerts.length === 0) return false
+  return undo.alerts.every((alert) => {
+    const kept = source.snoozes[`${undo.repository.toLowerCase()}#${alert.number}`]
+    return (
+      kept !== undefined &&
+      kept.advisory === alert.advisory &&
+      Date.parse(kept.until) > now &&
+      read.alerts.some((each) => each.number === alert.number && each.advisory === alert.advisory)
+    )
+  })
+}
+
+/** What this opening asked for that is still tracked: one unpinned, or of an account gone, is forgotten. */
+export function stillAsked(
+  asked: ReadonlySet<string>,
+  attention: readonly AttentionSource[]
+): Set<string> {
+  const tracked = trackedKeys(attention)
+  return new Set([...asked].filter((key) => tracked.has(key)))
+}
+
+/**
+ * The repositories a catch-up reads: tracked, not read yet, and not asked for this opening. Asked
+ * keys of repositories no longer tracked are to be forgotten first, so one tracked again is read.
+ */
+export const catchUpDue = (
+  sources: readonly DependabotSource[],
+  asked: ReadonlySet<string>
+): string[] =>
+  sources.flatMap((source) =>
+    source.repositories
+      .filter((each) => each.coverage === 'unread')
+      .map((each) => repositoryKey(source.account, each.repository))
+      .filter((key) => !asked.has(key))
+  )
