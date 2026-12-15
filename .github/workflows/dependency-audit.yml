@@ -26,7 +26,7 @@ jobs:
       - name: Audit the lockfile
         run: |
           set +e
-          pnpm audit --json > "$RUNNER_TEMP/audit.json"
+          pnpm audit --json --audit-level info > "$RUNNER_TEMP/audit.json"
           status=$?
           set -e
-          node scripts/dependency-audit-report.mjs "$RUNNER_TEMP/audit.json" "$status"
+          node scripts/dependency-audit-report.mts "$RUNNER_TEMP/audit.json" "$status"
