@@ -445,7 +445,7 @@ export function AttentionQueue(): React.JSX.Element {
                     ? 'Reading GitHub…'
                     : 'GitHub hasn’t been read yet.'
                   : searching
-                    ? `Nothing matches “${query.trim()}”.`
+                    ? `No ${things} match “${query.trim()}”.`
                     : everyItem === 0
                       ? `No ${things}${unreadIssues ? '; incoming issues haven’t been read yet' : ''}.`
                       : scope.kind === 'workspace'

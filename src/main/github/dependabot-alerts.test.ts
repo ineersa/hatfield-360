@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { HEALTH_READ_LIMIT } from '../../shared/repository-health-api'
-import { dependabotAnswer, dependabotSource } from './dependabot-alerts'
+import { dependabotAnswer, dependabotSource, keptSnoozes, prunedAlerts } from './dependabot-alerts'
 
 const ACCOUNT = { host: 'github.com', login: 'ada' }
 const CREATED = '2026-12-01T08:00:00Z'
@@ -63,6 +63,17 @@ function answer({
 
 const readOne = (json: string) =>
   dependabotAnswer(json, ['ada/tool'], 'github.com')?.repositories[0]
+
+/** The alert read with this package name, range and manifest. */
+const kept = (name: string, range: string, manifest: string) =>
+  readOne(
+    answer({
+      alerts: {
+        totalCount: 1,
+        nodes: [{ ...node(1, { name, range }), vulnerableManifestPath: manifest }]
+      }
+    })
+  )?.alerts[0]
 
 describe('dependabotAnswer', () => {
   it('keeps every open alert of a complete read, most severe first, with a link the app builds', () => {
@@ -181,8 +192,61 @@ describe('dependabotAnswer', () => {
     expect(read?.alerts[0]).toMatchObject({
       number: 2,
       vulnerableRange: null,
-      summary: 'Leaks [redacted] via https://example.test/a'
+      summary: 'Leaks [redacted] via [link]'
     })
+  })
+
+  it('hides credentials written as settings or headers, and drops fields carrying them or links', () => {
+    // Made-up sentinels in the shapes of credentials; none is a real one.
+    const read = readOne(
+      answer({
+        alerts: {
+          totalCount: 3,
+          nodes: [
+            node(1, {
+              summary: 'Set GH_TOKEN=sentinelvalue then send Authorization: Basic c2VudGluZWw6eA=='
+            }),
+            {
+              ...node(2, { range: 'GH_TOKEN=sentinelvalue', patched: 'token=sentinelvalue' }),
+              vulnerableManifestPath: 'https://example.test/lock?X-Amz-Signature=sentinel'
+            },
+            node(3, { name: 'https://example.test/pkg?sig=sentinel' })
+          ]
+        }
+      })
+    )
+    expect(read?.coverage).toBe('partial')
+    expect(read?.alerts.map((each) => each.number)).toEqual([1, 2])
+    expect(read?.alerts[0]?.summary).toBe(
+      'Set GH_TOKEN=[redacted] then send Authorization: [redacted]'
+    )
+    expect(read?.alerts[1]).toMatchObject({
+      vulnerableRange: null,
+      firstPatched: null,
+      manifest: null
+    })
+  })
+
+  it('keeps scoped and namespaced package names, version ranges and relative manifest paths', () => {
+    expect(
+      kept(
+        '@sample-scope/sample-pkg',
+        '>= 4.3.0, < 4.3.5',
+        'services/api-gateway-v2/package-lock.json'
+      )
+    ).toMatchObject({
+      package: '@sample-scope/sample-pkg',
+      vulnerableRange: '>= 4.3.0, < 4.3.5',
+      manifest: 'services/api-gateway-v2/package-lock.json'
+    })
+    expect(kept('example.test/sample/module', '< 1.2.3', 'go.mod')?.package).toBe(
+      'example.test/sample/module'
+    )
+    expect(kept('org.sample:sample-core', '= 2.0.0', 'pom.xml')?.package).toBe(
+      'org.sample:sample-core'
+    )
+    // A path climbing out of the repository isn't one.
+    expect(kept('sample', '< 1', '../outside/package.json')?.manifest).toBeNull()
   })
 
   it('reads a repository GitHub answered under another name as unavailable', () => {
@@ -234,5 +298,38 @@ describe('dependabotSource', () => {
       coverage: 'skipped',
       alerts: []
     })
+  })
+})
+
+describe('what is kept of an account', () => {
+  const read = readOne(answer({ alerts: { totalCount: 2, nodes: [node(1), node(2)] } }))
+  if (read === undefined) throw new Error('unreadable sample')
+  const state = {
+    syncedAt: '2026-12-15T10:00:00.000Z',
+    problem: null,
+    repositories: new Map([['ada/tool', read]])
+  }
+  const NOW = Date.parse('2026-12-15T12:00:00Z')
+  const until = '2026-12-16T09:00:00.000Z'
+  const snoozes = {
+    'ada/tool#1': { until, advisory: 'GHSA-aaaa-bbbb-0001', severity: 'high' as const },
+    // Another advisory under the number, ended, or of an alert not read.
+    'ada/tool#2': { until, advisory: 'GHSA-zzzz-zzzz-zzzz', severity: 'high' as const },
+    'ada/tool#3': { until, advisory: 'GHSA-aaaa-bbbb-0003', severity: 'high' as const }
+  }
+
+  it('keeps snoozes only of alerts the latest read shows, with the same advisory, not ended', () => {
+    expect(Object.keys(keptSnoozes(snoozes, state, NOW))).toEqual(['ada/tool#1'])
+    expect(keptSnoozes(snoozes, state, Date.parse(until))).toEqual({})
+  })
+
+  it('forgets an unpinned repository with its snoozes, so pinning it again shows nothing until read', () => {
+    const unpinned = prunedAlerts(state, ['ada/other'])
+    expect(unpinned?.repositories.size).toBe(0)
+    expect(keptSnoozes(snoozes, unpinned, NOW)).toEqual({})
+    const repinned = dependabotSource(ACCOUNT, unpinned, ['ada/tool'], {})
+    expect(repinned.repositories).toEqual([
+      { repository: 'ada/tool', coverage: 'unread', total: null, alerts: [] }
+    ])
   })
 })

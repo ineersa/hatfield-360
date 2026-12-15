@@ -10,8 +10,8 @@ import {
   type DependabotSource
 } from '../../shared/dependabot-api'
 import { isPlainObject } from '../../shared/plain-object'
-import { githubText, safeRepository } from './github-text'
-import { redactedText } from './pull-request-attention'
+import { credentialShaped, plainText } from './attention-brief'
+import { safeRepository } from './github-text'
 
 /** Repositories per request. */
 export const DEPENDABOT_BATCH = 10
@@ -53,29 +53,23 @@ const RELATIONSHIP: Record<string, DependabotAlert['relationship']> = {
 /** `GHSA-xxxx-xxxx-xxxx`, GitHub's advisory ids. */
 export const ADVISORY_ID = /^GHSA(-[a-z0-9]{4}){3}$/i
 
-/** Control, zero-width and direction-changing characters, which a name shown as text never needs. */
-function hidden(value: string): boolean {
-  for (let index = 0; index < value.length; index++) {
-    const code = value.charCodeAt(index)
-    if (
-      code < 0x20 ||
-      (code >= 0x7f && code <= 0x9f) ||
-      (code >= 0x200b && code <= 0x200f) ||
-      (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2066 && code <= 0x2069)
-    )
-      return true
-  }
-  return false
-}
+/**
+ * What a package name, a version range and a manifest path may hold: scoped and namespaced names
+ * (`@scope/name`, `group:artifact`, `host.example/module`), ranges (`>= 4.3.0, < 4.3.5`) and
+ * relative paths. No spaces in names, no query strings, schemes, `..` or hidden characters.
+ */
+const PACKAGE = /^[\w@](?!.*\/\/)[\w@.+:/~-]*$/
+const VERSION = /^[\w .,+<>=!~^*|-]+$/
+const MANIFEST = /^(?!.*(?:^|\/)\.\.(?:\/|$))[\w@.+-]+(?:\/[\w@.+-]+)*$/
 
-/** A short name or version as GitHub gives it, kept only when nothing in it needs hiding. */
-function plain(value: unknown, limit: number): string | null {
+/** A name, range or path as GitHub gives it, kept only when it has the form and nothing credential-shaped. */
+function field(value: unknown, form: RegExp, limit: number): string | null {
   return typeof value === 'string' &&
     value.length > 0 &&
     value.length <= limit &&
-    !hidden(value) &&
-    githubText(value) === value
+    form.test(value) &&
+    // Each folder of a path on its own: a long path isn't a key, a key-like folder is.
+    !value.split('/').some(credentialShaped)
     ? value
     : null
 }
@@ -106,7 +100,7 @@ function alertOf(node: unknown, repository: string, host: string): DependabotAle
   if (!isPlainObject(pkg) || !isPlainObject(advisory)) return null
   const severity = SEVERITY[String(vulnerability['severity'])]
   const ecosystem = pkg['ecosystem']
-  const name = plain(pkg['name'], 214)
+  const name = field(pkg['name'], PACKAGE, 214)
   const id = advisory['ghsaId']
   const createdAt = dateOf(node['createdAt'])
   if (
@@ -125,17 +119,16 @@ function alertOf(node: unknown, repository: string, host: string): DependabotAle
     number,
     advisory: id,
     summary:
-      typeof summary === 'string'
-        ? redactedText(summary.replace(/\s+/g, ' ').trim(), SUMMARY_LIMIT)
-        : '',
+      // As Brief me cleans text: no links, paths, credentials or key-like runs, then cut.
+      typeof summary === 'string' ? plainText(summary, SUMMARY_LIMIT) : '',
     severity,
     ecosystem,
     package: name,
-    manifest: plain(node['vulnerableManifestPath'], 300),
+    manifest: field(node['vulnerableManifestPath'], MANIFEST, 300),
     scope: SCOPE[String(node['dependencyScope'])] ?? null,
     relationship: RELATIONSHIP[String(node['dependencyRelationship'])] ?? null,
-    vulnerableRange: plain(vulnerability['vulnerableVersionRange'], 100),
-    firstPatched: isPlainObject(patched) ? plain(patched['identifier'], 100) : null,
+    vulnerableRange: field(vulnerability['vulnerableVersionRange'], VERSION, 100),
+    firstPatched: isPlainObject(patched) ? field(patched['identifier'], VERSION, 100) : null,
     createdAt,
     url: `https://${host}/${repository}/security/dependabot/${number}`
   }
@@ -271,12 +264,46 @@ export type AccountAlerts = {
   repositories: Map<string, DependabotRepository>
 }
 
-/** Snoozes that haven't ended at `now`. */
-export const runningSnoozes = (
+/**
+ * The account's latest read with only the repositories it tracks now: one unpinned, or no longer
+ * its own, is forgotten at once, so pinning it again shows nothing until it is read again.
+ */
+export function prunedAlerts(
+  state: AccountAlerts | undefined,
+  targets: readonly string[]
+): AccountAlerts | undefined {
+  if (state === undefined) return undefined
+  const kept = new Set(targets.map((each) => each.toLowerCase()))
+  return {
+    ...state,
+    repositories: new Map([...state.repositories].filter(([key]) => kept.has(key)))
+  }
+}
+
+/**
+ * The snoozes still worth keeping: not ended at `now`, and of an alert the latest read (`state`,
+ * already pruned to the repositories tracked now) shows with the same advisory. Nothing is kept,
+ * or sent, of a repository or alert the account no longer sees.
+ */
+export function keptSnoozes(
   snoozes: Record<string, DependabotSnooze>,
+  state: AccountAlerts | undefined,
   now: number
-): Record<string, DependabotSnooze> =>
-  Object.fromEntries(Object.entries(snoozes).filter(([, each]) => Date.parse(each.until) > now))
+): Record<string, DependabotSnooze> {
+  return Object.fromEntries(
+    Object.entries(snoozes).filter(([key, each]) => {
+      const at = key.lastIndexOf('#')
+      const number = Number(key.slice(at + 1))
+      return (
+        Date.parse(each.until) > now &&
+        (state?.repositories
+          .get(key.slice(0, at))
+          ?.alerts.some((alert) => alert.number === number && alert.advisory === each.advisory) ??
+          false)
+      )
+    })
+  )
+}
 
 /**
  * The account's alerts for the repositories it owns or pins now (`targets`, in the order read): one

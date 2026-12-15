@@ -20,7 +20,8 @@ import {
   dependabotAnswer,
   dependabotQuery,
   dependabotSource,
-  runningSnoozes
+  keptSnoozes,
+  prunedAlerts
 } from './dependabot-alerts'
 import { safeRepository } from './github-text'
 import { problemOf } from './incoming-sources'
@@ -47,8 +48,24 @@ function keepOnly(accounts: readonly GitHubAccount[]): void {
   for (const key of snoozes.keys()) if (!kept.has(key)) snoozes.delete(key)
 }
 
-const liveSnoozes = (account: GitHubAccount, now: number): Record<string, DependabotSnooze> =>
-  runningSnoozes(snoozes.get(accountKey(account)) ?? {}, now)
+/**
+ * Prunes what is kept of the account to the repositories it tracks now and the alerts last read
+ * for them, and returns its snoozes left: nothing of a repository unpinned, no longer the
+ * account's, or of an alert gone is kept or sent.
+ */
+function pruneAccount(
+  account: GitHubAccount,
+  targets: readonly string[],
+  now: number
+): Record<string, DependabotSnooze> {
+  const key = accountKey(account)
+  const state = prunedAlerts(states.get(key), targets)
+  if (state === undefined) states.delete(key)
+  else states.set(key, state)
+  const kept = keptSnoozes(snoozes.get(key) ?? {}, state, now)
+  snoozes.set(key, kept)
+  return kept
+}
 
 /**
  * The alerts read since the app started, for the accounts gh confirms now and the repositories
@@ -65,14 +82,10 @@ export async function readDependabot(): Promise<DependabotView> {
   const now = Date.now()
   return {
     status: 'ready',
-    sources: targets.accounts.map(({ account, repositories }) =>
-      dependabotSource(
-        account,
-        states.get(accountKey(account)),
-        repositories,
-        liveSnoozes(account, now)
-      )
-    )
+    sources: targets.accounts.map(({ account, repositories }) => {
+      const kept = pruneAccount(account, repositories, now)
+      return dependabotSource(account, states.get(accountKey(account)), repositories, kept)
+    })
   }
 }
 
@@ -137,12 +150,13 @@ async function refreshAccount(
     snoozes.delete(accountKey(account))
     return
   }
-  const current = new Set(still.repositories.map((each) => each.toLowerCase()))
   states.set(accountKey(account), {
     syncedAt: new Date().toISOString(),
     problem,
-    repositories: new Map([...read].filter(([key]) => current.has(key)))
+    repositories: read
   })
+  // Only what is tracked now, and snoozes only of alerts this read still shows.
+  pruneAccount(account, still.repositories, Date.now())
 }
 
 /** Reads every confirmed account's open alerts from GitHub; a refresh already running is joined. */
@@ -207,8 +221,12 @@ export async function snoozeDependabot(request: unknown): Promise<DependabotSnoo
     targets.status === 'ready'
       ? targets.accounts.find((each) => each.account.host === host && each.account.login === login)
       : undefined
+  if (targets.status === 'ready') keepOnly(targets.accounts.map((each) => each.account))
+  else keepOnly([])
   if (!target?.repositories.some((each) => each.toLowerCase() === repository.toLowerCase()))
     return { status: 'unavailable' }
+  const now = Date.now()
+  const next = { ...pruneAccount(account, target.repositories, now) }
   const read = states.get(accountKey(account))?.repositories.get(repository.toLowerCase())
   const listed = alerts.every((alert) =>
     read?.alerts.some(
@@ -219,8 +237,6 @@ export async function snoozeDependabot(request: unknown): Promise<DependabotSnoo
     )
   )
   if (read === undefined || !listed) return { status: 'unavailable' }
-  const now = Date.now()
-  const next = liveSnoozes(account, now)
   for (const alert of alerts) {
     const key = `${repository.toLowerCase()}#${alert.number}`
     const severity = DEPENDABOT_SEVERITIES.find((each) => each === alert.severity)

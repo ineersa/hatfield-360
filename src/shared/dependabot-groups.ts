@@ -7,7 +7,7 @@ import {
   type DependabotSource
 } from './dependabot-api'
 import { inWorkspace, type QueueScope } from './github-attention'
-import type { GitHubAccount } from './github-attention-api'
+import type { AttentionSource, GitHubAccount } from './github-attention-api'
 
 const ECOSYSTEMS: Record<string, string> = {
   ACTIONS: 'GitHub Actions',
@@ -192,12 +192,82 @@ export function severityCounts(
 export const patchesListed = (group: PackageGroup): number =>
   group.alerts.filter((each) => each.firstPatched !== null).length
 
-/** What the package's alerts shown say of it, when they all agree; null when they don't or don't say. */
-export function agreed<T>(
+/**
+ * What the package's alerts shown say of a field, in words: the one value they state (noting when
+ * some don't), `mixed` only for two or more distinct stated values, `none` when none states it.
+ */
+export function statedText<T>(
   group: PackageGroup,
-  field: (alert: DependabotAlert) => T | null
-): T | null {
-  const values = new Set(group.alerts.map(field))
+  field: (alert: DependabotAlert) => T | null,
+  word: (value: T) => string,
+  mixed: string,
+  none: string | null
+): string | null {
+  const all = group.alerts.map(field)
+  const values = [...new Set(all.filter((each) => each !== null))]
   const [only] = values
-  return values.size === 1 && only !== undefined ? only : null
+  if (only === undefined) return none
+  if (values.length > 1) return mixed
+  return all.includes(null) ? `${word(only)} (not stated for all)` : word(only)
+}
+
+/**
+ * Whether the repositories say, for certain, that nothing is open: every one read completely and
+ * cleanly with GitHub counting no open alert. Snoozed, partial, failed or unread ones never do.
+ */
+export const confirmedZero = (groups: readonly RepositoryGroup[]): boolean =>
+  groups.length > 0 && groups.every((each) => each.coverage === 'checked' && each.total === 0)
+
+/**
+ * The repositories alerts are read for, as main picks them from the queue's own read: those the
+ * account pins and those it owns, archived ones left out; `owner/repo` in lower case.
+ */
+export function alertTargets(source: AttentionSource): Set<string> {
+  const { incoming } = source
+  const archived = new Set([
+    ...incoming.owned.filter((each) => each.archived).map((each) => each.repository.toLowerCase()),
+    ...incoming.repositories
+      .filter((each) => each.excluded === 'archived')
+      .map((each) => each.repository.toLowerCase())
+  ])
+  return new Set(
+    [
+      ...incoming.repositories.filter((each) => each.pinned).map((each) => each.repository),
+      ...incoming.owned.map((each) => each.repository)
+    ]
+      .map((each) => each.toLowerCase())
+      .filter((each) => !archived.has(each))
+  )
+}
+
+/**
+ * The alerts read that the queue's view still covers: only of accounts it confirms, and only of
+ * repositories they own or pin now, snoozes included. A repository unpinned, or no longer the
+ * account's, goes at once, before main is asked again.
+ */
+export function visibleDependabot(
+  sources: readonly DependabotSource[],
+  attention: readonly AttentionSource[]
+): DependabotSource[] {
+  return sources.flatMap((source) => {
+    const queue = attention.find(
+      (each) =>
+        each.account.host === source.account.host && each.account.login === source.account.login
+    )
+    if (queue === undefined) return []
+    const targets = alertTargets(queue)
+    return [
+      {
+        ...source,
+        repositories: source.repositories.filter((each) =>
+          targets.has(each.repository.toLowerCase())
+        ),
+        snoozes: Object.fromEntries(
+          Object.entries(source.snoozes).filter(([key]) =>
+            targets.has(key.slice(0, key.lastIndexOf('#')))
+          )
+        )
+      }
+    ]
+  })
 }

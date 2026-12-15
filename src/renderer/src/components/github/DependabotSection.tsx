@@ -32,7 +32,9 @@ import type {
   DependabotSource
 } from '../../../../shared/dependabot-api'
 import {
-  agreed,
+  confirmedZero,
+  statedText,
+  visibleDependabot,
   dependabotGroups,
   ecosystemLabel,
   type PackageGroup,
@@ -72,12 +74,7 @@ export function useDependabotSources(): DependabotSource[] {
   const attention = useGitHubAttentionStore((state) => state.view)
   const view = useDependabotStore((state) => state.view)
   if (attention?.status !== 'ready' || view?.status !== 'ready') return []
-  return view.sources.filter((source) =>
-    attention.sources.some(
-      (each) =>
-        each.account.host === source.account.host && each.account.login === source.account.login
-    )
-  )
+  return visibleDependabot(view.sources, attention.sources)
 }
 
 const alertsOf = (packages: readonly PackageGroup[]): number =>
@@ -154,9 +151,21 @@ function PackageRow({
   const store = useDependabotStore.getState
   const severity = SEVERITY[pkg.severity]
   const listed = patchesListed(pkg)
-  const relationship = agreed(pkg, (each) => each.relationship)
-  const manifest = agreed(pkg, (each) => each.manifest)
-  const scope = agreed(pkg, (each) => each.scope)
+  const relationship = statedText(
+    pkg,
+    (each) => each.relationship,
+    (value) => (value === 'direct' ? 'Direct' : 'Transitive'),
+    'Direct and transitive',
+    'Directness not stated'
+  )
+  const manifest = statedText(pkg, (each) => each.manifest, String, 'Several manifests', null)
+  const scope = statedText(
+    pkg,
+    (each) => each.scope,
+    (value) => (value === 'runtime' ? 'Runtime' : 'Development'),
+    'Runtime and development',
+    null
+  )
   const Chevron = expanded ? ChevronDown : ChevronRight
   const label = `${pkg.package} in ${group.repository}`
   return (
@@ -185,15 +194,7 @@ function PackageRow({
                 : `Patch listed for each alert`
               : `Patch listed for ${listed} of ${pkg.alerts.length} alerts`}
         </span>
-        <span className="type-hint col-start-2 @3xl:col-start-auto">
-          {relationship === null
-            ? pkg.alerts.some((each) => each.relationship !== null)
-              ? 'Direct and transitive'
-              : 'Directness not stated'
-            : relationship === 'direct'
-              ? 'Direct'
-              : 'Transitive'}
-        </span>
+        <span className="type-hint col-start-2 @3xl:col-start-auto">{relationship}</span>
         <Chevron
           className="col-start-3 row-start-1 size-4 text-muted-foreground @3xl:col-start-auto"
           strokeWidth={1.75}
@@ -205,9 +206,8 @@ function PackageRow({
           <p className="type-hint break-words">
             {[
               ecosystemLabel(pkg.ecosystem),
-              manifest ??
-                (pkg.alerts.some((each) => each.manifest !== null) ? 'Several manifests' : null),
-              scope === null ? null : scope === 'runtime' ? 'Runtime' : 'Development',
+              manifest,
+              scope,
               'Versions are the advisories’, not the version installed'
             ]
               .filter((part) => part !== null)
@@ -532,6 +532,21 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
   const packages = listed.reduce((sum, each) => sum + each.packages.length, 0)
   const alerts = listed.reduce((sum, each) => sum + alertsOf(each.packages), 0)
   const unconfirmed = inScope.filter((each) => each.coverage !== 'checked').length
+  const snoozedAlerts = inScope.reduce(
+    (sum, group) => sum + group.snoozedPackages.reduce((n, pkg) => n + pkg.snoozed.length, 0),
+    0
+  )
+  // Undo only while its repository is still one shown, of an account still confirmed.
+  const undoShown =
+    undo !== null &&
+    sources.some(
+      (source) =>
+        source.account.host === undo.account.host &&
+        source.account.login === undo.account.login &&
+        source.repositories.some(
+          (each) => each.repository.toLowerCase() === undo.repository.toLowerCase()
+        )
+    )
   const multipleHosts = new Set(sources.map((source) => source.account.host)).size > 1
   const open = searching || !collapsed
   const Chevron = open ? ChevronDown : ChevronRight
@@ -548,24 +563,29 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
   if (
     !only &&
     unavailable === null &&
+    error === null &&
     sources.every((source) => source.syncedAt === null) &&
     !refreshing
   )
     return null
   const empty =
-    view === null || (refreshing && sources.every((source) => source.syncedAt === null))
-      ? 'Reading Dependabot alerts…'
-      : unavailable !== null
-        ? unavailable
-        : searching
-          ? `No alerts match “${query.trim()}”.`
-          : inScope.length === 0
-            ? scope.kind === 'repository'
-              ? 'Not tracked: Dependabot alerts are read only for repositories you own or pin.'
-              : 'No repositories you own or pin in this scope.'
-            : unconfirmed === 0
-              ? `No open alerts in the ${repositoryCount(inScope.length)} checked.`
-              : `No alerts shown. ${unconfirmed} of ${inScope.length} ${inScope.length === 1 ? 'repository isn’t' : 'repositories aren’t'} confirmed: see which below${only ? '' : ' under Security'}.`
+    error !== null && view === null
+      ? 'No Dependabot alerts are shown until they are read again.'
+      : view === null || (refreshing && sources.every((source) => source.syncedAt === null))
+        ? 'Reading Dependabot alerts…'
+        : unavailable !== null
+          ? unavailable
+          : searching
+            ? `No alerts match “${query.trim()}”.`
+            : inScope.length === 0
+              ? scope.kind === 'repository'
+                ? 'Not tracked: Dependabot alerts are read only for repositories you own or pin.'
+                : 'No repositories you own or pin in this scope.'
+              : confirmedZero(inScope)
+                ? `No open alerts in the ${repositoryCount(inScope.length)} checked.`
+                : unconfirmed === 0
+                  ? `No alerts shown: ${countedNoun(snoozedAlerts, 'alert')} snoozed until tomorrow, listed below.`
+                  : `No alerts shown${snoozedAlerts > 0 ? ` (${snoozedAlerts} snoozed)` : ''}. ${unconfirmed} of ${inScope.length} ${inScope.length === 1 ? 'repository isn’t' : 'repositories aren’t'} confirmed: see which below${only ? '' : ' under Security'}.`
   return (
     <section aria-label="Dependabot" ref={list} className="flex flex-col gap-2">
       <h2>
@@ -579,7 +599,7 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
           <Chevron className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
           Dependabot
           <span className="type-hint">
-            {unavailable !== null
+            {unavailable !== null || (error !== null && view === null)
               ? 'unavailable'
               : sources.every((source) => source.syncedAt === null)
                 ? 'not read yet'
@@ -621,13 +641,13 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
               <p>{notice}</p>
             </Notice>
           )}
-          {undo === null ? null : (
+          {!undoShown ? null : (
             <div
               role="status"
               className="flex items-center gap-3 rounded-banner bg-hover px-3 py-1.5"
             >
               <p className="min-w-0 flex-1 truncate">
-                {SNOOZE_NOTE}: {undo.label}. The alert stays open on GitHub.
+                {SNOOZE_NOTE}: {undo?.label}. The alert stays open on GitHub.
               </p>
               <Button size="xs" variant="outline" onClick={() => void store().undoSnooze()}>
                 Undo

@@ -102,6 +102,16 @@ function plainLine(text: string): string {
   return clean.replace(KEY_SHAPED, '[redacted]').replace(/\s+/g, ' ').trim()
 }
 
+/**
+ * Whether text holds a credential or key as {@link plainLine} finds them (token shapes, credentials
+ * written as settings or headers, Basic credentials, long key-like runs): such a value isn't shown.
+ */
+export const credentialShaped = (text: string): boolean =>
+  githubText(text)
+    .replace(SECRET_SETTING, '$1$2[redacted]')
+    .replace(BASIC_CREDENTIAL, '$1 [redacted]')
+    .replace(KEY_SHAPED, '[redacted]') !== text
+
 const cut = (text: string, limit: number): string =>
   text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text
 

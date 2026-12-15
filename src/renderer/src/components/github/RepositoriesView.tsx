@@ -270,6 +270,8 @@ const hint = (text: string): React.JSX.Element => (
 function showAlerts(row: OverviewRow, group: RepositoryGroup): void {
   const attention = useGitHubAttentionStore.getState()
   attention.setScope({ kind: 'repository', repository: row.key })
+  // A search would hide the repository it opens.
+  attention.setQuery('')
   attention.setSecurity()
   useDependabotStore.getState().showRepository(group.key.toLowerCase())
   attention.setDestination('attention')

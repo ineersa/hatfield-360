@@ -5,7 +5,8 @@ import type {
   DependabotSnoozeResult,
   DependabotView
 } from '../../../shared/dependabot-api'
-import type { GitHubAccount } from '../../../shared/github-attention-api'
+import { alertTargets } from '../../../shared/dependabot-groups'
+import type { AttentionSource, GitHubAccount } from '../../../shared/github-attention-api'
 import { useGitHubAttentionStore } from './github-attention-store'
 
 /** The last snooze, which Undo takes back. */
@@ -54,8 +55,11 @@ type DependabotState = {
   refresh: () => Promise<void>
   /** Reads from GitHub repositories this opening hasn't read yet, once each. */
   catchUp: () => Promise<void>
-  /** Drops what belongs to accounts the queue no longer confirms. */
-  reconcile: (accounts: readonly GitHubAccount[]) => void
+  /**
+   * Drops what belongs to accounts the queue no longer confirms (everything, drafts included), or
+   * to repositories they no longer own or pin (only those: other drafts stay).
+   */
+  reconcile: (sources: readonly AttentionSource[]) => void
   snooze: (
     account: GitHubAccount,
     repository: string,
@@ -83,10 +87,25 @@ type DependabotState = {
 let session = 0
 let issued = 0
 let applied = 0
-/** Repositories this opening has asked GitHub for, by `host/owner/repo` in lower case. */
+/** Repositories this opening has asked GitHub for, by {@link repositoryKey}. */
 let asked = new Set<string>()
-/** The accounts last reconciled, so the same accounts don't drop anything again. */
+/** The accounts and repositories last reconciled, so the same ones don't drop anything again. */
 let accountsKey: string | null = null
+let targetsKey: string | null = null
+/** Whether the GitHub view is open: nothing is asked of main once it closes. */
+let active = false
+/** Counts snoozes and restores done: a view read before one is read again. */
+let snoozed = 0
+/** The queue's answer changed while a refresh ran: main's view is read again once it ends. */
+let stale = false
+
+/** A repository of an account: `host login owner/repo`, in lower case. */
+const repositoryKey = (account: GitHubAccount, repository: string): string =>
+  `${account.host} ${account.login} ${repository}`.toLowerCase()
+
+/** Whether a package id (`host login owner/repo ecosystem package`) is of a tracked repository. */
+const trackedPackage = (id: string, targets: ReadonlySet<string>): boolean =>
+  targets.has(id.split(' ').slice(0, 3).join(' ').toLowerCase())
 
 const FAILED = 'Dependabot alerts couldn’t be read.'
 
@@ -115,7 +134,6 @@ const CLOSED = {
   drafting: null
 } as const
 
-/** Every repository of the view, as asked of GitHub this opening. */
 /**
  * The repositories a refresh read (whatever it found), as asked of GitHub this opening; one still
  * unread became a target after the refresh began, and is left for {@link DependabotState.catchUp}.
@@ -124,22 +142,27 @@ const markAsked = (view: DependabotView | null): void => {
   if (view?.status !== 'ready') return
   for (const source of view.sources)
     for (const each of source.repositories)
-      if (each.coverage !== 'unread')
-        asked.add(`${source.account.host}/${each.repository}`.toLowerCase())
+      if (each.coverage !== 'unread') asked.add(repositoryKey(source.account, each.repository))
 }
 
 export const useDependabotStore = create<DependabotState>((set, get) => {
   const request = async (call: () => Promise<DependabotView>): Promise<void> => {
     const id = ++issued
     const opened = session
+    const before = snoozed
     try {
       const view = await call()
       if (opened !== session || id < applied) return
       applied = id
       set({ view, error: null })
+      // Read before a snooze answered: its snoozes may be older than what is shown.
+      if (before !== snoozed) void get().read()
     } catch {
-      // Main's message isn't shown: it could quote anything it read.
-      if (opened === session && id >= applied) set({ error: FAILED })
+      // Main's message isn't shown: it could quote anything it read. What was shown before isn't
+      // confirmed any more, so it goes too.
+      if (opened !== session || id < applied) return
+      applied = id
+      set({ error: FAILED, view: null })
     }
   }
 
@@ -148,27 +171,40 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
     collapsed: false,
     open: () => {
       session++
+      active = true
+      stale = false
       asked = new Set()
       accountsKey = null
+      targetsKey = null
       set({ ...CLOSED })
       // Nothing read before shows until GitHub answers again for the accounts gh confirms now.
       void get().refresh()
     },
     close: () => {
       session++
+      active = false
+      stale = false
       asked = new Set()
       accountsKey = null
+      targetsKey = null
       set({ ...CLOSED })
     },
-    read: () => request(() => window.desktop.readDependabot()),
+    read: () => (active ? request(() => window.desktop.readDependabot()) : Promise.resolve()),
     refresh: async () => {
       const opened = session
-      if (get().refreshing) return
+      if (get().refreshing || !active) return
       set({ refreshing: true })
       await request(() => window.desktop.refreshDependabot())
       if (opened !== session) return
       markAsked(get().view)
       set({ refreshing: false })
+      // Pinned or discovered while it read: main's view names it unread, and it is read once.
+      if (stale) {
+        stale = false
+        await get().read()
+        if (opened !== session) return
+      }
+      await get().catchUp()
     },
     catchUp: async () => {
       const { view, refreshing } = get()
@@ -176,7 +212,7 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
       const due = view.sources.flatMap((source) =>
         source.repositories
           .filter((each) => each.coverage === 'unread')
-          .map((each) => `${source.account.host}/${each.repository}`.toLowerCase())
+          .map((each) => repositoryKey(source.account, each.repository))
           .filter((key) => !asked.has(key))
       )
       if (due.length === 0) return
@@ -184,25 +220,59 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
       for (const key of due) asked.add(key)
       await get().refresh()
     },
-    reconcile: (accounts) => {
-      const key = accountsOf(accounts)
-      if (accountsKey === key) return
+    reconcile: (sources) => {
+      const accounts = sources.map((each) => each.account)
+      const targets = new Set(
+        sources.flatMap((source) =>
+          [...alertTargets(source)].map((repository) => repositoryKey(source.account, repository))
+        )
+      )
+      const nextAccounts = accountsOf(accounts)
+      const nextTargets = [...targets].toSorted().join(',')
       const first = accountsKey === null
-      accountsKey = key
-      if (first) return
-      // Another account, or one gone: nothing drafted, opened or snoozed for the earlier ones stays.
-      const { view } = get()
+      const accountsChanged = !first && accountsKey !== nextAccounts
+      const targetsChanged = !first && targetsKey !== nextTargets
+      accountsKey = nextAccounts
+      targetsKey = nextTargets
+      const { view, drafts, undo, drafting, expandedPackage, expanded, lower } = get()
+      if (accountsChanged) {
+        // Another account, or one gone: nothing drafted, opened or snoozed for the earlier ones stays.
+        set({
+          ...CLOSED,
+          view:
+            view?.status === 'ready'
+              ? {
+                  ...view,
+                  sources: view.sources.filter((source) =>
+                    accounts.some((each) => sameAccount(each, source.account))
+                  )
+                }
+              : view
+        })
+        return
+      }
+      if (!targetsChanged) return
+      // A repository unpinned or no longer the account's: what was its goes, the rest stays.
+      const trackedRepository = (key: string): boolean =>
+        [...targets].some((each) => {
+          const [host = '', , repository = ''] = each.split(' ')
+          return key === `${host}/${repository}`
+        })
       set({
-        ...CLOSED,
-        view:
-          view?.status === 'ready'
-            ? {
-                ...view,
-                sources: view.sources.filter((source) =>
-                  accounts.some((each) => sameAccount(each, source.account))
-                )
-              }
-            : view
+        drafts: Object.fromEntries(
+          Object.entries(drafts).filter(([id]) => trackedPackage(id, targets))
+        ),
+        drafting: drafting !== null && trackedPackage(drafting, targets) ? drafting : null,
+        expandedPackage:
+          expandedPackage !== null && trackedPackage(expandedPackage, targets)
+            ? expandedPackage
+            : null,
+        undo:
+          undo !== null && targets.has(repositoryKey(undo.account, undo.repository)) ? undo : null,
+        expanded: Object.fromEntries(
+          Object.entries(expanded).filter(([key]) => trackedRepository(key))
+        ),
+        lower: Object.fromEntries(Object.entries(lower).filter(([key]) => trackedRepository(key)))
       })
     },
     snooze: async (account, repository, id, label, alerts, action, focusAfter) => {
@@ -228,6 +298,7 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
         void get().read()
         return
       }
+      snoozed++
       const { snoozes } = result
       set({
         view: {
@@ -277,8 +348,10 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
 
 /** Reads the queue, then Dependabot alerts of the repositories it now tracks: Attention's Refresh. */
 export async function refreshWithAlerts(): Promise<void> {
+  const opened = session
   await useGitHubAttentionStore.getState().refresh()
-  await useDependabotStore.getState().refresh()
+  // Closed meanwhile: nothing more is asked.
+  if (opened === session) await useDependabotStore.getState().refresh()
 }
 
 /**
@@ -295,9 +368,12 @@ export function useDependabotView(): void {
   useEffect(() => {
     if (attention === null) return
     const store = useDependabotStore.getState()
-    store.reconcile(
-      attention.status === 'ready' ? attention.sources.map((each) => each.account) : []
-    )
+    store.reconcile(attention.status === 'ready' ? attention.sources : [])
+    if (store.refreshing) {
+      stale = true
+      return
+    }
+    // Not read, or the last read failed: Refresh reads again, nothing here loops.
     if (store.view === null) return
     const opened = session
     void store

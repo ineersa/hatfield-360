@@ -171,14 +171,16 @@ function stale(): void {
 }
 
 /**
- * Checked on every change of the queue's view or of Settings, as it happens: another account or
- * scope discards the brief, and any other change of what a preview was taken from voids it.
+ * Checked on every change of the queue's view or of Settings, as it happens: Security, another
+ * account or scope discards the brief, and any other change of what a preview was taken from voids it.
  */
 function follow(): void {
   const { phase, owner, consent } = useGitHubBriefStore.getState()
   if (phase.kind === 'closed') return
   const now = windowNow()
-  if (owner !== null && now.owner !== owner) useGitHubBriefStore.getState().close()
+  // Security shows Dependabot alerts, never briefed: a brief open or under way ends, for good.
+  if (useGitHubAttentionStore.getState().security) useGitHubBriefStore.getState().close()
+  else if (owner !== null && now.owner !== owner) useGitHubBriefStore.getState().close()
   else if (
     (phase.kind === 'preparing' || phase.kind === 'confirm') &&
     !sameConsent(consent, now.consent)

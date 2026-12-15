@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { DependabotAlert, DependabotSnooze, DependabotSource } from './dependabot-api'
-import { agreed, dependabotGroups, patchesListed, severityCounts } from './dependabot-groups'
+import type { AttentionSource } from './github-attention-api'
+import {
+  confirmedZero,
+  dependabotGroups,
+  patchesListed,
+  severityCounts,
+  statedText,
+  visibleDependabot
+} from './dependabot-groups'
 
 const NOW = Date.parse('2026-12-15T12:00:00Z')
 const TOMORROW = '2026-12-16T09:00:00.000Z'
@@ -57,6 +65,68 @@ const snooze = (severity: DependabotSnooze['severity'], until = TOMORROW): Depen
 })
 const shown = (alerts: DependabotAlert[], snoozes: Record<string, DependabotSnooze>) =>
   dependabotGroups([source([{ repository: 'ada/Tool', alerts }], snoozes)], ALL, '', [], NOW)[0]
+
+/** What a package's alerts say of their relationship, in words as `statedText` gives them. */
+function words(alerts: DependabotAlert[]): string | null {
+  const pkg = dependabotGroups([source([{ repository: 'ada/tool', alerts }])], ALL, '', [], NOW)[0]
+    ?.packages[0]
+  if (pkg === undefined) throw new Error('no package')
+  return statedText(
+    pkg,
+    (each) => each.relationship,
+    (value) => value,
+    'mixed',
+    'not stated'
+  )
+}
+
+/** `ada/tool` read with `coverage`, its alerts and snoozes. */
+const readAs = (
+  coverage: 'checked' | 'partial',
+  alerts: DependabotAlert[],
+  snoozes: Record<string, DependabotSnooze> = {}
+) =>
+  dependabotGroups(
+    [
+      {
+        ...source([{ repository: 'ada/tool', alerts }], snoozes),
+        repositories: [{ repository: 'ada/tool', coverage, total: alerts.length, alerts }]
+      }
+    ],
+    ALL,
+    '',
+    [],
+    NOW
+  )
+
+/** The queue's read for `login`: what it owns and pins; names are made up. */
+const queue = (login: string, pins: string[], owned: { repository: string; archived: boolean }[]) =>
+  ({
+    account: { host: 'github.com', login },
+    syncedAt: null,
+    problem: null,
+    total: 0,
+    items: [],
+    triage: {},
+    incoming: {
+      syncedAt: null,
+      problem: null,
+      owned: owned.map((each) => ({ ...each, fork: false, issuesEnabled: true, openIssues: 0 })),
+      ownedTotal: owned.length,
+      repositories: pins.map((repository) => ({
+        repository,
+        owned: false,
+        pinned: true,
+        pinnedField: null,
+        readAt: null,
+        baselineAt: null,
+        evidence: null,
+        partial: false,
+        problem: null,
+        excluded: null
+      }))
+    }
+  }) satisfies AttentionSource
 
 describe('dependabotGroups', () => {
   it('groups by ecosystem and package, most severe first, repositories with the most severe first', () => {
@@ -204,9 +274,58 @@ describe('a package’s alerts', () => {
     expect(group === undefined ? null : patchesListed(group)).toBe(2)
   })
 
-  it('say what they all agree on, and nothing when they differ', () => {
-    if (group === undefined) throw new Error('no package')
-    expect(agreed(group, (each) => each.relationship)).toBeNull()
-    expect(agreed(group, (each) => each.manifest)).toBe('pnpm-lock.yaml')
+  it('call a field mixed only for distinct stated values, never for one and an unknown', () => {
+    expect(words([alert(1, { relationship: 'direct' })])).toBe('direct')
+    expect(words([alert(1, { relationship: 'direct' }), alert(2, { relationship: null })])).toBe(
+      'direct (not stated for all)'
+    )
+    expect(
+      words([alert(1, { relationship: 'direct' }), alert(2, { relationship: 'transitive' })])
+    ).toBe('mixed')
+    expect(words([alert(1, { relationship: null })])).toBe('not stated')
+  })
+})
+
+describe('confirmedZero', () => {
+  it('says nothing is open only for complete clean reads counting none, never when all are snoozed', () => {
+    expect(confirmedZero(readAs('checked', []))).toBe(true)
+    expect(confirmedZero(readAs('partial', []))).toBe(false)
+    expect(confirmedZero(readAs('checked', [alert(1)], { 'ada/tool#1': snooze('high') }))).toBe(
+      false
+    )
+    expect(confirmedZero([])).toBe(false)
+  })
+})
+
+describe('visibleDependabot', () => {
+  const read = source(
+    [
+      { repository: 'ada/tool', alerts: [alert(1)] },
+      { repository: 'acme/gears', alerts: [alert(2)] },
+      { repository: 'ada/old', alerts: [alert(3)] }
+    ],
+    { 'acme/gears#2': snooze('high'), 'ada/tool#1': snooze('high') }
+  )
+
+  it('shows only repositories the account owns or pins now, with their snoozes', () => {
+    const [visible] = visibleDependabot(
+      [read],
+      [
+        queue(
+          'ada',
+          [],
+          [
+            { repository: 'Ada/Tool', archived: false },
+            { repository: 'ada/old', archived: true }
+          ]
+        )
+      ]
+    )
+    expect(visible?.repositories.map((each) => each.repository)).toEqual(['ada/tool'])
+    expect(Object.keys(visible?.snoozes ?? {})).toEqual(['ada/tool#1'])
+  })
+
+  it('shows nothing of an account the queue doesn’t confirm', () => {
+    expect(visibleDependabot([read], [queue('eve', ['acme/gears'], [])])).toEqual([])
   })
 })
