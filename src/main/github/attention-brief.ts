@@ -10,7 +10,7 @@ import {
 import type { BriefItem, BriefPoint, BriefRequest } from '../../shared/github-brief-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { CHAT_PROVIDERS, type Settings } from '../../shared/settings-api'
-import { githubText, safeRepository } from './github-text'
+import { credentialFreeText, githubText, safeRepository } from './github-text'
 
 /** gh's own credentials, which a briefing agent never inherits from the app or a shell startup file. */
 export const GITHUB_AUTH_ENV: readonly string[] = [
@@ -75,10 +75,6 @@ const PATHS: readonly RegExp[] = [
   /(?<![\w.~/\\-])(?:~[\w.-]*|\.{1,2}|\$\{?\w+\}?|%\w+%)?[\\/][\w.~$%@+-][^\s"'<>|`,;)\]]*/g,
   /\b[\w.-]+(?:[\\/][\w.@%+-]+){2,}/g
 ]
-/** A credential written as a setting, variable or header: `password: x`, `GH_TOKEN=x`, `Authorization: Basic x`. */
-const SECRET_SETTING =
-  /\b((?:[a-z\d]+[_-])+(?:key|token|secret|password|passwd|pwd|pass)|(?:proxy-)?authorization|password|passwd|pwd|passphrase|secret|apikey|token|cookie)(["']?\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?[^\s,;]+/gi
-const BASIC_CREDENTIAL = /\b(basic|digest)\s+(?=[a-z\d+/]*[\d+/=])[a-z\d+/]{8,}={0,2}/gi
 /** A long run of letters and digits, as keys and tokens of no known shape are. */
 const KEY_SHAPED = /(?<![\w+/=-])(?=[\w+/=-]*\d)(?=[\w+/=-]*[a-z])[\w+/=-]{32,}/gi
 
@@ -94,10 +90,7 @@ function plainLine(text: string): string {
     .replace(TAG, ' ')
     .replace(MARKDOWN_LINK, '$1')
     .replace(LINK, '[link]')
-  clean = githubText(clean)
-    .replace(SECRET_SETTING, '$1$2[redacted]')
-    .replace(BASIC_CREDENTIAL, '$1 [redacted]')
-    .replace(BARE_LINK, '[link]')
+  clean = credentialFreeText(clean).replace(BARE_LINK, '[link]')
   for (const path of PATHS) clean = clean.replace(path, '[path]')
   return clean.replace(KEY_SHAPED, '[redacted]').replace(/\s+/g, ' ').trim()
 }
@@ -107,10 +100,7 @@ function plainLine(text: string): string {
  * written as settings or headers, Basic credentials, long key-like runs): such a value isn't shown.
  */
 export const credentialShaped = (text: string): boolean =>
-  githubText(text)
-    .replace(SECRET_SETTING, '$1$2[redacted]')
-    .replace(BASIC_CREDENTIAL, '$1 [redacted]')
-    .replace(KEY_SHAPED, '[redacted]') !== text
+  credentialFreeText(text).replace(KEY_SHAPED, '[redacted]') !== text
 
 const cut = (text: string, limit: number): string =>
   text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text

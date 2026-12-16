@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
+  pageMismatch,
   parseIssueFieldPage,
   taskWorkflowSettings,
   taskWorkflowSource,
@@ -200,6 +201,7 @@ const page = (nodes: object[]) =>
     data: {
       viewer: { login: 'ineersa' },
       repository: {
+        nameWithOwner: 'ineersa/hatfield-360',
         viewerCanSeeIssueFields: true,
         issueFields: { pageInfo: { hasNextPage: true, endCursor: 'Y3Vyc29yOjEwMA==' }, nodes }
       }
@@ -212,6 +214,7 @@ describe('parseIssueFieldPage', () => {
       parseIssueFieldPage(page([{ __typename: 'IssueFieldDate', id: 'd', name: 'Due' }, priority]))
     ).toEqual({
       viewer: 'ineersa',
+      repository: 'ineersa/hatfield-360',
       fields: [
         { type: 'IssueFieldDate', id: 'd', name: 'Due', options: [] },
         {
@@ -229,9 +232,27 @@ describe('parseIssueFieldPage', () => {
 
   it('says when the account cannot see the repository’s issue fields', () => {
     const answer = {
-      data: { viewer: { login: 'x' }, repository: { viewerCanSeeIssueFields: false } }
+      data: {
+        viewer: { login: 'x' },
+        repository: { nameWithOwner: 'a/b', viewerCanSeeIssueFields: false }
+      }
     }
     expect(parseIssueFieldPage(JSON.stringify(answer))).toBe('hidden')
+  })
+})
+
+describe('pageMismatch', () => {
+  const source = { host: 'github.com', owner: 'Acme', repo: 'App', field: 'Workflow' }
+
+  it('takes only the configured repository, read by one account throughout', () => {
+    expect(pageMismatch({ viewer: 'ada', repository: 'acme/app' }, source, null)).toBe(null)
+    expect(pageMismatch({ viewer: 'ada', repository: 'acme/app' }, source, 'ada')).toBe(null)
+    expect(pageMismatch({ viewer: 'ada', repository: 'acme/renamed' }, source, null)).toMatchObject(
+      { problem: 'inaccessible' }
+    )
+    expect(pageMismatch({ viewer: 'lin', repository: 'acme/app' }, source, 'ada')).toMatchObject({
+      problem: 'account-changed'
+    })
   })
 })
 

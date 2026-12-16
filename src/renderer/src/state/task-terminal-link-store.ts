@@ -4,9 +4,11 @@ import { onTerminalExit } from '@/lib/terminal-exits'
 import { notify } from './notification-store'
 import { useShellLayoutStore } from './shell-layout-store'
 import { useTaskBoardStore } from './task-board-store'
+import { useTaskHistoryStore } from './task-history-store'
 import {
   linksAfterRead,
   linkTerminal,
+  readFailed,
   revealHolds,
   sameTask,
   taskAccess,
@@ -123,19 +125,31 @@ export function revealLinkedTask(terminalId: string): void {
     notify({ severity: 'warning', title: 'The terminal is no longer linked to a task' })
     return
   }
-  useShellLayoutStore.setState({ activeView: 'tasks', settingsOpen: false })
+  const layout = useShellLayoutStore.getState()
+  const shown = layout.activeView === 'tasks' && !layout.settingsOpen
   const { repository, viewer, number } = link
   set({
     reveal: {
       task: { repository, viewer, number },
       terminalId,
       generation,
-      afterRead: get().confirmedReads
+      afterRead: get().confirmedReads,
+      doneAsked: false
     }
   })
+  useTaskHistoryStore.getState().setView('board')
+  useShellLayoutStore.setState({ activeView: 'tasks', settingsOpen: false })
+  // A board already open is read again; one opening now is read as it opens.
+  if (shown) useTaskBoardStore.getState().refresh()
 }
 
 export const clearReveal = (): void => set({ reveal: null })
+
+/** The reveal waits for the next confirmed read, having shown Done for it if `doneAsked`. */
+export function awaitNextRead(reveal: TaskReveal, doneAsked: boolean): void {
+  if (get().reveal !== reveal) return
+  set({ reveal: { ...reveal, afterRead: get().confirmedReads, doneAsked } })
+}
 
 /** The task left the board, or is now another account's: its links go. */
 export function dropTaskLinks(task: TaskRef): void {
@@ -164,10 +178,12 @@ useTerminalStore.subscribe((terminals, previous) => {
 // Each read that confirms the account counts, and drops what it revoked. One that ends without
 // confirming it ends a pending Open Linked Task: it isn't left to open on some later read.
 useTaskBoardStore.subscribe((board, previous) => {
-  if (previous.loading && !board.loading && !board.verified && get().reveal !== null) {
+  if (readFailed(previous, board) && get().reveal !== null) {
     clearReveal()
     notify({ severity: 'warning', title: 'The tasks couldn’t be read to open the linked task' })
   }
+  // Done hidden again while the reveal waited to look among completed tasks: it is given up.
+  if (board.hideDone && !previous.hideDone && get().reveal?.doneAsked === true) clearReveal()
   if (!board.verified || (previous.verified && board.repositories === previous.repositories)) return
   const { links, launches, confirmedReads } = get()
   set({
@@ -186,4 +202,9 @@ useTaskTerminalLinkStore.subscribe((state) => {
 // An Open Linked Task left before the board could open it is dropped, not kept for later.
 useShellLayoutStore.subscribe((layout) => {
   if (get().reveal !== null && (layout.activeView !== 'tasks' || layout.settingsOpen)) clearReveal()
+})
+
+// History opened instead of the board: the jump asked for is dropped.
+useTaskHistoryStore.subscribe((history) => {
+  if (get().reveal !== null && history.view !== 'board') clearReveal()
 })

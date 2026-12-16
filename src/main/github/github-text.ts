@@ -38,6 +38,66 @@ export function githubText(text: string): string {
   return clean
 }
 
+/** The name of a credential written as a setting, variable or header, and what puts its value. */
+const SECRET_SETTING =
+  /\b((?:[a-z\d]+[_-])+(?:key|token|secret|password|passwd|pwd|pass)|(?:proxy-)?authorization|password|passwd|pwd|passphrase|secret|apikey|token|cookie)(["']?\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?/gi
+const BASIC_CREDENTIAL = /\b(basic|digest)\s+(?=[a-z\d+/]*[\d+/=])[a-z\d+/]{8,}={0,2}/gi
+
+const lineEnd = (text: string, from: number): number => {
+  const line = text.indexOf('\n', from)
+  return line === -1 ? text.length : line
+}
+
+/**
+ * Where the credential value starting at `start` ends, erring long: a quoted one at its closing
+ * quote (escaped quotes don't close it), one in backticks at the same run of backticks, either left
+ * open at the end of the line; then, as anything else, at the next whitespace, so nothing joined to
+ * an apparent end survives.
+ */
+function valueEnd(text: string, start: number): number {
+  const first = text[start]
+  let end = start
+  if (first === '"' || first === "'") {
+    const line = lineEnd(text, start)
+    end = line
+    for (let at = start + 1; at < line; at++) {
+      if (text[at] === '\\') at++
+      else if (text[at] === first) {
+        end = at + 1
+        break
+      }
+    }
+  } else if (first === '`') {
+    const run = /^`+/.exec(text.slice(start))?.[0] ?? '`'
+    const close = text.indexOf(run, start + run.length)
+    const line = lineEnd(text, start)
+    end = close !== -1 && close < line ? close + run.length : line
+  }
+  return end + (/^\S*/.exec(text.slice(end))?.[0].length ?? 0)
+}
+
+/**
+ * {@link githubText}, and credentials written as settings, variables or headers (`GH_TOKEN=x`,
+ * `password: x`, `Authorization: Basic x`) redacted with their whole value (see valueEnd); only
+ * backticks ending the value are given back, for Markdown's code spans. Other text stays as written.
+ */
+export function credentialFreeText(text: string): string {
+  const clean = githubText(text)
+  const names = new RegExp(SECRET_SETTING.source, SECRET_SETTING.flags)
+  let redacted = ''
+  let from = 0
+  for (let found = names.exec(clean); found !== null; found = names.exec(clean)) {
+    const [whole, name = '', separator = ''] = found
+    const start = found.index + whole.length
+    const end = valueEnd(clean, start)
+    const ticks = /`*$/.exec(clean.slice(start, end))?.[0] ?? ''
+    redacted += `${clean.slice(from, found.index)}${name}${separator}[redacted]${ticks}`
+    from = end
+    names.lastIndex = end
+  }
+  return (redacted + clean.slice(from)).replace(BASIC_CREDENTIAL, '$1 [redacted]')
+}
+
 /** `owner/repo`, as GitHub names repositories. */
 export const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 

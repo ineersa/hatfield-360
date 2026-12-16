@@ -34,6 +34,7 @@ import { registerShellLayoutIpc } from './ipc/shell-layout-ipc'
 import { registerSourceControlIpc } from './ipc/source-control-ipc'
 import { registerTaskBoardIpc } from './ipc/task-board-ipc'
 import { registerTaskLinkIpc } from './ipc/task-link-ipc'
+import { registerTaskHistoryIpc } from './ipc/task-history-ipc'
 import { registerTerminalIpc } from './ipc/terminal-ipc'
 import { registerWebLinkIpc } from './ipc/web-link-ipc'
 import { registerWorkspaceIpc } from './ipc/workspace-ipc'
@@ -64,6 +65,7 @@ void app.whenReady().then(async () => {
   registerWorktreeIpc()
   registerTaskBoardIpc()
   registerTaskLinkIpc()
+  registerTaskHistoryIpc()
   registerSourceControlIpc()
   registerCommitMessageIpc()
   registerFileTreeIpc()

@@ -38,6 +38,7 @@ import { TERMINAL_CHANNELS, type TerminalCommand, type TerminalExit } from '../s
 import { type WorkspaceView, WORKSPACE_CHANNELS } from '../shared/workspace-api'
 import { WEB_LINK_CHANNELS } from '../shared/web-link-api'
 import { type ProjectWorktrees, WORKTREE_CHANNELS } from '../shared/worktree-api'
+import { TASK_HISTORY_CHANNELS } from '../shared/task-history-api'
 
 const desktopApi: DesktopApi = {
   reportSlowTask: (report) => ipcRenderer.invoke(DIAGNOSTICS_CHANNELS.reportSlowTask, report),
@@ -283,7 +284,12 @@ const desktopApi: DesktopApi = {
   },
   getShellLayout: () => ipcRenderer.invoke(SHELL_LAYOUT_CHANNELS.get),
   saveShellLayout: (layout) => ipcRenderer.invoke(SHELL_LAYOUT_CHANNELS.save, layout),
-  readTaskBoard: () => ipcRenderer.invoke(TASK_BOARD_CHANNELS.read),
+  readTaskBoard: (request) => ipcRenderer.invoke(TASK_BOARD_CHANNELS.read, request),
+  readTaskDetails: (request) => ipcRenderer.invoke(TASK_BOARD_CHANNELS.details, request),
+  readTaskHistory: (request) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.read, request),
+  cancelTaskHistory: (session) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.cancel, session),
+  closeTaskHistory: () => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.close),
+  readHistoryDetails: (request) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.details, request),
   taskDestinations: (repository) => ipcRenderer.invoke(TASK_LINK_CHANNELS.destinations, repository),
   spawnTerminal: (request) => ipcRenderer.invoke(TERMINAL_CHANNELS.spawn, request),
   writeTerminal: (id, data) => ipcRenderer.invoke(TERMINAL_CHANNELS.write, id, data),

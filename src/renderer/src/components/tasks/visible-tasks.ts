@@ -27,6 +27,7 @@ export const inTaskScope = (
   scope.kind === 'tracked' ||
   (scope.kind === 'workspace' ? repository.projects.length > 0 : scope.id === repository.id)
 
+/** A task's key on the board: numbers repeat across repositories. */
 export const taskKey = (repository: string, number: number): string => `${repository}#${number}`
 
 /** The stages the board shows: Done goes when hidden. */

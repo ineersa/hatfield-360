@@ -154,7 +154,7 @@ export function TaskTerminalJump({ entry }: { entry: BoardTask }): React.JSX.Ele
   const row = 'flex w-full justify-start gap-1.5 text-muted-foreground'
   if (linked.length === 1)
     return (
-      <div className="px-2 pb-2">
+      <div className="px-1">
         <Button
           variant="ghost"
           size="xs"
@@ -169,7 +169,7 @@ export function TaskTerminalJump({ entry }: { entry: BoardTask }): React.JSX.Ele
       </div>
     )
   return (
-    <div className="px-2 pb-2">
+    <div className="px-1">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button

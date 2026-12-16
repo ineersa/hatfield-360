@@ -92,13 +92,47 @@ export function linkedTaskPlace(
 /**
  * Open Linked Task, from one terminal's link: it opens the task only after a board read confirmed
  * since it was asked (`confirmedReads` beyond `afterRead`), never from an earlier or cached read.
+ * `doneAsked`: Done was shown once for it, to look among completed tasks.
  */
 export type TaskReveal = {
   task: TaskRef
   terminalId: string
   generation: number
   afterRead: number
+  doneAsked: boolean
 }
+
+/**
+ * What a reveal does on a confirmed read: as `linkedTaskPlace` says, except for a task not among
+ * those read while its repository's Done isn't read. `show-done`: Done is hidden and wasn't shown
+ * for this reveal yet, so it is shown once. `wait`: Done is shown and the read bringing it is under
+ * way. Otherwise the task is beyond what the board reads, and the reveal ends.
+ */
+export type RevealStep = LinkedTaskPlace | { kind: 'show-done' } | { kind: 'wait' }
+
+export function revealStep(
+  reveal: TaskReveal,
+  repositories: readonly BoardRepository[],
+  board: { hideDone: boolean; loading: boolean }
+): RevealStep {
+  const place = linkedTaskPlace(reveal.task, repositories)
+  if (place.kind !== 'not-read') return place
+  const repository = repositories.find(
+    (each) => each.id.toLowerCase() === reveal.task.repository.toLowerCase()
+  )
+  if (repository?.status !== 'listed' || repository.stages.DONE.read) return place
+  if (board.hideDone) return reveal.doneAsked ? place : { kind: 'show-done' }
+  return board.loading ? { kind: 'wait' } : place
+}
+
+/**
+ * Whether a board read just ended without confirming the tasks: it failed, even over a board
+ * still showing an earlier confirmed read, or the view dropped it.
+ */
+export const readFailed = (
+  previous: { loading: boolean },
+  board: { loading: boolean; verified: boolean; error: string | null }
+): boolean => previous.loading && !board.loading && (!board.verified || board.error !== null)
 
 /** A reveal stands only while the very link it came from does: same terminal, task and workspace. */
 export const revealHolds = (reveal: TaskReveal, links: readonly TaskTerminalLink[]): boolean =>
