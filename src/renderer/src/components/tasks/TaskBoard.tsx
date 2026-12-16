@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Lock, RotateCw, Rows3, Search, SquareKanban, TriangleAlert } from 'lucide-react'
+import {
+  Check,
+  History,
+  Lock,
+  RotateCw,
+  Rows3,
+  Search,
+  SquareKanban,
+  TriangleAlert
+} from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -14,15 +23,15 @@ import {
 } from '@/state/task-board-sync'
 import { WelcomeScreen } from '@/components/workspace/WelcomeScreen'
 import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
+import { useTaskHistoryStore } from '@/state/task-history-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
-import {
-  ACTIVE_STAGES,
-  type TaskSourceProblem,
-  type WorkflowStage
-} from '../../../../shared/task-board-api'
+import { ACTIVE_STAGES, type WorkflowStage } from '../../../../shared/task-board-api'
 import { TaskCard } from './TaskCard'
 import { TaskDetailsDialog } from './TaskDetailsDialog'
+import { TaskHistory } from './TaskHistory'
+import { TasksViewSwitch } from './TasksViewSwitch'
 import { TASK_STAGES } from './task-stages'
+import { RECOVERY } from './task-source-recovery'
 import {
   type BoardTask,
   inTaskScope,
@@ -31,20 +40,6 @@ import {
   type TaskScope,
   visibleTasks
 } from './visible-tasks'
-
-/** What to do about a repository whose tasks couldn't be read. */
-const RECOVERY: Record<TaskSourceProblem, string> = {
-  'no-gh': 'Install the GitHub CLI, then refresh.',
-  'signed-out': 'Run gh auth login in a terminal, then refresh.',
-  inaccessible: 'Check that the signed-in gh account can read the repository.',
-  'no-field': 'Check task_workflow.workflow_field in the project’s .hatfield/settings.yaml.',
-  'ambiguous-field': 'Give the workflow field a name no other issue field has.',
-  'unsupported-field':
-    'The field must be single-select with TODO, IN-PROGRESS, CODE-REVIEW and DONE options.',
-  unavailable: 'Refresh to try again.',
-  'account-changed': 'Refresh to read them for the signed-in account.',
-  failed: 'Refresh to try again.'
-}
 
 function StageHeading({
   stage,
@@ -112,11 +107,42 @@ function droppedStages(
 function StageFooter({
   totals,
   searching,
-  loading
+  loading,
+  history
 }: {
   totals: { read: number; total: number; reading: boolean }
   searching: boolean
   /** A board read is under way. */
+  loading: boolean
+  /** Done's way to every completed task of its scope, in History. */
+  history?: { label: string; open: () => void }
+}): React.JSX.Element | null {
+  const counts = <StageCounts totals={totals} searching={searching} loading={loading} />
+  if (history === undefined || totals.reading) return counts
+  return (
+    <div className="flex flex-col items-start gap-1">
+      {counts}
+      <Button
+        variant="link"
+        size="sm"
+        className="h-auto px-1 pb-1"
+        aria-label={history.label}
+        onClick={history.open}
+      >
+        <History aria-hidden />
+        All completed in History
+      </Button>
+    </div>
+  )
+}
+
+function StageCounts({
+  totals,
+  searching,
+  loading
+}: {
+  totals: { read: number; total: number; reading: boolean }
+  searching: boolean
   loading: boolean
 }): React.JSX.Element | null {
   if (totals.reading)
@@ -265,6 +291,11 @@ export function TaskBoard(): React.JSX.Element {
     else open(key)
   }, [key, open, follow])
   useEffect(() => close, [close])
+  const view = useTaskHistoryStore((each) => each.view)
+  const setView = useTaskHistoryStore((each) => each.setView)
+  // History's reads go with the view: they are read again when it opens again.
+  const forgetHistory = useTaskHistoryStore((each) => each.forget)
+  useEffect(() => forgetHistory, [forgetHistory])
 
   const byId = useMemo(
     () => new Map(repositories.map((repository) => [repository.id, repository])),
@@ -311,8 +342,23 @@ export function TaskBoard(): React.JSX.Element {
     setOpener(task)
     select(task)
   }
+  const scopeLabel =
+    scoped?.name ?? (scope.kind === 'tracked' ? 'All tracked' : 'Current workspace')
+
   let content: React.ReactNode
   if (workspaceEmpty && verified && repositories.length === 0) return <WelcomeScreen />
+  if (view === 'history')
+    return (
+      <TaskHistory
+        boardKey={state.key === key ? key : null}
+        scope={scope}
+        scopeLabel={scopeLabel}
+        repositories={repositories}
+        verified={verified}
+        boardError={state.error}
+        refreshBoard={refresh}
+      />
+    )
   if (!verified && state.error === null)
     content = (
       <EmptyState title="Reading tasks…">
@@ -414,7 +460,22 @@ export function TaskBoard(): React.JSX.Element {
                           onOpen={openTask}
                         />
                       ))}
-                      <StageFooter totals={totals} searching={searching} loading={state.loading} />
+                      <StageFooter
+                        totals={totals}
+                        searching={searching}
+                        loading={state.loading}
+                        {...(stage === 'DONE'
+                          ? {
+                              history: {
+                                label: `All completed tasks of ${repository.name} in History`,
+                                open: () => {
+                                  state.setScope({ kind: 'repository', id: repository.id })
+                                  setView('history')
+                                }
+                              }
+                            }
+                          : {})}
+                      />
                     </div>
                   )
                 })}
@@ -452,7 +513,19 @@ export function TaskBoard(): React.JSX.Element {
                   onOpen={openTask}
                 />
               ))}
-              <StageFooter totals={totals} searching={searching} loading={state.loading} />
+              <StageFooter
+                totals={totals}
+                searching={searching}
+                loading={state.loading}
+                {...(stage === 'DONE'
+                  ? {
+                      history: {
+                        label: `All completed tasks of ${scopeLabel} in History`,
+                        open: () => setView('history')
+                      }
+                    }
+                  : {})}
+              />
             </section>
           )
         })}
@@ -463,9 +536,8 @@ export function TaskBoard(): React.JSX.Element {
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-6 pt-5 pb-3">
         <h1 className="type-display">Tasks</h1>
-        <span className="type-description border-l border-separator pl-4">
-          {scoped?.name ?? (scope.kind === 'tracked' ? 'All tracked' : 'Current workspace')}
-        </span>
+        <TasksViewSwitch />
+        <span className="type-description border-l border-separator pl-4">{scopeLabel}</span>
         <span className="flex-1" />
         {syncedAt === null ? null : <span className="type-hint">Updated {ageText(syncedAt)}</span>}
         <Button
