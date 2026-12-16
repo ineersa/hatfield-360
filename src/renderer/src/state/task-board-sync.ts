@@ -142,3 +142,42 @@ export function keptDetails(
     )
   )
 }
+
+/** Each listed repository's id and the confirmation its tasks were read under. */
+const confirmedOf = (repositories: readonly BoardRepository[]): Map<string, string> =>
+  new Map(
+    repositories.flatMap((repository) =>
+      repository.status === 'listed' ? [[repository.id, repository.confirmation]] : []
+    )
+  )
+
+/**
+ * Whether a read kept every repository the board listed under the same confirmation (account,
+ * field, settings, pin): what was typed or chosen while they showed belongs to that context only.
+ * Repositories newly listed don't change it.
+ */
+export function contextKept(
+  before: readonly BoardRepository[],
+  after: readonly BoardRepository[]
+): boolean {
+  const now = confirmedOf(after)
+  return [...confirmedOf(before)].every(([id, confirmation]) => now.get(id) === confirmation)
+}
+
+/** A task opened on the board, bound to the confirmation its repository was listed under. */
+export type BoardSelection = { key: string; repository: string; confirmation: string }
+
+/** The selection of task `key` in `repository`, while that repository is listed; else none. */
+export const selectionOf = (
+  repository: BoardRepository | undefined,
+  key: string
+): BoardSelection | null =>
+  repository?.status === 'listed'
+    ? { key, repository: repository.id, confirmation: repository.confirmation }
+    : null
+
+/** Whether the selection's repository is still listed under the confirmation it was opened under. */
+export const selectionHolds = (
+  selection: BoardSelection,
+  repositories: readonly BoardRepository[]
+): boolean => confirmedOf(repositories).get(selection.repository) === selection.confirmation

@@ -7,7 +7,10 @@ import {
   type DetailsState,
   detailsIdentity,
   followingRead,
+  contextKept,
   keptDetails,
+  selectionHolds,
+  selectionOf,
   syncedRepositories,
   withReadExcerpts,
   taskScopeKey
@@ -193,6 +196,49 @@ describe('details', () => {
         withTodo(listed('ada'), [{ ...v1, updatedAt: '2026-12-14T10:00:00Z' }])
       ])
     ).toBe('')
+  })
+})
+
+/** The repositories as the board holds them once read. */
+const board = (...repositories: TaskRepository[]): BoardRepository[] =>
+  repositories.map((repository) => ({ ...repository, readAt: 1000 }))
+
+describe('board context', () => {
+  const other = { ...listed('ada'), id: 'acme/other' }
+
+  it('is kept while every listed repository stays under the same confirmation', () => {
+    expect(contextKept(board(listed('ada')), board(listed('ada')))).toBe(true)
+    // Another repository listed besides changes nothing of what was shown.
+    expect(contextKept(board(listed('ada')), board(listed('ada'), other))).toBe(true)
+    // A stale repository keeps the confirmation it was read under.
+    const stale = syncedRepositories([failed('unavailable', 'ada')], board(listed('ada')))
+    expect(contextKept(board(listed('ada')), stale)).toBe(true)
+  })
+
+  it('is lost when a repository is read under another account, field or settings, or not at all', () => {
+    for (const after of [
+      board(listed('lin')),
+      board(listed('ada', undefined, 'c-ada-new-field')),
+      board(failed('account-changed', null)),
+      board(failed('unavailable', 'ada', 'c-ada-new-field')),
+      board()
+    ])
+      expect(contextKept(board(listed('ada'), other), after)).toBe(false)
+  })
+
+  it('keeps a selection only while its repository is listed under the confirmation it was opened under', () => {
+    const selection = selectionOf(board(listed('ada'))[0], 'acme/app#7')
+    expect(selection).toEqual({ key: 'acme/app#7', repository: 'acme/app', confirmation: 'c-ada' })
+    if (selection === null) throw new Error('Not selected.')
+    expect(selectionHolds(selection, board(listed('ada')))).toBe(true)
+    // Listed for another account, under other settings, failed, or gone: it doesn't follow the task.
+    expect(selectionHolds(selection, board(listed('lin')))).toBe(false)
+    expect(selectionHolds(selection, board(listed('ada', undefined, 'c-ada-2')))).toBe(false)
+    expect(selectionHolds(selection, board(failed('signed-out', null)))).toBe(false)
+    expect(selectionHolds(selection, board())).toBe(false)
+    // Nothing is selected in a repository that isn't listed.
+    expect(selectionOf(board(failed('unavailable', null))[0], 'acme/app#7')).toBe(null)
+    expect(selectionOf(undefined, 'acme/app#7')).toBe(null)
   })
 })
 

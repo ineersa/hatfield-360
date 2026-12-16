@@ -142,10 +142,14 @@ test('the Tasks board opens on active work grouped by project, keeps its choices
 
         await showDone.click()
         await grouped.click()
+        const search = main.getByRole('textbox', { name: 'Find a task' })
+        await search.fill('rotate keys')
         await views.getByRole('button', { name: 'Agents', exact: true }).click()
         await views.getByRole('button', { name: 'Tasks', exact: true }).click()
         await expect(showDone).toHaveAttribute('aria-pressed', 'true')
         await expect(grouped).toHaveAttribute('aria-pressed', 'false')
+        // A search belongs to the tasks it was typed for: it isn't kept past leaving the view.
+        await expect(search).toHaveValue('')
 
         // The renderer can't name what main reads: a malformed request is refused, and a task of a
         // repository no board read confirmed is read for no one.

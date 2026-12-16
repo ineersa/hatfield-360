@@ -5,7 +5,13 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { ageText } from '@/lib/elapsed-time'
-import { type BoardRepository, withReadExcerpts } from '@/state/task-board-sync'
+import {
+  type BoardRepository,
+  type BoardSelection,
+  selectionHolds,
+  selectionOf,
+  withReadExcerpts
+} from '@/state/task-board-sync'
 import { WelcomeScreen } from '@/components/workspace/WelcomeScreen'
 import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
@@ -248,13 +254,6 @@ export function TaskBoard(): React.JSX.Element {
     () => (verified ? withReadExcerpts(state.repositories, state.details) : []),
     [verified, state.repositories, state.details]
   )
-  const [selected, setSelected] = useState<string | null>(null)
-  // The card the details were opened from gets the focus back when they close.
-  const [opener, setOpener] = useState<string | null>(null)
-  const openTask = (task: string): void => {
-    setOpener(task)
-    setSelected(task)
-  }
   // Re-renders the "Updated" time now and then while the board shows.
   const [, setTick] = useState(0)
   useEffect(() => {
@@ -296,6 +295,22 @@ export function TaskBoard(): React.JSX.Element {
   // The oldest: a fresh repository doesn't hide an older one's age.
   const syncedAt = fresh.length === 0 ? null : Math.min(...fresh)
 
+  // The task open in the details, bound to the confirmation its repository was listed under.
+  const [selection, setSelection] = useState<BoardSelection | null>(null)
+  // Once its repository is listed under another account, field or settings, or not at all, it
+  // closes for good: it never follows the task into a read under another confirmation.
+  if (selection !== null && !selectionHolds(selection, repositories)) setSelection(null)
+  const selected = selection === null ? null : selection.key
+  const select = (task: string): void => {
+    const entry = ordered.find((each) => each.key === task)
+    setSelection(selectionOf(entry === undefined ? undefined : byId.get(entry.repository), task))
+  }
+  // The card the details were opened from gets the focus back when they close.
+  const [opener, setOpener] = useState<string | null>(null)
+  const openTask = (task: string): void => {
+    setOpener(task)
+    select(task)
+  }
   let content: React.ReactNode
   if (workspaceEmpty && verified && repositories.length === 0) return <WelcomeScreen />
   if (!verified && state.error === null)
@@ -521,8 +536,8 @@ export function TaskBoard(): React.JSX.Element {
         selected={selected}
         opener={opener}
         repositories={byId}
-        onSelect={setSelected}
-        onClose={() => setSelected(null)}
+        onSelect={select}
+        onClose={() => setSelection(null)}
       />
     </div>
   )

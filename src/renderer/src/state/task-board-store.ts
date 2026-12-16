@@ -5,6 +5,7 @@ import type { Task, TaskBoard, TaskBoardRequest } from '../../../shared/task-boa
 import {
   type BoardRepository,
   type DetailsState,
+  contextKept,
   detailsIdentity,
   followingRead,
   keptDetails,
@@ -62,7 +63,10 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
         if (generation !== reading || get().key !== key) return
         const repositories = syncedRepositories(board.repositories, get().repositories)
         const scope = get().scope
+        // A search typed for one account's or settings' tasks isn't carried to another's.
+        const kept = contextKept(get().repositories, repositories)
         set({
+          ...(kept ? {} : { query: '' }),
           repositories,
           unconfigured: board.unconfigured,
           verified: true,
@@ -96,7 +100,8 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
       loading: false,
       error: null,
       details: {},
-      scope: { kind: 'workspace' }
+      scope: { kind: 'workspace' },
+      query: ''
     })
   }
   return {
@@ -119,8 +124,8 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
     follow,
     close: () => {
       reading++
-      // Details wait for the next confirmation as the tasks do.
-      set({ verified: false, loading: false, details: {} })
+      // Details and the search wait for the next confirmation as the tasks do; the view's choices stay.
+      set({ verified: false, loading: false, details: {}, query: '' })
     },
     refresh: () => {
       const { key } = get()
