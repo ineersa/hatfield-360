@@ -1,22 +1,42 @@
 import { projectRepositories } from '../../shared/project-repositories'
-import { TASK_BOARD_CHANNELS } from '../../shared/task-board-api'
+import { TASK_BOARD_CHANNELS, type TaskBoardRequest } from '../../shared/task-board-api'
 import { worktreeStore } from '../git/worktree-store'
 import { trackedTaskSources } from '../github/attention-store'
-import { pinnedChecked, readTaskBoard } from '../tasks/task-board'
+import { readCheckedTaskBoard, readTaskDetails, type TaskSources } from '../tasks/task-board'
+import { isPlainObject } from '../../shared/plain-object'
 import { handleTrusted } from './trusted-ipc'
 import { worktreesListed } from './worktree-ipc'
 
+/** The folders whose settings name task repositories, and the pins held: main's, never the renderer's. */
+export const taskSources: TaskSources = async () => {
+  await worktreesListed()
+  const folders = worktreeStore.view().flatMap((project) => {
+    const repositories = projectRepositories(project).map((repository) => repository.folder)
+    return repositories.length > 0 ? repositories : [project.folder]
+  })
+  return { folders, pins: await trackedTaskSources() }
+}
+
 export function registerTaskBoardIpc(): void {
-  // The folders come from the open workspace, never from the renderer.
-  handleTrusted(TASK_BOARD_CHANNELS.read, async () => {
-    await worktreesListed()
-    const folders = worktreeStore.view().flatMap((project) => {
-      const repositories = projectRepositories(project).map((repository) => repository.folder)
-      return repositories.length > 0 ? repositories : [project.folder]
-    })
-    const pins = await trackedTaskSources()
-    const board = await readTaskBoard(folders, pins)
-    // Accounts may have changed while it read: a pinned repository shows only for its own.
-    return pins.length === 0 ? board : pinnedChecked(board, await trackedTaskSources())
+  handleTrusted(TASK_BOARD_CHANNELS.read, (_event, request) => {
+    if (
+      !isPlainObject(request) ||
+      typeof request['done'] !== 'boolean' ||
+      (request['reread'] !== 'none' &&
+        request['reread'] !== 'expired' &&
+        request['reread'] !== 'all')
+    )
+      throw new Error('Invalid task board request.')
+    const asked: TaskBoardRequest = { done: request['done'], reread: request['reread'] }
+    // Every board read confirms each repository anew; only identical list reads are shared.
+    return readCheckedTaskBoard(taskSources, asked)
+  })
+  handleTrusted(TASK_BOARD_CHANNELS.details, async (_event, request) => {
+    try {
+      return await readTaskDetails(request, taskSources)
+    } catch {
+      // What failed could quote anything it read: the answer is in the app's words.
+      return { status: 'failed', message: 'The issue couldn’t be read.' }
+    }
   })
 }

@@ -1,10 +1,66 @@
 import { describe, expect, it } from 'vitest'
-import { githubText } from './github-text'
+import { credentialFreeText, githubText } from './github-text'
 
 // Synthetic values in the shapes real credentials take; none is or was a credential.
 const FAKE_PAT = `ghp_${'A1b2C3d4E5'.repeat(4)}`
 const FAKE_FINE_GRAINED = `github_pat_${'11AAAAAAA0'.repeat(3)}_${'xYz9'.repeat(10)}`
 const FAKE_JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJleGFtcGxlIn0.c2lnbmF0dXJlLWV4YW1wbGU'
+
+describe('credentialFreeText', () => {
+  // A harmless marker standing in for a credential's value: it must never survive.
+  const MARK = 'SENTINEL'
+
+  it('redacts credentials written as headers, variables or settings, keeping Markdown where safe', () => {
+    expect(
+      credentialFreeText(
+        '## Setup\n\nRun with `GH_TOKEN=abc123def` first.\n\n- password: hunter2\n- See [the guide](https://example.com/guide).'
+      )
+    ).toBe(
+      '## Setup\n\nRun with `GH_TOKEN=[redacted]` first.\n\n- password: [redacted]\n- See [the guide](https://example.com/guide).'
+    )
+    expect(credentialFreeText('Set `password: hunter2` first')).toBe(
+      'Set `password: [redacted]` first'
+    )
+    expect(credentialFreeText('Basic dXNlcjpwYXNzd29yZA== in a header')).toBe(
+      'Basic [redacted] in a header'
+    )
+    expect(credentialFreeText('Fix the login page (#212)')).toBe('Fix the login page (#212)')
+  })
+
+  it('takes the whole value, however it is quoted or delimited, and fails closed when left open', () => {
+    for (const text of [
+      `password: left\`${MARK}`,
+      `password: left\`\`${MARK}\` done`,
+      `GH_TOKEN=\`\`${MARK}\`\``,
+      `GH_TOKEN=\`\`left \` ${MARK}\`\` done`,
+      `password="left ${MARK}"`,
+      `password='left ${MARK}'`,
+      `"password": "left ${MARK}"`,
+      `password="left ${MARK}`,
+      `password: \`left ${MARK}`,
+      `Authorization: Basic left\`${MARK}`,
+      `Authorization: "Bearer left ${MARK}"`,
+      `api_key=left;${MARK}`,
+      `password: left,${MARK}`,
+      `secret:\n${MARK}`,
+      JSON.stringify({ password: `left"${MARK}` }),
+      JSON.stringify({ password: `left" ${MARK} more` }),
+      JSON.stringify({ password: `left\\" ${MARK}` }),
+      `GH_TOKEN=\`left\`${MARK}`,
+      `password="left"${MARK}`,
+      `password='left\\' ${MARK}'`
+    ])
+      expect(credentialFreeText(`Before ${text}\nAfter`)).not.toContain(MARK)
+    // Closed delimiters end the value: what follows stays.
+    expect(credentialFreeText(`password="a b" then ${MARK}`)).toBe(
+      `password=[redacted] then ${MARK}`
+    )
+    expect(credentialFreeText(`\`token: \`\`x\`\`\` and ${MARK}`)).toBe(
+      // Backticks ending the value are given back: nothing of it but backticks.
+      `\`token: [redacted]\`\`\` and ${MARK}`
+    )
+  })
+})
 
 describe('githubText', () => {
   it('replaces token-shaped strings, keeping the words around them', () => {

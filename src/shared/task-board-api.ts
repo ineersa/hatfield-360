@@ -3,15 +3,23 @@ export const WORKFLOW_STAGES = ['TODO', 'IN-PROGRESS', 'CODE-REVIEW', 'DONE'] as
 
 export type WorkflowStage = (typeof WORKFLOW_STAGES)[number]
 
+/** The stages read whenever the board is: Done is read only when shown. */
+export const ACTIVE_STAGES = [
+  'TODO',
+  'IN-PROGRESS',
+  'CODE-REVIEW'
+] as const satisfies readonly WorkflowStage[]
+
 export type TaskPullRequest = { number: number; url: string; state: 'OPEN' | 'CLOSED' | 'MERGED' }
 
-/** An issue whose workflow field puts it in one of the board's stages. */
+/**
+ * An issue whose workflow field puts it in one of the board's stages, as the board lists it: its
+ * body is read only when its details open (readTaskDetails).
+ */
 export type Task = {
   number: number
   title: string
-  /** The issue body as Markdown, as written. */
-  body: string
-  /** A short plain-text summary from the body's first paragraph; empty when it has none. */
+  /** A short plain-text summary of the body; empty until the body has been read, or when it has none. */
   excerpt: string
   url: string
   /** GitHub's own state: a closed issue can still be in an active stage. */
@@ -28,7 +36,9 @@ export type Task = {
 }
 
 export type StageTasks = {
-  /** The most recently updated tasks of the stage, at most TASK_STAGE_LIMIT. */
+  /** False for Done when it wasn't asked for: it holds nothing then. */
+  read: boolean
+  /** The most recently updated tasks of the stage, at most TASK_STAGE_LIMIT (RECENT_DONE_LIMIT for Done). */
   tasks: Task[]
   /** How many issues the stage holds on GitHub; more than `tasks.length` means some aren't shown. */
   total: number
@@ -36,8 +46,14 @@ export type StageTasks = {
   dropped: number
 }
 
-/** The most tasks read for each stage of a repository. */
+/** The most tasks read for each active stage of a repository. */
 export const TASK_STAGE_LIMIT = 40
+
+/** The most recently updated Done tasks read when Done is shown; the rest are History's. */
+export const RECENT_DONE_LIMIT = 20
+
+/** How long a confirmed read's lists are shown without being read again. */
+export const TASK_LIST_FRESH_MS = 3 * 60_000
 
 /** Why a configured repository's tasks couldn't be read. */
 export type TaskSourceProblem =
@@ -76,7 +92,16 @@ export type TaskRepository = {
       status: 'listed'
       /** The signed-in account that read them. */
       viewer: string
+      /**
+       * What they were read under, as an opaque token: the same only for the same folder, settings,
+       * pin account, signed-in account and field. Task details are asked for under it.
+       */
+      confirmation: string
       stages: Record<WorkflowStage, StageTasks>
+      /** ISO time the oldest of its lists was read from GitHub; a reuse doesn't renew it. */
+      listedAt: string
+      /** Lists older than TASK_LIST_FRESH_MS were reused: the board shows them and reads again. */
+      expired: boolean
       /** Field options that are no stage; their issues aren't shown. */
       otherOptions: string[]
     }
@@ -86,6 +111,8 @@ export type TaskRepository = {
       message: string
       /** The signed-in account the read had reached, when it got that far. */
       viewer: string | null
+      /** The confirmation the read had reached (as `listed`'s), when it got that far. */
+      confirmation: string | null
     }
 )
 
@@ -103,14 +130,53 @@ export type TaskBoard = {
   readAt: string
 }
 
+export type TaskBoardRequest = {
+  /** Read recent Done tasks too. */
+  done: boolean
+  /**
+   * Which confirmed lists are read from GitHub again: none still within TASK_LIST_FRESH_MS
+   * (`none`), the expired ones (`expired`), or every one (`all`, Refresh).
+   */
+  reread: 'none' | 'expired' | 'all'
+}
+
+/**
+ * A task as the board shows it: its repository and number, and the confirmation, account, field,
+ * stage and version it was listed with. Main reads it only while its latest board lists the same.
+ */
+export type TaskDetailsRequest = {
+  repository: string
+  number: number
+  confirmation: string
+  viewer: string
+  field: string
+  stage: WorkflowStage
+  updatedAt: string
+}
+
+export type TaskDetailsResult =
+  | {
+      status: 'read'
+      /** The issue body as Markdown, as written, with secrets redacted. */
+      body: string
+      excerpt: string
+    }
+  /** It can't be read for the board as it is now: refresh first, or it is no task any more. */
+  | { status: 'unavailable'; message: string }
+  | { status: 'failed'; message: string }
+
 export const TASK_BOARD_CHANNELS = {
-  read: 'task-board:read'
+  read: 'task-board:read',
+  details: 'task-board:details'
 } as const
 
 export type TaskBoardApi = {
   /**
    * Reads the workflow tasks of the open workspace's projects, and of repositories pinned with a
-   * workflow field, from GitHub, read-only.
+   * workflow field, from GitHub, read-only. Each repository's account, access and field are
+   * confirmed first; lists read within TASK_LIST_FRESH_MS for the same confirmation are reused.
    */
-  readTaskBoard: () => Promise<TaskBoard>
+  readTaskBoard: (request: TaskBoardRequest) => Promise<TaskBoard>
+  /** Reads one task's issue body, for the account and field the board last confirmed. */
+  readTaskDetails: (request: TaskDetailsRequest) => Promise<TaskDetailsResult>
 }

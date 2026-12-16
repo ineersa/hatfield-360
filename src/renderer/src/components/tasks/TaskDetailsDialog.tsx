@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { ChevronLeft, ChevronRight, ExternalLink, GitBranch, GitPullRequest, X } from 'lucide-react'
-import { NotificationMarkdown } from '@/components/notifications/NotificationMarkdown'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { cn } from '@/lib/class-names'
 import { ageText } from '@/lib/elapsed-time'
 import type { BoardRepository } from '@/state/task-board-sync'
 import type { WorkflowStage } from '../../../../shared/task-board-api'
+import { TaskBody } from './TaskBody'
 import { TaskProjectMark } from './TaskProjectMark'
 import { TASK_STAGES } from './task-stages'
 import type { BoardTask } from './visible-tasks'
@@ -46,6 +46,10 @@ function Detail({
   )
 }
 
+const boardBody = (entry: BoardTask, repository: BoardRepository): React.JSX.Element => (
+  <TaskBody key={entry.key} entry={entry} repository={repository} />
+)
+
 /**
  * The selected task's issue as written, read-only, with previous and next through the board's
  * visible tasks.
@@ -56,7 +60,9 @@ export function TaskDetailsDialog({
   repositories,
   opener,
   onSelect,
-  onClose
+  onClose,
+  body = boardBody,
+  closeLabel = 'Back to board'
 }: {
   /** The visible tasks in board order. */
   tasks: readonly BoardTask[]
@@ -66,6 +72,9 @@ export function TaskDetailsDialog({
   repositories: ReadonlyMap<string, BoardRepository>
   onSelect: (key: string) => void
   onClose: () => void
+  /** The issue body of the task shown: the board's own unless History shows it. */
+  body?: (entry: BoardTask, repository: BoardRepository) => React.ReactNode
+  closeLabel?: string
 }): React.JSX.Element {
   // The last task shown stays while the dialog closes.
   const [shown, setShown] = useState(selected)
@@ -120,7 +129,7 @@ export function TaskDetailsDialog({
                     </span>
                   ) : null}
                   <span className="flex-1" />
-                  {/* In the scrolling column, not over it: the footer's Back to board stays in reach. */}
+                  {/* In the scrolling column, not over it: the footer's close button stays in reach. */}
                   <DialogClose asChild>
                     <Button variant="ghost" size="icon" aria-label="Close" className="-my-1">
                       <X aria-hidden />
@@ -141,11 +150,7 @@ export function TaskDetailsDialog({
                   tabIndex={0}
                   className="mt-5 border-t border-separator pt-5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-dialog focus-visible:outline-none"
                 >
-                  {entry.task.body.trim() === '' ? (
-                    <p className="type-description">The issue has no description.</p>
-                  ) : (
-                    <NotificationMarkdown text={entry.task.body} />
-                  )}
+                  {body(entry, repository)}
                 </section>
               </div>
             </div>
@@ -232,7 +237,7 @@ export function TaskDetailsDialog({
                 <ExternalLink aria-hidden />
               </Button>
               <DialogClose asChild>
-                <Button>Back to board</Button>
+                <Button>{closeLabel}</Button>
               </DialogClose>
             </div>
           </DialogFooter>
