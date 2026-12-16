@@ -5,11 +5,21 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { ageText } from '@/lib/elapsed-time'
-import type { BoardRepository } from '@/state/task-board-sync'
+import {
+  type BoardRepository,
+  type BoardSelection,
+  selectionHolds,
+  selectionOf,
+  withReadExcerpts
+} from '@/state/task-board-sync'
 import { WelcomeScreen } from '@/components/workspace/WelcomeScreen'
 import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
-import type { TaskSourceProblem, WorkflowStage } from '../../../../shared/task-board-api'
+import {
+  ACTIVE_STAGES,
+  type TaskSourceProblem,
+  type WorkflowStage
+} from '../../../../shared/task-board-api'
 import { TaskCard } from './TaskCard'
 import { TaskDetailsDialog } from './TaskDetailsDialog'
 import { TASK_STAGES } from './task-stages'
@@ -65,35 +75,65 @@ function StageHeading({
   )
 }
 
-/** How many tasks of the stage GitHub holds beyond those read, for the repositories in view; null when none. */
-function unreadTotal(
+/** How many tasks of the stage the repositories in view hold on GitHub, and how many were read. */
+function stageTotals(
   repositories: readonly BoardRepository[],
   scope: TaskScope,
   stage: WorkflowStage
-): { read: number; total: number } | null {
+): { read: number; total: number; reading: boolean } {
   let read = 0
   let total = 0
+  let reading = false
   for (const repository of repositories) {
     if (repository.status !== 'listed' || !inTaskScope(repository, scope)) continue
-    read += repository.stages[stage].tasks.length
-    total += repository.stages[stage].total
+    const tasks = repository.stages[stage]
+    reading ||= !tasks.read
+    read += tasks.tasks.length
+    total += tasks.total
   }
-  return total > read ? { read, total } : null
+  return { read, total, reading }
 }
 
-/** Where the repository's tasks aren't all shown: stages with more on GitHub than were read, or left out. */
-function partialStages(
+/** The stages where a repository's read left issues out: moved since, or not in a form to show. */
+function droppedStages(
   repository: Extract<BoardRepository, { status: 'listed' }>,
   stages: readonly WorkflowStage[]
 ): string[] {
   return stages.flatMap((stage) => {
-    const { tasks, total, dropped } = repository.stages[stage]
-    const parts = [
-      ...(total > tasks.length ? [`${tasks.length} of ${total} read`] : []),
-      ...(dropped > 0 ? [`${dropped} left out (changed since, or unreadable)`] : [])
-    ]
-    return parts.length === 0 ? [] : [`${TASK_STAGES[stage].label}: ${parts.join(', ')}`]
+    const { dropped } = repository.stages[stage]
+    return dropped > 0 ? [`${TASK_STAGES[stage].label}: ${dropped}`] : []
   })
+}
+
+/**
+ * Below a stage's cards: Done while it is read, and how many of the stage's issues the board shows
+ * when GitHub holds more; search looks through those only.
+ */
+function StageFooter({
+  totals,
+  searching,
+  loading
+}: {
+  totals: { read: number; total: number; reading: boolean }
+  searching: boolean
+  /** A board read is under way. */
+  loading: boolean
+}): React.JSX.Element | null {
+  if (totals.reading)
+    return loading ? (
+      <p className="type-hint flex items-center gap-2 px-1 pb-1" role="status">
+        <Spinner aria-hidden />
+        Reading recent tasks…
+      </p>
+    ) : (
+      <p className="type-hint px-1 pb-1">Recent tasks weren’t read. Refresh to read them.</p>
+    )
+  if (totals.total <= totals.read) return null
+  return (
+    <p className="type-hint px-1 pb-1 tabular-nums">
+      {searching ? 'Searched' : 'Showing'} {totals.read} of {totals.total}
+    </p>
+  )
 }
 
 function Notices({
@@ -122,7 +162,7 @@ function Notices({
             retry: repository.problem === 'unavailable' || repository.problem === 'failed'
           }
         ]
-      const partial = partialStages(repository, stages)
+      const dropped = droppedStages(repository, stages)
       return [
         ...(repository.stale === undefined
           ? []
@@ -134,14 +174,14 @@ function Notices({
                 retry: true
               }
             ]),
-        ...(partial.length === 0
+        ...(dropped.length === 0
           ? []
           : [
               {
-                key: `${repository.id}-partial`,
-                title: `${repository.name}: not every task is shown`,
-                text: `${partial.join('; ')}. Search and counts cover the tasks shown.`,
-                retry: false
+                key: `${repository.id}-dropped`,
+                title: `${repository.name}: some tasks read aren’t shown`,
+                text: `${dropped.join('; ')}: changed since they were listed, or not in a form to show. Refresh to read them again.`,
+                retry: true
               }
             ]),
         ...(repository.otherOptions.length === 0
@@ -209,17 +249,11 @@ export function TaskBoard(): React.JSX.Element {
   )
   // Tasks show once the signed-in account has been confirmed since the view opened, for this scope.
   const verified = state.verified && state.key === key
+  // A task whose details were read shows their summary.
   const repositories = useMemo(
-    () => (verified ? state.repositories : []),
-    [verified, state.repositories]
+    () => (verified ? withReadExcerpts(state.repositories, state.details) : []),
+    [verified, state.repositories, state.details]
   )
-  const [selected, setSelected] = useState<string | null>(null)
-  // The card the details were opened from gets the focus back when they close.
-  const [opener, setOpener] = useState<string | null>(null)
-  const openTask = (task: string): void => {
-    setOpener(task)
-    setSelected(task)
-  }
   // Re-renders the "Updated" time now and then while the board shows.
   const [, setTick] = useState(0)
   useEffect(() => {
@@ -248,12 +282,35 @@ export function TaskBoard(): React.JSX.Element {
   const scoped = scope.kind === 'repository' ? byId.get(scope.id) : undefined
   const inScope = repositories.filter((each) => inTaskScope(each, scope))
   const listed = inScope.flatMap((each) => (each.status === 'listed' ? [each] : []))
-  const partial = listed.some((each) => partialStages(each, stages).length > 0)
+  // Search and counts cover the tasks read: with more on GitHub, they say so.
+  const partial = listed.some((each) =>
+    stages.some((stage) => each.stages[stage].total > each.stages[stage].tasks.length)
+  )
+  const activeCount = ordered.filter((entry) => entry.task.stage !== 'DONE').length
+  const doneCount = ordered.length - activeCount
+  const searching = query.trim() !== ''
   const fresh = listed.flatMap((each) =>
     each.stale === undefined && each.readAt !== null ? [each.readAt] : []
   )
-  const syncedAt = fresh.length === 0 ? null : Math.max(...fresh)
+  // The oldest: a fresh repository doesn't hide an older one's age.
+  const syncedAt = fresh.length === 0 ? null : Math.min(...fresh)
 
+  // The task open in the details, bound to the confirmation its repository was listed under.
+  const [selection, setSelection] = useState<BoardSelection | null>(null)
+  // Once its repository is listed under another account, field or settings, or not at all, it
+  // closes for good: it never follows the task into a read under another confirmation.
+  if (selection !== null && !selectionHolds(selection, repositories)) setSelection(null)
+  const selected = selection === null ? null : selection.key
+  const select = (task: string): void => {
+    const entry = ordered.find((each) => each.key === task)
+    setSelection(selectionOf(entry === undefined ? undefined : byId.get(entry.repository), task))
+  }
+  // The card the details were opened from gets the focus back when they close.
+  const [opener, setOpener] = useState<string | null>(null)
+  const openTask = (task: string): void => {
+    setOpener(task)
+    select(task)
+  }
   let content: React.ReactNode
   if (workspaceEmpty && verified && repositories.length === 0) return <WelcomeScreen />
   if (!verified && state.error === null)
@@ -297,10 +354,14 @@ export function TaskBoard(): React.JSX.Element {
         </Button>
       </EmptyState>
     )
-  else if (ordered.length === 0)
+  // With a shown stage still being read, its column says so rather than an empty board.
+  else if (
+    ordered.length === 0 &&
+    !(state.loading && listed.some((each) => stages.some((stage) => !each.stages[stage].read)))
+  )
     content = (
       <EmptyState
-        title={partial ? 'No tasks shown' : hideDone ? 'No open tasks' : 'No tasks yet'}
+        title={partial ? 'No tasks shown' : hideDone ? 'No active tasks' : 'No tasks yet'}
       />
     )
   else if (groupByProject)
@@ -309,7 +370,7 @@ export function TaskBoard(): React.JSX.Element {
         {visible.map((each) => {
           const repository = byId.get(each.repository)
           if (repository === undefined) return null
-          const count = stages.reduce(
+          const count = ACTIVE_STAGES.reduce(
             (sum, stage) => sum + (each.stages.get(stage)?.length ?? 0),
             0
           )
@@ -317,9 +378,7 @@ export function TaskBoard(): React.JSX.Element {
             <section key={each.repository} aria-label={`${repository.name} tasks`}>
               <h2 className="mb-2 flex items-baseline gap-2">
                 <span className="type-section-title">{repository.name}</span>
-                <span className="type-hint">
-                  {count} {count === 1 ? 'task' : 'tasks'}
-                </span>
+                <span className="type-hint">{count} active</span>
               </h2>
               <div className={COLUMNS}>
                 {stages.map((stage) => {
@@ -327,6 +386,10 @@ export function TaskBoard(): React.JSX.Element {
                   const read = repository.status === 'listed' ? repository.stages[stage] : undefined
                   const unread =
                     query.trim() === '' && read !== undefined && read.total > read.tasks.length
+                  const totals =
+                    read === undefined
+                      ? { read: 0, total: 0, reading: false }
+                      : { read: read.tasks.length, total: read.total, reading: !read.read }
                   return (
                     <div
                       key={stage}
@@ -351,6 +414,7 @@ export function TaskBoard(): React.JSX.Element {
                           onOpen={openTask}
                         />
                       ))}
+                      <StageFooter totals={totals} searching={searching} loading={state.loading} />
                     </div>
                   )
                 })}
@@ -365,7 +429,8 @@ export function TaskBoard(): React.JSX.Element {
       <div className={cn(COLUMNS, 'items-start px-6 pb-6')}>
         {stages.map((stage) => {
           const tasks = stageTasks(visible, stage)
-          const unread = query.trim() === '' ? unreadTotal(repositories, scope, stage) : null
+          const totals = stageTotals(repositories, scope, stage)
+          const unread = query.trim() === '' && totals.total > totals.read ? totals : null
           return (
             <section
               key={stage}
@@ -387,11 +452,7 @@ export function TaskBoard(): React.JSX.Element {
                   onOpen={openTask}
                 />
               ))}
-              {unread === null ? null : (
-                <p className="type-hint px-1 pb-1">
-                  {unread.total - unread.read} more in this stage aren’t shown here.
-                </p>
-              )}
+              <StageFooter totals={totals} searching={searching} loading={state.loading} />
             </section>
           )
         })}
@@ -423,17 +484,18 @@ export function TaskBoard(): React.JSX.Element {
       </header>
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-6 pb-3">
         <span className="type-body mr-2 tabular-nums">
-          {ordered.length} {ordered.length === 1 ? 'task' : 'tasks'}
+          {activeCount} active
+          {hideDone ? null : <span className="type-hint"> · {doneCount} recent done</span>}
         </span>
         <Button
           variant="ghost"
           size="sm"
-          aria-pressed={hideDone}
+          aria-pressed={!hideDone}
           onClick={() => state.setHideDone(!hideDone)}
-          className={cn(hideDone && 'bg-selection-inactive')}
+          className={cn(!hideDone && 'bg-selection-inactive')}
         >
-          <Check aria-hidden className={cn(!hideDone && 'opacity-0')} />
-          Hide done
+          <Check aria-hidden className={cn(hideDone && 'opacity-0')} />
+          Show done
         </Button>
         <Button
           variant="ghost"
@@ -474,8 +536,8 @@ export function TaskBoard(): React.JSX.Element {
         selected={selected}
         opener={opener}
         repositories={byId}
-        onSelect={setSelected}
-        onClose={() => setSelected(null)}
+        onSelect={select}
+        onClose={() => setSelection(null)}
       />
     </div>
   )

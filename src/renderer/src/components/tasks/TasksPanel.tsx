@@ -5,12 +5,13 @@ import { cn } from '@/lib/class-names'
 import type { BoardRepository } from '@/state/task-board-sync'
 import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
-import { inTaskScope, shownStages, type TaskScope } from './visible-tasks'
+import { ACTIVE_STAGES } from '../../../../shared/task-board-api'
+import { inTaskScope, type TaskScope } from './visible-tasks'
 
-/** The tasks the board shows of a repository unfiltered: those read, Done's left out when hidden. */
-const taskCount = (repository: BoardRepository, hideDone: boolean): number =>
+/** A repository's active tasks as read: recent Done ones never count as active. */
+const taskCount = (repository: BoardRepository): number =>
   repository.status === 'listed'
-    ? shownStages(hideDone).reduce((sum, stage) => sum + repository.stages[stage].tasks.length, 0)
+    ? ACTIVE_STAGES.reduce((sum, stage) => sum + repository.stages[stage].tasks.length, 0)
     : 0
 
 function ScopeRow({
@@ -67,20 +68,19 @@ export function TasksPanel(): React.JSX.Element {
   // As on the board: with no workspace folders, the pinned repositories are all there is.
   const scope: TaskScope =
     workspaceEmpty && stored.kind === 'workspace' ? { kind: 'tracked' } : stored
-  const hideDone = useTaskBoardStore((state) => state.hideDone)
   const setScope = useTaskBoardStore((state) => state.setScope)
   const countIn = (kind: TaskScope): number | null =>
     verified
       ? repositories
           .filter((repository) => inTaskScope(repository, kind))
-          .reduce((sum, repository) => sum + taskCount(repository, hideDone), 0)
+          .reduce((sum, repository) => sum + taskCount(repository), 0)
       : null
   const pinned = repositories.some((repository) => repository.projects.length === 0)
   const row = (repository: BoardRepository): React.JSX.Element => (
     <ScopeRow
       key={repository.id}
       label={repository.name}
-      count={verified && repository.status === 'listed' ? taskCount(repository, hideDone) : null}
+      count={verified && repository.status === 'listed' ? taskCount(repository) : null}
       selected={scope.kind === 'repository' && scope.id === repository.id}
       {...(repository.status === 'problem' ? { problem: repository.message } : {})}
       icon={

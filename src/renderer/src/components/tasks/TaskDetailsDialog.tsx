@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { ChevronLeft, ChevronRight, ExternalLink, GitPullRequest } from 'lucide-react'
-import { NotificationMarkdown } from '@/components/notifications/NotificationMarkdown'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -14,6 +13,7 @@ import { cn } from '@/lib/class-names'
 import { ageText } from '@/lib/elapsed-time'
 import type { BoardRepository } from '@/state/task-board-sync'
 import type { WorkflowStage } from '../../../../shared/task-board-api'
+import { TaskBody } from './TaskBody'
 import { TASK_STAGES } from './task-stages'
 import type { BoardTask } from './visible-tasks'
 
@@ -115,11 +115,7 @@ export function TaskDetailsDialog({
               tabIndex={0}
               className="min-w-0 flex-1 px-6 py-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:overflow-y-auto"
             >
-              {entry.task.body.trim() === '' ? (
-                <p className="type-description">The issue has no description.</p>
-              ) : (
-                <NotificationMarkdown text={entry.task.body} />
-              )}
+              <TaskBody key={entry.key} entry={entry} repository={repository} />
             </section>
             <dl className="flex shrink-0 flex-col gap-3 border-t border-separator px-6 py-4 md:w-64 md:overflow-y-auto md:border-t-0 md:border-l">
               <Detail term={repository.projects.length === 1 ? 'Project' : 'Projects'}>

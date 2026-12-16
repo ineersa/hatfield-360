@@ -117,3 +117,72 @@ test('the Tasks view follows the workspace’s projects without a refresh, and f
     await cleanup()
   }
 })
+
+test('the Tasks board opens on active work grouped by project, keeps its choices, and main refuses reads it didn’t confirm', async () => {
+  const [dir, cleanup] = await makeTempDir('tasks-controls')
+  const root = await realpath(dir)
+  const plain = join(root, 'plain-project')
+  const home = join(root, 'home')
+  await mkdir(plain)
+  await mkdir(home)
+  const [userData, cleanUserData] = await seedWorkspace([{ path: plain, kind: 'project' }])
+  try {
+    await withApp(
+      async (_app, page) => {
+        const views = page.getByRole('navigation', { name: 'Views' })
+        const main = page.getByRole('main', { name: 'Tasks' })
+        await views.getByRole('button', { name: 'Tasks', exact: true }).click()
+        await expect(main).toContainText('No project in this workspace has a task workflow')
+        const showDone = main.getByRole('button', { name: 'Show done' })
+        const grouped = main.getByRole('button', { name: 'Group by project' })
+        await expect(showDone).toHaveAttribute('aria-pressed', 'false')
+        await expect(grouped).toHaveAttribute('aria-pressed', 'true')
+        await expect(main.getByText('0 active', { exact: true })).toBeVisible()
+        await saveScreenshot(page, 'tasks-controls')
+
+        await showDone.click()
+        await grouped.click()
+        const search = main.getByRole('textbox', { name: 'Find a task' })
+        await search.fill('rotate keys')
+        await views.getByRole('button', { name: 'Agents', exact: true }).click()
+        await views.getByRole('button', { name: 'Tasks', exact: true }).click()
+        await expect(showDone).toHaveAttribute('aria-pressed', 'true')
+        await expect(grouped).toHaveAttribute('aria-pressed', 'false')
+        // A search belongs to the tasks it was typed for: it isn't kept past leaving the view.
+        await expect(search).toHaveValue('')
+
+        // The renderer can't name what main reads: a malformed request is refused, and a task of a
+        // repository no board read confirmed is read for no one.
+        const asked = {
+          repository: 'acme/app',
+          number: 7,
+          confirmation: '0123456789abcdef0123456789abcdef',
+          viewer: 'octo',
+          field: 'Workflow',
+          stage: 'TODO',
+          updatedAt: '2026-12-13T10:00:00Z'
+        }
+        // Evaluated as text: the requests are deliberately outside DesktopApi's types.
+        const answers: unknown = await page.evaluate(`(async () => ({
+          board: await window.desktop
+            .readTaskBoard({ done: true, reread: 'everything' })
+            .then(() => 'read', () => 'refused'),
+          unconfirmed: await window.desktop.readTaskDetails(${JSON.stringify(asked)}),
+          malformed: await window.desktop.readTaskDetails(${JSON.stringify({ ...asked, number: -1 })})
+        }))()`)
+        expect(answers).toEqual({
+          board: 'refused',
+          unconfirmed: {
+            status: 'unavailable',
+            message: 'Refresh the board, then open the task again.'
+          },
+          malformed: { status: 'failed', message: 'The issue couldn’t be read.' }
+        })
+      },
+      { userDataDir: userData, env: { HOME: home } }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanup()
+  }
+})

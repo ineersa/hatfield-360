@@ -1,5 +1,12 @@
+import { taskKey } from '../components/tasks/visible-tasks'
 import { projectRepositories } from '../../../shared/project-repositories'
-import type { TaskRepository } from '../../../shared/task-board-api'
+import {
+  type Task,
+  type TaskBoardRequest,
+  type TaskDetailsResult,
+  type TaskRepository,
+  WORKFLOW_STAGES
+} from '../../../shared/task-board-api'
 import type { WorkspaceView } from '../../../shared/workspace-api'
 import type { ProjectWorktrees } from '../../../shared/worktree-api'
 
@@ -7,23 +14,24 @@ import type { ProjectWorktrees } from '../../../shared/worktree-api'
 export type BoardRepository = TaskRepository & { readAt: number | null; stale?: string }
 
 /**
- * The repositories after a read at `readAt`. A repository whose read failed keeps its earlier tasks
- * only when the failure was passing (timeout, rate limit, network) and the read had reached the
- * same account that read them: another account's tasks, or tasks of an account the read couldn't
- * confirm, are never shown.
+ * The repositories after a read, each listed one with the time its lists were read from GitHub. A
+ * repository whose read failed keeps its earlier tasks only when the failure was passing (timeout,
+ * rate limit, network) and the read had reached the very confirmation they were read under (folder,
+ * settings, pin, account and field): tasks of another or an unconfirmed one are never shown.
  */
 export function syncedRepositories(
   next: readonly TaskRepository[],
-  earlier: readonly BoardRepository[],
-  readAt: number
+  earlier: readonly BoardRepository[]
 ): BoardRepository[] {
   return next.map((repository) => {
-    if (repository.status === 'listed') return { ...repository, readAt }
+    if (repository.status === 'listed')
+      return { ...repository, readAt: Date.parse(repository.listedAt) }
     const before = earlier.find((each) => each.id === repository.id)
     if (
       repository.problem === 'unavailable' &&
-      repository.viewer !== null &&
+      repository.confirmation !== null &&
       before?.status === 'listed' &&
+      before.confirmation === repository.confirmation &&
       before.viewer === repository.viewer
     )
       return { ...before, stale: repository.message }
@@ -49,3 +57,127 @@ export function taskScopeKey(
   }
   return [workspace.file ?? '', ...folders].join('\n')
 }
+
+/**
+ * The read to make after one answered, with Done as it is shown now (`done`): reused lists past
+ * their freshness are read again in the background, once, after a plain open; and Done, shown
+ * meanwhile but not asked for, is read then.
+ */
+export function followingRead(
+  asked: TaskBoardRequest,
+  repositories: readonly TaskRepository[],
+  done: boolean
+): TaskBoardRequest | null {
+  const listed = repositories.flatMap((repository) =>
+    repository.status === 'listed' ? [repository] : []
+  )
+  if (asked.reread === 'none' && listed.some((repository) => repository.expired))
+    return { done, reread: 'expired' }
+  if (done && !asked.done && listed.some((repository) => !repository.stages.DONE.read))
+    return { done, reread: 'none' }
+  return null
+}
+
+/** The repositories with the summaries their tasks' details gave, for the tasks they were read for. */
+export function withReadExcerpts(
+  repositories: readonly BoardRepository[],
+  details: Readonly<Record<string, DetailsState>>
+): BoardRepository[] {
+  return repositories.map((repository) => {
+    if (repository.status !== 'listed') return repository
+    const stages = { ...repository.stages }
+    for (const stage of WORKFLOW_STAGES)
+      stages[stage] = {
+        ...stages[stage],
+        tasks: stages[stage].tasks.map((task) => {
+          const identity = detailsIdentity(repository, task)
+          const read = identity === null ? undefined : details[identity]
+          return read?.status === 'read' ? { ...task, excerpt: read.excerpt } : task
+        })
+      }
+    return { ...repository, stages }
+  })
+}
+
+/**
+ * What a task's details were read for: the confirmation, account and field its repository was
+ * listed with, and the task's own identity, stage and version. Any change makes them another read.
+ */
+export const detailsIdentity = (repository: BoardRepository, task: Task): string | null =>
+  repository.status === 'listed'
+    ? JSON.stringify([
+        repository.confirmation,
+        repository.viewer,
+        repository.field,
+        taskKey(repository.id, task.number),
+        task.stage,
+        task.updatedAt
+      ])
+    : null
+
+/** Details as the board holds them: being read (by the request numbered `request`), or the answer. */
+export type DetailsState = { status: 'reading'; request: number } | TaskDetailsResult
+
+/**
+ * The details worth keeping after the board was read: only those of tasks it still lists for the
+ * same confirmation and version, so what is held never outgrows the board. A failure stays, to be
+ * tried again only when asked; one that asked for the board to be read again goes.
+ */
+export function keptDetails(
+  details: Readonly<Record<string, DetailsState>>,
+  repositories: readonly BoardRepository[]
+): Record<string, DetailsState> {
+  const listed = new Set(
+    repositories.flatMap((repository) =>
+      repository.status === 'listed'
+        ? Object.values(repository.stages).flatMap((stage) =>
+            stage.tasks.map((task) => detailsIdentity(repository, task))
+          )
+        : []
+    )
+  )
+  return Object.fromEntries(
+    Object.entries(details).filter(
+      ([identity, state]) => listed.has(identity) && state.status !== 'unavailable'
+    )
+  )
+}
+
+/** Each listed repository's id and the confirmation its tasks were read under. */
+const confirmedOf = (repositories: readonly BoardRepository[]): Map<string, string> =>
+  new Map(
+    repositories.flatMap((repository) =>
+      repository.status === 'listed' ? [[repository.id, repository.confirmation]] : []
+    )
+  )
+
+/**
+ * Whether a read kept every repository the board listed under the same confirmation (account,
+ * field, settings, pin): what was typed or chosen while they showed belongs to that context only.
+ * Repositories newly listed don't change it.
+ */
+export function contextKept(
+  before: readonly BoardRepository[],
+  after: readonly BoardRepository[]
+): boolean {
+  const now = confirmedOf(after)
+  return [...confirmedOf(before)].every(([id, confirmation]) => now.get(id) === confirmation)
+}
+
+/** A task opened on the board, bound to the confirmation its repository was listed under. */
+export type BoardSelection = { key: string; repository: string; confirmation: string }
+
+/** The selection of task `key` in `repository`, while that repository is listed; else none. */
+export const selectionOf = (
+  repository: BoardRepository | undefined,
+  key: string
+): BoardSelection | null =>
+  repository?.status === 'listed'
+    ? { key, repository: repository.id, confirmation: repository.confirmation }
+    : null
+
+/** Whether the selection's repository is still listed under the confirmation it was opened under. */
+export const selectionHolds = (
+  selection: BoardSelection,
+  repositories: readonly BoardRepository[]
+): boolean => confirmedOf(repositories).get(selection.repository) === selection.confirmation
