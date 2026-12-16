@@ -3,6 +3,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  absolutePath,
   adjustPython,
   executableOnPath,
   expectedLibraryRoots,
@@ -145,7 +146,16 @@ describe('PHP', () => {
     expect(phpactor?.owned).toBeUndefined()
     expect(phpactor?.librarySources).toBeUndefined()
     expect(await phpactor?.configure?.('/project', '/storage', [])).toEqual({
-      environment: { PHPACTOR_UNCONDITIONAL_TRUST: null }
+      environment: {
+        PHPACTOR_UNCONDITIONAL_TRUST: null,
+        PATH: absolutePath(process.env['PATH'])
+      }
     })
+  })
+
+  it('starts Phpactor with a PATH of absolute folders only, so nothing it runs is looked up in the project', () => {
+    const path = ['bin', '', '/usr/local/bin', '.', '/usr/bin', 'vendor/bin'].join(delimiter)
+    expect(absolutePath(path)).toBe(['/usr/local/bin', '/usr/bin'].join(delimiter))
+    expect(absolutePath(undefined)).toBe('')
   })
 })

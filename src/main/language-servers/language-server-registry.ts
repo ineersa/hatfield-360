@@ -191,6 +191,14 @@ async function typescriptCommand(): Promise<ServerCommand | { missing: string }>
   }
 }
 
+/** A PATH value's absolute folders; an empty or relative entry names a folder in the current one. */
+const absoluteFolders = (path: string | undefined): string[] =>
+  (path ?? '').split(delimiter).filter((each) => isAbsolute(each))
+
+/** A PATH value with only its absolute folders, for a server started in a project. */
+export const absolutePath = (path: string | undefined): string =>
+  absoluteFolders(path).join(delimiter)
+
 /**
  * Where `executable` is in the folders of a PATH value, as an absolute file, or null. A relative entry
  * (`.`, `bin`) is skipped: the server would start from it in its own folder, a project.
@@ -201,7 +209,7 @@ export async function executableOnPath(
 ): Promise<string | null> {
   const names =
     process.platform === 'win32' ? [`${executable}.exe`, `${executable}.cmd`] : [executable]
-  for (const folder of (path ?? '').split(delimiter).filter((each) => isAbsolute(each))) {
+  for (const folder of absoluteFolders(path)) {
     for (const name of names) {
       const file = join(folder, name)
       const found = await access(file, constants.X_OK).then(
@@ -571,8 +579,15 @@ export const PHPACTOR: LanguageServerDefinition = {
     ['language-server', `--config-extra=${JSON.stringify(PHPACTOR_CONFIG)}`],
     'Install it so `phpactor` is on the PATH the app starts with, then choose Recheck in Settings → Language servers.'
   ),
-  // Trusting every project's config would load a repository's `.phpactor.json` unasked.
-  configure: fixed({ environment: { PHPACTOR_UNCONDITIONAL_TRUST: null } })
+  // Trusting every project's config would load a repository's `.phpactor.json` unasked. It starts in
+  // the project, so its `env php` and the tools it runs (find, git) look only in absolute folders.
+  configure: () =>
+    Promise.resolve({
+      environment: {
+        PHPACTOR_UNCONDITIONAL_TRUST: null,
+        PATH: absolutePath(process.env['PATH'])
+      }
+    })
 }
 
 const sources = new WeakMap<LanguageServerDefinition, Promise<string[]>>()

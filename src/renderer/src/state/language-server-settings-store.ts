@@ -57,7 +57,8 @@ export const useLanguageServerSettingsStore = create<LanguageServerSettingsState
       // A confirmed change of PHP server is shown with the chosen one's status.
       const unsubscribePhp = useSettingsStore.subscribe((state, previous) => {
         const key = 'languageServers.php.server'
-        if (state.values[key] !== previous.values[key] && get().servers !== null) void get().load()
+        // Asked for already, maybe still on its way with the old server: asked again.
+        if (state.values[key] !== previous.values[key] && asked > 0) void get().load()
       })
       window.desktop.getLanguageServerSettings().then(apply, failed)
       return () => {

@@ -149,3 +149,42 @@ test("a PHP file with Phpactor chosen but missing starts no server, Intelephense
     await cleanDir()
   }
 })
+
+test('with settings.json unreadable, Settings still lists every language server and PHP files start no server, in fixed words', async () => {
+  const [userData, cleanUserData] = await makeTempDir('user-data')
+  const [dir, cleanDir] = await makeTempDir('php-server-unreadable')
+  const [home, bin] = [join(dir, 'home'), join(dir, 'bin')]
+  await Promise.all([mkdir(home), mkdir(bin)])
+  // A folder where the file should be: reading it fails, with an error that names its path.
+  await mkdir(join(userData, 'settings.json'))
+  try {
+    await withApp(
+      async (_app, page) => {
+        await openSettings(page)
+        const section = page.getByRole('region', { name: 'Language servers' })
+        await expect(
+          section.getByRole('listitem', { name: 'TypeScript language server' })
+        ).toContainText('Comes with the app')
+        await expect(section.getByRole('listitem', { name: 'Go language server' })).toContainText(
+          "gopls isn't installed."
+        )
+        await expect(phpRow(page)).toContainText(
+          'Settings couldn’t be read, so no PHP language server is started.'
+        )
+        await expect(phpRow(page).getByRole('radiogroup', { name: 'PHP server' })).toHaveCount(0)
+        await expect(licence(page)).toHaveCount(0)
+        const answer = await page.evaluate(
+          `window.desktop.connectLanguageServer(${JSON.stringify(join(dir, 'index.php'))}, 'php').then((result) => result.kind, (error) => error.message)`
+        )
+        expect(answer).toContain(
+          'Settings couldn’t be read, so no PHP language server was started.'
+        )
+        expect(answer).not.toContain(userData)
+      },
+      { userDataDir: userData, env: { PATH: bin, HOME: home } }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanDir()
+  }
+})
