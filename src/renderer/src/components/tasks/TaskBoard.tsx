@@ -29,6 +29,7 @@ import { ACTIVE_STAGES, type WorkflowStage } from '../../../../shared/task-board
 import { TaskCard } from './TaskCard'
 import { TaskDetailsDialog } from './TaskDetailsDialog'
 import { TaskHistory } from './TaskHistory'
+import { TaskProjectMark } from './TaskProjectMark'
 import { TasksViewSwitch } from './TasksViewSwitch'
 import { TASK_STAGES } from './task-stages'
 import { RECOVERY } from './task-source-recovery'
@@ -53,7 +54,7 @@ function StageHeading({
   total: number | null
   id?: string
 }): React.JSX.Element {
-  const { Icon, glyph, label } = TASK_STAGES[stage]
+  const { Icon, glyph, label, tint } = TASK_STAGES[stage]
   return (
     <div className="flex items-center gap-2 px-1">
       <Icon className={cn('size-4 shrink-0', glyph)} strokeWidth={2} aria-hidden />
@@ -61,7 +62,7 @@ function StageHeading({
         {label}
       </h3>
       <span
-        className="type-hint tabular-nums"
+        className={cn('type-hint rounded-full px-1.5 text-foreground tabular-nums', tint)}
         title={total === null ? undefined : `${total - count} more in this stage aren’t shown`}
       >
         {total === null ? count : `${count} of ${total}`}
@@ -422,8 +423,12 @@ export function TaskBoard(): React.JSX.Element {
           )
           return (
             <section key={each.repository} aria-label={`${repository.name} tasks`}>
-              <h2 className="mb-2 flex items-baseline gap-2">
-                <span className="type-section-title">{repository.name}</span>
+              <h2 className="mb-2 flex items-center gap-2">
+                <TaskProjectMark
+                  repository={repository.id}
+                  name={repository.name}
+                  className="type-project-row"
+                />
                 <span className="type-hint">{count} active</span>
               </h2>
               <div className={COLUMNS}>

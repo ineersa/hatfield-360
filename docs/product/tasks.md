@@ -49,7 +49,8 @@ A task's details are read only for a task the board's latest read listed, in tha
 - **Scope**: the side panel picks the whole workspace, All tracked (with pins) or one project.
 - **Find a task**: filters by title, number (`12` or `#12`) or project.
 - The board opens on the active stages, grouped by project. **Show done** adds the recent Done column; **Group by project** off lays the stages out across all projects. Both choices stay while the app runs.
-- Click a card, or focus it and press Enter, to read the issue as written; its body is read then. Images aren't loaded and HTML isn't rendered. Previous and next follow the visible cards. Escape returns to the card the details were opened from. _Open on GitHub_ and pull request links open in the browser.
+- Each stage has its own glyph and colour (To do warm, In progress blue, Code review mauve, Done green), and each repository a first-letter mark in a theme colour that stays the same for that repository, beside its name.
+- Click a card, or focus it and press Enter, to read the issue as written, in a reader as large as the Mailbox with the task's workflow stage, project, assignees, pull requests and branches beside it; its body is read then. Images aren't loaded and HTML isn't rendered. Previous and next follow the visible cards. Escape returns to the card the details were opened from. _Open on GitHub_ and pull request links open in the browser.
 
 ## History
 
