@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { mainErrorMessage } from '@/lib/main-error-message'
 import { useEditorTabStore } from '@/state/editor-tab-store'
 import { followNotice, notify } from '@/state/notification-store'
-import { useSettingsStore } from '@/state/settings-store'
+import { phpServerChanged, useSettingsStore } from '@/state/settings-store'
 import { useShellLayoutStore } from '@/state/shell-layout-store'
 import type {
   LanguageServerOverview,
@@ -54,11 +54,10 @@ export const useLanguageServerSettingsStore = create<LanguageServerSettingsState
     connect: () => {
       const unsubscribe = window.desktop.subscribeLanguageServerSettings(apply)
       const unsubscribeShow = window.desktop.subscribeShowLanguageServersFile(showInEditor)
-      // A confirmed change of PHP server is shown with the chosen one's status.
+      // The chosen PHP server's status, once main's settings are read and whenever the choice changes.
+      // Asked for already, maybe still on its way with the old server or none: asked again.
       const unsubscribePhp = useSettingsStore.subscribe((state, previous) => {
-        const key = 'languageServers.php.server'
-        // Asked for already, maybe still on its way with the old server: asked again.
-        if (state.values[key] !== previous.values[key] && asked > 0) void get().load()
+        if (phpServerChanged(state, previous) && asked > 0) void get().load()
       })
       window.desktop.getLanguageServerSettings().then(apply, failed)
       return () => {

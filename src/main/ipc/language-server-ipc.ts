@@ -104,6 +104,9 @@ async function connectFile(
   const command = await definition.command()
   if ('missing' in command)
     return stale() ? STALE : { kind: 'missing', server: definition.name, message: command.missing }
+  const refusal = (await definition.startRefusal?.(command)) ?? null
+  if (refusal !== null)
+    return stale() ? STALE : { kind: 'missing', server: definition.name, message: refusal }
   const excluded = await fileRoots.excludedIn(root)
   // A library folder overlapping a workspace folder would hand its projects to every client.
   const libraries = (await expectedLibraryRoots(definition)).filter(

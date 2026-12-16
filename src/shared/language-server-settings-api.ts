@@ -4,6 +4,9 @@ import type { PhpServer } from './settings-api'
 /** The languages PHP's server serves, whichever one Settings choose. */
 export const PHP_LANGUAGES = ['php']
 
+/** The oldest Phpactor release that loads a project's `.phpactor.json` only once the user trusts it. */
+export const PHPACTOR_MINIMUM = '2025.10.17.0'
+
 /** The two blocks a server's entry in language-servers.json may set. */
 export const LANGUAGE_SERVER_OPTION_BLOCKS = ['settings', 'initializationOptions'] as const
 export type LanguageServerOptionBlock = (typeof LANGUAGE_SERVER_OPTION_BLOCKS)[number]

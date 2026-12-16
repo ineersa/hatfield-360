@@ -98,6 +98,17 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
   }
 })
 
+type PhpServerState = Pick<SettingsState, 'loaded' | 'values'>
+
+/**
+ * Whether the PHP server in main's settings is news to the page: they are read for the first time
+ * (also at last, after the first read failed) or the choice changed.
+ */
+export const phpServerChanged = (state: PhpServerState, previous: PhpServerState): boolean =>
+  state.loaded &&
+  (!previous.loaded ||
+    state.values['languageServers.php.server'] !== previous.values['languageServers.php.server'])
+
 /** The harnesses turned on in Settings, in the order menus list them. */
 export function useEnabledAgentProviders(): AgentProvider[] {
   const values = useSettingsStore((state) => state.values)

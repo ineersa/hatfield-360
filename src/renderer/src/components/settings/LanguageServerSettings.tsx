@@ -7,7 +7,8 @@ import {
   type IntelephenseLicence,
   type LanguageServerOptionBlock,
   type LanguageServerOverview,
-  PHP_LANGUAGES
+  PHP_LANGUAGES,
+  PHPACTOR_MINIMUM
 } from '../../../../shared/language-server-settings-api'
 import { PHP_SERVERS, type PhpServer } from '../../../../shared/settings-api'
 import { ResetButton } from './ResetButton'
@@ -166,10 +167,18 @@ function PhpServerStatus({ server }: { server: LanguageServerOverview }): React.
       </p>
     )
   return (
-    <div className="flex flex-wrap items-center gap-x-2">
-      <Command command={server.command} />
-      {chosen === 'phpactor' ? <Recheck /> : null}
-    </div>
+    <>
+      <div className="flex flex-wrap items-center gap-x-2">
+        <Command command={server.command} />
+        {chosen === 'phpactor' ? <Recheck /> : null}
+      </div>
+      {chosen === 'phpactor' ? (
+        <p className="type-hint">
+          Needs Phpactor {PHPACTOR_MINIMUM} or newer. Its version is checked when a PHP file starts
+          it, never here.
+        </p>
+      ) : null}
+    </>
   )
 }
 

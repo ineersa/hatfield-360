@@ -1,11 +1,9 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, delimiter, dirname, join, relative } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
-  absolutePath,
   adjustPython,
-  executableOnPath,
   expectedLibraryRoots,
   languageServers,
   type LanguageServerDefinition,
@@ -13,6 +11,7 @@ import {
   pythonConfiguration,
   serverForLanguage
 } from './language-server-registry'
+import { phpactorEnvironment } from './phpactor'
 
 describe('pythonConfiguration', () => {
   let root: string
@@ -116,21 +115,6 @@ describe('libraryRoots', () => {
   })
 })
 
-describe('executableOnPath', () => {
-  // This test's own interpreter: a real executable, named by its folder both ways.
-  const name = basename(process.execPath)
-  const folder = dirname(process.execPath)
-
-  it('finds an executable only through an absolute PATH entry, never one relative to a folder', async () => {
-    const fromHere = relative(process.cwd(), folder) || '.'
-    expect(await executableOnPath(name, fromHere)).toBeNull()
-    expect(await executableOnPath(name, ['', fromHere, folder].join(delimiter))).toBe(
-      join(folder, name)
-    )
-    expect(await executableOnPath(name, undefined)).toBeNull()
-  })
-})
-
 describe('PHP', () => {
   it('runs Intelephense unless Settings choose Phpactor, and the choice changes no other language', () => {
     expect(serverForLanguage('php')?.name).toBe('PHP')
@@ -146,16 +130,12 @@ describe('PHP', () => {
     expect(phpactor?.owned).toBeUndefined()
     expect(phpactor?.librarySources).toBeUndefined()
     expect(await phpactor?.configure?.('/project', '/storage', [])).toEqual({
-      environment: {
-        PHPACTOR_UNCONDITIONAL_TRUST: null,
-        PATH: absolutePath(process.env['PATH'])
-      }
+      environment: phpactorEnvironment(process.env['PATH'])
     })
   })
 
-  it('starts Phpactor with a PATH of absolute folders only, so nothing it runs is looked up in the project', () => {
-    const path = ['bin', '', '/usr/local/bin', '.', '/usr/bin', 'vendor/bin'].join(delimiter)
-    expect(absolutePath(path)).toBe(['/usr/local/bin', '/usr/bin'].join(delimiter))
-    expect(absolutePath(undefined)).toBe('')
+  it('asks only Phpactor its version before it starts; every other server starts as it is found', () => {
+    expect(serverForLanguage('php', 'phpactor')?.startRefusal).toBeDefined()
+    for (const each of languageServers()) expect(each.startRefusal).toBeUndefined()
   })
 })

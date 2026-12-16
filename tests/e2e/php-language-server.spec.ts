@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
-import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { editor, openFile, showView } from './editor-page'
 import { makeTempDir, saveScreenshot, withApp, writeSettings } from './launch-app'
@@ -26,7 +26,7 @@ const openSettings = (page: Page) =>
 const savedSettings = async (userData: string): Promise<unknown> =>
   JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8'))
 
-test('the PHP server is Intelephense until Phpactor is chosen by keyboard, which is saved, shown missing with a recheck and no licence, kept over a restart, locked with a broken settings.json and reset', async () => {
+test('the PHP server is Intelephense until Phpactor is chosen by keyboard, which is saved, shown missing with a recheck and no licence, kept over a restart and reset', async () => {
   const [dir, cleanDir] = await makeTempDir('php-server-choice')
   const [home, bin] = [join(dir, 'home'), join(dir, 'bin')]
   await Promise.all([mkdir(home), mkdir(bin)])
@@ -47,6 +47,9 @@ test('the PHP server is Intelephense until Phpactor is chosen by keyboard, which
         'languageServers.php.server': 'phpactor'
       })
       await expect(phpRow(page)).toContainText(PHPACTOR_MISSING)
+      await expect(phpRow(page)).toContainText(
+        'Needs Phpactor 2025.10.17.0 or newer. Its version is checked when a PHP file starts it, never here.'
+      )
       await expect(phpRow(page)).toContainText(
         "PHP's options in language-servers.json are Intelephense's and never reach it."
       )
@@ -74,24 +77,10 @@ test('the PHP server is Intelephense until Phpactor is chosen by keyboard, which
       await saveScreenshot(page, 'php-server-phpactor-missing-narrow')
     }, launch)
 
-    await withApp(async (app, page) => {
+    await withApp(async (_app, page) => {
       await openSettings(page)
       await expect(choice(page, 'Phpactor')).toBeChecked()
       await expect(phpRow(page)).toContainText(PHPACTOR_MISSING)
-
-      // A settings.json main can't read locks the choice, and a save is refused without switching.
-      await writeSettings(userData, '{ "languageServers.php.server": "phpactor", ')
-      await expect(choice(page, 'Intelephense')).toBeDisabled()
-      await expect(choice(page, 'Phpactor')).toBeDisabled()
-      const refused = await page.evaluate(
-        "window.desktop.updateSetting('languageServers.php.server', 'intelephense').then(() => 'saved', (error) => error.message)"
-      )
-      expect(refused).toContain('settings.json has errors')
-      await expect(choice(page, 'Phpactor')).toBeChecked()
-      await expect(phpRow(page)).toContainText(PHPACTOR_MISSING)
-
-      await writeSettings(userData, '{ "languageServers.php.server": "phpactor" }')
-      await expect(choice(page, 'Phpactor')).toBeEnabled()
       await phpRow(page).getByRole('button', { name: 'Reset PHP server' }).click()
       await expect(choice(page, 'Intelephense')).toBeChecked()
       expect(await savedSettings(userData)).not.toHaveProperty('languageServers.php.server')
@@ -101,6 +90,33 @@ test('the PHP server is Intelephense until Phpactor is chosen by keyboard, which
   } finally {
     await cleanUserData()
     await cleanDir()
+  }
+})
+
+test("a settings.json main can't parse at launch locks the PHP server on the one in force, and a save is refused without switching", async () => {
+  const [userData, cleanUserData] = await makeTempDir('user-data')
+  const broken = '{ "languageServers.php.server": "phpactor", '
+  await writeFile(join(userData, 'settings.json'), broken)
+  try {
+    await withApp(
+      async (_app, page) => {
+        await openSettings(page)
+        // Nothing was ever read from the file, so the default is in force.
+        await expect(choice(page, 'Intelephense')).toBeChecked()
+        await expect(choice(page, 'Intelephense')).toBeDisabled()
+        await expect(choice(page, 'Phpactor')).toBeDisabled()
+        const refused = await page.evaluate(
+          "window.desktop.updateSetting('languageServers.php.server', 'phpactor').then(() => 'saved', (error) => error.message)"
+        )
+        expect(refused).toContain('settings.json has errors')
+        await expect(choice(page, 'Intelephense')).toBeChecked()
+        await expect(phpRow(page)).toContainText('Comes with the app')
+        expect(await readFile(join(userData, 'settings.json'), 'utf8')).toBe(broken)
+      },
+      { userDataDir: userData }
+    )
+  } finally {
+    await cleanUserData()
   }
 })
 
@@ -150,16 +166,32 @@ test("a PHP file with Phpactor chosen but missing starts no server, Intelephense
   }
 })
 
-test('with settings.json unreadable, Settings still lists every language server and PHP files start no server, in fixed words', async () => {
-  const [userData, cleanUserData] = await makeTempDir('user-data')
+test('with settings.json unreadable, Settings lists every language server and PHP files start none, in fixed words, until it can be read', async () => {
   const [dir, cleanDir] = await makeTempDir('php-server-unreadable')
-  const [home, bin] = [join(dir, 'home'), join(dir, 'bin')]
-  await Promise.all([mkdir(home), mkdir(bin)])
+  const real = await realpath(dir)
+  const [project, home, bin] = [join(real, 'project'), join(real, 'home'), join(real, 'bin')]
+  await Promise.all([mkdir(project), mkdir(home), mkdir(bin)])
+  await writeFile(join(project, 'index.php'), '<?php\n\necho "hello";\n')
+  const [userData, cleanUserData] = await seedWorkspace([{ path: project, kind: 'folder' }])
   // A folder where the file should be: reading it fails, with an error that names its path.
-  await mkdir(join(userData, 'settings.json'))
+  const settingsFile = join(userData, 'settings.json')
+  await mkdir(settingsFile)
   try {
     await withApp(
       async (_app, page) => {
+        await showView(page, 'Files')
+        await openFile(page, 'project', 'index.php')
+        await expect(editor(page)).toContainText('echo "hello";')
+        const answer = await page.evaluate(
+          `window.desktop.connectLanguageServer(${JSON.stringify(join(project, 'index.php'))}, 'php').then((result) => result.kind, (error) => error.message)`
+        )
+        expect(answer).toContain(
+          'Settings couldn’t be read, so no PHP language server was started.'
+        )
+        expect(answer).not.toContain(userData)
+        const footer = page.locator('footer')
+        await expect(footer).not.toContainText('language server')
+
         await openSettings(page)
         const section = page.getByRole('region', { name: 'Language servers' })
         await expect(
@@ -173,13 +205,20 @@ test('with settings.json unreadable, Settings still lists every language server 
         )
         await expect(phpRow(page).getByRole('radiogroup', { name: 'PHP server' })).toHaveCount(0)
         await expect(licence(page)).toHaveCount(0)
-        const answer = await page.evaluate(
-          `window.desktop.connectLanguageServer(${JSON.stringify(join(dir, 'index.php'))}, 'php').then((result) => result.kind, (error) => error.message)`
-        )
-        expect(answer).toContain(
-          'Settings couldn’t be read, so no PHP language server was started.'
-        )
-        expect(answer).not.toContain(userData)
+
+        // Once main reads settings (a save reads them at once), the open file and the row catch up
+        // though the PHP server is the default it would have been anyway.
+        await rm(settingsFile, { recursive: true })
+        await writeSettings(userData, '{}')
+        expect(
+          await page.evaluate(
+            "window.desktop.updateSetting('languageServers.php.server', 'intelephense').then(() => 'saved', (error) => error.message)"
+          )
+        ).toBe('saved')
+        await expect(choice(page, 'Intelephense')).toBeChecked()
+        await expect(phpRow(page)).toContainText('Comes with the app')
+        await showView(page, 'Files')
+        await expect(footer).toContainText('PHP language server')
       },
       { userDataDir: userData, env: { PATH: bin, HOME: home } }
     )

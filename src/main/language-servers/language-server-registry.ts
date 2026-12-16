@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { unpackedPath } from '../asar-unpacked-path'
 import { constants } from 'node:fs'
-import { access, mkdir } from 'node:fs/promises'
+import { access, mkdir, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, parse } from 'node:path'
@@ -15,6 +15,14 @@ import { type IntelephenseLicence, PHP_LANGUAGES } from '../../shared/language-s
 import type { PhpServer } from '../../shared/settings-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type { OptionPaths } from './language-server-options'
+import {
+  executableOnPath,
+  PHPACTOR_ARGS,
+  PHPACTOR_MISSING,
+  PHPACTOR_VERSION_ARGS,
+  phpactorEnvironment,
+  phpactorVersionRefusal
+} from './phpactor'
 
 type JsonObject = Record<string, unknown>
 
@@ -59,6 +67,8 @@ export type LanguageServerDefinition = {
   workspaceRefused?: OptionPaths
   /** The configuration once the user's options are merged in, for what main sets in answer to them. */
   adjust?: (configuration: ServerConfiguration) => ServerConfiguration
+  /** Why a found command must not start, asked only as a file starts it, never to show Settings. */
+  startRefusal?: (command: ServerCommand) => Promise<string | null>
 }
 
 const fixed = (configuration: ServerConfiguration) => (): Promise<ServerConfiguration> =>
@@ -191,45 +201,23 @@ async function typescriptCommand(): Promise<ServerCommand | { missing: string }>
   }
 }
 
-/** A PATH value's absolute folders; an empty or relative entry names a folder in the current one. */
-const absoluteFolders = (path: string | undefined): string[] =>
-  (path ?? '').split(delimiter).filter((each) => isAbsolute(each))
-
-/** A PATH value with only its absolute folders, for a server started in a project. */
-export const absolutePath = (path: string | undefined): string =>
-  absoluteFolders(path).join(delimiter)
-
-/**
- * Where `executable` is in the folders of a PATH value, as an absolute file, or null. A relative entry
- * (`.`, `bin`) is skipped: the server would start from it in its own folder, a project.
- */
-export async function executableOnPath(
-  executable: string,
-  path: string | undefined
-): Promise<string | null> {
-  const names =
-    process.platform === 'win32' ? [`${executable}.exe`, `${executable}.cmd`] : [executable]
-  for (const folder of absoluteFolders(path)) {
-    for (const name of names) {
-      const file = join(folder, name)
-      const found = await access(file, constants.X_OK).then(
-        () => true,
-        () => false
-      )
-      if (found) return file
-    }
-  }
-  return null
-}
-
-/** An executable the user installs themselves, found on the app's PATH. */
+/** An executable the user installs themselves, found on PATH. */
 const onPath =
   (executable: string, args: string[], install: string) =>
   async (): Promise<ServerCommand | { missing: string }> => {
-    const file = await executableOnPath(executable, process.env['PATH'])
-    return file === null
-      ? { missing: `${executable} isn't installed. ${install}` }
-      : { file, args, node: false }
+    const names =
+      process.platform === 'win32' ? [`${executable}.exe`, `${executable}.cmd`] : [executable]
+    for (const folder of (process.env['PATH'] ?? '').split(delimiter).filter(Boolean)) {
+      for (const name of names) {
+        const file = join(folder, name)
+        const found = await access(file, constants.X_OK).then(
+          () => true,
+          () => false
+        )
+        if (found) return { file, args, node: false }
+      }
+    }
+    return { missing: `${executable} isn't installed. ${install}` }
   }
 
 /**
@@ -552,19 +540,32 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
   }
 ]
 
+/** Phpactor's executables already found to be a supported release, by what they were on disk. */
+const supportedPhpactor = new Map<string, string>()
+
 /**
- * Phpactor's own config, applied over every other it reads: no project autoloader (`composer.enable`
- * includes it, running the project's code) and none of the project's tools. A project's
- * `.phpactor.json` loads only once the user trusts it themselves (`phpactor config:trust`); the app
- * never asks, so the page can't grant it.
+ * Asks the found Phpactor its version as it is about to start, from the file system's root (no
+ * project's config or tools) and with its own environment; a release older than the trusted-config
+ * one, or no release at all, isn't started. Settings never asks.
  */
-const PHPACTOR_CONFIG = {
-  'language_server.enable_trust_check': false,
-  'composer.enable': false,
-  'language_server_phpstan.enabled': false,
-  'language_server_psalm.enabled': false,
-  'language_server_php_cs_fixer.enabled': false,
-  'php_code_sniffer.enabled': false
+async function phpactorRefusal(command: ServerCommand): Promise<string | null> {
+  const identity = await stat(command.file).then(
+    (found) => `${found.dev}:${found.ino}:${found.size}:${found.mtimeMs}`,
+    () => null
+  )
+  if (identity !== null && supportedPhpactor.get(command.file) === identity) return null
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const [name, value] of Object.entries(phpactorEnvironment(process.env['PATH']))) {
+    if (value === null) delete env[name]
+    else env[name] = value
+  }
+  const output = await runTool(command.file, PHPACTOR_VERSION_ARGS, env).then(
+    ({ stdout }) => stdout,
+    () => null
+  )
+  const refusal = phpactorVersionRefusal(output)
+  if (refusal === null && identity !== null) supportedPhpactor.set(command.file, identity)
+  return refusal
 }
 
 /**
@@ -574,20 +575,14 @@ const PHPACTOR_CONFIG = {
 export const PHPACTOR: LanguageServerDefinition = {
   name: 'Phpactor',
   languages: PHP_LANGUAGES,
-  command: onPath(
-    'phpactor',
-    ['language-server', `--config-extra=${JSON.stringify(PHPACTOR_CONFIG)}`],
-    'Install it so `phpactor` is on the PATH the app starts with, then choose Recheck in Settings → Language servers.'
-  ),
-  // Trusting every project's config would load a repository's `.phpactor.json` unasked. It starts in
-  // the project, so its `env php` and the tools it runs (find, git) look only in absolute folders.
-  configure: () =>
-    Promise.resolve({
-      environment: {
-        PHPACTOR_UNCONDITIONAL_TRUST: null,
-        PATH: absolutePath(process.env['PATH'])
-      }
-    })
+  command: async () => {
+    const file = await executableOnPath('phpactor', process.env['PATH'])
+    return file === null
+      ? { missing: PHPACTOR_MISSING }
+      : { file, args: PHPACTOR_ARGS, node: false }
+  },
+  startRefusal: phpactorRefusal,
+  configure: () => Promise.resolve({ environment: phpactorEnvironment(process.env['PATH']) })
 }
 
 const sources = new WeakMap<LanguageServerDefinition, Promise<string[]>>()
