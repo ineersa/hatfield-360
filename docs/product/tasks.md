@@ -37,4 +37,5 @@ The board is read each time the view opens, when the workspace's projects change
 - **Find a task**: filters by title, number (`12` or `#12`) or project.
 - **Hide done** gives the other stages Done's room.
 - **Group by project** lays each project out as a row across the stages.
-- Click a card, or focus it and press Enter, to read the issue as written. Images aren't loaded and HTML isn't rendered. Previous and next follow the visible cards. Escape returns to the card the details were opened from. _Open on GitHub_ and pull request links open in the browser.
+- Each stage has its own glyph and colour (To do warm, In progress blue, Code review mauve, Done green), and each repository a first-letter mark in a theme colour that stays the same for that repository, beside its name.
+- Click a card, or focus it and press Enter, to read the issue as written, in a reader as large as the Mailbox with the task's workflow stage, project, assignees, pull requests and branches beside it. Images aren't loaded and HTML isn't rendered. Previous and next follow the visible cards. Escape returns to the card the details were opened from. _Open on GitHub_ and pull request links open in the browser.

@@ -137,3 +137,53 @@
   border-bottom: 0;
   margin-top: 1em;
 }
+
+/*
+ * The task reader: an issue as a document, a step above the app font at a long but readable
+ * measure (96ch of its own text plus the column's padding). It keeps the preview's full scale where
+ * notifications set it tighter; code and tables scroll inside the column.
+ */
+.task-reader {
+  --task-reader-size: calc(var(--type-body-size) + 1px);
+  font-size: var(--task-reader-size);
+  max-width: calc(96ch + 5rem);
+}
+
+.task-reader .markdown-preview {
+  font-size: var(--task-reader-size);
+  line-height: 1.65;
+}
+
+.task-reader .markdown-preview > * + * {
+  margin-top: 0.85em;
+}
+
+.task-reader .markdown-preview :is(h1, h2, h3) {
+  margin-top: 1.4em;
+}
+
+.task-reader .markdown-preview h1 {
+  font-size: 1.75em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--separator);
+}
+
+.task-reader .markdown-preview h2 {
+  font-size: 1.4em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--separator);
+}
+
+.task-reader .markdown-preview h3 {
+  font-size: 1.2em;
+}
+
+.task-reader .markdown-preview > :first-child {
+  margin-top: 0;
+}
+
+.task-reader .markdown-preview table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
