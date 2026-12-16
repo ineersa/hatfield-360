@@ -311,7 +311,7 @@ export function trackAgentSessions(
     }
     if (trusted) {
       session.providerSessionId = trusted.id
-      session.title = trusted.title
+      session.title = trusted.title ?? (session.sandbox ? `[sandbox ${session.sandbox}]` : null)
     }
     const live = trusted?.telemetry
     const status = live?.turn?.status
@@ -350,7 +350,7 @@ export function trackAgentSessions(
     provider: AgentProvider,
     profile: AgentProfile,
     project: string | null,
-    request: { cwd: string; cols: number; rows: number },
+    request: { cwd: string; cols: number; rows: number; sandbox?: string },
     expectedSessionId?: string,
     /** Called with the launch ID as soon as the launch is registered, before its program starts. */
     registered?: (launchId: string) => void,
@@ -365,19 +365,29 @@ export function trackAgentSessions(
     }
     const terminalId = randomUUID()
     const endpoint = await agentStatusServer.start().catch(() => undefined)
-    const dataDir = providerDataDir(provider, profile, request.cwd)
+    if (request.sandbox && !endpoint)
+      throw new Error('Cannot start the sandbox because agent status is unavailable.')
+    // Only ordinary agents participate in mail and transcript discovery.
+    const dataDir = request.sandbox ? undefined : providerDataDir(provider, profile, request.cwd)
     const credential = endpoint
-      ? agentStatusServer.registerLaunch({
-          terminalId,
-          cwd: request.cwd,
-          ...(dataDir === undefined ? {} : { dataDir }),
-          agent: { provider, project }
-        })
+      ? agentStatusServer.registerLaunch(
+          {
+            terminalId,
+            cwd: request.cwd,
+            ...(dataDir === undefined ? {} : { dataDir }),
+            ...(request.sandbox ? {} : { agent: { provider, project } })
+          },
+          request.sandbox ? provider : undefined
+        )
       : undefined
     // Agent mail authenticates with the launch credentials; Claude reaches it through the `h360` channel.
-    const mailEndpoint = credential ? await agentMailServer.start() : undefined
+    const mailEndpoint = credential && !request.sandbox ? await agentMailServer.start() : undefined
     const channel = mailEndpoint !== undefined && provider === 'claude'
     const session = newSession(terminalId, provider, request.cwd, project)
+    if (request.sandbox) {
+      session.sandbox = request.sandbox
+      session.title = `[sandbox ${request.sandbox}]`
+    }
     if (initiallyMuted) session.initiallyMuted = true
     const policy = new AgentNotificationPolicy()
     const tracked: TrackedLaunch = {

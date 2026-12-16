@@ -1,6 +1,5 @@
-import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
+import { AgentLaunchItem } from './AgentLaunchItem'
 import { useEnabledAgentProviders } from '@/state/settings-store'
-import { AGENT_PROVIDERS } from '../../../../shared/agent-api'
 import { SquareTerminal } from 'lucide-react'
 import { type ReactNode, useRef } from 'react'
 import { focusActiveTerminal } from '@/components/terminal/use-terminal-commands'
@@ -51,17 +50,21 @@ export function OpenTerminalMenuContent({
       {project === undefined
         ? null
         : providers.map((provider) => (
-            <ContextMenuItem
+            <AgentLaunchItem
               key={provider}
+              provider={provider}
+              project={project}
+              cwd={cwd}
               disabled={disabled}
-              onSelect={() => {
+              launch={(sandbox) => {
                 openedTerminal.current = true
-                openTerminal(cwd, { provider, target: { project, cwd } })
+                openTerminal(cwd, {
+                  provider,
+                  target: { project, cwd },
+                  ...(sandbox && { sandbox })
+                })
               }}
-            >
-              <AgentProviderIcon provider={provider} />
-              Launch {AGENT_PROVIDERS[provider]}
-            </ContextMenuItem>
+            />
           ))}
       {children}
     </ContextMenuContent>

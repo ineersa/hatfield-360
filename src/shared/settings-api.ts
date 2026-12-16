@@ -1,4 +1,5 @@
 import type { AgentProfile, AgentProvider } from './agent-api'
+import type { AgentSandbox } from './agent-sandboxes'
 import type { AgentSound } from './agent-sound-catalog'
 import type { Notice } from './notice'
 import type { APP_THEMES } from './themes/app-theme-catalog'
@@ -7,6 +8,7 @@ import type { TERMINAL_THEMES } from './themes/terminal-theme-catalog'
 
 /** Every user setting with its value; `settings.json` holds only the ones the user changed. */
 export type Settings = {
+  'agents.sandboxes': AgentSandbox[]
   'agents.hatfield': AgentProfile
   'agents.claude': AgentProfile
   'agents.agy': AgentProfile
@@ -156,6 +158,7 @@ const MONOSPACE_FONTS =
   "'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Code', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace"
 
 export const DEFAULT_SETTINGS: Settings = {
+  'agents.sandboxes': [],
   'agents.hatfield': { executable: 'hatfield', args: [], env: {} },
   'agents.claude': { executable: 'claude', args: [], env: {} },
   'agents.agy': { executable: 'agy', args: [], env: {} },

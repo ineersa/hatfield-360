@@ -8,6 +8,7 @@ import {
 } from 'jsonc-parser'
 import { isPlainObject } from '../../shared/plain-object'
 import type { AgentProfile } from '../../shared/agent-api'
+import { checkSandboxes } from '../../shared/agent-sandboxes'
 import { checkAgentProfile } from '../../shared/agent-profile'
 import { AGENT_SOUND_IDS } from '../../shared/agent-sound-catalog'
 import {
@@ -42,7 +43,11 @@ export type ParsedSettings = {
   unusableProfiles: AgentProfileKey[]
 }
 
-export type AgentProfileKey = 'agents.hatfield' | 'agents.claude' | 'agents.agy'
+export type AgentProfileKey =
+  | 'agents.hatfield'
+  | 'agents.claude'
+  | 'agents.agy'
+  | 'agents.sandboxes'
 const PROFILE_KEYS: readonly AgentProfileKey[] = ['agents.hatfield', 'agents.claude', 'agents.agy']
 
 /** A checked value, or why it was rejected. A clamped value is used but still reported. */
@@ -161,6 +166,7 @@ function environmentVariable(value: unknown): Checked<string> {
 }
 
 const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = {
+  'agents.sandboxes': checkSandboxes,
   'agents.hatfield': checkAgentProfile,
   'agents.claude': checkAgentProfile,
   'agents.agy': checkAgentProfile,
@@ -302,6 +308,7 @@ export function parseSettings(text: string, lastGood: Settings): ParsedSettings 
       const usable = applySetting(values, key, raw, lastGood, problems)
       const profile = PROFILE_KEYS.find((each) => each === key)
       if (!usable && profile) unusableProfiles.push(profile)
+      if (!usable && key === 'agents.sandboxes') unusableProfiles.push(key)
       customized.push(key)
     } else if (!RETIRED_SETTINGS.has(key)) {
       problems.push(`Unknown setting "${key}".`)
@@ -323,12 +330,15 @@ export function checkSettingValue<K extends SettingKey>(key: K, raw: unknown): S
 
 /** A profile is written without an empty env, as users write it by hand. */
 function stored(value: Settings[SettingKey]): Settings[SettingKey] | Omit<AgentProfile, 'env'> {
-  if (typeof value !== 'object' || Object.keys(value.env).length) return value
+  if (typeof value !== 'object' || Array.isArray(value) || Object.keys(value.env).length)
+    return value
   return { executable: value.executable, args: value.args }
 }
 
 function matchesDefault(value: Settings[SettingKey], fallback: Settings[SettingKey]): boolean {
   if (typeof value !== 'object' || typeof fallback !== 'object') return value === fallback
+  if (Array.isArray(value) || Array.isArray(fallback))
+    return Array.isArray(value) && Array.isArray(fallback) && !value.length && !fallback.length
   return (
     value.executable === fallback.executable &&
     value.args.length === fallback.args.length &&

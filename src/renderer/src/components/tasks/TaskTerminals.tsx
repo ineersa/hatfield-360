@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArrowUpRight, Link2, Play, SquareTerminal, Unlink } from 'lucide-react'
+import { AgentLaunchItem } from '@/components/terminal/AgentLaunchItem'
 import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
 import { isTerminalLive, selectTerminal } from '@/components/terminal/terminal-tab-controllers'
 import { Button } from '@/components/ui/button'
@@ -38,6 +39,7 @@ import { useTerminalStore } from '@/state/terminal-store'
 import {
   AGENT_PROVIDERS,
   type AgentProvider,
+  type SandboxKey,
   type AgentSession
 } from '../../../../shared/agent-api'
 import type { TaskDestination } from '../../../../shared/task-link-api'
@@ -219,7 +221,8 @@ const sameDestination = (a: TaskDestination, b: TaskDestination): boolean =>
 async function startAgent(
   task: TaskRef,
   provider: AgentProvider,
-  destination: TaskDestination
+  destination: TaskDestination,
+  sandbox?: SandboxKey
 ): Promise<void> {
   const asked = taskLaunchEpoch()
   const fresh = await window.desktop.taskDestinations(task.repository).catch(() => null)
@@ -243,14 +246,16 @@ async function startAgent(
     return
   }
   const token = beginTaskLaunch(task, fresh.generation)
-  useTerminalStore
-    .getState()
-    .openTerminal(
-      destination.cwd,
-      { provider, target: { project: destination.project, cwd: destination.cwd } },
-      false,
-      token
-    )
+  useTerminalStore.getState().openTerminal(
+    destination.cwd,
+    {
+      provider,
+      target: { project: destination.project, cwd: destination.cwd },
+      ...(sandbox && { sandbox })
+    },
+    false,
+    token
+  )
 }
 
 function StartAgentMenu({ task }: { task: TaskRef }): React.JSX.Element {
@@ -297,13 +302,15 @@ function StartAgentMenu({ task }: { task: TaskRef }): React.JSX.Element {
             )}
           </DropdownMenuLabel>
           {providers.map((provider) => (
-            <DropdownMenuItem
+            <AgentLaunchItem
+              dropdown
               key={provider}
-              onSelect={() => void startAgent(task, provider, destination)}
-            >
-              <AgentProviderIcon provider={provider} />
-              Launch {AGENT_PROVIDERS[provider]} in {label}
-            </DropdownMenuItem>
+              provider={provider}
+              cwd={destination.cwd}
+              project={destination.project}
+              suffix={` in ${label}`}
+              launch={(sandbox) => void startAgent(task, provider, destination, sandbox)}
+            />
           ))}
         </div>
       )

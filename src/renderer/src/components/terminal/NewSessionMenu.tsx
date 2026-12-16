@@ -1,6 +1,6 @@
 import { SquareTerminal } from 'lucide-react'
 import { type ReactNode, useRef, useState } from 'react'
-import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
+import { AgentLaunchItem } from './AgentLaunchItem'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,7 +14,6 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useTerminalStore } from '@/state/terminal-store'
 import { useEnabledAgentProviders } from '@/state/settings-store'
-import { AGENT_PROVIDERS } from '../../../../shared/agent-api'
 import { agentFolders } from '../../../../shared/project-repositories'
 import type { WorkspaceFolder } from '../../../../shared/workspace-api'
 import type { ProjectWorktrees } from '../../../../shared/worktree-api'
@@ -61,18 +60,19 @@ function SessionItems({
         Open Terminal
       </DropdownMenuItem>
       {providers.map((provider) => (
-        <DropdownMenuItem
+        <AgentLaunchItem
+          dropdown
           key={provider}
+          provider={provider}
+          project={project}
+          cwd={cwd}
           disabled={project === null || cwd === null}
-          onSelect={() => {
+          launch={(sandbox) => {
             if (project === null || cwd === null) return
             onOpen()
-            openTerminal(cwd, { provider, target: { project, cwd } })
+            openTerminal(cwd, { provider, target: { project, cwd }, ...(sandbox && { sandbox }) })
           }}
-        >
-          <AgentProviderIcon provider={provider} className="size-4" />
-          Launch {AGENT_PROVIDERS[provider]}
-        </DropdownMenuItem>
+        />
       ))}
     </>
   )

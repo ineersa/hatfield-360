@@ -1,5 +1,10 @@
 import { app } from 'electron'
-import { AGENT_PROVIDERS, type AgentProfile, type AgentProvider } from '../../shared/agent-api'
+import {
+  AGENT_PROVIDERS,
+  type AgentProfile,
+  type AgentProvider,
+  type SandboxKey
+} from '../../shared/agent-api'
 import {
   agentEnabled,
   DEFAULT_SETTINGS,
@@ -47,7 +52,7 @@ class SettingsStore extends UserConfigFile<SettingsState, SettingsView> {
    * but that can't be used fails the launch, so the default program never stands in for the
    * user's own, which may be a sandbox wrapper. A harness turned off fails it too.
    */
-  async agentProfile(provider: AgentProvider): Promise<AgentProfile> {
+  async agentProfile(provider: AgentProvider, sandbox?: SandboxKey): Promise<AgentProfile> {
     const { values } = await this.view()
     if (!agentEnabled(values, provider))
       throw new Error(
@@ -58,6 +63,18 @@ class SettingsStore extends UserConfigFile<SettingsState, SettingsView> {
       throw new Error(
         `The ${AGENT_PROVIDERS[provider]} launch profile in settings.json can't be used, so nothing is started. Fix it in Settings.`
       )
+    if (sandbox) {
+      if (this.state.unusableProfiles.includes('agents.sandboxes'))
+        throw new Error('Fix the sandbox profiles in Settings before launching a sandbox.')
+      const selected = values['agents.sandboxes'].find(
+        (item) =>
+          item.provider === provider && item.root === sandbox.root && item.name === sandbox.name
+      )
+      if (!selected)
+        throw new Error('This sandbox is no longer configured. Check Settings → Agents.')
+      const { executable, args, env } = selected
+      return { executable, args, env }
+    }
     return values[key]
   }
 

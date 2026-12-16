@@ -4,6 +4,11 @@ import {
   AGENT_PROVIDERS,
   type AgentProvider
 } from '../../../../shared/agent-api'
+import { Button } from '@/components/ui/button'
+import { useWorkspaceStore } from '@/state/workspace-store'
+import { useWorktreeStore } from '@/state/worktree-store'
+import { agentFolders } from '../../../../shared/project-repositories'
+import { checkSandboxes, type AgentSandbox } from '../../../../shared/agent-sandboxes'
 import { checkAgentProfile } from '../../../../shared/agent-profile'
 import { isPlainObject } from '../../../../shared/plain-object'
 import { useSettingsStore } from '@/state/settings-store'
@@ -26,6 +31,172 @@ function parsedJson(text: string): unknown {
   } catch {
     return undefined
   }
+}
+
+function SandboxSettings({ provider }: { provider: AgentProvider }): React.JSX.Element {
+  const label = AGENT_PROVIDERS[provider]
+  const profiles = useSettingsStore((state) => state.values['agents.sandboxes'])
+  const editable = useSettingsStore((state) => state.editable)
+  const update = useSettingsStore((state) => state.update)
+  const folders = useWorkspaceStore((state) => state.workspace?.folders)
+  const projects = useWorktreeStore((state) => state.projects)
+  const [editing, setEditing] = useState<AgentSandbox | 'new' | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const current = editing === 'new' ? null : editing
+  const roots = new Set(
+    (folders ?? []).flatMap(({ path }) => [path, ...agentFolders(projects[path])])
+  )
+  if (current) roots.add(current.root)
+
+  function edit(next: typeof editing): void {
+    setEditing(next)
+    setError(null)
+  }
+  async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const args = data.get('args')
+    if (typeof args !== 'string') return
+    const entry = {
+      provider,
+      name: data.get('name'),
+      root: data.get('root'),
+      executable: data.get('executable'),
+      args: parsedJson(args),
+      env: current?.env ?? {}
+    }
+    const next = profiles.filter((item) => item !== current)
+    if (current && next.length === profiles.length) {
+      setError('The sandbox list changed. Cancel and edit it again.')
+      return
+    }
+    const checked = checkSandboxes([...next, entry])
+    if ('problem' in checked) {
+      setError(`Sandbox ${checked.problem}.`)
+      return
+    }
+    if (await update('agents.sandboxes', checked.value)) edit(null)
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {profiles
+        .filter((item) => item.provider === provider)
+        .map((item) => (
+          <div key={JSON.stringify([item.root, item.name])} className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="type-body truncate">{item.name}</div>
+              <div className="type-hint truncate" title={item.root}>
+                {item.root}
+              </div>
+            </div>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={!editable || !!editing}
+              aria-label={`Edit ${item.name}`}
+              onClick={() => edit(item)}
+            >
+              Edit
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={!editable || !!editing}
+              aria-label={`Remove ${item.name}`}
+              onClick={() =>
+                void update(
+                  'agents.sandboxes',
+                  profiles.filter((other) => other !== item)
+                )
+              }
+            >
+              Remove
+            </Button>
+          </div>
+        ))}
+      {editing ? (
+        <form
+          onSubmit={(event) => void save(event)}
+          className="flex flex-col gap-2 border-l border-separator pl-3"
+        >
+          <label className="type-description">
+            Project, repository or worktree
+            <select
+              required
+              name="root"
+              defaultValue={current?.root ?? ''}
+              className={`${inputClass} h-control`}
+            >
+              <option value="" disabled>
+                Choose a folder
+              </option>
+              {[...roots].map((path) => (
+                <option key={path} value={path}>
+                  {path}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="type-description">
+            Sandbox name
+            <input
+              required
+              name="name"
+              defaultValue={current?.name}
+              maxLength={64}
+              className={`${inputClass} h-control`}
+            />
+          </label>
+          <label className="type-description">
+            Sandbox executable
+            <input
+              required
+              name="executable"
+              defaultValue={current?.executable}
+              className={`${inputClass} h-control`}
+            />
+          </label>
+          <label className="type-description">
+            Sandbox arguments (JSON array)
+            <input
+              required
+              name="args"
+              defaultValue={JSON.stringify(current?.args ?? [])}
+              className={`${inputClass} h-control`}
+            />
+          </label>
+          <p className="type-hint">
+            Replaces the {label} command for new sessions only. Project choices also appear in their
+            repositories and worktrees. Sandboxes report status but don’t support messaging or
+            resume.
+          </p>
+          {error && (
+            <p role="alert" className="type-hint text-error">
+              {error}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" disabled={!editable}>
+              Save sandbox
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => edit(null)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          className="self-start"
+          disabled={!editable}
+          onClick={() => edit('new')}
+        >
+          Add {label} sandbox
+        </Button>
+      )}
+    </div>
+  )
 }
 
 function ProfileFields({ provider }: { provider: AgentProvider }): React.JSX.Element {
@@ -139,6 +310,7 @@ function ProfileFields({ provider }: { provider: AgentProvider }): React.JSX.Ele
           {label} is off: the app doesn&apos;t start it, read its sessions or offer it.
         </p>
       )}
+      {enabled && <SandboxSettings provider={provider} />}
     </div>
   )
 }

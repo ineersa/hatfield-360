@@ -20,7 +20,8 @@ type AgentTarget =
   | { restore: { generation: number; paneId: string } }
   /** A worker main asked this window to open; the ticket names what to run. */
   | { worker: string }
-export type AgentLaunch = { provider: AgentProvider; target: AgentTarget }
+export type SandboxKey = { root: string; name: string }
+export type AgentLaunch = { provider: AgentProvider; target: AgentTarget; sandbox?: SandboxKey }
 export type AgentSchedule = {
   /** Plain text, such as "Every 5 minutes" or a cron expression. */
   label: string
@@ -46,6 +47,8 @@ export type AgentSession = {
   terminalId: string
   /** A lead-started pane's one-time default, applied when its first conversation is published. */
   initiallyMuted?: boolean
+  /** Status only: this session cannot be resumed through the provider. */
+  sandbox?: string
   provider: AgentProvider
   providerSessionId: string | null
   title: string | null

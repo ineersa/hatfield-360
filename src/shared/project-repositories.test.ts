@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { sandboxRoots } from './agent-sandboxes'
 import { sessionWorktree } from './project-repositories'
 import type { ProjectWorktrees, Worktree } from './worktree-api'
 
@@ -39,4 +40,19 @@ describe('sessionWorktree', () => {
     expect(sessionWorktree(project, at('/link/gone', '/w/gone'))).toBeNull()
     expect(sessionWorktree(undefined, at('/w/app'))).toBeNull()
   })
+})
+
+it('offers the parent and repository sandboxes in an external worktree but not those of its siblings', () => {
+  const trees: ProjectWorktrees = {
+    ...project,
+    repositories: [
+      { folder: '/w/app/api', status: 'git', worktrees: [tree('/tmp/api-fix', 'fix', false)] },
+      { folder: '/w/app/web', status: 'git', worktrees: [tree('/tmp/web-fix', 'fix', false)] }
+    ]
+  }
+  expect(sandboxRoots('/w/app', '/tmp/api-fix', trees)).toEqual([
+    '/w/app',
+    '/w/app/api',
+    '/tmp/api-fix'
+  ])
 })

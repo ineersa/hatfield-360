@@ -150,7 +150,7 @@ export function TerminalTabBody({
             session.terminalId === pane.container.dataset.terminalId &&
             session.process === 'running'
         )
-        if (live?.providerSessionId) lastReported.set(pane.id, live)
+        if (live?.providerSessionId && !live.sandbox) lastReported.set(pane.id, live)
       }
     }
     // Runs an ended pane's program again in place: an agent resumes the conversation it reported,
@@ -288,11 +288,15 @@ export function TerminalTabBody({
           nextCwd = undefined
         }
       },
-      launchSplit: (provider) => {
+      launchSplit: (provider, sandbox) => {
         const pane = panes.getActivePane()
         const sourceTerminalId = pane?.container.dataset.terminalId
         if (!pane || !sourceTerminalId || pane.container.dataset.exited) return
-        nextLaunch = { provider, target: { sourceTerminalId } } satisfies AgentLaunch
+        nextLaunch = {
+          provider,
+          target: { sourceTerminalId },
+          ...(sandbox && { sandbox })
+        } satisfies AgentLaunch
         try {
           panes.splitPane(pane.id, 'vertical')
         } finally {
@@ -332,7 +336,10 @@ export function TerminalTabBody({
         activeTerminalId={() =>
           manager.current?.getActivePane()?.container.dataset.terminalId ?? null
         }
-        launchSplit={(provider) => terminalTabControllers.get(tab.id)?.launchSplit(provider)}
+        activeCwd={() => terminalTabControllers.get(tab.id)?.activeCwd() ?? null}
+        launchSplit={(provider, sandbox) =>
+          terminalTabControllers.get(tab.id)?.launchSplit(provider, sandbox)
+        }
         canLaunch={() => {
           const pane = manager.current?.getActivePane()
           return Boolean(pane?.container.dataset.terminalId && !pane.container.dataset.exited)
