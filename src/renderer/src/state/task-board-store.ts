@@ -48,6 +48,7 @@ type TaskBoardState = {
 }
 
 let reading = 0
+let asking = 0
 
 export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
   const read = (key: string, reread: TaskBoardRequest['reread']): void => {
@@ -72,8 +73,8 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
               ? scope
               : { kind: 'workspace' }
         })
-        // As Done is now: hidden meanwhile, it isn't read again.
-        const next = followingRead({ ...request, done: !get().hideDone }, board.repositories)
+        // As Done is now: hidden meanwhile, it isn't read; shown meanwhile, it is.
+        const next = followingRead(request, board.repositories, !get().hideDone)
         if (next !== null) read(key, next.reread)
       })
       .catch(() => {
@@ -130,10 +131,12 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
       if (identity === null || key === null || !verified || repository.status !== 'listed') return
       const held = get().details[identity]
       if (held !== undefined && held.status !== 'failed') return
-      set({ details: { ...get().details, [identity]: { status: 'reading' } } })
+      const request = ++asking
+      set({ details: { ...get().details, [identity]: { status: 'reading', request } } })
       const settle = (result: DetailsState): void => {
-        // Kept only while the board still lists the task as it was asked for.
-        if (get().key !== key || !(identity in get().details)) return
+        // Kept only for this request, while the board still lists the task as it was asked for.
+        const now = get().details[identity]
+        if (get().key !== key || now?.status !== 'reading' || now.request !== request) return
         set({ details: { ...get().details, [identity]: result } })
       }
       window.desktop
@@ -152,12 +155,13 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
     setQuery: (query) => set({ query }),
     setHideDone: (hideDone) => {
       set({ hideDone })
-      const { key, verified, repositories } = get()
-      // Done is read when first shown; the rest of the board comes from what was confirmed.
+      const { key, verified, loading, repositories } = get()
+      // Done is read when first shown; a read under way isn't replaced: Done follows it.
       if (
         !hideDone &&
         key !== null &&
         verified &&
+        !loading &&
         repositories.some((each) => each.status === 'listed' && !each.stages.DONE.read)
       )
         read(key, 'none')

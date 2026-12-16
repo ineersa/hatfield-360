@@ -9,6 +9,7 @@ import {
   followingRead,
   keptDetails,
   syncedRepositories,
+  withReadExcerpts,
   taskScopeKey
 } from './task-board-sync'
 
@@ -67,19 +68,38 @@ describe('syncedRepositories', () => {
 describe('followingRead', () => {
   const expired = { ...listed('ada'), expired: true }
 
-  it('reads reused lists past their freshness again once, keeping Done as asked', () => {
-    expect(followingRead({ done: false, reread: 'none' }, [expired])).toEqual({
+  it('reads reused lists past their freshness again once, with Done as shown now', () => {
+    expect(followingRead({ done: false, reread: 'none' }, [expired], false)).toEqual({
       done: false,
       reread: 'expired'
     })
-    expect(followingRead({ done: true, reread: 'none' }, [listed('ada'), expired])).toEqual({
-      done: true,
+    expect(followingRead({ done: true, reread: 'none' }, [listed('ada'), expired], false)).toEqual({
+      done: false,
       reread: 'expired'
     })
     // Nothing expired, or the read was already Refresh or the background read: no further read.
-    expect(followingRead({ done: false, reread: 'none' }, [listed('ada')])).toBe(null)
-    expect(followingRead({ done: false, reread: 'expired' }, [expired])).toBe(null)
-    expect(followingRead({ done: false, reread: 'all' }, [expired])).toBe(null)
+    expect(followingRead({ done: false, reread: 'none' }, [listed('ada')], false)).toBe(null)
+    expect(followingRead({ done: false, reread: 'expired' }, [expired], false)).toBe(null)
+    expect(followingRead({ done: false, reread: 'all' }, [expired], false)).toBe(null)
+  })
+
+  it('reads Done shown while a read without it was under way, and only then', () => {
+    const unread = listed('ada')
+    if (unread.status !== 'listed') throw new Error('Not listed.')
+    const withoutDone: TaskRepository = {
+      ...unread,
+      stages: { ...unread.stages, DONE: { ...empty, read: false } }
+    }
+    for (const reread of ['none', 'all', 'expired'] as const)
+      expect(followingRead({ done: false, reread }, [withoutDone], true)).toEqual({
+        done: true,
+        reread: 'none'
+      })
+    expect(followingRead({ done: true, reread: 'none' }, [withoutDone], true)).toBe(null)
+    expect(followingRead({ done: false, reread: 'none' }, [listed('ada')], true)).toBe(null)
+    expect(
+      followingRead({ done: false, reread: 'none' }, [failed('unavailable', 'ada')], true)
+    ).toBe(null)
   })
 })
 
@@ -105,6 +125,12 @@ const withTodo = (repository: TaskRepository, tasks: Task[]): BoardRepository =>
       }
     : { ...repository, readAt: null }
 
+/** The summary the first task of the first repository shows. */
+const summary = (details: Record<string, DetailsState>, on: BoardRepository[]) => {
+  const [first] = withReadExcerpts(on, details)
+  return first?.status === 'listed' ? first.stages.TODO.tasks[0]?.excerpt : undefined
+}
+
 describe('details', () => {
   const v1 = task(7, '2026-12-13T10:00:00Z')
   const repository = withTodo(listed('ada'), [v1])
@@ -127,8 +153,8 @@ describe('details', () => {
   it('are kept only for tasks still listed as read, and never after a failure', () => {
     const failure: DetailsState = { status: 'failed', message: 'gh couldn’t reach github.com.' }
     expect(keptDetails({ [identity]: read }, board)).toEqual({ [identity]: read })
-    expect(keptDetails({ [identity]: { status: 'reading' } }, board)).toEqual({
-      [identity]: { status: 'reading' }
+    expect(keptDetails({ [identity]: { status: 'reading', request: 1 } }, board)).toEqual({
+      [identity]: { status: 'reading', request: 1 }
     })
     expect(keptDetails({ [identity]: failure }, board)).toEqual({})
     // Updated on GitHub, gone from the board, or listed for another account: let go.
@@ -139,6 +165,16 @@ describe('details', () => {
     ).toEqual({})
     expect(keptDetails({ [identity]: read }, [withTodo(listed('ada'), [])])).toEqual({})
     expect(keptDetails({ [identity]: read }, [withTodo(listed('lin'), [v1])])).toEqual({})
+  })
+
+  it('give their summary to the task they were read for, and to no other version of it', () => {
+    expect(summary({ [identity]: read }, board)).toBe('Body.')
+    expect(summary({ [identity]: { status: 'reading', request: 1 } }, board)).toBe('')
+    expect(
+      summary({ [identity]: read }, [
+        withTodo(listed('ada'), [{ ...v1, updatedAt: '2026-12-14T10:00:00Z' }])
+      ])
+    ).toBe('')
   })
 })
 

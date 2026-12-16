@@ -28,6 +28,10 @@ async function taskFolders(): Promise<string[]> {
 /** Board reads under way, by what they read: the same read asked again shares the answer. */
 const boardReads = new Map<string, Promise<TaskBoard>>()
 
+/** Board reads begun, and the latest whose confirmations task details follow. */
+let boardsBegun = 0
+let boardConfirmed = 0
+
 export function registerTaskBoardIpc(): void {
   handleTrusted(TASK_BOARD_CHANNELS.read, (_event, request) => {
     if (
@@ -50,10 +54,15 @@ export function registerTaskBoardIpc(): void {
       const running = boardReads.get(key)
       if (running !== undefined) return running
       const read = (async (): Promise<TaskBoard> => {
+        const begun = ++boardsBegun
         const { board, confirmations } = await readTaskBoard(folders, pins, asked)
         // Accounts may have changed while it read: a pinned repository shows only for its own.
         const checked = pins.length === 0 ? board : pinnedChecked(board, await trackedTaskSources())
-        rememberConfirmed(checked, confirmations)
+        // A read begun earlier than one already applied would set older confirmations.
+        if (begun > boardConfirmed) {
+          boardConfirmed = begun
+          rememberConfirmed(checked, confirmations)
+        }
         return checked
       })().finally(() => boardReads.delete(key))
       boardReads.set(key, read)

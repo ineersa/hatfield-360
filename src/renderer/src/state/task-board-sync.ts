@@ -1,10 +1,11 @@
 import { taskKey } from '../components/tasks/visible-tasks'
 import { projectRepositories } from '../../../shared/project-repositories'
-import type {
-  Task,
-  TaskBoardRequest,
-  TaskDetailsResult,
-  TaskRepository
+import {
+  type Task,
+  type TaskBoardRequest,
+  type TaskDetailsResult,
+  type TaskRepository,
+  WORKFLOW_STAGES
 } from '../../../shared/task-board-api'
 import type { WorkspaceView } from '../../../shared/workspace-api'
 import type { ProjectWorktrees } from '../../../shared/worktree-api'
@@ -57,17 +58,45 @@ export function taskScopeKey(
 }
 
 /**
- * The read to make after one answered: reused lists past their freshness are read again in the
- * background, once; a read that wasn't a plain open (Refresh, or that background read) asks none.
+ * The read to make after one answered, with Done as it is shown now (`done`): reused lists past
+ * their freshness are read again in the background, once, after a plain open; and Done, shown
+ * meanwhile but not asked for, is read then.
  */
-export const followingRead = (
+export function followingRead(
   asked: TaskBoardRequest,
-  repositories: readonly TaskRepository[]
-): TaskBoardRequest | null =>
-  asked.reread === 'none' &&
-  repositories.some((repository) => repository.status === 'listed' && repository.expired)
-    ? { done: asked.done, reread: 'expired' }
-    : null
+  repositories: readonly TaskRepository[],
+  done: boolean
+): TaskBoardRequest | null {
+  const listed = repositories.flatMap((repository) =>
+    repository.status === 'listed' ? [repository] : []
+  )
+  if (asked.reread === 'none' && listed.some((repository) => repository.expired))
+    return { done, reread: 'expired' }
+  if (done && !asked.done && listed.some((repository) => !repository.stages.DONE.read))
+    return { done, reread: 'none' }
+  return null
+}
+
+/** The repositories with the summaries their tasks' details gave, for the tasks they were read for. */
+export function withReadExcerpts(
+  repositories: readonly BoardRepository[],
+  details: Readonly<Record<string, DetailsState>>
+): BoardRepository[] {
+  return repositories.map((repository) => {
+    if (repository.status !== 'listed') return repository
+    const stages = { ...repository.stages }
+    for (const stage of WORKFLOW_STAGES)
+      stages[stage] = {
+        ...stages[stage],
+        tasks: stages[stage].tasks.map((task) => {
+          const identity = detailsIdentity(repository, task)
+          const read = identity === null ? undefined : details[identity]
+          return read?.status === 'read' ? { ...task, excerpt: read.excerpt } : task
+        })
+      }
+    return { ...repository, stages }
+  })
+}
 
 /**
  * What a task's details were read for: the account and field its repository was listed with, and
@@ -84,8 +113,8 @@ export const detailsIdentity = (repository: BoardRepository, task: Task): string
       ])
     : null
 
-/** Details as the board holds them: being read, or the answer. */
-export type DetailsState = { status: 'reading' } | TaskDetailsResult
+/** Details as the board holds them: being read (by the request numbered `request`), or the answer. */
+export type DetailsState = { status: 'reading'; request: number } | TaskDetailsResult
 
 /**
  * The details worth keeping after the board was read: only those read, or being read, for tasks it

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { ageText } from '@/lib/elapsed-time'
-import type { BoardRepository } from '@/state/task-board-sync'
+import { type BoardRepository, withReadExcerpts } from '@/state/task-board-sync'
 import { WelcomeScreen } from '@/components/workspace/WelcomeScreen'
 import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
@@ -105,17 +105,22 @@ function droppedStages(
  */
 function StageFooter({
   totals,
-  searching
+  searching,
+  loading
 }: {
   totals: { read: number; total: number; reading: boolean }
   searching: boolean
+  /** A board read is under way. */
+  loading: boolean
 }): React.JSX.Element | null {
   if (totals.reading)
-    return (
+    return loading ? (
       <p className="type-hint flex items-center gap-2 px-1 pb-1" role="status">
         <Spinner aria-hidden />
         Reading recent tasks…
       </p>
+    ) : (
+      <p className="type-hint px-1 pb-1">Recent tasks weren’t read. Refresh to read them.</p>
     )
   if (totals.total <= totals.read) return null
   return (
@@ -238,9 +243,10 @@ export function TaskBoard(): React.JSX.Element {
   )
   // Tasks show once the signed-in account has been confirmed since the view opened, for this scope.
   const verified = state.verified && state.key === key
+  // A task whose details were read shows their summary.
   const repositories = useMemo(
-    () => (verified ? state.repositories : []),
-    [verified, state.repositories]
+    () => (verified ? withReadExcerpts(state.repositories, state.details) : []),
+    [verified, state.repositories, state.details]
   )
   const [selected, setSelected] = useState<string | null>(null)
   // The card the details were opened from gets the focus back when they close.
@@ -332,7 +338,11 @@ export function TaskBoard(): React.JSX.Element {
         </Button>
       </EmptyState>
     )
-  else if (ordered.length === 0)
+  // With a shown stage still being read, its column says so rather than an empty board.
+  else if (
+    ordered.length === 0 &&
+    !(state.loading && listed.some((each) => stages.some((stage) => !each.stages[stage].read)))
+  )
     content = (
       <EmptyState
         title={partial ? 'No tasks shown' : hideDone ? 'No active tasks' : 'No tasks yet'}
@@ -388,7 +398,7 @@ export function TaskBoard(): React.JSX.Element {
                           onOpen={openTask}
                         />
                       ))}
-                      <StageFooter totals={totals} searching={searching} />
+                      <StageFooter totals={totals} searching={searching} loading={state.loading} />
                     </div>
                   )
                 })}
@@ -426,7 +436,7 @@ export function TaskBoard(): React.JSX.Element {
                   onOpen={openTask}
                 />
               ))}
-              <StageFooter totals={totals} searching={searching} />
+              <StageFooter totals={totals} searching={searching} loading={state.loading} />
             </section>
           )
         })}
