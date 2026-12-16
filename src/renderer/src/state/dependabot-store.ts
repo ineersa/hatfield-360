@@ -150,11 +150,10 @@ const markAsked = (view: DependabotView | null): void => {
 
 /**
  * A search typed under Security may name a package or an advisory: it doesn't outlive the alerts
- * it searched, on reopening or under another account.
+ * it searched, on leaving or reopening the view or under another account.
  */
 function clearSecuritySearch(): void {
-  const attention = useGitHubAttentionStore.getState()
-  if (attention.security && attention.query !== '') attention.setQuery('')
+  useGitHubAttentionStore.getState().setSecurityQuery('')
 }
 
 export const useDependabotStore = create<DependabotState>((set, get) => {
@@ -222,6 +221,7 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
       session++
       active = false
       stale = false
+      clearSecuritySearch()
       asked = new Set()
       accountsKey = null
       targetsKey = null

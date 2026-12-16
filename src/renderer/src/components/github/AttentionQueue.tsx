@@ -210,6 +210,7 @@ export function AttentionQueue(): React.JSX.Element {
   const filter = useGitHubAttentionStore((state) => state.filter)
   const security = useGitHubAttentionStore((state) => state.security)
   const query = useGitHubAttentionStore((state) => state.query)
+  const securityQuery = useGitHubAttentionStore((state) => state.securityQuery)
   const selected = useGitHubAttentionStore((state) => state.selected)
   const expanded = useGitHubAttentionStore((state) => state.expanded)
   const collapsed = useGitHubAttentionStore((state) => state.collapsed)
@@ -376,8 +377,12 @@ export function AttentionQueue(): React.JSX.Element {
             placeholder={
               security ? 'Find a repo, package or advisory…' : 'Find a title, repo or #…'
             }
-            value={query}
-            onChange={(event) => store().setQuery(event.target.value)}
+            value={security ? securityQuery : query}
+            onChange={(event) =>
+              security
+                ? store().setSecurityQuery(event.target.value)
+                : store().setQuery(event.target.value)
+            }
             className="pl-8"
           />
         </label>

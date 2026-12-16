@@ -508,7 +508,8 @@ function Coverage({
 export function DependabotSection({ only }: { only: boolean }): React.JSX.Element | null {
   const attention = useGitHubAttentionStore((state) => state.view)
   const scope = useGitHubAttentionStore((state) => state.scope)
-  const query = useGitHubAttentionStore((state) => state.query)
+  // Under All the queue's search finds alerts too; under Security only Security's own does.
+  const query = useGitHubAttentionStore((state) => (only ? state.securityQuery : state.query))
   const now = useGitHubAttentionStore((state) => state.now)
   const view = useDependabotStore((state) => state.view)
   const refreshing = useDependabotStore((state) => state.refreshing)
