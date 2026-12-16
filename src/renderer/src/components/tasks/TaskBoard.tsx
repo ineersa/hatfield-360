@@ -14,6 +14,7 @@ import {
 } from '@/state/task-board-sync'
 import { WelcomeScreen } from '@/components/workspace/WelcomeScreen'
 import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
+import { useTaskHistoryStore } from '@/state/task-history-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import {
   ACTIVE_STAGES,
@@ -22,6 +23,8 @@ import {
 } from '../../../../shared/task-board-api'
 import { TaskCard } from './TaskCard'
 import { TaskDetailsDialog } from './TaskDetailsDialog'
+import { TaskHistory } from './TaskHistory'
+import { TasksViewSwitch } from './TasksViewSwitch'
 import { TASK_STAGES } from './task-stages'
 import {
   type BoardTask,
@@ -265,6 +268,10 @@ export function TaskBoard(): React.JSX.Element {
     else open(key)
   }, [key, open, follow])
   useEffect(() => close, [close])
+  const view = useTaskHistoryStore((each) => each.view)
+  // History's reads go with the view: they are read again when it opens again.
+  const forgetHistory = useTaskHistoryStore((each) => each.forget)
+  useEffect(() => forgetHistory, [forgetHistory])
 
   const byId = useMemo(
     () => new Map(repositories.map((repository) => [repository.id, repository])),
@@ -311,8 +318,21 @@ export function TaskBoard(): React.JSX.Element {
     setOpener(task)
     select(task)
   }
+  const scopeLabel =
+    scoped?.name ?? (scope.kind === 'tracked' ? 'All tracked' : 'Current workspace')
+
   let content: React.ReactNode
   if (workspaceEmpty && verified && repositories.length === 0) return <WelcomeScreen />
+  if (view === 'history')
+    return (
+      <TaskHistory
+        boardKey={state.key === key ? key : null}
+        scope={scope}
+        scopeLabel={scopeLabel}
+        repositories={repositories}
+        verified={verified}
+      />
+    )
   if (!verified && state.error === null)
     content = (
       <EmptyState title="Reading tasks…">
@@ -463,9 +483,8 @@ export function TaskBoard(): React.JSX.Element {
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-6 pt-5 pb-3">
         <h1 className="type-display">Tasks</h1>
-        <span className="type-description border-l border-separator pl-4">
-          {scoped?.name ?? (scope.kind === 'tracked' ? 'All tracked' : 'Current workspace')}
-        </span>
+        <TasksViewSwitch />
+        <span className="type-description border-l border-separator pl-4">{scopeLabel}</span>
         <span className="flex-1" />
         {syncedAt === null ? null : <span className="type-hint">Updated {ageText(syncedAt)}</span>}
         <Button

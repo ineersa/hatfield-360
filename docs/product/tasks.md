@@ -50,3 +50,20 @@ A task's details are read only for a task the board's latest read listed, in tha
 - **Find a task**: filters by title, number (`12` or `#12`) or project.
 - The board opens on the active stages, grouped by project. **Show done** adds the recent Done column; **Group by project** off lays the stages out across all projects. Both choices stay while the app runs.
 - Click a card, or focus it and press Enter, to read the issue as written; its body is read then. Images aren't loaded and HTML isn't rendered. Previous and next follow the visible cards. Escape returns to the card the details were opened from. _Open on GitHub_ and pull request links open in the browser.
+
+## History
+
+**Board | History** in the Tasks header switches between the board and History. The board stays the default and keeps its scope, filter and toggles. History uses the side panel's scope.
+
+History lists the completed tasks of that scope, newest **updated** first. A task counts as completed when its workflow field is DONE; whether the issue is open or closed doesn't matter. Each row shows the issue number, title, project (when the scope holds several), the first linked pull request and when the issue was last updated. That time is the last update, not the completion time. Rows open the same reader as the board. Previous and next follow History's order, and Escape returns the focus to the row.
+
+Nothing is read until History opens. It then reads the 50 most recently updated DONE issues of each repository in scope, at most four repositories at a time. It reads only repositories the board has confirmed for the signed-in account, and each read confirms the account, access and settings again. The renderer names a session, never a cursor, URL or other repository.
+
+- **Order.** Rows are ordered newest updated first, then by repository and number. A row shows only once every repository with unread pages has been read past its update time, so a later page never places a row above one already shown. One busy project paging on its own can't push a quiet project's tasks out of order.
+- **Show older / Search older.** Each click reads at most 4 more pages per repository and 16 in all, only from the repositories holding the list back. It stops early once 50 new rows (or 25 new matches of the search) show. A read can be cancelled. Nothing is read in the background.
+- **Search.** The search filters the rows already shown as you type: `#123` is that number exactly; bare digits match a number starting with them or the title; other text matches the title or project. Enter or Search older looks further back. The line above the list always says what was searched ("No matches in the 400 newest updated of 1,240"). "No completed task matches" appears only once every repository's completed tasks were read and none failed.
+- **Failures.** A repository that fails stops being waited on. An inline row says how far it was read, with Retry, which confirms access again first. Duplicates from paging are dropped. Tasks moved out of DONE are left out. Tasks updated while History read are counted, and Refresh shows them in place. A page that doesn't advance is a failure, never the end.
+- **Bounds.** History keeps at most 2,000 rows. Reading further lets the newest go, and the list says from which day it starts, with **Back to newest**.
+- **Privacy.** A change of account, access, workflow settings, pins or scope drops everything History read, including the search and an open reader, and it reads again from the newest. Leaving the Tasks view forgets History.
+
+GitHub's search index (`field."Name":DONE`) isn't used: it isn't documented for GraphQL, is capped at 1,000 results and lags behind edits. A title search therefore pages through the DONE list.
