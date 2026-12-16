@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   type StageTasks,
   TASK_LIST_FRESH_MS,
@@ -39,6 +40,10 @@ export const confirmationKey = (confirmation: ListConfirmation): string =>
     confirmation.field.options.map((option) => [option.id, option.name])
   ])
 
+/** A confirmation as the renderer holds it: equal for equal confirmations, revealing nothing. */
+export const confirmationToken = (confirmation: ListConfirmation): string =>
+  createHash('sha256').update(confirmationKey(confirmation)).digest('hex').slice(0, 32)
+
 export type CachedList = {
   /** The confirmation it was read under (confirmationKey). */
   confirmation: string
@@ -68,6 +73,8 @@ export function listUse(
 
 const slot = (repository: string, part: ListPart): string => `${repository.toLowerCase()} ${part}`
 
+const repositoryOf = (key: string): string => key.slice(0, key.lastIndexOf(' '))
+
 /**
  * The lists read for each repository, in memory only. A repository's lists go when its
  * confirmation fails or changes; reads begun before that, or before a newer read of the same list,
@@ -87,6 +94,8 @@ export function taskListCache() {
   return {
     get: (repository: string, part: ListPart): CachedList | undefined =>
       lists.get(slot(repository, part)),
+    /** How many times the repository's lists were dropped: a read under way serves only its own epoch. */
+    epoch: epochOf,
     /** Marks a read's start: hand the ticket back to `store`. */
     begin: (repository: string): { sequence: number; epoch: number } => ({
       sequence: ++sequence,
@@ -115,6 +124,12 @@ export function taskListCache() {
           lists.has(slot(repository, part))
       )
       if (other) drop(repository)
+    },
+    /** Drops the lists of every repository but `repositories`: ones no folder or pin names now. */
+    keepRepositories: (repositories: Iterable<string>): void => {
+      const kept = new Set([...repositories].map((each) => each.toLowerCase()))
+      // A Map visits entries deleted during the loop no more.
+      for (const key of lists.keys()) if (!kept.has(repositoryOf(key))) drop(repositoryOf(key))
     }
   }
 }

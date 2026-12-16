@@ -40,7 +40,8 @@ type TaskBoardState = {
   /** Reads every list from GitHub again. */
   refresh: () => void
   /** Reads the task's issue body, unless held or being read for the same identity. */
-  readDetails: (repository: BoardRepository, task: Task) => void
+  /** Reads a task's details not held yet, or, with `retry`, read again after a failure. */
+  readDetails: (repository: BoardRepository, task: Task, retry?: boolean) => void
   setScope: (scope: TaskScope) => void
   setQuery: (query: string) => void
   setHideDone: (hideDone: boolean) => void
@@ -125,12 +126,12 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
       const { key } = get()
       if (key !== null) read(key, 'all')
     },
-    readDetails: (repository, task) => {
+    readDetails: (repository, task, retry = false) => {
       const identity = detailsIdentity(repository, task)
       const { key, verified } = get()
       if (identity === null || key === null || !verified || repository.status !== 'listed') return
       const held = get().details[identity]
-      if (held !== undefined && held.status !== 'failed') return
+      if (held !== undefined && !(retry && held.status === 'failed')) return
       const request = ++asking
       set({ details: { ...get().details, [identity]: { status: 'reading', request } } })
       const settle = (result: DetailsState): void => {
@@ -143,6 +144,7 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
         .readTaskDetails({
           repository: repository.id,
           number: task.number,
+          confirmation: repository.confirmation,
           viewer: repository.viewer,
           field: repository.field,
           stage: task.stage,

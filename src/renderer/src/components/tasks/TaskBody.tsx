@@ -22,8 +22,11 @@ export function TaskBody({
     identity === null ? undefined : state.details[identity]
   )
   const readDetails = useTaskBoardStore((state) => state.readDetails)
-  // A board read hands new objects for the same task: readDetails reads only an identity not held.
-  useEffect(() => readDetails(repository, entry.task), [repository, entry.task, readDetails])
+  const missing = identity !== null && details === undefined
+  // Read once, when not held: a failure waits for Try again.
+  useEffect(() => {
+    if (missing) readDetails(repository, entry.task)
+  }, [missing, repository, entry.task, readDetails])
   if (details === undefined || details.status === 'reading')
     return (
       <p className="type-hint flex items-center gap-2" role="status">
@@ -42,7 +45,11 @@ export function TaskBody({
           The issue couldn’t be read. {details.message}
         </p>
         {details.status === 'failed' ? (
-          <Button variant="outline" size="sm" onClick={() => readDetails(repository, entry.task)}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => readDetails(repository, entry.task, true)}
+          >
             Try again
           </Button>
         ) : null}

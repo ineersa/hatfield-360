@@ -1,10 +1,29 @@
 import { describe, expect, it } from 'vitest'
-import { githubText } from './github-text'
+import { credentialFreeText, githubText } from './github-text'
 
 // Synthetic values in the shapes real credentials take; none is or was a credential.
 const FAKE_PAT = `ghp_${'A1b2C3d4E5'.repeat(4)}`
 const FAKE_FINE_GRAINED = `github_pat_${'11AAAAAAA0'.repeat(3)}_${'xYz9'.repeat(10)}`
 const FAKE_JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJleGFtcGxlIn0.c2lnbmF0dXJlLWV4YW1wbGU'
+
+describe('credentialFreeText', () => {
+  it('redacts credentials written as headers, variables or settings, keeping the Markdown', () => {
+    expect(
+      credentialFreeText(
+        '## Setup\n\nRun with `GH_TOKEN=abc123def` and send `Authorization: Basic dXNlcjpwYXNz`.\n\n- password: hunter2\n- See [the guide](https://example.com/guide).'
+      )
+    ).toBe(
+      '## Setup\n\nRun with `GH_TOKEN=[redacted]` and send `Authorization: [redacted]`.\n\n- password: [redacted]\n- See [the guide](https://example.com/guide).'
+    )
+    expect(credentialFreeText('Basic dXNlcjpwYXNzd29yZA== in a header')).toBe(
+      'Basic [redacted] in a header'
+    )
+    expect(credentialFreeText('Set `password: hunter2` first')).toBe(
+      'Set `password: [redacted]` first'
+    )
+    expect(credentialFreeText('Fix the login page (#212)')).toBe('Fix the login page (#212)')
+  })
+})
 
 describe('githubText', () => {
   it('replaces token-shaped strings, keeping the words around them', () => {

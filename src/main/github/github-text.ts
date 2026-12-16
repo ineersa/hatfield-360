@@ -38,6 +38,23 @@ export function githubText(text: string): string {
   return clean
 }
 
+/**
+ * A credential written as a setting, variable or header: `password: x`, `GH_TOKEN=x`,
+ * `Authorization: Basic x`. A backtick ends it, so Markdown's code spans stay closed.
+ */
+const SECRET_SETTING =
+  /\b((?:[a-z\d]+[_-])+(?:key|token|secret|password|passwd|pwd|pass)|(?:proxy-)?authorization|password|passwd|pwd|passphrase|secret|apikey|token|cookie)(["']?\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?(`?)[^\s,;`]+/gi
+const BASIC_CREDENTIAL = /\b(basic|digest)\s+(?=[a-z\d+/]*[\d+/=])[a-z\d+/]{8,}={0,2}/gi
+
+/**
+ * {@link githubText}, and credentials written as settings, variables or headers (`GH_TOKEN=x`,
+ * `password: x`, `Authorization: Basic x`) redacted too; Markdown and other text stay as written.
+ */
+export const credentialFreeText = (text: string): string =>
+  githubText(text)
+    .replace(SECRET_SETTING, '$1$2$3[redacted]')
+    .replace(BASIC_CREDENTIAL, '$1 [redacted]')
+
 /** `owner/repo`, as GitHub names repositories. */
 export const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 

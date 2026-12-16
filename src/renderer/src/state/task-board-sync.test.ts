@@ -22,21 +22,32 @@ const base = {
   pinned: false
 }
 const empty = { read: true, tasks: [], total: 0, dropped: 0 }
-const listed = (viewer: string, listedAt = '1970-01-01T00:00:02.000Z'): TaskRepository => ({
+/** A repository listed by `viewer`, under a confirmation of its own unless `confirmation` says. */
+const listed = (
+  viewer: string,
+  listedAt = '1970-01-01T00:00:02.000Z',
+  confirmation = `c-${viewer}`
+): TaskRepository => ({
   ...base,
   status: 'listed',
   viewer,
+  confirmation,
   listedAt,
   expired: false,
   otherOptions: [],
   stages: { TODO: empty, 'IN-PROGRESS': empty, 'CODE-REVIEW': empty, DONE: { ...empty, total: 3 } }
 })
-const failed = (problem: TaskSourceProblem, viewer: string | null): TaskRepository => ({
+const failed = (
+  problem: TaskSourceProblem,
+  viewer: string | null,
+  confirmation = viewer === null ? null : `c-${viewer}`
+): TaskRepository => ({
   ...base,
   status: 'problem',
   problem,
   message: 'gh did not answer within 30 s.',
-  viewer
+  viewer,
+  confirmation
 })
 const earlier: BoardRepository[] = [{ ...listed('alice'), readAt: 1000 }]
 
@@ -59,7 +70,10 @@ describe('syncedRepositories', () => {
       failed('unavailable', null),
       failed('failed', 'alice'),
       failed('signed-out', null),
-      failed('account-changed', null)
+      failed('account-changed', null),
+      // Same account, but read under other settings or another field before it timed out.
+      failed('unavailable', 'alice', 'c-alice-new-field'),
+      failed('unavailable', 'alice', null)
     ])
       expect(syncedRepositories([next], earlier)).toEqual([{ ...next, readAt: null }])
   })
@@ -144,19 +158,23 @@ describe('details', () => {
       detailsIdentity({ ...repository, field: 'Status' }, v1),
       detailsIdentity(repository, { ...v1, stage: 'DONE' }),
       detailsIdentity(repository, { ...v1, updatedAt: '2026-12-14T10:00:00Z' }),
-      detailsIdentity({ ...repository, id: 'acme/other' }, v1)
+      detailsIdentity({ ...repository, id: 'acme/other' }, v1),
+      detailsIdentity(withTodo(listed('ada', undefined, 'c-ada-new-field'), [v1]), v1)
     ]
-    expect(new Set([identity, ...others]).size).toBe(6)
+    expect(new Set([identity, ...others]).size).toBe(7)
     expect(detailsIdentity({ ...failed('unavailable', 'ada'), readAt: null }, v1)).toBe(null)
   })
 
-  it('are kept only for tasks still listed as read, and never after a failure', () => {
+  it('are kept only for tasks still listed as read; a failure stays for Try again', () => {
     const failure: DetailsState = { status: 'failed', message: 'gh couldn’t reach github.com.' }
+    const refused: DetailsState = { status: 'unavailable', message: 'Refresh the board first.' }
     expect(keptDetails({ [identity]: read }, board)).toEqual({ [identity]: read })
     expect(keptDetails({ [identity]: { status: 'reading', request: 1 } }, board)).toEqual({
       [identity]: { status: 'reading', request: 1 }
     })
-    expect(keptDetails({ [identity]: failure }, board)).toEqual({})
+    // Kept, so it isn't read again by itself; one that asked for a board read goes once read.
+    expect(keptDetails({ [identity]: failure }, board)).toEqual({ [identity]: failure })
+    expect(keptDetails({ [identity]: refused }, board)).toEqual({})
     // Updated on GitHub, gone from the board, or listed for another account: let go.
     expect(
       keptDetails({ [identity]: read }, [

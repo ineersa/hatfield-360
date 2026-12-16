@@ -293,7 +293,8 @@ export function TaskBoard(): React.JSX.Element {
   const fresh = listed.flatMap((each) =>
     each.stale === undefined && each.readAt !== null ? [each.readAt] : []
   )
-  const syncedAt = fresh.length === 0 ? null : Math.max(...fresh)
+  // The oldest: a fresh repository doesn't hide an older one's age.
+  const syncedAt = fresh.length === 0 ? null : Math.min(...fresh)
 
   let content: React.ReactNode
   if (workspaceEmpty && verified && repositories.length === 0) return <WelcomeScreen />

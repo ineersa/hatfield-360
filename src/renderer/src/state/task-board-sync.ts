@@ -16,8 +16,8 @@ export type BoardRepository = TaskRepository & { readAt: number | null; stale?: 
 /**
  * The repositories after a read, each listed one with the time its lists were read from GitHub. A
  * repository whose read failed keeps its earlier tasks only when the failure was passing (timeout,
- * rate limit, network) and the read had reached the same account that read them: another
- * account's tasks, or tasks of an account the read couldn't confirm, are never shown.
+ * rate limit, network) and the read had reached the very confirmation they were read under (folder,
+ * settings, pin, account and field): tasks of another or an unconfirmed one are never shown.
  */
 export function syncedRepositories(
   next: readonly TaskRepository[],
@@ -29,8 +29,9 @@ export function syncedRepositories(
     const before = earlier.find((each) => each.id === repository.id)
     if (
       repository.problem === 'unavailable' &&
-      repository.viewer !== null &&
+      repository.confirmation !== null &&
       before?.status === 'listed' &&
+      before.confirmation === repository.confirmation &&
       before.viewer === repository.viewer
     )
       return { ...before, stale: repository.message }
@@ -99,12 +100,13 @@ export function withReadExcerpts(
 }
 
 /**
- * What a task's details were read for: the account and field its repository was listed with, and
- * the task's own identity, stage and version. Any change makes them another read.
+ * What a task's details were read for: the confirmation, account and field its repository was
+ * listed with, and the task's own identity, stage and version. Any change makes them another read.
  */
 export const detailsIdentity = (repository: BoardRepository, task: Task): string | null =>
   repository.status === 'listed'
     ? JSON.stringify([
+        repository.confirmation,
         repository.viewer,
         repository.field,
         taskKey(repository.id, task.number),
@@ -117,9 +119,9 @@ export const detailsIdentity = (repository: BoardRepository, task: Task): string
 export type DetailsState = { status: 'reading'; request: number } | TaskDetailsResult
 
 /**
- * The details worth keeping after the board was read: only those read, or being read, for tasks it
- * still lists for the same account, field and version, so what is held never outgrows the board.
- * A failure goes, to be tried again on opening.
+ * The details worth keeping after the board was read: only those of tasks it still lists for the
+ * same confirmation and version, so what is held never outgrows the board. A failure stays, to be
+ * tried again only when asked; one that asked for the board to be read again goes.
  */
 export function keptDetails(
   details: Readonly<Record<string, DetailsState>>,
@@ -136,8 +138,7 @@ export function keptDetails(
   )
   return Object.fromEntries(
     Object.entries(details).filter(
-      ([identity, state]) =>
-        listed.has(identity) && (state.status === 'read' || state.status === 'reading')
+      ([identity, state]) => listed.has(identity) && state.status !== 'unavailable'
     )
   )
 }

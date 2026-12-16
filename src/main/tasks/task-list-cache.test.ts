@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { TASK_LIST_FRESH_MS } from '../../shared/task-board-api'
 import {
   type CachedList,
   type ListConfirmation,
@@ -22,12 +21,13 @@ const entry: CachedList = { confirmation: KEY, stages: {}, readAt: READ_AT, sequ
 describe('listUse', () => {
   it('reuses a list of the same confirmation while fresh, then shows it expired to read again', () => {
     expect(listUse(entry, KEY, READ_AT, 'none')).toBe('fresh')
-    expect(listUse(entry, KEY, READ_AT + TASK_LIST_FRESH_MS - 1, 'none')).toBe('fresh')
-    expect(listUse(entry, KEY, READ_AT + TASK_LIST_FRESH_MS, 'none')).toBe('expired')
+    // Three minutes: 179 999 ms is fresh, 180 000 ms isn't.
+    expect(listUse(entry, KEY, READ_AT + 179_999, 'none')).toBe('fresh')
+    expect(listUse(entry, KEY, READ_AT + 180_000, 'none')).toBe('expired')
     // A clock gone back can't make a list younger.
     expect(listUse(entry, KEY, READ_AT - 1, 'none')).toBe('expired')
     // The background read takes expired lists from GitHub, never fresh ones.
-    expect(listUse(entry, KEY, READ_AT + TASK_LIST_FRESH_MS, 'expired')).toBe('read')
+    expect(listUse(entry, KEY, READ_AT + 180_000, 'expired')).toBe('read')
     expect(listUse(entry, KEY, READ_AT + 1, 'expired')).toBe('fresh')
     // Refresh reads every list.
     expect(listUse(entry, KEY, READ_AT + 1, 'all')).toBe('read')
@@ -71,6 +71,25 @@ describe('taskListCache', () => {
     expect(cache.get('acme/app', 'done')).toBe(undefined)
     expect(cache.store('acme/app', 'active', underway, list)).toBe(false)
     expect(cache.store('acme/app', 'active', cache.begin('acme/app'), list)).toBe(true)
+  })
+
+  it('moves a dropped repository to a new epoch, so no read under way serves later reads', () => {
+    const cache = taskListCache()
+    const before = cache.epoch('acme/app')
+    cache.drop('Acme/App')
+    expect(cache.epoch('acme/app')).toBe(before + 1)
+    expect(cache.epoch('acme/other')).toBe(0)
+  })
+
+  it('drops the lists of repositories nothing names any more', () => {
+    const cache = taskListCache()
+    cache.store('acme/app', 'active', cache.begin('acme/app'), list)
+    cache.store('acme/gone', 'done', cache.begin('acme/gone'), list)
+    const underway = cache.begin('acme/gone')
+    cache.keepRepositories(['Acme/App'])
+    expect(cache.get('acme/app', 'active')).toBeDefined()
+    expect(cache.get('acme/gone', 'done')).toBe(undefined)
+    expect(cache.store('acme/gone', 'done', underway, list)).toBe(false)
   })
 
   it('drops lists of another confirmation, and the reads under way for it', () => {

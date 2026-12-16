@@ -25,6 +25,7 @@ const repository = (id: string, name: string, todo: Task[], done: Task[]): TaskR
   pinned: false,
   status: 'listed',
   viewer: 'octo',
+  confirmation: 'c-octo',
   listedAt: '2026-12-13T12:00:00Z',
   expired: false,
   otherOptions: [],

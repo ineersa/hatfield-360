@@ -92,6 +92,11 @@ export type TaskRepository = {
       status: 'listed'
       /** The signed-in account that read them. */
       viewer: string
+      /**
+       * What they were read under, as an opaque token: the same only for the same folder, settings,
+       * pin account, signed-in account and field. Task details are asked for under it.
+       */
+      confirmation: string
       stages: Record<WorkflowStage, StageTasks>
       /** ISO time the oldest of its lists was read from GitHub; a reuse doesn't renew it. */
       listedAt: string
@@ -106,6 +111,8 @@ export type TaskRepository = {
       message: string
       /** The signed-in account the read had reached, when it got that far. */
       viewer: string | null
+      /** The confirmation the read had reached (as `listed`'s), when it got that far. */
+      confirmation: string | null
     }
 )
 
@@ -134,12 +141,13 @@ export type TaskBoardRequest = {
 }
 
 /**
- * A task as the board shows it: its repository and number, and the account, field, stage and
- * version it was listed with. Main reads it only for the board's latest confirmation of the same.
+ * A task as the board shows it: its repository and number, and the confirmation, account, field,
+ * stage and version it was listed with. Main reads it only while its latest board lists the same.
  */
 export type TaskDetailsRequest = {
   repository: string
   number: number
+  confirmation: string
   viewer: string
   field: string
   stage: WorkflowStage

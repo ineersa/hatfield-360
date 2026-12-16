@@ -19,12 +19,13 @@ import {
   type WorkflowStage
 } from '../../shared/task-board-api'
 import { findGh, runGh } from '../git/review'
-import { githubText } from '../github/github-text'
+import { credentialFreeText } from '../github/github-text'
 import {
   type ListConfirmation,
   type ListPart,
   type Reread,
   confirmationKey,
+  confirmationToken,
   listUse,
   taskListCache
 } from './task-list-cache'
@@ -151,8 +152,21 @@ function pullRequestOf(value: unknown, host: string): TaskPullRequest | null {
   const page = new RegExp(
     `^https://${host.replace(/\./g, '\\.')}/[\\w.-]+/[\\w.-]+/pull/${number}$`
   )
-  return page.test(url) ? { number, url, state } : null
+  return page.test(url) && credentialFreeText(url) === url ? { number, url, state } : null
 }
+
+/** A GitHub login as GitHub allows them, with nothing in it shaped like a credential. */
+const LOGIN = /^[A-Za-z\d][A-Za-z\d-]{0,38}$/
+
+const safeLogin = (value: unknown): value is string =>
+  text(value) && LOGIN.test(value) && credentialFreeText(value) === value
+
+/** A branch name kept as written: one with hidden characters or a credential's shape isn't shown. */
+const safeBranch = (value: unknown): value is string =>
+  text(value) &&
+  value.length <= 255 &&
+  !/[\p{Cc}\p{Cf}]/u.test(value) &&
+  credentialFreeText(value) === value
 
 /** A repository's https address, for issue links built here rather than taken from an answer. */
 const repositoryUrl = (source: TaskWorkflowSource): string =>
@@ -185,21 +199,21 @@ function taskOf(
   if (!inStage(node['issueFieldValues'], field, stage)) return null
   return {
     number,
-    title: githubText(title),
+    title: credentialFreeText(title),
     excerpt: '',
     url: `${repositoryUrl(source)}/issues/${number}`,
     closed: state === 'CLOSED',
     updatedAt,
     stage,
-    author: isPlainObject(author) && text(author['login']) ? githubText(author['login']) : null,
-    assignees: logins(node['assignees']).map(githubText),
+    author: isPlainObject(author) && safeLogin(author['login']) ? author['login'] : null,
+    assignees: logins(node['assignees']).filter(safeLogin),
     pullRequests: nodesOf(node['closedByPullRequestsReferences']).flatMap((each) => {
       const pullRequest = pullRequestOf(each, source.host)
       return pullRequest === null ? [] : [pullRequest]
     }),
     branches: nodesOf(node['linkedBranches']).flatMap((each) =>
-      isPlainObject(each) && isPlainObject(each['ref']) && text(each['ref']['name'])
-        ? [githubText(each['ref']['name'])]
+      isPlainObject(each) && isPlainObject(each['ref']) && safeBranch(each['ref']['name'])
+        ? [each['ref']['name']]
         : []
     )
   }
@@ -231,7 +245,8 @@ export function parseTasks(
   const data = isPlainObject(value) ? value['data'] : null
   const repository = isPlainObject(data) ? data['repository'] : null
   const viewer = isPlainObject(data) ? data['viewer'] : null
-  if (!isPlainObject(repository) || !isPlainObject(viewer) || !text(viewer['login'])) return null
+  if (!isPlainObject(repository) || !isPlainObject(viewer) || !safeLogin(viewer['login']))
+    return null
   if (!text(repository['nameWithOwner'])) return null
   const stages: Partial<Record<WorkflowStage, StageTasks>> = {}
   for (const stage of LIST_STAGES[part]) {
@@ -250,6 +265,45 @@ export function parseTasks(
     }
   }
   return { viewer: viewer['login'], repository: repository['nameWithOwner'], stages }
+}
+
+type StageLists = Partial<Record<WorkflowStage, StageTasks>>
+
+const stagesOf = (lists: StageLists): [WorkflowStage, StageTasks][] =>
+  WORKFLOW_STAGES.flatMap((stage) => {
+    const tasks = lists[stage]
+    return tasks === undefined ? [] : [[stage, tasks]]
+  })
+
+/**
+ * The stages of lists read at different times with each issue in one stage only: an issue moved
+ * between them stays where its latest version puts it or, for the same version, the list read
+ * last. A stage that loses an issue counts one fewer on GitHub, as it holds one fewer now.
+ */
+export function settledStages(
+  lists: readonly { stages: StageLists; readAt: number }[]
+): StageLists {
+  const where = new Map<number, { stage: WorkflowStage; updatedAt: number; readAt: number }>()
+  for (const list of lists)
+    for (const [stage, { tasks }] of stagesOf(list.stages))
+      for (const task of tasks) {
+        const updatedAt = Date.parse(task.updatedAt)
+        const held = where.get(task.number)
+        if (
+          held === undefined ||
+          updatedAt > held.updatedAt ||
+          (updatedAt === held.updatedAt && list.readAt > held.readAt)
+        )
+          where.set(task.number, { stage, updatedAt, readAt: list.readAt })
+      }
+  const settled: StageLists = {}
+  for (const list of lists)
+    for (const [stage, tasks] of stagesOf(list.stages)) {
+      const kept = tasks.tasks.filter((task) => where.get(task.number)?.stage === stage)
+      const moved = tasks.tasks.length - kept.length
+      settled[stage] = { ...tasks, tasks: kept, total: Math.max(tasks.total - moved, kept.length) }
+    }
+  return settled
 }
 
 const repositoryId = (source: TaskWorkflowSource): string =>
@@ -292,7 +346,8 @@ async function readList(
   const use = listUse(kept, key, Date.now(), reread)
   if (use !== 'read' && kept !== undefined)
     return { stages: kept.stages, readAt: kept.readAt, expired: use === 'expired' }
-  const slot = `${key} ${part}`
+  // A read begun before the lists were dropped serves no read asked after.
+  const slot = JSON.stringify([key, part, cache.epoch(id)])
   const running = reading.get(slot)
   if (running !== undefined) return running
   const read = (async (): Promise<ListRead> => {
@@ -320,8 +375,10 @@ async function readList(
       return problem
     }
     const parsed = parseTasks(run.stdout, field, source, part)
-    if (parsed === null)
+    if (parsed === null) {
+      cache.drop(id)
       return { problem: 'failed', message: 'GitHub answered in a form this app does not know.' }
+    }
     // The tasks are the confirmed account's and repository's: a switch or a redirect isn't mixed in.
     if (parsed.viewer !== confirmation.viewer) {
       cache.drop(id)
@@ -338,30 +395,42 @@ async function readList(
       }
     }
     const readAt = Date.now()
-    cache.store(id, part, ticket, { confirmation: key, stages: parsed.stages, readAt })
-    return { stages: parsed.stages, readAt, expired: false }
+    if (cache.store(id, part, ticket, { confirmation: key, stages: parsed.stages, readAt }))
+      return { stages: parsed.stages, readAt, expired: false }
+    // Dropped or read again meanwhile: what it read is no longer the confirmed list.
+    const newer = cache.get(id, part)
+    return newer !== undefined && newer.confirmation === key
+      ? { stages: newer.stages, readAt: newer.readAt, expired: false }
+      : { problem: 'failed', message: 'The tasks changed while they were read; refresh the board.' }
   })().finally(() => reading.delete(slot))
   reading.set(slot, read)
   return read
 }
 
-/** A repository the board showed listed, with what it was confirmed against: details are read only for these. */
-const confirmed = new Map<string, ListConfirmation>()
+/** The confirmation a repository's read reached: its lists', or a passing failure's after it. */
+type RepositoryRead = { repository: TaskRepository; confirmation: ListConfirmation | null }
 
 async function readRepository(
   configured: Configured,
   name: string,
   request: TaskBoardRequest
-): Promise<{ repository: TaskRepository; confirmation: ListConfirmation | null }> {
+): Promise<RepositoryRead> {
   const { source, root, projects, pinned } = configured
   const id = repositoryId(source)
   const base = { id, name, url: repositoryUrl(source), field: source.field, projects, pinned }
   const problem = (
     found: WorkflowProblem,
-    viewer: string | null
-  ): { repository: TaskRepository; confirmation: null } => ({
-    repository: { ...base, status: 'problem', ...found, viewer },
-    confirmation: null
+    viewer: string | null,
+    reached: ListConfirmation | null = null
+  ): RepositoryRead => ({
+    repository: {
+      ...base,
+      status: 'problem',
+      ...found,
+      viewer,
+      confirmation: reached === null ? null : confirmationToken(reached)
+    },
+    confirmation: reached
   })
   const gh = await findGh(root)
   if (gh === null) {
@@ -400,12 +469,15 @@ async function readRepository(
   const lists = await Promise.all(
     parts.map((part) => readList(gh, confirmation, part, request.reread))
   )
-  const failed = lists.find((list) => 'problem' in list)
-  if (failed !== undefined && 'problem' in failed)
-    return problem(failed, failed.problem === 'account-changed' ? null : viewer)
+  const problems = lists.flatMap((list) => ('problem' in list ? [list] : []))
+  // A passing failure of one list doesn't hide the other's lost access or account.
+  const failed = problems.find((each) => !passing(each)) ?? problems[0]
+  if (failed !== undefined)
+    return passing(failed)
+      ? problem(failed, viewer, confirmation)
+      : problem(failed, failed.problem === 'account-changed' ? null : viewer)
   const read = lists.flatMap((list) => ('problem' in list ? [] : [list]))
-  const stages: Partial<Record<WorkflowStage, StageTasks>> = {}
-  for (const list of read) Object.assign(stages, list.stages)
+  const stages = settledStages(read)
   const { TODO, DONE } = stages
   const inProgress = stages['IN-PROGRESS']
   const codeReview = stages['CODE-REVIEW']
@@ -419,10 +491,11 @@ async function readRepository(
       ...base,
       status: 'listed',
       viewer,
+      confirmation: confirmationToken(confirmation),
       stages: { TODO, 'IN-PROGRESS': inProgress, 'CODE-REVIEW': codeReview, DONE: DONE ?? UNREAD },
       listedAt: new Date(Math.min(...read.map((list) => list.readAt))).toISOString(),
       expired: read.some((list) => list.expired),
-      otherOptions: otherOptions(resolved.field).map(githubText)
+      otherOptions: otherOptions(resolved.field).map(credentialFreeText)
     },
     confirmation
   }
@@ -530,7 +603,8 @@ export async function readTaskBoard(
           status: 'problem',
           problem: 'failed',
           message: 'The tasks couldn’t be read.',
-          viewer: null
+          viewer: null,
+          confirmation: null
         } satisfies TaskRepository,
         confirmation: null
       }
@@ -549,10 +623,19 @@ export async function readTaskBoard(
   }
 }
 
+/** A repository the board last showed listed: what it was confirmed under and the tasks it listed. */
+type Listed = { confirmation: ListConfirmation; token: string; tasks: Set<string> }
+
+const listedTask = (number: number, stage: WorkflowStage, updatedAt: string): string =>
+  `${number} ${stage} ${updatedAt}`
+
+/** The repositories whose tasks' details may be read, as the latest board read listed them. */
+const confirmed = new Map<string, Listed>()
+
 /**
- * Sets what task details may be read for: the repositories the board shows listed, with the
- * confirmation they were read under. One whose read failed only in passing keeps the confirmation
- * it had for the same account, as the board keeps showing its tasks.
+ * Sets what task details may be read for: the tasks of the repositories the board shows listed,
+ * under the confirmation they were read with. One whose read failed in passing under the very same
+ * confirmation keeps what it had, as the board keeps showing those tasks.
  */
 export function rememberConfirmed(
   board: TaskBoard,
@@ -562,22 +645,107 @@ export function rememberConfirmed(
   confirmed.clear()
   for (const repository of board.repositories) {
     const key = repository.id.toLowerCase()
-    const confirmation =
-      repository.status === 'listed'
-        ? confirmations.get(key)
-        : repository.problem === 'unavailable'
-          ? earlier.get(key)
-          : undefined
-    if (confirmation !== undefined && confirmation.viewer === repository.viewer)
-      confirmed.set(key, confirmation)
+    if (repository.status === 'listed') {
+      const confirmation = confirmations.get(key)
+      if (
+        confirmation === undefined ||
+        confirmationToken(confirmation) !== repository.confirmation ||
+        confirmation.viewer !== repository.viewer
+      )
+        continue
+      const tasks = new Set(
+        Object.values(repository.stages).flatMap(({ tasks: listed }) =>
+          listed.map((task) => listedTask(task.number, task.stage, task.updatedAt))
+        )
+      )
+      confirmed.set(key, { confirmation, token: repository.confirmation, tasks })
+    } else if (repository.problem === 'unavailable' && repository.confirmation !== null) {
+      const before = earlier.get(key)
+      if (before?.token === repository.confirmation) confirmed.set(key, before)
+    }
   }
+}
+
+/** Where the board reads from now: the open workspace's folders and the pins held, asked anew each time. */
+export type TaskSources = () => Promise<{
+  folders: readonly string[]
+  pins: readonly PinnedTaskSource[]
+}>
+
+/** Whether a confirmation's source is still one the board reads: its folder's settings, or its pin. */
+async function stillEligible(
+  confirmation: ListConfirmation,
+  sources: TaskSources,
+  home?: string
+): Promise<boolean> {
+  const { folders, pins } = await sources()
+  const { source } = confirmation
+  const same = (other: TaskWorkflowSource): boolean =>
+    other.host === source.host &&
+    other.owner.toLowerCase() === source.owner.toLowerCase() &&
+    other.repo.toLowerCase() === source.repo.toLowerCase() &&
+    other.field === source.field
+  if (confirmation.pinViewer !== null)
+    return pins.some((pin) => pin.viewer === confirmation.pinViewer && same(pin.source))
+  if (!folders.includes(confirmation.root)) return false
+  try {
+    const now = await taskWorkflowSource(confirmation.root, home)
+    return now !== null && same(now)
+  } catch {
+    return false
+  }
+}
+
+let boardsBegun = 0
+let boardRemembered = 0
+
+/**
+ * The board as {@link readTaskBoard} reads it from the sources as they are, then checked against
+ * them as they are once it was read: a repository a pin no longer holds goes, name and all, and one
+ * whose folder left or whose settings changed meanwhile shows as not read. Only the latest board
+ * read begun sets what details may be read for and which repositories' lists are kept.
+ */
+export async function readCheckedTaskBoard(
+  sources: TaskSources,
+  request: TaskBoardRequest,
+  home?: string
+): Promise<TaskBoard> {
+  const begun = ++boardsBegun
+  const { folders, pins } = await sources()
+  const { board, confirmations } = await readTaskBoard(folders, pins, request, home)
+  const pinned = pinnedChecked(board, (await sources()).pins)
+  const repositories = await Promise.all(
+    pinned.repositories.map(async (repository): Promise<TaskRepository> => {
+      const confirmation = confirmations.get(repository.id.toLowerCase())
+      if (confirmation === undefined || (await stillEligible(confirmation, sources, home)))
+        return repository
+      cache.drop(repository.id)
+      confirmations.delete(repository.id.toLowerCase())
+      return {
+        ...repository,
+        status: 'problem',
+        problem: 'failed',
+        message: 'Its settings changed while the tasks were read; refresh the board.',
+        viewer: null,
+        confirmation: null
+      }
+    })
+  )
+  const checked = { ...pinned, repositories }
+  if (begun > boardRemembered) {
+    boardRemembered = begun
+    cache.keepRepositories(repositories.map((repository) => repository.id))
+    rememberConfirmed(checked, confirmations)
+  }
+  return checked
 }
 
 const REFRESH_FIRST = 'Refresh the board, then open the task again.'
 
 /**
  * TASK_DETAILS_QUERY's answer, for the task as the board lists it: the account, repository,
- * number, stage and version must all be the ones it was listed with.
+ * number, stage (as the issue's own field value says, exactly) and version must all be the ones it
+ * was listed with.
  */
 export function parseTaskDetails(
   json: string,
@@ -613,14 +781,15 @@ export function parseTaskDetails(
   if (!text(body) || !text(updatedAt)) return unknown
   if (
     updatedAt !== expected.updatedAt ||
-    !inStage(issue['issueFieldValues'], confirmation.field, expected.stage)
+    workflowStageOf(issue['issueFieldValues'], confirmation.field) !== expected.stage
   )
     return {
       status: 'unavailable',
       message: `The issue changed since it was listed. ${REFRESH_FIRST}`
     }
-  const clean = githubText(body)
-  return { status: 'read', body: clean, excerpt: taskExcerpt(clean) }
+  const clean = credentialFreeText(body)
+  // Markdown reduced to text can join what the body kept apart: the excerpt is checked again.
+  return { status: 'read', body: clean, excerpt: credentialFreeText(taskExcerpt(clean)) }
 }
 
 const ISSUE_NUMBER_LIMIT = 2 ** 31 - 1
@@ -628,65 +797,53 @@ const ISSUE_NUMBER_LIMIT = 2 ** 31 - 1
 /** The request as main checks it: anything else is refused before GitHub is asked. */
 function detailsRequest(request: unknown): TaskDetailsRequest | null {
   if (!isPlainObject(request)) return null
-  const { repository, number, viewer, field, stage, updatedAt } = request
-  if (!text(repository) || !text(viewer) || !text(field) || !text(updatedAt)) return null
+  const { repository, number, confirmation, viewer, field, stage, updatedAt } = request
+  if (!text(repository) || !text(confirmation) || !text(viewer)) return null
+  if (!text(field) || !text(updatedAt)) return null
   if (typeof number !== 'number' || !Number.isSafeInteger(number)) return null
   if (number < 1 || number > ISSUE_NUMBER_LIMIT) return null
   const known = WORKFLOW_STAGES.find((each) => each === stage)
   if (known === undefined) return null
-  return { repository, number, viewer, field, stage: known, updatedAt }
-}
-
-/** Whether a confirmation's source is still one the board reads: its folder's settings, or its pin. */
-async function stillEligible(
-  confirmation: ListConfirmation,
-  folders: readonly string[],
-  pins: readonly PinnedTaskSource[],
-  home?: string
-): Promise<boolean> {
-  const { source } = confirmation
-  const same = (other: TaskWorkflowSource): boolean =>
-    other.host === source.host &&
-    other.owner.toLowerCase() === source.owner.toLowerCase() &&
-    other.repo.toLowerCase() === source.repo.toLowerCase() &&
-    other.field === source.field
-  if (confirmation.pinViewer !== null)
-    return pins.some((pin) => pin.viewer === confirmation.pinViewer && same(pin.source))
-  if (!folders.includes(confirmation.root)) return false
-  try {
-    const now = await taskWorkflowSource(confirmation.root, home)
-    return now !== null && same(now)
-  } catch {
-    return false
-  }
+  return { repository, number, confirmation, viewer, field, stage: known, updatedAt }
 }
 
 /**
- * One listed task's issue body, read-only, for the confirmation the board last read its repository
- * under, and only while its folder or pin still names it. Every failure is said in the app's words.
+ * The latest board read's record of the task asked for: the same repository, confirmation,
+ * account and field, and the task listed in that stage at that version. Null for anything else.
+ */
+function listedFor(asked: TaskDetailsRequest): Listed | null {
+  const entry = confirmed.get(asked.repository.toLowerCase())
+  if (entry === undefined) return null
+  const { confirmation } = entry
+  return entry.token === asked.confirmation &&
+    repositoryId(confirmation.source) === asked.repository &&
+    confirmation.viewer === asked.viewer &&
+    confirmation.source.field === asked.field &&
+    entry.tasks.has(listedTask(asked.number, asked.stage, asked.updatedAt))
+    ? entry
+    : null
+}
+
+/**
+ * One listed task's issue body, read-only: only a task the latest board read listed, under the
+ * confirmation it was listed with, while its folder or pin still names it, both when it is asked
+ * and when GitHub has answered. Every failure is said in the app's words.
  */
 export async function readTaskDetails(
   request: unknown,
-  folders: readonly string[],
-  pins: readonly PinnedTaskSource[],
+  sources: TaskSources,
   home?: string
 ): Promise<TaskDetailsResult> {
   const asked = detailsRequest(request)
   if (asked === null) throw new Error('Invalid task request.')
-  const key = asked.repository.toLowerCase()
-  const confirmation = confirmed.get(key)
-  if (
-    confirmation === undefined ||
-    repositoryId(confirmation.source) !== asked.repository ||
-    confirmation.viewer !== asked.viewer ||
-    confirmation.source.field !== asked.field ||
-    !(await stillEligible(confirmation, folders, pins, home))
-  )
-    return { status: 'unavailable', message: REFRESH_FIRST }
-  const gh = await findGh(confirmation.root)
+  const unavailable = { status: 'unavailable', message: REFRESH_FIRST } as const
+  const listed = listedFor(asked)
+  if (listed === null || !(await stillEligible(listed.confirmation, sources, home)))
+    return unavailable
+  const { source, root } = listed.confirmation
+  const gh = await findGh(root)
   if (gh === null)
     return { status: 'failed', message: 'gh, the GitHub CLI, is not on your shell’s PATH.' }
-  const { source, root } = confirmation
   const run = await runGh(gh, root, [
     'api',
     'graphql',
@@ -702,10 +859,12 @@ export async function readTaskDetails(
     `query=${TASK_DETAILS_QUERY}`
   ])
   if (run.exitCode !== 0) return { status: 'failed', message: ghProblem(run, source.host).message }
-  const details = parseTaskDetails(run.stdout, confirmation, asked)
-  // A board read meanwhile may have confirmed something else, or nothing.
-  const now = confirmed.get(key)
-  return now !== undefined && confirmationKey(now) === confirmationKey(confirmation)
+  const details = parseTaskDetails(run.stdout, listed.confirmation, asked)
+  // A board read, a folder or pin gone or settings changed meanwhile: the answer is no longer the card's.
+  const still = listedFor(asked)
+  return still !== null &&
+    still.token === listed.token &&
+    (await stillEligible(still.confirmation, sources, home))
     ? details
-    : { status: 'unavailable', message: REFRESH_FIRST }
+    : unavailable
 }

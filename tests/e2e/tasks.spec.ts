@@ -152,6 +152,7 @@ test('the Tasks board opens on active work grouped by project, keeps its choices
         const asked = {
           repository: 'acme/app',
           number: 7,
+          confirmation: '0123456789abcdef0123456789abcdef',
           viewer: 'octo',
           field: 'Workflow',
           stage: 'TODO',
