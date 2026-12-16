@@ -135,7 +135,7 @@ export function TaskDetailsDialog({
                     // Each task mounts its own description (the panes are keyed by task).
                     if (node === null || !focusDescription.current) return
                     focusDescription.current = false
-                    node.focus()
+                    node.focus({ preventScroll: true })
                   }}
                   aria-label="Issue description"
                   tabIndex={0}
