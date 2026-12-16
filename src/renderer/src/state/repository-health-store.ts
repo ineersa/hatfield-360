@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import type { RepositoryHealthView } from '../../../shared/repository-health-api'
 import { overviewReads } from '../../../shared/repository-overview'
+import { useDependabotStore } from './dependabot-store'
 import { useGitHubAttentionStore } from './github-attention-store'
 
 type RepositoryHealthState = {
@@ -107,7 +108,8 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
     refreshAll: async () => {
       const opened = session
       await useGitHubAttentionStore.getState().refresh()
-      if (opened === session) await get().refresh()
+      if (opened === session)
+        await Promise.all([get().refresh(), useDependabotStore.getState().refresh()])
     },
     setExpanded: (key) => set({ expanded: key })
   }

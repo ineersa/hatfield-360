@@ -43,7 +43,14 @@ type GitHubAttentionState = {
   /** Shared by both destinations; the filter, search and selection are Attention's own. */
   scope: QueueScope
   filter: ItemFilter
+  /** Show only Dependabot alerts: a view of this window only, never part of what a brief takes. */
+  security: boolean
   query: string
+  /**
+   * Security's own search: it may name a private package or advisory, so it is never the queue's
+   * search, and it lasts only while Security shows (cleared on entering and leaving it).
+   */
+  securityQuery: string
   /** Issues' details by {@link detailsKey}, as read on expanding them; dropped with each view applied. */
   details: Record<string, IssueDetailsResult | 'reading'>
   /** Counts the views applied: details read for an earlier one are dropped when they arrive. */
@@ -95,7 +102,9 @@ type GitHubAttentionState = {
   setDestination: (destination: GitHubDestination) => void
   setScope: (scope: QueueScope) => void
   setFilter: (filter: ItemFilter) => void
+  setSecurity: () => void
   setQuery: (query: string) => void
+  setSecurityQuery: (query: string) => void
   select: (key: string | null) => void
   setExpanded: (key: string | null) => void
   toggleSection: (section: QueueSection) => void
@@ -200,7 +209,9 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     destination: 'attention',
     scope: { kind: 'all' },
     filter: 'all',
+    security: false,
     query: '',
+    securityQuery: '',
     details: {},
     generation: 0,
     selected: null,
@@ -358,10 +369,12 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       return result
     },
     tick: (now) => set({ now }),
-    setDestination: (destination) => set({ destination }),
+    setDestination: (destination) => set({ destination, securityQuery: '' }),
     setScope: (scope) => set({ scope }),
-    setFilter: (filter) => set({ filter }),
+    setFilter: (filter) => set({ filter, security: false, securityQuery: '' }),
+    setSecurity: () => set({ security: true, securityQuery: '' }),
     setQuery: (query) => set({ query }),
+    setSecurityQuery: (securityQuery) => set({ securityQuery }),
     select: (key) => set({ selected: key }),
     setExpanded: (key) => set({ expanded: key, ...(key === null ? {} : { selected: key }) }),
     toggleSection: (section) =>
@@ -372,6 +385,8 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       set((state) => ({
         query: clearQuery ? '' : state.query,
         filter: showAll ? 'all' : state.filter,
+        security: false,
+        securityQuery: '',
         collapsed: { ...state.collapsed, [section]: false },
         selected: key,
         expanded: key,

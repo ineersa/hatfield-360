@@ -23,6 +23,7 @@ import { registerFileTreeIpc } from './ipc/file-tree-ipc'
 import { registerGitHubAttentionIpc } from './ipc/github-attention-ipc'
 import { endAttentionBriefs, registerGitHubBriefIpc } from './ipc/github-brief-ipc'
 import { registerRepositoryHealthIpc } from './ipc/repository-health-ipc'
+import { registerDependabotIpc } from './ipc/dependabot-ipc'
 import { registerKeybindingsIpc } from './ipc/keybindings-ipc'
 import { registerMemorySearchIpc } from './ipc/memory-search-ipc'
 import { registerMailboxIpc } from './ipc/mailbox-ipc'
@@ -76,6 +77,7 @@ void app.whenReady().then(async () => {
   registerGitHubAttentionIpc()
   registerGitHubBriefIpc()
   registerRepositoryHealthIpc()
+  registerDependabotIpc()
   registerAgentIpc()
   registerMemorySearchIpc()
   registerMailboxIpc()

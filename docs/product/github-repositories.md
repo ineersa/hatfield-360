@@ -28,6 +28,10 @@ A repository that is owned or pinned and holds the user's pull requests is one r
 - Attention's own reasons and failing checks are unchanged: the verdict is an extra field of the same read.
 - The details tell an **Actions run** (a check run of a GitHub Actions workflow run), another app's **check**, and a commit **status** apart, and link each only to the Actions run's page or the HEAD commit's page on the account's host, built from ids GitHub gave; a check provider's own link is never used.
 
+## Security
+
+A **Security** column shows each owned or pinned repository's open [Dependabot alerts](github-attention.md#dependabot-alerts), from the same read as Attention's: the count of packages at its most severe level and how many packages have alerts, or why there's nothing to count (_No open alerts_, _Partly read_, _Not enabled_, _No access_, _Unavailable_, _Not read yet_). Contributions say _Not tracked_; archived repositories aren't read. The count opens Attention under Security, scoped to that repository with Security's own search empty (Attention's search is kept for later), with its alerts expanded. It never changes the checks verdict, and isn't counted in the side panel.
+
 ## Freshness and confirmed counts
 
 - Default branches and pull requests are read apart, each with its own sync time shown. A verdict shows _(not confirmed)_, and isn't counted, unless it rests on a recent read that worked:

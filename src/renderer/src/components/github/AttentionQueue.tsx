@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { Fragment, useEffect, useRef } from 'react'
 import { CopyableCommand } from '@/components/git/CopyableCommand'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
+import { refreshWithAlerts } from '@/state/dependabot-store'
 import {
   type QueueSection,
   useAttentionView,
@@ -24,6 +25,8 @@ import type { AttentionSource } from '../../../../shared/github-attention-api'
 import { briefBasis, briefEntries } from '../../../../shared/github-brief'
 import { AttentionBrief, BriefButton } from './AttentionBrief'
 import { AttentionRow } from './AttentionRow'
+import { Notice } from './Notice'
+import { DependabotSection } from './DependabotSection'
 
 const SECTIONS: { section: QueueSection; title: string }[] = [
   { section: 'needs-you', title: 'Needs you' },
@@ -45,28 +48,6 @@ function SectionCount({ entries }: { entries: readonly QueueEntry[] }): React.JS
       {confirmed}
       {unconfirmed > 0 ? ` · ${unconfirmed} unconfirmed` : ''}
     </span>
-  )
-}
-
-export function Notice({
-  tone,
-  children
-}: {
-  tone: 'info' | 'warning' | 'error'
-  children: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <div
-      role="status"
-      className={cn(
-        'flex flex-col gap-2 rounded-banner border px-3 py-2',
-        tone === 'info' && 'border-info-border bg-info-background',
-        tone === 'warning' && 'border-warning-border bg-warning-background',
-        tone === 'error' && 'border-error-border bg-error-background'
-      )}
-    >
-      {children}
-    </div>
   )
 }
 
@@ -227,7 +208,9 @@ export function AttentionQueue(): React.JSX.Element {
   const error = useGitHubAttentionStore((state) => state.error)
   const scope = useGitHubAttentionStore((state) => state.scope)
   const filter = useGitHubAttentionStore((state) => state.filter)
+  const security = useGitHubAttentionStore((state) => state.security)
   const query = useGitHubAttentionStore((state) => state.query)
+  const securityQuery = useGitHubAttentionStore((state) => state.securityQuery)
   const selected = useGitHubAttentionStore((state) => state.selected)
   const expanded = useGitHubAttentionStore((state) => state.expanded)
   const collapsed = useGitHubAttentionStore((state) => state.collapsed)
@@ -318,10 +301,11 @@ export function AttentionQueue(): React.JSX.Element {
     rows.current.get(key)?.focus()
   }
   const onKeyDown = (event: React.KeyboardEvent): void => {
-    // A menu open over the queue (Snooze) has arrow keys of its own.
+    // A menu open over the queue (Snooze) has arrow keys of its own; Dependabot's rows aren't the queue's.
     if (
       event.defaultPrevented ||
-      (event.target instanceof Element && event.target.closest('[role="menu"]') !== null)
+      (event.target instanceof Element &&
+        event.target.closest('[role="menu"], section[aria-label="Dependabot"]') !== null)
     )
       return
     const index = visible.findIndex((entry) => entry.item.key === selected)
@@ -355,21 +339,30 @@ export function AttentionQueue(): React.JSX.Element {
               key={each.filter}
               size="sm"
               variant="outline"
-              aria-pressed={filter === each.filter}
+              aria-pressed={!security && filter === each.filter}
               onClick={() => store().setFilter(each.filter)}
-              className={cn(filter === each.filter && 'bg-selection-inactive')}
+              className={cn(!security && filter === each.filter && 'bg-selection-inactive')}
             >
               {each.label}
             </Button>
           ))}
+          <Button
+            size="sm"
+            variant="outline"
+            aria-pressed={security}
+            onClick={() => store().setSecurity()}
+            className={cn(security && 'bg-selection-inactive')}
+          >
+            Security
+          </Button>
         </ButtonGroup>
-        {view?.status === 'ready' ? <BriefButton onBrief={brief} /> : null}
+        {view?.status === 'ready' && !security ? <BriefButton onBrief={brief} /> : null}
         <Button
           size="sm"
           variant="ghost"
           aria-label="Refresh"
           disabled={refreshing || view?.status === undefined}
-          onClick={() => void store().refresh()}
+          onClick={() => void refreshWithAlerts()}
         >
           <RefreshCw aria-hidden />
         </Button>
@@ -380,10 +373,16 @@ export function AttentionQueue(): React.JSX.Element {
           />
           <Input
             type="search"
-            aria-label="Find a pull request or issue"
-            placeholder="Find a title, repo or #…"
-            value={query}
-            onChange={(event) => store().setQuery(event.target.value)}
+            aria-label={security ? 'Find a Dependabot alert' : 'Find a pull request or issue'}
+            placeholder={
+              security ? 'Find a repo, package or advisory…' : 'Find a title, repo or #…'
+            }
+            value={security ? securityQuery : query}
+            onChange={(event) =>
+              security
+                ? store().setSecurityQuery(event.target.value)
+                : store().setQuery(event.target.value)
+            }
             className="pl-8"
           />
         </label>
@@ -405,125 +404,140 @@ export function AttentionQueue(): React.JSX.Element {
           </Notice>
         )}
         <Unavailable />
-        <AttentionBrief
-          basis={
-            briefRequest === null
-              ? ''
-              : briefBasis(sources, briefEntries(sources, briefRequest, workspace, now).entries)
-          }
-          now={now}
-          present={(key) => sectionOf(key) !== undefined}
-          onBrief={brief}
-          onReveal={reveal}
-        />
-        {sources.map((source) => (
-          <SourceNotices
-            key={`${source.account.host} ${source.account.login}`}
-            source={source}
-            now={now}
-          />
-        ))}
-        {notice === null ? null : (
-          <Notice tone="info">
-            <p>{notice}</p>
-          </Notice>
-        )}
-        {undo === null ? null : (
-          <div
-            role="status"
-            className="flex items-center gap-3 rounded-banner bg-hover px-3 py-1.5"
-          >
-            <p className="min-w-0 flex-1 truncate">
-              {undo.done}: {undo.title}
-            </p>
-            <Button size="xs" variant="outline" onClick={() => void store().undoTriage()}>
-              Undo
-            </Button>
-          </div>
-        )}
-        {view?.status === 'ready' && shownCount === 0 ? (
-          <p className="type-description py-6 text-center">
-            {neverRead
-              ? refreshing
-                ? 'Reading GitHub…'
-                : 'GitHub hasn’t been read yet.'
-              : searching
-                ? `Nothing matches “${query.trim()}”.`
-                : everyItem === 0
-                  ? `No ${things}${unreadIssues ? '; incoming issues haven’t been read yet' : ''}.`
-                  : scope.kind === 'workspace'
-                    ? `No ${things} in this workspace’s repositories.`
-                    : `No ${things} here.`}
-          </p>
-        ) : null}
-        {SECTIONS.map(({ section, title }) => {
-          const entries = groups[section]
-          if (entries.length === 0) return null
-          const shown = open(section)
-          const Chevron = shown ? ChevronDown : ChevronRight
-          return (
-            <section key={section} aria-label={title}>
-              <h2>
-                <button
-                  type="button"
-                  aria-expanded={shown}
-                  disabled={searching}
-                  onClick={() => store().toggleSection(section)}
-                  className="type-section-title flex items-center gap-1.5 rounded-component py-1 pr-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                >
-                  <Chevron
-                    className="size-4 text-muted-foreground"
-                    strokeWidth={1.75}
-                    aria-hidden
-                  />
-                  {title}
-                  <SectionCount entries={entries} />
-                </button>
-              </h2>
-              {shown && section === 'uncertain' ? (
-                <p className="type-description mt-1">
-                  Their repositories have a field holding the task workflow’s stages that isn’t
-                  named as one, or fields that couldn’t all be read. They aren’t counted. Name the
-                  workflow field under Manage sources to sort them.
+        {security ? <DependabotSection only /> : null}
+        {security ? null : (
+          <>
+            <AttentionBrief
+              basis={
+                briefRequest === null
+                  ? ''
+                  : briefBasis(sources, briefEntries(sources, briefRequest, workspace, now).entries)
+              }
+              now={now}
+              present={(key) => sectionOf(key) !== undefined}
+              onBrief={brief}
+              onReveal={reveal}
+            />
+            {sources.map((source) => (
+              <SourceNotices
+                key={`${source.account.host} ${source.account.login}`}
+                source={source}
+                now={now}
+              />
+            ))}
+            {notice === null ? null : (
+              <Notice tone="info">
+                <p>{notice}</p>
+              </Notice>
+            )}
+            {undo === null ? null : (
+              <div
+                role="status"
+                className="flex items-center gap-3 rounded-banner bg-hover px-3 py-1.5"
+              >
+                <p className="min-w-0 flex-1 truncate">
+                  {undo.done}: {undo.title}
                 </p>
-              ) : null}
-              {shown ? (
-                <ul className="mt-1 border-t border-separator">
-                  {entries.map(({ item, account }) => (
-                    <AttentionRow
-                      key={item.key}
-                      account={account}
-                      ref={(element) => {
-                        if (element) rows.current.set(item.key, element)
-                        else rows.current.delete(item.key)
-                      }}
-                      item={item}
-                      quiet={section === 'quiet'}
-                      setAside={section === 'set-aside'}
-                      selected={selected === item.key}
-                      expanded={expanded === item.key}
-                      now={now}
-                      onSelect={() => store().select(item.key)}
-                      onToggle={() => store().setExpanded(expanded === item.key ? null : item.key)}
-                      onTriage={(action) => {
-                        // Focus stays in the list: on the row that came back, else the next row,
-                        // else the one before, else the list itself.
-                        const at = visible.findIndex((entry) => entry.item.key === item.key)
-                        const near = visible[at + 1] ?? visible[at - 1]
-                        void store().triage(
-                          account,
-                          item,
-                          action,
-                          action === 'clear' ? item.key : (near?.item.key ?? null)
-                        )
-                      }}
-                    />
-                  ))}
-                </ul>
-              ) : null}
-            </section>
-          )
-        })}
+                <Button size="xs" variant="outline" onClick={() => void store().undoTriage()}>
+                  Undo
+                </Button>
+              </div>
+            )}
+            {view?.status === 'ready' && shownCount === 0 ? (
+              <p className="type-description py-6 text-center">
+                {neverRead
+                  ? refreshing
+                    ? 'Reading GitHub…'
+                    : 'GitHub hasn’t been read yet.'
+                  : searching
+                    ? `No ${things} match “${query.trim()}”.`
+                    : everyItem === 0
+                      ? `No ${things}${unreadIssues ? '; incoming issues haven’t been read yet' : ''}.`
+                      : scope.kind === 'workspace'
+                        ? `No ${things} in this workspace’s repositories.`
+                        : `No ${things} here.`}
+              </p>
+            ) : null}
+            {SECTIONS.map(({ section, title }) => {
+              const entries = groups[section]
+              // Dependabot alerts are their own kind, between Needs you and Waiting under All.
+              const dependabot =
+                section === 'needs-you' && filter === 'all' ? (
+                  <DependabotSection only={false} />
+                ) : null
+              if (entries.length === 0) return <Fragment key={section}>{dependabot}</Fragment>
+              const shown = open(section)
+              const Chevron = shown ? ChevronDown : ChevronRight
+              return (
+                <Fragment key={section}>
+                  <section aria-label={title}>
+                    <h2>
+                      <button
+                        type="button"
+                        aria-expanded={shown}
+                        disabled={searching}
+                        onClick={() => store().toggleSection(section)}
+                        className="type-section-title flex items-center gap-1.5 rounded-component py-1 pr-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                      >
+                        <Chevron
+                          className="size-4 text-muted-foreground"
+                          strokeWidth={1.75}
+                          aria-hidden
+                        />
+                        {title}
+                        <SectionCount entries={entries} />
+                      </button>
+                    </h2>
+                    {shown && section === 'uncertain' ? (
+                      <p className="type-description mt-1">
+                        Their repositories have a field holding the task workflow’s stages that
+                        isn’t named as one, or fields that couldn’t all be read. They aren’t
+                        counted. Name the workflow field under Manage sources to sort them.
+                      </p>
+                    ) : null}
+                    {shown ? (
+                      <ul className="mt-1 border-t border-separator">
+                        {entries.map(({ item, account }) => (
+                          <AttentionRow
+                            key={item.key}
+                            account={account}
+                            ref={(element) => {
+                              if (element) rows.current.set(item.key, element)
+                              else rows.current.delete(item.key)
+                            }}
+                            item={item}
+                            quiet={section === 'quiet'}
+                            setAside={section === 'set-aside'}
+                            selected={selected === item.key}
+                            expanded={expanded === item.key}
+                            now={now}
+                            onSelect={() => store().select(item.key)}
+                            onToggle={() =>
+                              store().setExpanded(expanded === item.key ? null : item.key)
+                            }
+                            onTriage={(action) => {
+                              // Focus stays in the list: on the row that came back, else the next row,
+                              // else the one before, else the list itself.
+                              const at = visible.findIndex((entry) => entry.item.key === item.key)
+                              const near = visible[at + 1] ?? visible[at - 1]
+                              void store().triage(
+                                account,
+                                item,
+                                action,
+                                action === 'clear' ? item.key : (near?.item.key ?? null)
+                              )
+                            }}
+                          />
+                        ))}
+                      </ul>
+                    ) : null}
+                  </section>
+                  {dependabot}
+                </Fragment>
+              )
+            })}
+          </>
+        )}
       </div>
     </div>
   )
