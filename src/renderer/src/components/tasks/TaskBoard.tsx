@@ -372,6 +372,8 @@ export function TaskBoard(): React.JSX.Element {
         scopeLabel={scopeLabel}
         repositories={repositories}
         verified={verified}
+        boardError={state.error}
+        refreshBoard={refresh}
       />
     )
   if (!verified && state.error === null)

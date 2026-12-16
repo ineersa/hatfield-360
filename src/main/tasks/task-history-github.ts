@@ -62,14 +62,36 @@ export function parseHistoryPage(json: string, confirmation: ListConfirmation): 
     const task = taskOf(node, 'DONE', confirmation.field, confirmation.source)
     return task === null ? [] : [task]
   })
-  return { tasks, nodes: nodes.length, total: totalCount, hasNextPage, endCursor }
+  const times = nodes.flatMap((node) => {
+    const at = isPlainObject(node) ? node['updatedAt'] : null
+    const ms = typeof at === 'string' ? Date.parse(at) : Number.NaN
+    return Number.isNaN(ms) ? [] : [ms]
+  })
+  return {
+    tasks,
+    nodes: nodes.length,
+    oldest: times.length === 0 ? null : Math.min(...times),
+    total: totalCount,
+    hasNextPage,
+    endCursor
+  }
 }
 
 const inScope = (projects: readonly string[], id: string, scope: HistoryScope): boolean =>
   scope.kind === 'tracked' || (scope.kind === 'workspace' ? projects.length > 0 : scope.id === id)
 
-/** A failure that says nothing of the account or its access: that repository may be tried again. */
-const passing = (problem: WorkflowProblem): boolean => problem.problem === 'unavailable'
+/**
+ * A failure that says the account, its access or the settings History was opened under are gone:
+ * History starts over. Any other (timeout, rate limit, an error GitHub didn't explain) fails only
+ * that repository, to be confirmed again by Retry.
+ */
+const ending = (problem: WorkflowProblem): boolean =>
+  problem.problem === 'signed-out' ||
+  problem.problem === 'inaccessible' ||
+  problem.problem === 'account-changed' ||
+  problem.problem === 'no-field' ||
+  problem.problem === 'ambiguous-field' ||
+  problem.problem === 'unsupported-field'
 
 /** The board's confirmation of the source, while it is the very one History was opened under. */
 const confirmationOf = (source: HistorySource): ListConfirmation | null => {
@@ -141,8 +163,8 @@ export function historyGitHub(sources: TaskSources, home?: string): HistorySourc
       ])
       if (run.exitCode !== 0) {
         const problem = ghProblem(run, host)
-        // Lost access or a changed account ends History; a passing failure waits for Retry.
-        return passing(problem) ? problem : 'reset'
+        // Lost access or a changed account ends History; any other failure waits for Retry.
+        return ending(problem) ? 'reset' : problem
       }
       // The board confirmed it again meanwhile under something else: this page isn't History's.
       return confirmationOf(source) !== null ? parseHistoryPage(run.stdout, confirmation) : 'reset'
@@ -155,7 +177,7 @@ export function historyGitHub(sources: TaskSources, home?: string): HistorySourc
       if (gh === null)
         return { problem: 'no-gh', message: 'gh, the GitHub CLI, is not on your shell’s PATH.' }
       const resolved = await resolveWorkflowField(gh, confirmation.root, confirmation.source)
-      if ('problem' in resolved) return passing(resolved) ? resolved : 'reset'
+      if ('problem' in resolved) return ending(resolved) ? 'reset' : resolved
       // The very account, field and options History was opened under, and still the board's.
       const same =
         confirmationKey({ ...confirmation, viewer: resolved.viewer, field: resolved.field }) ===

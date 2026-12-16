@@ -53,19 +53,12 @@ describe('parseHistoryRequest', () => {
     ).toBeNull()
   })
 
-  it('refuses a query that is too long or carries a credential', () => {
+  it('refuses only a query that is too long: any text may be searched for', () => {
     expect(parseHistoryRequest({ kind: 'older', session: 's', query: 'x'.repeat(257) })).toBeNull()
-    expect(
-      parseHistoryRequest({
-        kind: 'older',
-        session: 's',
-        query: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'
-      })
-    ).toBeNull()
-    expect(parseHistoryRequest({ kind: 'older', session: 's', query: 'login bug' })).toEqual({
+    expect(parseHistoryRequest({ kind: 'older', session: 's', query: '?code=' })).toEqual({
       kind: 'older',
       session: 's',
-      query: 'login bug'
+      query: '?code='
     })
   })
 })

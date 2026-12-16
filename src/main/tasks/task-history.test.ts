@@ -30,6 +30,7 @@ const task = (number: number, updatedAt: string): Task => ({
 const page = (tasks: Task[], endCursor: string | null, total = 99): HistoryPage => ({
   tasks,
   nodes: tasks.length,
+  oldest: tasks.length === 0 ? null : Math.min(...tasks.map((each) => Date.parse(each.updatedAt))),
   total,
   hasNextPage: endCursor !== null,
   endCursor
@@ -109,6 +110,15 @@ describe('applyHistoryPage', () => {
     applyHistoryPage(stream, { ...page([task(3, day(20))], 'c1'), nodes: 3 })
 
     expect(stream.dropped).toBe(2)
+  })
+
+  it('reads past issues left out, so a page of them holds no other repository back', () => {
+    const moved = newHistoryStream('o/moved')
+    const other = read('o/other', [task(8, day(25)), task(7, day(10))], 'o1')
+    applyHistoryPage(moved, { ...page([], 'm1'), nodes: 50, oldest: Date.parse(day(20)) })
+
+    expect([moved.state, moved.readMs, moved.dropped]).toEqual(['more', Date.parse(day(20)), 50])
+    expect(shown(releaseHistoryRows([moved, other]))).toEqual(['o/other#8'])
   })
 
   it('fails, rather than ends, on a page that says there is more without a new cursor', () => {

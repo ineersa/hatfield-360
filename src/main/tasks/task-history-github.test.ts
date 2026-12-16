@@ -72,7 +72,9 @@ describe('parseHistoryPage', () => {
       nodes: 2,
       total: 120,
       hasNextPage: true,
-      endCursor: 'Y3Vyc29yOjUw'
+      endCursor: 'Y3Vyc29yOjUw',
+      // Read through the issue left out too.
+      oldest: Date.parse('2026-12-13T04:27:16Z')
     })
     expect(
       read !== 'reset' && 'tasks' in read ? read.tasks.map((task) => task.number) : []

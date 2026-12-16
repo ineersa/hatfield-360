@@ -152,7 +152,9 @@ export function TaskHistory({
   scope,
   scopeLabel,
   repositories,
-  verified
+  verified,
+  boardError,
+  refreshBoard
 }: {
   /** The board's scope key (taskScopeKey); null before one is settled. */
   boardKey: string | null
@@ -161,6 +163,9 @@ export function TaskHistory({
   /** The board's repositories, confirmed for the signed-in account. */
   repositories: readonly BoardRepository[]
   verified: boolean
+  /** Why the board's read failed: History reads only what the board confirmed. */
+  boardError: string | null
+  refreshBoard: () => void
 }): React.JSX.Element {
   const state = useTaskHistoryStore()
   const { open, older, retry, cancel, setQuery, rows, streams, reading, query, trimmed } = state
@@ -280,8 +285,19 @@ export function TaskHistory({
 
   const searching = query.trim() !== ''
   let body: React.ReactNode
+  if (identity === null && boardError !== null)
+    body = (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+        <p className="type-description">
+          {boardError} Completed tasks are read once the board confirms the account.
+        </p>
+        <Button variant="outline" onClick={refreshBoard}>
+          Try again
+        </Button>
+      </div>
+    )
   // Nothing shows for a scope until its first read answered.
-  if ((!current && state.error === null) || reading === 'open')
+  else if ((!current && state.error === null) || reading === 'open')
     body = (
       <div className="flex flex-1 items-center justify-center gap-2 p-8">
         <Spinner aria-hidden />

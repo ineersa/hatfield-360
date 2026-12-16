@@ -28,6 +28,8 @@ export type HistoryPage = {
   tasks: Task[]
   /** Issues the page held, shown or not. */
   nodes: number
+  /** The oldest update time (ms) of the issues the page held, shown or not; null with none. */
+  oldest: number | null
   total: number
   hasNextPage: boolean
   endCursor: string | null
@@ -95,6 +97,9 @@ export function applyHistoryPage(stream: HistoryStreamState, page: HistoryPage):
     stream.held.push(task)
     oldest = oldest === null ? updated : Math.min(oldest, updated)
   }
+  // Issues read but left out were read too: the stream is read past them all the same.
+  if (page.oldest !== null && (before === null || page.oldest <= before))
+    oldest = oldest === null ? page.oldest : Math.min(oldest, page.oldest)
   stream.readMs = oldest
   stream.dropped += page.nodes - page.tasks.length
   stream.total = Math.max(page.total, stream.shown + stream.held.length)
@@ -185,7 +190,8 @@ export type HistoryRead = HistoryPage | WorkflowProblem | 'reset'
 /**
  * One bounded step of History: reads the repositories historyReadTargets names, round by round,
  * until `enough` says the rows shown suffice, the step's pages are spent or it is cancelled. With
- * `firstPages` it reads only repositories not read yet. Null when a read said to start over.
+ * `firstPages` it reads the first page of every repository not read yet, HISTORY_READS at a time:
+ * no row can show before each one was read once. Null when a read said to start over.
  */
 export async function runHistoryStep(
   streams: readonly HistoryStreamState[],
@@ -197,10 +203,15 @@ export async function runHistoryStep(
   const rows: HistoryRow[] = []
   while (!cancelled()) {
     const byId = new Map(streams.map((stream) => [stream.repository, stream]))
-    const targets = historyReadTargets(streams, use).flatMap((id) => {
-      const stream = byId.get(id)
-      return stream === undefined || (options.firstPages && stream.cursor !== null) ? [] : [stream]
-    })
+    const targets = options.firstPages
+      ? streams
+          .filter((stream) => stream.state === 'more' && !use.pages.has(stream.repository))
+          .filter((stream) => stream.cursor === null && stream.readMs === null)
+          .slice(0, HISTORY_READS)
+      : historyReadTargets(streams, use).flatMap((id) => {
+          const stream = byId.get(id)
+          return stream === undefined ? [] : [stream]
+        })
     if (targets.length === 0) break
     const results = await Promise.all(targets.map(read))
     if (results.includes('reset')) return null

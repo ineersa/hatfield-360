@@ -15,7 +15,6 @@ import {
   type HistoryScope,
   type HistoryStream
 } from '../../shared/task-history-api'
-import { githubText } from '../github/github-text'
 import {
   type HistoryRead,
   type HistoryStreamState,
@@ -113,10 +112,8 @@ export function parseHistoryRequest(value: unknown): HistoryRequest | null {
   if (typeof session !== 'string' || session.length > 64) return null
   if (kind === 'older') {
     const query = value['query']
-    // The query only decides when to stop; it never goes to GitHub, but a credential stays out anyway.
-    return typeof query === 'string' &&
-      query.length <= HISTORY_QUERY_MAX &&
-      githubText(query) === query
+    // The query only decides when to stop: it never goes to GitHub, a log or a cache.
+    return typeof query === 'string' && query.length <= HISTORY_QUERY_MAX
       ? { kind, session, query }
       : null
   }
