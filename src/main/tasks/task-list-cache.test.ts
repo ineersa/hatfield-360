@@ -92,6 +92,20 @@ describe('taskListCache', () => {
     expect(cache.store('acme/gone', 'done', underway, list)).toBe(false)
   })
 
+  it('drops every list on clear, and every read under way, whatever epoch its repository was at', () => {
+    const cache = taskListCache()
+    cache.drop('acme/dropped')
+    cache.store('acme/app', 'active', cache.begin('acme/app'), list)
+    const dropped = cache.begin('acme/dropped')
+    const unseen = cache.begin('acme/unseen')
+    cache.clear()
+    cache.drop('acme/unseen')
+    expect(cache.get('acme/app', 'active')).toBe(undefined)
+    expect(cache.store('acme/dropped', 'active', dropped, list)).toBe(false)
+    expect(cache.store('acme/unseen', 'active', unseen, list)).toBe(false)
+    expect(cache.store('acme/app', 'active', cache.begin('acme/app'), list)).toBe(true)
+  })
+
   it('drops lists of another confirmation, and the reads under way for it', () => {
     const cache = taskListCache()
     cache.store('acme/app', 'active', cache.begin('acme/app'), list)

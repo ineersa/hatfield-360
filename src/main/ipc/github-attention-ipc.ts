@@ -6,15 +6,21 @@ import {
   refreshAttention,
   triageAttention
 } from '../github/attention-store'
+import { whileFeatureOn } from '../settings/feature-switch'
 import { handleTrusted } from './trusted-ipc'
 
-/** An unexpected failure is reported in fixed words: its own message could quote paths or content. */
+/**
+ * Refused while GitHub is off. An unexpected failure is reported in fixed words: its own message
+ * could quote paths or content.
+ */
 const fixedFailure =
   <T>(work: () => Promise<T>, message: string): (() => Promise<T>) =>
   () =>
-    work().catch(() => {
-      throw new Error(message)
-    })
+    whileFeatureOn('github', () =>
+      work().catch(() => {
+        throw new Error(message)
+      })
+    )
 
 export function registerGitHubAttentionIpc(): void {
   handleTrusted(

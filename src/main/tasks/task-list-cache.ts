@@ -84,10 +84,12 @@ export function taskListCache() {
   const lists = new Map<string, CachedList>()
   /** Bumped per repository whenever its lists are dropped. */
   const epochs = new Map<string, number>()
+  /** Above every epoch handed out before the whole cache was last dropped. */
+  let base = 0
   let sequence = 0
-  const epochOf = (repository: string): number => epochs.get(repository.toLowerCase()) ?? 0
+  const epochOf = (repository: string): number => base + (epochs.get(repository.toLowerCase()) ?? 0)
   const drop = (repository: string): void => {
-    epochs.set(repository.toLowerCase(), epochOf(repository) + 1)
+    epochs.set(repository.toLowerCase(), (epochs.get(repository.toLowerCase()) ?? 0) + 1)
     lists.delete(slot(repository, 'active'))
     lists.delete(slot(repository, 'done'))
   }
@@ -116,6 +118,12 @@ export function taskListCache() {
     },
     /** Drops the repository's lists, and the writes of reads under way. */
     drop,
+    /** Drops every list, and the writes of every read under way. */
+    clear: (): void => {
+      base += Math.max(0, ...epochs.values()) + 1
+      epochs.clear()
+      lists.clear()
+    },
     /** Drops the repository's lists, and reads under way, when read under another confirmation. */
     keepOnly: (repository: string, confirmation: string): void => {
       const other = (['active', 'done'] as const).some(

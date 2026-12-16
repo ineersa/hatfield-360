@@ -48,6 +48,10 @@ export type Settings = {
   'memory.librarianTimeoutSeconds': number
   /** The environment variable holding Librarian's bearer token; empty for an anonymous server. */
   'memory.librarianTokenVariable': string
+  /** Off removes the Tasks view: nothing reads task boards, history or task details. */
+  'tasks.enabled': boolean
+  /** Off removes the GitHub view: Attention, Repositories, Dependabot alerts and Brief me. */
+  'github.enabled': boolean
   'notifications.agentSounds': boolean
   'notifications.completedSound': AgentSound
   'notifications.needsInputSound': AgentSound
@@ -166,6 +170,8 @@ export const DEFAULT_SETTINGS: Settings = {
   'memory.librarianUrl': 'http://127.0.0.1:8093/_mcp',
   'memory.librarianTimeoutSeconds': 30,
   'memory.librarianTokenVariable': '',
+  'tasks.enabled': true,
+  'github.enabled': true,
   'notifications.agentSounds': true,
   'notifications.completedSound': 'chime',
   'notifications.needsInputSound': 'double-ring',

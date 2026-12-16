@@ -1,6 +1,10 @@
 import { create } from 'zustand'
+import { useSettingsStore } from '@/state/settings-store'
+import type { Settings } from '../../../shared/settings-api'
 import {
   DEFAULT_SHELL_LAYOUT,
+  viewEnabled,
+  viewSwitchable,
   type ShellLayout,
   type ShellViewId,
   SIDE_PANEL_WIDTH_RANGE,
@@ -34,6 +38,8 @@ type ShellLayoutState = {
   /** Shows the view with its side panel open, whatever was shown before. */
   showPanel: (view: ShellViewId) => void
   hidePanel: (view: ShellViewId) => void
+  /** Settings turned the view off: Agents shows in its place, every panel as it was. */
+  leaveView: (view: ShellViewId) => void
   setPanelWidth: (view: ShellViewId, width: number) => void
   setNotificationsWidth: (width: number) => void
   setChatWidth: (width: number) => void
@@ -58,6 +64,12 @@ const savedPart = ({
   commitMessageHeight
 })
 
+const saveLayout = (state: ShellLayout): void => {
+  window.desktop.saveShellLayout(savedPart(state)).catch((error: unknown) => {
+    console.error('Saving the layout failed:', error)
+  })
+}
+
 export const useShellLayoutStore = create<ShellLayoutState>((set, get) => ({
   ...DEFAULT_SHELL_LAYOUT,
   loaded: false,
@@ -65,6 +77,7 @@ export const useShellLayoutStore = create<ShellLayoutState>((set, get) => ({
   connect: () => {
     let connected = true
     let unsubscribe: (() => void) | null = null
+    let restored: ShellViewId | null = null
     const follow = (): void => {
       // Main batches the writes, so every change can go straight there and survives a quick quit.
       unsubscribe = useShellLayoutStore.subscribe((state, previous) => {
@@ -76,22 +89,25 @@ export const useShellLayoutStore = create<ShellLayoutState>((set, get) => ({
           state.commitMessageHeight === previous.commitMessageHeight
         )
           return
-        window.desktop.saveShellLayout(savedPart(state)).catch((error: unknown) => {
-          console.error('Saving the layout failed:', error)
-        })
+        saveLayout(state)
       })
     }
     window.desktop
       .getShellLayout()
       .then((layout) => {
-        if (connected) set({ ...savedPart(layout), loaded: true })
+        if (!connected) return
+        restored = layout.activeView
+        set({ ...savedPart(layout), loaded: true })
       })
       .catch((error: unknown) => {
         console.error('Loading the saved layout failed:', error)
         if (connected) set({ loaded: true })
       })
       .finally(() => {
-        if (connected && get().loaded) follow()
+        if (!connected || !get().loaded) return
+        follow()
+        // A view left as the layout loaded, being turned off in Settings, stays left.
+        if (restored !== null && get().activeView !== restored) saveLayout(get())
       })
     return () => {
       connected = false
@@ -124,6 +140,10 @@ export const useShellLayoutStore = create<ShellLayoutState>((set, get) => ({
     set((state) => ({
       panels: { ...state.panels, [view]: { ...state.panels[view], collapsed: true } }
     })),
+  leaveView: (view) => {
+    // Nothing changes for another view: its subscribers hear nothing.
+    if (get().activeView === view) set({ activeView: 'agents' })
+  },
   setPanelWidth: (view, width) => {
     set((state) => ({
       panels: { ...state.panels, [view]: { ...state.panels[view], width: clampWidth(width) } }
@@ -139,4 +159,24 @@ export const useShellLayoutStore = create<ShellLayoutState>((set, get) => ({
 export function editorViewShown(): boolean {
   const { activeView, settingsOpen } = useShellLayoutStore.getState()
   return !settingsOpen && (activeView === 'files' || activeView === 'search')
+}
+
+/** Whether the view may show: one Settings can turn off only once the user's settings say it is on. */
+export const viewAvailable = (view: ShellViewId, loaded: boolean, values: Settings): boolean =>
+  (loaded || !viewSwitchable(view)) && viewEnabled(values, view)
+
+/** The view on screen: Agents stands in for one that isn't available. */
+export function useShownView(): ShellViewId {
+  const activeView = useShellLayoutStore((state) => state.activeView)
+  const available = useSettingsStore((state) =>
+    viewAvailable(activeView, state.loaded, state.values)
+  )
+  return available ? activeView : 'agents'
+}
+
+/** {@link useShownView} outside React. */
+export function shownView(): ShellViewId {
+  const { activeView } = useShellLayoutStore.getState()
+  const { loaded, values } = useSettingsStore.getState()
+  return viewAvailable(activeView, loaded, values) ? activeView : 'agents'
 }

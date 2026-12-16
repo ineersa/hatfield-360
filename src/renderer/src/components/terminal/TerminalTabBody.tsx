@@ -11,7 +11,7 @@ import { useKeymapStore } from '@/state/keymap-store'
 import { useTerminalStore, type TerminalTab } from '@/state/terminal-store'
 import { clearExited, startPaneShell, type PaneShell } from './pane-shell'
 import { useAgentSessionStore } from '@/state/agent-session-store'
-import { fulfilTaskLaunch } from '@/state/task-terminal-link-store'
+import { fulfilTaskLaunch, taskLaunchPending } from '@/state/task-terminal-link-store'
 import {
   currentGpuAcceleration,
   currentTerminalOptions,
@@ -134,7 +134,9 @@ export function TerminalTabBody({
           Boolean(saved) || Boolean(agent && 'recent' in agent.target),
           saved?.agent?.provider === 'hatfield' ? { first: mountedActive.current } : undefined,
           () => restart(pane, agent),
-          taskLaunch === undefined ? undefined : () => fulfilTaskLaunch(taskLaunch, undefined)
+          taskLaunch === undefined ? undefined : () => fulfilTaskLaunch(taskLaunch, undefined),
+          // A task's Start agent dropped while its tab waited to start (Tasks turned off) starts nothing.
+          taskLaunch === undefined ? undefined : () => taskLaunchPending(taskLaunch)
         )
       )
       checkpoint()

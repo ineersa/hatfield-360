@@ -22,6 +22,7 @@ import { isPlainObject } from '../../shared/plain-object'
 import { projectRepositories } from '../../shared/project-repositories'
 import { writeFileAtomic } from '../files/atomic-write'
 import { findGh, originOnGitHub, runGh } from '../git/review'
+import { featureBoundary, featureRun, ofThisRun } from '../settings/feature-context'
 import { worktreeStore } from '../git/worktree-store'
 import type { PinnedTaskSource } from '../tasks/task-board'
 import { taskWorkflowSource } from '../tasks/task-workflow'
@@ -339,6 +340,8 @@ async function refreshIssues(gh: string, account: GitHubAccount): Promise<void> 
       workspaceFields,
       new Date().toISOString()
     )
+    // Turned off meanwhile, GitHub keeps what it had.
+    featureBoundary()
     // Pins may have changed while it read: the state is taken again.
     const state = stateFor(states, account)
     if ('failed' in read) {
@@ -377,6 +380,7 @@ async function refreshPullRequests(gh: string, account: GitHubAccount): Promise<
       `q=${ATTENTION_SEARCH}`,
       ...(after === null ? [] : ['-f', `after=${after}`])
     ])
+    featureBoundary()
     if (run.exitCode !== 0 || run.timedOut) {
       problems.set(accountKey(account), problemOf(run))
       return
@@ -394,8 +398,9 @@ async function refreshPullRequests(gh: string, account: GitHubAccount): Promise<
     problems.set(accountKey(account), { kind: 'failed', message: UNKNOWN_ANSWER })
     return
   }
-  problems.delete(accountKey(account))
   const states = await load()
+  featureBoundary()
+  problems.delete(accountKey(account))
   states.set(accountKey(account), {
     ...stateFor(states, account),
     syncedAt: new Date().toISOString(),
@@ -408,6 +413,7 @@ async function refreshAccount(gh: string, account: GitHubAccount): Promise<void>
   await refreshPullRequests(gh, account)
   await refreshIssues(gh, account)
   const states = await load()
+  featureBoundary()
   const state = states.get(accountKey(account))
   if (state === undefined) return
   pruneTriage(state)
@@ -419,7 +425,8 @@ async function refreshAccount(gh: string, account: GitHubAccount): Promise<void>
  * A refresh under way is waited for, so this never answers with less than it will have read.
  */
 export async function readAttention(): Promise<AttentionView> {
-  await Promise.allSettled(refreshing.values())
+  // Only this run's refreshes: one begun before GitHub was turned off is never waited on.
+  await Promise.allSettled(ofThisRun(refreshing))
   const gh = await findGh(homedir())
   if (gh === null) return { status: 'no-gh' }
   const signedIn = await signedInAccounts(gh)
@@ -441,7 +448,8 @@ export async function refreshAttention(): Promise<AttentionView> {
   if (gh !== null && Array.isArray(signedIn))
     await Promise.all(
       signedIn.map((account) => {
-        const key = accountKey(account)
+        // Only a refresh of this same GitHub run is joined: not one begun before GitHub was turned off.
+        const key = `${featureRun()} ${accountKey(account)}`
         const running =
           refreshing.get(key) ?? refreshAccount(gh, account).finally(() => refreshing.delete(key))
         refreshing.set(key, running)
@@ -487,6 +495,7 @@ export async function triageAttention(request: unknown): Promise<TriageResult> {
   const account = { host, login }
   if ((await confirmedGh(account)) === null) return { status: 'unavailable' }
   const states = await load()
+  featureBoundary()
   const state = states.get(accountKey(account))
   const item = state === undefined ? undefined : listedItem(state, key)
   if (!state || !item) return { status: 'unavailable' }
@@ -521,6 +530,7 @@ export async function pinRepository(request: unknown, pinned: boolean): Promise<
     return { status: 'invalid', message: problem ?? 'Name the repository as owner/repo.' }
   if ((await confirmedGh(account)) === null) return { status: 'unavailable' }
   const states = await load()
+  featureBoundary()
   const state = stateFor(states, account)
   const others = state.pins.filter(
     (pin) => pin.repository.toLowerCase() !== repository.toLowerCase()
@@ -576,7 +586,8 @@ export type HealthTargets =
  * is signed in; what discovery last found is reused.
  */
 export async function healthTargets(): Promise<HealthTargets> {
-  await Promise.allSettled(refreshing.values())
+  // Only this run's refreshes: one begun before GitHub was turned off is never waited on.
+  await Promise.allSettled(ofThisRun(refreshing))
   const gh = await findGh(homedir())
   if (gh === null) return { status: 'no-gh' }
   const signedIn = await signedInAccounts(gh)

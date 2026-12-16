@@ -6,6 +6,7 @@ import type {
   PullRequestList,
   RepositoryReview
 } from '../../shared/review-api'
+import { featureBoundary } from '../settings/feature-context'
 import { findOnShellPath } from '../terminal/shell-lookup'
 import { terminalEnvironment } from '../terminal/terminal-environment'
 import { query } from './source-control'
@@ -100,10 +101,12 @@ export type GhRun = { exitCode: number | null; stdout: string; stderr: string; t
 
 /**
  * Runs the user's `gh` in `root`, as their shell would find it, with `input` on its stdin; its
- * output is only read here.
+ * output is only read here. Rejects, starting nothing, for work of a feature turned off meanwhile.
  */
 export function runGh(gh: string, root: string, args: string[], input?: string): Promise<GhRun> {
   return new Promise((resolve) => {
+    // Work for a feature turned off since it began starts no further gh.
+    featureBoundary()
     const child = spawn(gh, args, {
       cwd: root,
       stdio: ['pipe', 'pipe', 'pipe'],

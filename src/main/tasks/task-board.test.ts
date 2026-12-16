@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { DEFAULT_SETTINGS } from '../../shared/settings-api'
 import type { Task, TaskRepository } from '../../shared/task-board-api'
+import { featureRevisions, runForFeature } from '../settings/feature-context'
 import {
   parseTaskDetails,
   parseTasks,
@@ -592,6 +594,27 @@ describe('readTaskDetails', () => {
       expect(serialized).not.toContain('hatfield-360')
       expect(confirmed).toBe(0)
     }
+  })
+
+  it('changes no list for a board read of a Tasks run turned off since it began, even once back on', async () => {
+    settings('ineersa/hatfield-360')
+    featureRevisions.saw(DEFAULT_SETTINGS)
+    let release: (() => void) | undefined
+    const paused = new Promise<void>((resolve) => (release = resolve))
+    // Its folder left meanwhile: a current read would drop the repository's lists.
+    const late = runForFeature('tasks', async () => {
+      await paused
+      return stillNamed(
+        { repositories: [listed], unconfigured: [], readAt: '2026-12-13T12:00:00Z' },
+        new Map([['ineersa/hatfield-360', confirmation]]),
+        { folders: [], pins: [] },
+        home
+      )
+    })
+    featureRevisions.saw({ ...DEFAULT_SETTINGS, 'tasks.enabled': false })
+    featureRevisions.saw(DEFAULT_SETTINGS)
+    release?.()
+    await expect(late).rejects.toThrow('Tasks is turned off in Settings.')
   })
 
   it('forgets every listing once a board read finds nothing named', async () => {

@@ -130,6 +130,8 @@ export const detailsKey = (account: GitHubAccount, key: string): string =>
 /** View requests in the order they were made, and the latest whose answer is shown. */
 let issued = 0
 let applied = 0
+/** Counts refreshes asked for: only the latest one's end clears `refreshing`. */
+let refreshes = 0
 
 const DONE: Record<Exclude<TriageAction, 'clear'>, string> = {
   reviewed: 'Marked reviewed',
@@ -235,6 +237,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       session++
       set({
         view: null,
+        refreshing: false,
         error: null,
         notice: null,
         selected: null,
@@ -268,11 +271,14 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       void request(() => window.desktop.readAttention())
     },
     refresh: async () => {
+      const mine = ++refreshes
+      const opened = session
       set({ refreshing: true })
       try {
         await request(() => window.desktop.refreshAttention())
       } finally {
-        set({ refreshing: false })
+        // Only the latest refresh of this opening ends it: closing ended any before.
+        if (mine === refreshes && opened === session) set({ refreshing: false })
       }
     },
     triage: async (account, item, action, focusAfter) => {
@@ -364,7 +370,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       if (result.status === 'done') {
         // An unpinned repository's issues are gone from what main keeps: show that before reading.
         await request(() => window.desktop.readAttention())
-        void get().refresh()
+        if (opened === session) void get().refresh()
       }
       return result
     },

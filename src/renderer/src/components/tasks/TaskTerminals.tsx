@@ -25,8 +25,10 @@ import type { BoardRepository } from '@/state/task-board-sync'
 import { useTaskBoardStore } from '@/state/task-board-store'
 import {
   beginTaskLaunch,
+  launchStillWanted,
   linkOf,
   linkTask,
+  taskLaunchEpoch,
   unlinkTerminal,
   useTaskTerminalLinkStore
 } from '@/state/task-terminal-link-store'
@@ -219,7 +221,10 @@ async function startAgent(
   provider: AgentProvider,
   destination: TaskDestination
 ): Promise<void> {
+  const asked = taskLaunchEpoch()
   const fresh = await window.desktop.taskDestinations(task.repository).catch(() => null)
+  // Tasks turned off meanwhile, even if back on: nothing starts, and nothing needs saying.
+  if (!launchStillWanted(asked)) return
   const board = useTaskBoardStore.getState()
   if (!board.verified || taskAccess(task, board.repositories) !== 'confirmed') {
     notify({ severity: 'warning', title: 'The task is no longer confirmed for this account' })
