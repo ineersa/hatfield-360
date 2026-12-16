@@ -3,7 +3,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import type { TaskRepository } from '../../shared/task-board-api'
-import { parseTasks, pinnedChecked, readTaskBoard, taskExcerpt } from './task-board'
+import {
+  parseTaskDetails,
+  parseTasks,
+  pinnedChecked,
+  readTaskBoard,
+  readTaskDetails,
+  rememberConfirmed,
+  taskExcerpt
+} from './task-board'
+import type { ListConfirmation } from './task-list-cache'
 import type { WorkflowField } from './task-workflow'
 
 const SOURCE = {
@@ -34,11 +43,10 @@ const status = (optionId: string, name: string) => ({
   ]
 })
 
-/** An issue node as TASKS_QUERY's answer holds it. */
+/** An issue node as a list query's answer holds it: no body. */
 const issue = (number: number, values: object, extra: object = {}) => ({
   number,
   title: `Issue ${number}`,
-  body: '## Outcome\n\nKeep the agent prefix.',
   state: 'OPEN',
   updatedAt: '2026-12-13T04:27:16Z',
   author: { login: 'ineersa' },
@@ -57,6 +65,7 @@ describe('parseTasks', () => {
       data: {
         viewer: { login: 'octo' },
         repository: {
+          nameWithOwner: 'ineersa/hatfield-360',
           todo: empty,
           inProgress: { totalCount: 0, nodes: [] },
           codeReview: {
@@ -83,28 +92,24 @@ describe('parseTasks', () => {
               })
             ]
           },
-          done: {
-            totalCount: 92,
-            nodes: [
-              issue(56, status('IFSSO_done', 'DONE')),
-              // Moved to review after the filter chose it: left for the next read.
-              issue(57, status('IFSSO_review', 'CODE-REVIEW'))
-            ]
-          }
+          // Done isn't asked with the active stages: it is ignored here.
+          done: { totalCount: 1, nodes: [issue(56, status('IFSSO_done', 'DONE'))] }
         }
       }
     }
-    const read = parseTasks(JSON.stringify(answer), FIELD, SOURCE)
+    const read = parseTasks(JSON.stringify(answer), FIELD, SOURCE, 'active')
     expect(read?.viewer).toBe('octo')
+    expect(read?.repository).toBe('ineersa/hatfield-360')
+    expect(Object.keys(read?.stages ?? {})).toEqual(['TODO', 'IN-PROGRESS', 'CODE-REVIEW'])
     expect(read?.stages['CODE-REVIEW']).toEqual({
+      read: true,
       total: 1,
       dropped: 0,
       tasks: [
         {
           number: 212,
           title: 'Issue 212',
-          body: '## Outcome\n\nKeep the agent prefix.',
-          excerpt: 'Keep the agent prefix.',
+          excerpt: '',
           url: 'https://github.com/ineersa/hatfield-360/issues/212',
           closed: true,
           updatedAt: '2026-12-13T04:27:16Z',
@@ -118,8 +123,28 @@ describe('parseTasks', () => {
         }
       ]
     })
-    expect(read?.stages.DONE).toMatchObject({ total: 92, dropped: 1 })
-    expect(read?.stages.DONE.tasks.map((task) => task.number)).toEqual([56])
+  })
+
+  it('reads recent Done on its own, leaving out an issue moved since the filter chose it', () => {
+    const answer = {
+      data: {
+        viewer: { login: 'octo' },
+        repository: {
+          nameWithOwner: 'ineersa/hatfield-360',
+          done: {
+            totalCount: 92,
+            nodes: [
+              issue(56, status('IFSSO_done', 'DONE')),
+              issue(57, status('IFSSO_review', 'CODE-REVIEW'))
+            ]
+          }
+        }
+      }
+    }
+    const read = parseTasks(JSON.stringify(answer), FIELD, SOURCE, 'done')
+    expect(Object.keys(read?.stages ?? {})).toEqual(['DONE'])
+    expect(read?.stages.DONE).toMatchObject({ read: true, total: 92, dropped: 1 })
+    expect(read?.stages.DONE?.tasks.map((task) => task.number)).toEqual([56])
   })
 
   it('keeps an issue whose field value lies beyond the values read, and redacts secrets in what it shows', () => {
@@ -139,28 +164,27 @@ describe('parseTasks', () => {
       data: {
         viewer: { login: 'octo' },
         repository: {
+          nameWithOwner: 'ineersa/hatfield-360',
           todo: {
             totalCount: 1,
             nodes: [
               issue(7, crowded, {
                 title: `Rotate ${fakeToken}`,
-                body: `Use https://bot:hunter2@github.com/o/r.git\n\nthen ${fakeToken}`,
                 linkedBranches: { nodes: [{ ref: { name: `leak-${fakeToken}` } }] }
               })
             ]
           },
           inProgress: empty,
-          codeReview: empty,
-          done: empty
+          codeReview: empty
         }
       }
     }
-    const [task] = parseTasks(JSON.stringify(answer), FIELD, SOURCE)?.stages.TODO.tasks ?? []
+    const [task] =
+      parseTasks(JSON.stringify(answer), FIELD, SOURCE, 'active')?.stages.TODO?.tasks ?? []
     expect(task).toMatchObject({
       number: 7,
       title: 'Rotate [redacted]',
-      body: 'Use https://github.com/o/r.git\n\nthen [redacted]',
-      excerpt: 'Use https://github.com/o/r.git',
+      excerpt: '',
       branches: ['leak-[redacted]']
     })
   })
@@ -169,10 +193,10 @@ describe('parseTasks', () => {
     const answer = {
       data: {
         viewer: { login: 'octo' },
-        repository: { todo: empty, inProgress: empty, codeReview: empty }
+        repository: { nameWithOwner: 'ineersa/hatfield-360', todo: empty, inProgress: empty }
       }
     }
-    expect(parseTasks(JSON.stringify(answer), FIELD, SOURCE)).toBe(null)
+    expect(parseTasks(JSON.stringify(answer), FIELD, SOURCE, 'active')).toBe(null)
   })
 })
 
@@ -216,7 +240,12 @@ describe('readTaskBoard', () => {
       join(broken, '.hatfield', 'settings.yaml'),
       'extensions:\n  settings:\n    task_workflow:\n      repository: nobody\n'
     )
-    const board = await readTaskBoard([plain, broken], [], join(root, 'no-home'))
+    const { board } = await readTaskBoard(
+      [plain, broken],
+      [],
+      { done: false, reread: 'none' },
+      join(root, 'no-home')
+    )
     expect(board.repositories).toEqual([])
     expect(board.unconfigured).toEqual([
       { name: 'plain', problem: null },
@@ -225,7 +254,7 @@ describe('readTaskBoard', () => {
   })
 })
 
-const STAGES = { total: 0, dropped: 0, tasks: [] }
+const STAGES = { read: true, total: 0, dropped: 0, tasks: [] }
 /** A repository as read: `projects` empty when only a pin named it. */
 const row = (
   id: string,
@@ -244,6 +273,8 @@ const row = (
         status: 'listed',
         viewer: read.viewer,
         stages: { TODO: STAGES, 'IN-PROGRESS': STAGES, 'CODE-REVIEW': STAGES, DONE: STAGES },
+        listedAt: '2026-12-13T12:00:00Z',
+        expired: false,
         otherOptions: []
       })
 })
@@ -278,5 +309,138 @@ describe('pinnedChecked', () => {
     // Another account signed in by the end of the read, even one pinning the same repositories.
     expect(shown(all.map((id) => pin(id, 'lin')))).toEqual(['ada/app:false'])
     expect(shown([])).toEqual(['ada/app:false'])
+  })
+})
+
+const CONFIRMATION: ListConfirmation = {
+  root: '/work/hatfield-360',
+  source: SOURCE,
+  pinViewer: null,
+  viewer: 'octo',
+  field: FIELD
+}
+const LISTED = { number: 212, stage: 'CODE-REVIEW' as const, updatedAt: '2026-12-13T04:27:16Z' }
+const details = (
+  issueFields: object,
+  extra: object = {},
+  viewer = 'octo',
+  nameWithOwner = 'ineersa/hatfield-360'
+) =>
+  JSON.stringify({
+    data: {
+      viewer: { login: viewer },
+      repository: {
+        nameWithOwner,
+        issue: {
+          number: 212,
+          body: '## Outcome\n\nRotate ghp_Zz9Yy8Xx7WZz9Yy8Xx7WZz9Yy8Xx7WZz9Yy8Xx7W today.',
+          updatedAt: '2026-12-13T04:27:16Z',
+          issueFieldValues: issueFields,
+          ...extra
+        }
+      }
+    }
+  })
+
+const refused = (json: string) => parseTaskDetails(json, CONFIRMATION, LISTED).status
+
+describe('parseTaskDetails', () => {
+  const review = status('IFSSO_review', 'CODE-REVIEW')
+
+  it('reads the body of the task as listed, redacted, with its excerpt', () => {
+    expect(parseTaskDetails(details(review), CONFIRMATION, LISTED)).toEqual({
+      status: 'read',
+      body: '## Outcome\n\nRotate [redacted] today.',
+      excerpt: 'Rotate [redacted] today.'
+    })
+  })
+
+  it('refuses another account, repository, issue, stage or version than the card’s', () => {
+    expect(refused(details(review, {}, 'lin'))).toBe('unavailable')
+    expect(refused(details(review, { number: 213 }))).toBe('unavailable')
+    expect(refused(details(status('IFSSO_done', 'DONE')))).toBe('unavailable')
+    expect(refused(details(review, { updatedAt: '2026-12-14T00:00:00Z' }))).toBe('unavailable')
+    expect(refused(details(review, {}, 'octo', 'other/hatfield-360'))).toBe('unavailable')
+    expect(refused('not json')).toBe('failed')
+  })
+})
+
+describe('readTaskDetails', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hatfield-task-details-')))
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+  const folder = join(root, 'hatfield-360')
+  const home = join(root, 'home')
+  mkdirSync(join(folder, '.hatfield'), { recursive: true })
+  const settings = (repository: string) =>
+    writeFileSync(
+      join(folder, '.hatfield', 'settings.yaml'),
+      `extensions:\n  settings:\n    task_workflow:\n      repository: ${repository}\n      workflow_field: Hatfield Status\n`
+    )
+  const confirmation = { ...CONFIRMATION, root: folder }
+  const listed = row('ineersa/hatfield-360', ['hatfield-360'], { viewer: 'octo' })
+  const asked = {
+    repository: 'ineersa/hatfield-360',
+    number: 212,
+    viewer: 'octo',
+    field: 'Hatfield Status',
+    stage: 'CODE-REVIEW',
+    updatedAt: '2026-12-13T04:27:16Z'
+  }
+  const read = (
+    request: unknown,
+    folders = [folder],
+    pins: Parameters<typeof readTaskDetails>[2] = []
+  ) => readTaskDetails(request, folders, pins, home)
+  const confirm = (repository: TaskRepository, kept = confirmation) =>
+    rememberConfirmed(
+      { repositories: [repository], unconfigured: [], readAt: '2026-12-13T12:00:00Z' },
+      new Map([['ineersa/hatfield-360', kept]])
+    )
+
+  it('refuses a request that isn’t a listed task’s, before GitHub is asked', async () => {
+    for (const request of [
+      null,
+      { ...asked, number: 0 },
+      { ...asked, number: 1.5 },
+      { ...asked, number: 2 ** 31 },
+      { ...asked, stage: 'CANCELLED' },
+      { ...asked, viewer: undefined }
+    ])
+      await expect(read(request)).rejects.toThrow('Invalid task request.')
+  })
+
+  it('reads nothing for another account, field or repository than the board last confirmed', async () => {
+    settings('ineersa/hatfield-360')
+    confirm(listed)
+    for (const request of [
+      { ...asked, viewer: 'lin' },
+      { ...asked, field: 'Workflow' },
+      { ...asked, repository: 'ineersa/other' }
+    ])
+      await expect(read(request)).resolves.toMatchObject({ status: 'unavailable' })
+  })
+
+  it('reads nothing once its folder left the workspace or names another repository', async () => {
+    settings('ineersa/hatfield-360')
+    confirm(listed)
+    await expect(read(asked, [])).resolves.toMatchObject({ status: 'unavailable' })
+    settings('ineersa/elsewhere')
+    await expect(read(asked)).resolves.toMatchObject({ status: 'unavailable' })
+  })
+
+  it('reads nothing for a pin no longer held, nor after a read that didn’t confirm the account', async () => {
+    confirm(row('ineersa/hatfield-360', [], { viewer: 'octo' }), {
+      ...confirmation,
+      pinViewer: 'octo'
+    })
+    await expect(read(asked, [], [])).resolves.toMatchObject({ status: 'unavailable' })
+    await expect(read(asked, [], [{ source: SOURCE, viewer: 'lin' }])).resolves.toMatchObject({
+      status: 'unavailable'
+    })
+    settings('ineersa/hatfield-360')
+    confirm(
+      row('ineersa/hatfield-360', ['hatfield-360'], { problem: 'account-changed', viewer: null })
+    )
+    await expect(read(asked)).resolves.toMatchObject({ status: 'unavailable' })
   })
 })

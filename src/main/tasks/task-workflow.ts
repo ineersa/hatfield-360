@@ -148,6 +148,8 @@ export type IssueField = {
 
 type IssueFieldPage = {
   viewer: string
+  /** `owner/repo` as GitHub answers: a renamed or moved repository answers under its new name. */
+  repository: string
   fields: IssueField[]
   /** The cursor of the next page; null on the last. */
   next: string | null
@@ -156,7 +158,7 @@ type IssueFieldPage = {
 /** The fields of an issue field node that {@link issueFieldsOf} reads. */
 export const ISSUE_FIELD_NODE = `__typename ...on IssueFieldSingleSelect{id name options{id name}}...on IssueFieldMultiSelect{id name}...on IssueFieldText{id name}...on IssueFieldNumber{id name}...on IssueFieldDate{id name}`
 
-const ISSUE_FIELDS_QUERY = `query($owner:String!,$name:String!,$cursor:String){viewer{login}repository(owner:$owner,name:$name){viewerCanSeeIssueFields issueFields(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{${ISSUE_FIELD_NODE}}}}}`
+const ISSUE_FIELDS_QUERY = `query($owner:String!,$name:String!,$cursor:String){viewer{login}repository(owner:$owner,name:$name){nameWithOwner viewerCanSeeIssueFields issueFields(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{${ISSUE_FIELD_NODE}}}}}`
 
 const text = (value: unknown): value is string => typeof value === 'string'
 
@@ -178,6 +180,7 @@ export function parseIssueFieldPage(json: string): IssueFieldPage | 'hidden' | n
   const viewer = isPlainObject(data) ? data['viewer'] : null
   const repository = isPlainObject(data) ? data['repository'] : null
   if (!isPlainObject(viewer) || !text(viewer['login']) || !isPlainObject(repository)) return null
+  if (!text(repository['nameWithOwner'])) return null
   if (repository['viewerCanSeeIssueFields'] === false) return 'hidden'
   const connection = repository['issueFields']
   if (!isPlainObject(connection) || !Array.isArray(connection['nodes'])) return null
@@ -186,7 +189,9 @@ export function parseIssueFieldPage(json: string): IssueFieldPage | 'hidden' | n
   const next = pageInfo['hasNextPage'] ? pageInfo['endCursor'] : null
   if (next !== null && !text(next)) return null
   const fields = issueFieldsOf(connection['nodes'])
-  return fields === null ? null : { viewer: viewer['login'], fields, next }
+  return fields === null
+    ? null
+    : { viewer: viewer['login'], repository: repository['nameWithOwner'], fields, next }
 }
 
 /** A repository's `issueFields { nodes }` as read; null when any of them isn't in the form asked for. */
@@ -302,6 +307,28 @@ export function ghProblem(run: GhRun, host: string): WorkflowProblem {
   return { problem: 'failed', message: `gh couldn’t read from ${host} (exit ${run.exitCode}).` }
 }
 
+/**
+ * Why a page of issue fields isn't the configured repository's for one account: a renamed or
+ * moved repository answers under its new name, and every page must be the first page's account's.
+ */
+export function pageMismatch(
+  page: Pick<IssueFieldPage, 'viewer' | 'repository'>,
+  source: TaskWorkflowSource,
+  viewer: string | null
+): WorkflowProblem | null {
+  if (page.repository.toLowerCase() !== `${source.owner}/${source.repo}`.toLowerCase())
+    return {
+      problem: 'inaccessible',
+      message: `${source.owner}/${source.repo} answers under another name; update the configured repository.`
+    }
+  if (viewer !== null && page.viewer !== viewer)
+    return {
+      problem: 'account-changed',
+      message: 'The signed-in gh account changed while the tasks were read.'
+    }
+  return null
+}
+
 /** At most this many pages of issue fields are read: 500 fields. */
 const ISSUE_FIELD_PAGES = 5
 
@@ -338,6 +365,8 @@ export async function resolveWorkflowField(
       }
     if (parsed === null)
       return { problem: 'failed', message: 'GitHub answered in a form this app does not know.' }
+    const mismatch = pageMismatch(parsed, source, viewer === '' ? null : viewer)
+    if (mismatch !== null) return mismatch
     viewer = parsed.viewer
     fields.push(...parsed.fields)
     cursor = parsed.next

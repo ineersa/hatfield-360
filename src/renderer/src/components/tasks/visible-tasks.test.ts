@@ -5,7 +5,6 @@ import { stageTasks, visibleTasks } from './visible-tasks'
 const task = (number: number, title: string, updatedAt: string, stage: WorkflowStage): Task => ({
   number,
   title,
-  body: '',
   excerpt: '',
   url: `https://github.com/o/r/issues/${number}`,
   closed: false,
@@ -26,12 +25,14 @@ const repository = (id: string, name: string, todo: Task[], done: Task[]): TaskR
   pinned: false,
   status: 'listed',
   viewer: 'octo',
+  listedAt: '2026-12-13T12:00:00Z',
+  expired: false,
   otherOptions: [],
   stages: {
-    TODO: { tasks: todo, total: todo.length, dropped: 0 },
-    'IN-PROGRESS': { tasks: [], total: 0, dropped: 0 },
-    'CODE-REVIEW': { tasks: [], total: 0, dropped: 0 },
-    DONE: { tasks: done, total: done.length, dropped: 0 }
+    TODO: { read: true, tasks: todo, total: todo.length, dropped: 0 },
+    'IN-PROGRESS': { read: true, tasks: [], total: 0, dropped: 0 },
+    'CODE-REVIEW': { read: true, tasks: [], total: 0, dropped: 0 },
+    DONE: { read: true, tasks: done, total: done.length, dropped: 0 }
   }
 })
 
