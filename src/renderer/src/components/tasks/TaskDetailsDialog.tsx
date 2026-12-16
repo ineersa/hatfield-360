@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { ChevronLeft, ChevronRight, ExternalLink, GitBranch, GitPullRequest, X } from 'lucide-react'
 import { NotificationMarkdown } from '@/components/notifications/NotificationMarkdown'
@@ -29,9 +29,17 @@ function StageBadge({ stage }: { stage: WorkflowStage }): React.JSX.Element {
   )
 }
 
-function Detail({ term, children }: { term: string; children: React.ReactNode }) {
+function Detail({
+  term,
+  className,
+  children
+}: {
+  term: string
+  className?: string
+  children: React.ReactNode
+}) {
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className={cn('flex flex-col gap-0.5', className)}>
       <dt className="type-hint">{term}</dt>
       <dd className="type-body min-w-0 break-words">{children}</dd>
     </div>
@@ -67,6 +75,12 @@ export function TaskDetailsDialog({
   const repository = entry === undefined ? undefined : repositories.get(entry.repository)
   const previous = tasks[index - 1]
   const next = tasks[index + 1]
+  // Stepping onto the first or last task disables the focused button; the focus moves to its description.
+  const focusDescription = useRef(false)
+  const step = (target: BoardTask, edge: boolean): void => {
+    focusDescription.current = edge
+    onSelect(target.key)
+  }
   return (
     <Dialog
       open={selected !== null && entry !== undefined}
@@ -117,6 +131,12 @@ export function TaskDetailsDialog({
                   {entry.task.title}
                 </DialogPrimitive.Title>
                 <section
+                  ref={(node) => {
+                    // Each task mounts its own description (the panes are keyed by task).
+                    if (node === null || !focusDescription.current) return
+                    focusDescription.current = false
+                    node.focus()
+                  }}
                   aria-label="Issue description"
                   tabIndex={0}
                   className="mt-5 border-t border-separator pt-5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-dialog focus-visible:outline-none"
@@ -130,7 +150,8 @@ export function TaskDetailsDialog({
               </div>
             </div>
             <dl className="grid shrink-0 grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] content-start gap-5 border-t border-separator bg-island/50 px-6 py-5 md:flex md:w-80 md:flex-col md:overflow-y-auto md:border-t-0 md:border-l 2xl:w-96">
-              <Detail term={repository.field}>
+              {/* Below md the header row names the stage. */}
+              <Detail term={repository.field} className="max-md:hidden">
                 <StageBadge stage={entry.task.stage} />
               </Detail>
               <Detail term={repository.projects.length === 1 ? 'Project' : 'Projects'}>
@@ -188,7 +209,7 @@ export function TaskDetailsDialog({
                 size="icon"
                 aria-label="Previous task"
                 disabled={previous === undefined}
-                onClick={() => previous && onSelect(previous.key)}
+                onClick={() => previous && step(previous, index - 2 < 0)}
               >
                 <ChevronLeft aria-hidden />
               </Button>
@@ -200,7 +221,7 @@ export function TaskDetailsDialog({
                 size="icon"
                 aria-label="Next task"
                 disabled={next === undefined}
-                onClick={() => next && onSelect(next.key)}
+                onClick={() => next && step(next, tasks[index + 2] === undefined)}
               >
                 <ChevronRight aria-hidden />
               </Button>
