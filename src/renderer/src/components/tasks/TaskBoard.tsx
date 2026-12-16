@@ -320,7 +320,6 @@ export function TaskBoard(): React.JSX.Element {
                 <TaskProjectMark
                   repository={repository.id}
                   name={repository.name}
-                  large
                   className="type-project-row"
                 />
                 <span className="type-hint">

@@ -35,7 +35,7 @@ export function TaskCard({
       aria-label={`${task.title}, ${repositoryName} #${task.number}`}
       onClick={() => onOpen(entry.key)}
       className={cn(
-        'flex w-full flex-col gap-1.5 rounded-component border bg-island px-3 py-2.5 text-left transition-colors hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+        'flex w-full flex-col gap-1.5 rounded-component border border-border bg-island px-3 py-2.5 text-left transition-colors hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
         TASK_STAGES[task.stage].edge
       )}
     >

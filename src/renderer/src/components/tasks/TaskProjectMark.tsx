@@ -19,30 +19,25 @@ function repositoryHue(repository: string): string {
   return HUES[(hash >>> 0) % HUES.length] ?? HUES[0]
 }
 
-/**
- * A project's mark: the first letter of its name on its repository's hue, then the name. The letter
- * is in the foreground colour, so it reads in every theme; the hue only tells projects apart.
- */
+/** A project's first letter on its repository's hue, in the foreground colour so it reads in every theme. */
 export function TaskProjectMark({
   repository,
   name,
-  large = false,
   className
 }: {
   /** The repository id the hue comes from. */
   repository: string
   name: string
-  large?: boolean
   className?: string
 }): React.JSX.Element {
-  const letter = (/[\p{L}\p{N}]/u.exec(name)?.[0] ?? '?').toUpperCase()
+  // One character even where uppercasing makes two (ß).
+  const letter = (/[\p{L}\p{N}]/u.exec(name)?.[0] ?? '?').toLocaleUpperCase().charAt(0)
   return (
     <span className={cn('flex min-w-0 items-center gap-1.5', className)} title={repository}>
       <span
         aria-hidden
         className={cn(
-          'type-hint flex shrink-0 items-center justify-center rounded-component border text-foreground',
-          large ? 'size-5' : 'size-4',
+          'type-hint flex size-small-icon-button shrink-0 items-center justify-center rounded-component border text-foreground',
           repositoryHue(repository)
         )}
       >

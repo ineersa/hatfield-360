@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
-import { ChevronLeft, ChevronRight, ExternalLink, GitBranch, GitPullRequest } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ExternalLink, GitBranch, GitPullRequest, X } from 'lucide-react'
 import { NotificationMarkdown } from '@/components/notifications/NotificationMarkdown'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogFooter } from '@/components/ui/dialog'
@@ -75,6 +75,7 @@ export function TaskDetailsDialog({
       {entry === undefined || repository === undefined ? null : (
         <DialogContent
           aria-describedby={undefined}
+          showCloseButton={false}
           className="top-[4vh] bottom-[4vh] flex w-[min(100rem,calc(100vw-4rem))] max-w-none translate-y-0 flex-col gap-0 overflow-hidden rounded-popup border-dialog-border bg-dialog p-0 sm:max-w-none"
           onCloseAutoFocus={(event) => {
             // Without a trigger the dialog would drop the focus; the card scrolls back into view.
@@ -92,15 +93,25 @@ export function TaskDetailsDialog({
           >
             <div className="min-w-0 flex-1 md:overflow-y-auto">
               <div className="task-reader mx-auto px-6 pt-5 pb-8 md:px-10 md:pt-7">
-                <div className="type-hint flex flex-wrap items-center gap-x-2.5 gap-y-1 pr-8 text-status-foreground">
-                  <TaskProjectMark repository={repository.id} name={repository.id} />
+                <div className="type-hint flex flex-wrap items-center gap-x-2.5 gap-y-1 text-status-foreground">
+                  <TaskProjectMark repository={repository.id} name={repository.name} />
                   <span className="tabular-nums">#{entry.task.number}</span>
-                  <StageBadge stage={entry.task.stage} />
+                  {/* The sidebar names the stage beside the text from md up. */}
+                  <span className="md:hidden">
+                    <StageBadge stage={entry.task.stage} />
+                  </span>
                   {entry.task.closed ? (
                     <span className="rounded-component border border-border px-1.5">
                       Closed on GitHub
                     </span>
                   ) : null}
+                  <span className="flex-1" />
+                  {/* In the scrolling column, not over it: the footer's Back to board stays in reach. */}
+                  <DialogClose asChild>
+                    <Button variant="ghost" size="icon" aria-label="Close" className="-my-1">
+                      <X aria-hidden />
+                    </Button>
+                  </DialogClose>
                 </div>
                 <DialogPrimitive.Title className="type-display mt-2.5 leading-snug break-words text-balance">
                   {entry.task.title}
@@ -108,7 +119,7 @@ export function TaskDetailsDialog({
                 <section
                   aria-label="Issue description"
                   tabIndex={0}
-                  className="mt-5 border-t border-separator pt-5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className="mt-5 border-t border-separator pt-5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-dialog focus-visible:outline-none"
                 >
                   {entry.task.body.trim() === '' ? (
                     <p className="type-description">The issue has no description.</p>
