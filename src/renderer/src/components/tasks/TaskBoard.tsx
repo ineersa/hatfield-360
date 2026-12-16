@@ -25,16 +25,13 @@ import { WelcomeScreen } from '@/components/workspace/WelcomeScreen'
 import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
 import { useTaskHistoryStore } from '@/state/task-history-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
-import {
-  ACTIVE_STAGES,
-  type TaskSourceProblem,
-  type WorkflowStage
-} from '../../../../shared/task-board-api'
+import { ACTIVE_STAGES, type WorkflowStage } from '../../../../shared/task-board-api'
 import { TaskCard } from './TaskCard'
 import { TaskDetailsDialog } from './TaskDetailsDialog'
 import { TaskHistory } from './TaskHistory'
 import { TasksViewSwitch } from './TasksViewSwitch'
 import { TASK_STAGES } from './task-stages'
+import { RECOVERY } from './task-source-recovery'
 import {
   type BoardTask,
   inTaskScope,
@@ -43,20 +40,6 @@ import {
   type TaskScope,
   visibleTasks
 } from './visible-tasks'
-
-/** What to do about a repository whose tasks couldn't be read. */
-const RECOVERY: Record<TaskSourceProblem, string> = {
-  'no-gh': 'Install the GitHub CLI, then refresh.',
-  'signed-out': 'Run gh auth login in a terminal, then refresh.',
-  inaccessible: 'Check that the signed-in gh account can read the repository.',
-  'no-field': 'Check task_workflow.workflow_field in the project’s .hatfield/settings.yaml.',
-  'ambiguous-field': 'Give the workflow field a name no other issue field has.',
-  'unsupported-field':
-    'The field must be single-select with TODO, IN-PROGRESS, CODE-REVIEW and DONE options.',
-  unavailable: 'Refresh to try again.',
-  'account-changed': 'Refresh to read them for the signed-in account.',
-  failed: 'Refresh to try again.'
-}
 
 function StageHeading({
   stage,

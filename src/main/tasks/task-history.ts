@@ -1,5 +1,10 @@
 import type { Task } from '../../shared/task-board-api'
-import { type HistoryRow, historyOrder } from '../../shared/task-history-api'
+import {
+  HISTORY_PAGE,
+  HISTORY_WINDOW,
+  type HistoryRow,
+  historyOrder
+} from '../../shared/task-history-api'
 import type { WorkflowProblem } from './task-workflow'
 
 /** One repository's completed tasks being read, newest updated first, page by page. */
@@ -103,20 +108,24 @@ export function applyHistoryPage(stream: HistoryStreamState, page: HistoryPage):
   stream.readMs = oldest
   stream.dropped += page.nodes - page.tasks.length
   stream.total = Math.max(page.total, stream.shown + stream.held.length)
+  // A page of issues all read before moves nowhere, whatever its cursor says, last page or not.
+  if (page.tasks.length > 0 && fresh === 0) {
+    failHistoryStream(stream, NO_PROGRESS)
+    return
+  }
   if (!page.hasNextPage) {
     stream.state = 'complete'
     stream.cursor = null
     return
   }
   const next = page.endCursor
-  // A page of issues all read before moves nowhere, whatever its cursor says.
-  const repeated = page.tasks.length > 0 && fresh === 0
-  if (next === null || next === '' || stream.cursors.has(next) || page.nodes === 0 || repeated) {
+  if (next === null || next === '' || stream.cursors.has(next) || page.nodes === 0) {
     failHistoryStream(stream, NO_PROGRESS)
     return
   }
-  // Rows wait while they share an update time with what is still unread; that wait is bounded.
-  if (stream.held.length > HISTORY_HELD_MAX) {
+  // Rows wait while they share the update time still being read; that wait is bounded.
+  const tied = stream.held.filter((task) => Date.parse(task.updatedAt) === stream.readMs).length
+  if (tied > HISTORY_HELD_MAX) {
     failHistoryStream(stream, TOO_MANY_HELD)
     return
   }
@@ -125,29 +134,99 @@ export function applyHistoryPage(stream: HistoryStreamState, page: HistoryPage):
 }
 
 /**
- * The rows that can be shown now, newest updated first, taken from the streams. A row shows once
- * it is newer than the oldest time read of every repository still unread past it, so no later
- * page can place a row above it; equal times wait, as GitHub's order among them isn't known. A
- * failed repository no longer holds the others back.
+ * The rows shown, as main keeps them: newest updated first, at most HISTORY_WINDOW. It only moves
+ * further back: once full, a row is added only by letting go of the newest, and only of one shown
+ * before; a row newer than the newest shown is left for Back to newest.
  */
-export function releaseHistoryRows(streams: readonly HistoryStreamState[]): HistoryRow[] {
+export type HistoryWindow = { rows: HistoryRow[]; trimmed: boolean }
+
+export const newHistoryWindow = (): HistoryWindow => ({ rows: [], trimmed: false })
+
+const historyRowKey = (row: HistoryRow): string => `${row.repository}#${row.task.number}`
+
+/** What a release did to the window, and what it left held that could show. */
+export type HistoryRelease = {
+  added: HistoryRow[]
+  evicted: HistoryRow[]
+  /** Rows that could show but wait for the next step: the step's or the window's room ran out. */
+  pending: number
+  /** Rows newer than a full window's newest: Back to newest shows them. */
+  above: number
+}
+
+/** Where `row` goes among rows in historyOrder. */
+function insertionPoint(rows: readonly HistoryRow[], row: HistoryRow): number {
+  let low = 0
+  let high = rows.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    const at = rows[middle]
+    if (at !== undefined && historyOrder(at, row) < 0) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
+/**
+ * Moves at most `limit` rows that can be shown now from the streams into the window, newest first.
+ * A row shows once it is newer than the oldest time read of every repository still unread past it,
+ * so no later page can place a row above it; equal times wait, as GitHub's order among them isn't
+ * known. A failed repository no longer holds the others back. Nothing taken from the streams is
+ * lost: a row the limit or the window has no room for stays held, counted as pending or above,
+ * and a row added in this step (`fresh`) is never let go in it.
+ */
+export function releaseHistoryRows(
+  streams: readonly HistoryStreamState[],
+  window: HistoryWindow,
+  limit: number,
+  fresh: ReadonlySet<string> = new Set()
+): HistoryRelease {
   let threshold = -Infinity
   for (const stream of streams) {
     if (stream.state !== 'more') continue
-    if (stream.readMs === null) return []
+    if (stream.readMs === null) return { added: [], evicted: [], pending: 0, above: 0 }
     threshold = Math.max(threshold, stream.readMs)
   }
-  const rows: HistoryRow[] = []
-  for (const stream of streams) {
-    const kept: Task[] = []
-    for (const task of stream.held) {
-      if (Date.parse(task.updatedAt) > threshold) rows.push({ repository: stream.repository, task })
-      else kept.push(task)
+  const candidates = streams
+    .flatMap((stream) =>
+      stream.held.flatMap((task) =>
+        Date.parse(task.updatedAt) > threshold
+          ? [{ stream, row: { repository: stream.repository, task } }]
+          : []
+      )
+    )
+    .toSorted((a, b) => historyOrder(a.row, b.row))
+  const added: HistoryRow[] = []
+  const evicted: HistoryRow[] = []
+  const taken = new Set<Task>()
+  let above = 0
+  let index = 0
+  for (; index < candidates.length && added.length < limit; index++) {
+    const candidate = candidates[index]
+    if (candidate === undefined) break
+    if (window.rows.length >= HISTORY_WINDOW) {
+      const newest = window.rows[0]
+      if (newest === undefined) break
+      if (historyOrder(candidate.row, newest) < 0) {
+        above++
+        continue
+      }
+      // Never let go of a row the renderer hasn't been sent yet.
+      if (fresh.has(historyRowKey(newest)) || added.includes(newest)) break
+      window.rows.shift()
+      window.trimmed = true
+      evicted.push(newest)
     }
+    window.rows.splice(insertionPoint(window.rows, candidate.row), 0, candidate.row)
+    added.push(candidate.row)
+    taken.add(candidate.row.task)
+  }
+  for (const stream of streams) {
+    const kept = stream.held.filter((task) => !taken.has(task))
     stream.shown += stream.held.length - kept.length
     stream.held = kept
   }
-  return rows.toSorted(historyOrder)
+  return { added, evicted, pending: candidates.length - index, above }
 }
 
 /** At most this many repositories are read at once. */
@@ -155,6 +234,9 @@ const HISTORY_READS = 4
 
 /** Pages one step reads: per repository, and in all. */
 const HISTORY_STEP_PAGES = { stream: 4, total: 16 } as const
+
+/** Rows one step after the first shows at most: what its pages can hold. */
+export const HISTORY_STEP_ROWS = HISTORY_STEP_PAGES.total * HISTORY_PAGE
 
 /** Pages read so far in a step: per repository, and in all. */
 export type HistoryStepUse = { pages: Map<string, number>; total: number }
@@ -187,21 +269,48 @@ export function historyReadTargets(
 /** What reading a repository's next page gave: a page, why it couldn't, or that History must start over. */
 export type HistoryRead = HistoryPage | WorkflowProblem | 'reset'
 
+/** What one step showed: the release's, summed over its rounds. */
+export type HistoryStepResult = HistoryRelease & { cancelled: boolean }
+
 /**
- * One bounded step of History: reads the repositories historyReadTargets names, round by round,
- * until `enough` says the rows shown suffice, the step's pages are spent or it is cancelled. With
- * `firstPages` it reads the first page of every repository not read yet, HISTORY_READS at a time:
- * no row can show before each one was read once. Null when a read said to start over.
+ * One bounded step of History. It first shows rows already read that can show, up to `limit`;
+ * only when none wait does it read, round by round, the repositories historyReadTargets names,
+ * until `enough` says the rows shown suffice, the step's pages or `limit` are spent, or it is
+ * cancelled. With `firstPages` it reads the first page of every repository not read yet,
+ * HISTORY_READS at a time: no row can show before each one was read once. With `read: false` it
+ * reads nothing. Null when a read said to start over.
  */
 export async function runHistoryStep(
   streams: readonly HistoryStreamState[],
-  read: (stream: HistoryStreamState) => Promise<HistoryRead>,
-  options: { firstPages: boolean; enough: (rows: readonly HistoryRow[]) => boolean },
+  window: HistoryWindow,
+  readRound: (streams: readonly HistoryStreamState[]) => Promise<HistoryRead[]>,
+  options: {
+    firstPages: boolean
+    enough: (rows: readonly HistoryRow[]) => boolean
+    limit: number
+    read?: boolean
+  },
   cancelled: () => boolean
-): Promise<{ rows: HistoryRow[]; cancelled: boolean } | null> {
+): Promise<HistoryStepResult | null> {
   const use: HistoryStepUse = { pages: new Map(), total: 0 }
-  const rows: HistoryRow[] = []
-  while (!cancelled()) {
+  const added: HistoryRow[] = []
+  const evicted: HistoryRow[] = []
+  const fresh = new Set<string>()
+  let last: HistoryRelease = { added: [], evicted: [], pending: 0, above: 0 }
+  const release = (): void => {
+    last = releaseHistoryRows(streams, window, options.limit - added.length, fresh)
+    for (const row of last.added) fresh.add(historyRowKey(row))
+    added.push(...last.added)
+    evicted.push(...last.evicted)
+  }
+  release()
+  while (
+    options.read !== false &&
+    !cancelled() &&
+    last.pending === 0 &&
+    added.length < options.limit &&
+    !options.enough(added)
+  ) {
     const byId = new Map(streams.map((stream) => [stream.repository, stream]))
     const targets = options.firstPages
       ? streams
@@ -213,7 +322,7 @@ export async function runHistoryStep(
           return stream === undefined ? [] : [stream]
         })
     if (targets.length === 0) break
-    const results = await Promise.all(targets.map(read))
+    const results = await readRound(targets)
     if (results.includes('reset')) return null
     targets.forEach((stream, index) => {
       const result = results[index]
@@ -223,8 +332,7 @@ export async function runHistoryStep(
       if ('problem' in result) failHistoryStream(stream, result)
       else applyHistoryPage(stream, result)
     })
-    rows.push(...releaseHistoryRows(streams))
-    if (options.enough(rows)) break
+    release()
   }
-  return { rows, cancelled: cancelled() }
+  return { added, evicted, pending: last.pending, above: last.above, cancelled: cancelled() }
 }

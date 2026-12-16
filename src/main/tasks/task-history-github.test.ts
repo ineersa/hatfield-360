@@ -170,6 +170,20 @@ describe('History through the board’s confirmed listings', () => {
     await expect(github.inScope({ kind: 'tracked' }, [listing])).resolves.toBeNull()
   })
 
+  it('reads no further page once its folder left the workspace or its settings changed', async () => {
+    settings('ineersa/hatfield-360')
+    folders = [folder]
+    confirm()
+    const [source] = (await github.inScope({ kind: 'tracked' }, [listing])) ?? []
+    if (source === undefined) throw new Error('The listed repository wasn’t in scope.')
+    // Refused before gh is looked for: no page is read for a source no longer named.
+    folders = []
+    await expect(github.readRound([{ source, cursor: 'Y3Vyc29yOjUw' }])).resolves.toEqual(['reset'])
+    folders = [folder]
+    settings('ineersa/elsewhere')
+    await expect(github.readRound([{ source, cursor: 'Y3Vyc29yOjUw' }])).resolves.toEqual(['reset'])
+  })
+
   it('answers only the window’s current session, and reads no body for a row it never showed', async () => {
     settings('ineersa/hatfield-360')
     folders = [folder]

@@ -136,38 +136,48 @@ export function historyGitHub(sources: TaskSources, home?: string): HistorySourc
       }
       return (await named(picked)) ? picked : null
     },
-    readPage: async (source, cursor) => {
-      const confirmation = confirmationOf(source)
-      if (confirmation === null) return 'reset'
-      const { root, field } = confirmation
-      const host = confirmation.source.host
-      const gh = await findGh(root)
-      if (gh === null)
-        return { problem: 'no-gh', message: 'gh, the GitHub CLI, is not on your shell’s PATH.' }
-      const run = await runGh(gh, root, [
-        'api',
-        'graphql',
-        '--hostname',
-        host,
-        '-f',
-        `owner=${confirmation.source.owner}`,
-        '-f',
-        `name=${confirmation.source.repo}`,
-        '-f',
-        `field=${field.id}`,
-        '-F',
-        `first=${HISTORY_PAGE}`,
-        ...(cursor === null ? [] : ['-f', `after=${cursor}`]),
-        '-f',
-        `query=${HISTORY_QUERY}`
-      ])
-      if (run.exitCode !== 0) {
-        const problem = ghProblem(run, host)
-        // Lost access or a changed account ends History; any other failure waits for Retry.
-        return ending(problem) ? 'reset' : problem
-      }
-      // The board confirmed it again meanwhile under something else: this page isn't History's.
-      return confirmationOf(source) !== null ? parseHistoryPage(run.stdout, confirmation) : 'reset'
+    readRound: async (reads) => {
+      // One snapshot of the folders and pins for the round: each page is read only for a source
+      // they still name, under the board's confirmation of it.
+      const now = await sources()
+      return Promise.all(
+        reads.map(async ({ source, cursor }): Promise<HistoryRead> => {
+          const confirmation = confirmationOf(source)
+          if (confirmation === null || !(await stillEligible(confirmation, now, home)))
+            return 'reset'
+          const { root, field } = confirmation
+          const host = confirmation.source.host
+          const gh = await findGh(root)
+          if (gh === null)
+            return { problem: 'no-gh', message: 'gh, the GitHub CLI, is not on your shell’s PATH.' }
+          const run = await runGh(gh, root, [
+            'api',
+            'graphql',
+            '--hostname',
+            host,
+            '-f',
+            `owner=${confirmation.source.owner}`,
+            '-f',
+            `name=${confirmation.source.repo}`,
+            '-f',
+            `field=${field.id}`,
+            '-F',
+            `first=${HISTORY_PAGE}`,
+            ...(cursor === null ? [] : ['-f', `after=${cursor}`]),
+            '-f',
+            `query=${HISTORY_QUERY}`
+          ])
+          if (run.exitCode !== 0) {
+            const problem = ghProblem(run, host)
+            // Lost access or a changed account ends History; any other failure waits for Retry.
+            return ending(problem) ? 'reset' : problem
+          }
+          // The board confirmed it again meanwhile under something else: this page isn't History's.
+          return confirmationOf(source) !== null
+            ? parseHistoryPage(run.stdout, confirmation)
+            : 'reset'
+        })
+      )
     },
     stillCurrent: named,
     reconfirm: async (source) => {

@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { accessSync, constants } from 'node:fs'
+import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
+import { delimiter, join } from 'node:path'
 import { git } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
@@ -285,6 +286,79 @@ test('History opens beside the board with a search of its own, and main reads no
         })
       },
       { userDataDir: userData, env: { HOME: home } }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanup()
+  }
+})
+
+/** The program the test's own PATH finds for `name`. */
+function onPath(name: string): string {
+  const found = (process.env['PATH'] ?? '')
+    .split(delimiter)
+    .map((folder) => join(folder, name))
+    .find((file) => {
+      try {
+        accessSync(file, constants.X_OK)
+        return true
+      } catch {
+        return false
+      }
+    })
+  if (found === undefined) throw new Error(`${name} is not on PATH`)
+  return found
+}
+
+test('History says why a project with a task workflow wasn’t read, rather than that it has none', async () => {
+  const [dir, cleanup] = await makeTempDir('tasks-history-no-gh')
+  const root = await realpath(dir)
+  const app = join(root, 'app')
+  const home = join(root, 'home')
+  const bin = join(root, 'bin')
+  await mkdir(join(app, '.hatfield'), { recursive: true })
+  await mkdir(home)
+  await mkdir(bin)
+  // git, sh and the login shell, nothing else: no gh, wherever the system keeps one.
+  for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  await writeFile(
+    join(app, '.hatfield', 'settings.yaml'),
+    'extensions:\n  settings:\n    task_workflow:\n      repository: acme/app\n'
+  )
+  const [userData, cleanUserData] = await seedWorkspace([{ path: app, kind: 'project' }])
+  try {
+    await withApp(
+      async (_app, page) => {
+        const views = page.getByRole('navigation', { name: 'Views' })
+        const main = page.getByRole('main', { name: 'Tasks' })
+        await views.getByRole('button', { name: 'Tasks', exact: true }).click()
+        await expect(main).toContainText('app: gh, the GitHub CLI, is not on your shell’s PATH.')
+        await main
+          .getByRole('tablist', { name: 'Tasks view' })
+          .getByRole('tab', { name: 'History' })
+          .click()
+
+        const unread =
+          'app couldn’t be read: gh, the GitHub CLI, is not on your shell’s PATH. Install the GitHub CLI, then refresh.'
+        await expect(main).toContainText(unread)
+        await expect(main).toContainText('1 project not read')
+        await expect(main).not.toContainText('No project in this scope has a task workflow')
+        await expect(main.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible()
+        await saveScreenshot(page, 'tasks-history-no-gh')
+
+        // The project's own scope says the same.
+        const panel = page.getByRole('complementary', { name: 'Tasks panel' })
+        await panel.getByRole('button', { name: /^app/ }).click()
+        await expect(
+          main.getByRole('textbox', { name: 'Search completed tasks in app' })
+        ).toBeVisible()
+        await expect(main).toContainText(unread)
+        await expect(main).not.toContainText('No project in this scope has a task workflow')
+        // Refresh confirms the board again; without gh, the same reason stays.
+        await main.getByRole('button', { name: 'Refresh', exact: true }).click()
+        await expect(main).toContainText(unread)
+      },
+      { userDataDir: userData, env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') } }
     )
   } finally {
     await cleanUserData()

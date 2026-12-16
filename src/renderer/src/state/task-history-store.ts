@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { BoardTask } from '@/components/tasks/visible-tasks'
 import type { Task } from '../../../shared/task-board-api'
 import {
-  HISTORY_WINDOW,
+  HISTORY_QUERY_MAX,
   type HistoryAnswer,
   type HistoryListing,
   historyOrder,
@@ -22,11 +22,15 @@ type TaskHistoryState = {
   /** What History was opened for (historyIdentity); its rows belong to it alone. */
   identity: string | null
   session: string | null
-  /** Shown rows, newest updated first, at most HISTORY_WINDOW. */
+  /** Shown rows, newest updated first, as main keeps them: at most HISTORY_WINDOW. */
   rows: BoardTask[]
   streams: HistoryStream[]
   /** Newer rows were let go to stay within HISTORY_WINDOW: the list starts at this update time. */
   trimmed: string | null
+  /** Rows read that wait for Show older: the step's or the window's room ran out. */
+  pending: number
+  /** Rows read newer than the full window's newest: Back to newest shows them. */
+  above: number
   reading: Reading | null
   query: string
   /** Why the last read failed, in the app's words. */
@@ -49,21 +53,24 @@ type TaskHistoryState = {
 
 const keyOf = (row: HistoryRow): string => `${row.repository}#${row.task.number}`
 
-/** The shown rows with new ones placed in order; past HISTORY_WINDOW the newest go. */
+/**
+ * The shown rows as main keeps them: those it let go removed, new ones placed in order, none
+ * twice. Main bounds them to HISTORY_WINDOW; the renderer lets go of nothing on its own.
+ */
 export function withHistoryRows(
   rows: readonly BoardTask[],
-  added: readonly HistoryRow[]
-): { rows: BoardTask[]; trimmed: boolean } {
-  const known = new Set(rows.map((row) => row.key))
-  const merged = [
-    ...rows,
+  added: readonly HistoryRow[],
+  evicted: readonly { repository: string; number: number }[] = []
+): BoardTask[] {
+  const gone = new Set(evicted.map((row) => `${row.repository}#${row.number}`))
+  const kept = rows.filter((row) => !gone.has(row.key))
+  const known = new Set(kept.map((row) => row.key))
+  return [
+    ...kept,
     ...added.flatMap((row) =>
       known.has(keyOf(row)) ? [] : [{ key: keyOf(row), repository: row.repository, task: row.task }]
     )
   ].toSorted(historyOrder)
-  return merged.length > HISTORY_WINDOW
-    ? { rows: merged.slice(merged.length - HISTORY_WINDOW), trimmed: true }
-    : { rows: merged, trimmed: false }
 }
 
 /** What a row's details were read for: the session that showed it and the row's version. */
@@ -80,6 +87,8 @@ export const useTaskHistoryStore = create<TaskHistoryState>((set, get) => {
     rows: [],
     streams: [],
     trimmed: null,
+    pending: 0,
+    above: 0,
     reading: null,
     query: '',
     error: null,
@@ -106,8 +115,7 @@ export const useTaskHistoryStore = create<TaskHistoryState>((set, get) => {
           return get().open(identity, scope, listings)
         }
         const start = reading === 'open' ? [] : get().rows
-        const { rows, trimmed } = withHistoryRows(start, answer.rows)
-        const first = rows[0]
+        const rows = withHistoryRows(start, answer.rows, answer.evicted)
         // Details are kept only for rows still shown in the same session.
         const shown = new Set(
           rows.map((row) => historyDetailsKey(answer.session, row.repository, row.task))
@@ -119,12 +127,9 @@ export const useTaskHistoryStore = create<TaskHistoryState>((set, get) => {
             Object.entries(get().details).filter(([key]) => shown.has(key))
           ),
           streams: answer.streams,
-          trimmed:
-            trimmed && first !== undefined
-              ? first.task.updatedAt
-              : reading === 'open'
-                ? null
-                : get().trimmed,
+          pending: answer.pending,
+          above: answer.above,
+          trimmed: answer.trimmed,
           reading: null
         })
       })
@@ -180,7 +185,8 @@ export const useTaskHistoryStore = create<TaskHistoryState>((set, get) => {
       const { session } = get()
       if (session !== null) void window.desktop.cancelTaskHistory(session).catch(() => undefined)
     },
-    setQuery: (query) => set({ query }),
+    // Main accepts no longer query: Search older never sends one it would refuse.
+    setQuery: (query) => set({ query: query.slice(0, HISTORY_QUERY_MAX) }),
     readDetails: (repository, task, retry = false) => {
       const { session, rows } = get()
       const shown = rows.some(

@@ -9,19 +9,20 @@ import {
   type HistoryDetailsRequest,
   type HistoryListing,
   historyMatcher,
-  historyOrder,
   type HistoryRequest,
   type HistoryRow,
   type HistoryScope,
   type HistoryStream
 } from '../../shared/task-history-api'
 import {
+  failHistoryStream,
+  HISTORY_STEP_ROWS,
   type HistoryRead,
   type HistoryStreamState,
+  type HistoryWindow,
   newHistoryStream,
+  newHistoryWindow,
   retryHistoryStream,
-  failHistoryStream,
-  releaseHistoryRows,
   runHistoryStep
 } from './task-history'
 import type { WorkflowProblem } from './task-workflow'
@@ -48,8 +49,14 @@ export type HistorySources = {
     scope: HistoryScope,
     listings: readonly HistoryListing[]
   ) => Promise<HistorySource[] | null>
-  /** A repository's next page after `cursor`, confirming its account, access and settings first. */
-  readPage: (source: HistorySource, cursor: string | null) => Promise<HistoryRead>
+  /**
+   * One round of next pages, each after its `cursor`: every source is checked against one
+   * snapshot of the folders and pins before its page is read, and its answer against the board's
+   * confirmation after.
+   */
+  readRound: (
+    reads: readonly { source: HistorySource; cursor: string | null }[]
+  ) => Promise<HistoryRead[]>
   /** Whether the repositories are still those confirmed, for the same accounts: checked before rows are shown. */
   stillCurrent: (sources: readonly HistorySource[]) => Promise<boolean>
   /**
@@ -139,22 +146,8 @@ type Session = {
   streams: HistoryStreamState[]
   busy: boolean
   cancelled: boolean
-  /** The rows shown, by repository and number: only their bodies may be read. */
-  shown: Map<string, HistoryRow>
-}
-
-const rowKey = (repository: string, number: number): string =>
-  `${repository.toLowerCase()}#${number}`
-
-/**
- * Keeps the rows newly shown as the renderer keeps them: at most HISTORY_WINDOW, letting the
- * newest go first, so what may be read never outgrows what is shown.
- */
-export function rememberShown(shown: Map<string, HistoryRow>, rows: readonly HistoryRow[]): void {
-  for (const row of rows) shown.set(rowKey(row.repository, row.task.number), row)
-  if (shown.size <= HISTORY_WINDOW) return
-  const newest = [...shown.values()].toSorted(historyOrder).slice(0, shown.size - HISTORY_WINDOW)
-  for (const row of newest) shown.delete(rowKey(row.repository, row.task.number))
+  /** The rows shown, as the renderer shows them: only their bodies may be read. */
+  window: HistoryWindow
 }
 
 const NOT_SHOWN = {
@@ -198,12 +191,13 @@ export function historySessions(sources: HistorySources): {
     options: {
       firstPages: boolean
       enough: (rows: readonly HistoryRow[]) => boolean
-      /** False to read nothing: only rows a failed repository no longer holds back show. */
+      /** The most rows the step shows. */
+      limit: number
+      /** False to read nothing: only rows already read that can show do. */
       read?: boolean
     }
   ): Promise<HistoryAnswer> => {
     session.busy = true
-    session.cancelled = false
     const byId = new Map(session.sources.map((source) => [source.repository, source]))
     const current = (): boolean => sessions.get(owner) === session
     const reset = (): HistoryAnswer => {
@@ -213,31 +207,39 @@ export function historySessions(sources: HistorySources): {
       return { status: 'reset', message: RESET_MESSAGE }
     }
     try {
-      const result =
-        options.read === false
-          ? { rows: releaseHistoryRows(session.streams), cancelled: false }
-          : await runHistoryStep(
-              session.streams,
-              (stream) => {
-                const source = byId.get(stream.repository)
-                return source === undefined
-                  ? Promise.resolve('reset')
-                  : sources.readPage(source, stream.cursor)
-              },
-              options,
-              () => session.cancelled || !current()
-            )
+      const result = await runHistoryStep(
+        session.streams,
+        session.window,
+        (streams) => {
+          const reads = streams.flatMap((stream) => {
+            const source = byId.get(stream.repository)
+            return source === undefined ? [] : [{ source, cursor: stream.cursor }]
+          })
+          return reads.length === streams.length
+            ? sources.readRound(reads)
+            : Promise.resolve(['reset' as const])
+        },
+        options,
+        () => session.cancelled || !current()
+      )
       if (!current()) return { status: 'stale' }
       if (result === null) return reset()
       // Eligibility may have changed while pages were read: nothing shows unless it still holds.
       const still = await sources.stillCurrent(session.sources)
       if (!current()) return { status: 'stale' }
       if (!still) return reset()
-      rememberShown(session.shown, result.rows)
+      const newest = session.window.rows[0]
       return {
         status: 'read',
         session: session.id,
-        rows: result.rows,
+        rows: result.added,
+        evicted: result.evicted.map((row) => ({
+          repository: row.repository,
+          number: row.task.number
+        })),
+        pending: result.pending,
+        above: result.above,
+        trimmed: session.window.trimmed && newest !== undefined ? newest.task.updatedAt : null,
         streams: session.streams.flatMap((stream) => {
           const source = byId.get(stream.repository)
           return source === undefined ? [] : [streamView(stream, source)]
@@ -266,7 +268,7 @@ export function historySessions(sources: HistorySources): {
           streams: [],
           busy: true,
           cancelled: false,
-          shown: new Map()
+          window: newHistoryWindow()
         }
         sessions.set(owner, session)
         let inScope: HistorySource[] | null
@@ -282,7 +284,12 @@ export function historySessions(sources: HistorySources): {
         }
         session.sources = inScope
         session.streams = inScope.map((source) => newHistoryStream(source.repository))
-        return step(owner, session, { firstPages: true, enough: () => false })
+        // The first step fills the window: nothing it read is let go before it was shown.
+        return step(owner, session, {
+          firstPages: true,
+          enough: () => false,
+          limit: HISTORY_WINDOW
+        })
       }
       const session = sessions.get(owner)
       if (session === undefined || session.id !== request.session || session.busy)
@@ -292,7 +299,9 @@ export function historySessions(sources: HistorySources): {
         if (stream === undefined) return { status: 'stale' }
         const source = session.sources.find((each) => each.repository === request.repository)
         if (source === undefined || stream.state !== 'failed') return { status: 'stale' }
-        // Access is confirmed again, never assumed from before the failure.
+        // Access is confirmed again, never assumed from before the failure. A cancel from here on
+        // holds through the step.
+        session.cancelled = false
         session.busy = true
         let confirmed: Awaited<ReturnType<HistorySources['reconfirm']>>
         try {
@@ -309,17 +318,29 @@ export function historySessions(sources: HistorySources): {
         }
         if (confirmed !== 'confirmed') {
           failHistoryStream(stream, confirmed)
-          return step(owner, session, { firstPages: false, enough: () => true, read: false })
+          return step(owner, session, {
+            firstPages: false,
+            enough: () => true,
+            limit: HISTORY_STEP_ROWS,
+            read: false
+          })
         }
         retryHistoryStream(stream)
-        return step(owner, session, { firstPages: false, enough: (rows) => rows.length > 0 })
+        return step(owner, session, {
+          firstPages: false,
+          enough: (rows) => rows.length > 0,
+          limit: HISTORY_STEP_ROWS,
+          read: !session.cancelled
+        })
       }
       const matches = historyMatcher(request.query)
       const names = new Map(
         session.sources.map((source) => [source.repository, [source.name, ...source.projects]])
       )
+      session.cancelled = false
       return step(owner, session, {
         firstPages: false,
+        limit: HISTORY_STEP_ROWS,
         enough: (rows) =>
           matches === null
             ? rows.length >= STEP_ROWS
@@ -331,11 +352,15 @@ export function historySessions(sources: HistorySources): {
       const request = parseHistoryDetails(value)
       if (request === null) throw new Error('Not a History details request.')
       const session = sessions.get(owner)
-      const key = rowKey(request.repository, request.number)
       const holds = (): boolean =>
         sessions.get(owner) === session &&
         session?.id === request.session &&
-        session.shown.get(key)?.task.updatedAt === request.updatedAt
+        session.window.rows.some(
+          (row) =>
+            row.repository === request.repository &&
+            row.task.number === request.number &&
+            row.task.updatedAt === request.updatedAt
+        )
       const source = session?.sources.find((each) => each.repository === request.repository)
       if (!holds() || source === undefined) return NOT_SHOWN
       let result: TaskDetailsResult

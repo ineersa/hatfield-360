@@ -21,25 +21,23 @@ const row = (repository: string, number: number, minute: number): HistoryRow => 
 
 describe('withHistoryRows', () => {
   it('places a retried repository’s rows in order among those shown, without repeating one', () => {
-    const { rows } = withHistoryRows(
-      withHistoryRows([], [row('o/a', 3, 30), row('o/a', 1, 10)]).rows,
-      [row('o/b', 2, 20), row('o/a', 3, 30)]
-    )
+    const rows = withHistoryRows(withHistoryRows([], [row('o/a', 3, 30), row('o/a', 1, 10)]), [
+      row('o/b', 2, 20),
+      row('o/a', 3, 30)
+    ])
 
     expect(rows.map((each) => each.key)).toEqual(['o/a#3', 'o/b#2', 'o/a#1'])
   })
 
-  it('lets the newest rows go past the window, keeping the oldest read', () => {
-    const many = Array.from({ length: HISTORY_WINDOW + 1 }, (_, index) =>
-      row('o/a', index + 1, index)
-    )
-    const { rows, trimmed } = withHistoryRows([], many)
+  it('lets go exactly the rows main let go, and nothing on its own', () => {
+    const shown = withHistoryRows([], [row('o/a', 3, 30), row('o/a', 2, 20)])
+    const many = Array.from({ length: HISTORY_WINDOW }, (_, index) => row('o/b', index + 1, index))
 
-    expect([rows.length, rows[0]?.key, rows.at(-1)?.key, trimmed]).toEqual([
-      HISTORY_WINDOW,
-      `o/a#${HISTORY_WINDOW}`,
-      'o/a#1',
-      true
-    ])
+    expect(
+      withHistoryRows(shown, [row('o/a', 1, 10)], [{ repository: 'o/a', number: 3 }]).map(
+        (each) => each.key
+      )
+    ).toEqual(['o/a#2', 'o/a#1'])
+    expect(withHistoryRows(shown, many)).toHaveLength(HISTORY_WINDOW + 2)
   })
 })

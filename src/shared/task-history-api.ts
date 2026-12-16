@@ -74,6 +74,14 @@ export type HistoryAnswer =
       session: string
       /** The rows newly shown, newest updated first. */
       rows: HistoryRow[]
+      /** Rows let go, the newest, to keep at most HISTORY_WINDOW shown: no longer readable. */
+      evicted: { repository: string; number: number }[]
+      /** Rows read that can show but wait for Show older: the step's or the window's room ran out. */
+      pending: number
+      /** Rows read that are newer than a full window's newest: Back to newest shows them. */
+      above: number
+      /** Newer rows were let go: the list starts at this update time. */
+      trimmed: string | null
       streams: HistoryStream[]
       /** Cancelled before it read all it would have. */
       cancelled: boolean

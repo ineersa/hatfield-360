@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Task } from '../../shared/task-board-api'
-import { HISTORY_WINDOW, type HistoryRow } from '../../shared/task-history-api'
-import { parseHistoryDetails, parseHistoryRequest, rememberShown } from './task-history-session'
+import { parseHistoryDetails, parseHistoryRequest } from './task-history-session'
 
 describe('parseHistoryRequest', () => {
   it('takes a scope by kind, or one repository by id only', () => {
@@ -75,40 +73,5 @@ describe('parseHistoryDetails', () => {
       { ...asked, updatedAt: 'x'.repeat(65) }
     ])
       expect(parseHistoryDetails(request)).toBeNull()
-  })
-})
-
-const doneRow = (number: number, day: number): HistoryRow => ({
-  repository: 'o/r',
-  task: {
-    number,
-    title: `Task ${number}`,
-    excerpt: '',
-    url: `https://github.com/o/r/issues/${number}`,
-    closed: true,
-    updatedAt: new Date(Date.UTC(2026, 0, 1) + day * 60_000).toISOString(),
-    stage: 'DONE',
-    author: null,
-    assignees: [],
-    pullRequests: [],
-    branches: []
-  } satisfies Task
-})
-
-describe('rememberShown', () => {
-  it('keeps what the renderer keeps: past the window, the newest rows may be read no more', () => {
-    const shown = new Map<string, HistoryRow>()
-    rememberShown(
-      shown,
-      Array.from({ length: HISTORY_WINDOW }, (_each, index) => doneRow(index + 1, index))
-    )
-    expect(shown.size).toBe(HISTORY_WINDOW)
-    // Two older rows read further back let the two newest go.
-    rememberShown(shown, [doneRow(5001, -1), doneRow(5002, -2)])
-    expect(shown.size).toBe(HISTORY_WINDOW)
-    expect(shown.has(`o/r#${HISTORY_WINDOW}`)).toBe(false)
-    expect(shown.has(`o/r#${HISTORY_WINDOW - 1}`)).toBe(false)
-    expect(shown.has(`o/r#${HISTORY_WINDOW - 2}`)).toBe(true)
-    expect(shown.has('o/r#5002')).toBe(true)
   })
 })

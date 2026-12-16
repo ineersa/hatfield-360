@@ -7,13 +7,15 @@ import { agoText } from '@/lib/elapsed-time'
 import type { BoardRepository } from '@/state/task-board-sync'
 import { historyDetailsKey, useTaskHistoryStore } from '@/state/task-history-store'
 import {
+  HISTORY_QUERY_MAX,
   type HistoryListing,
   historyMatcher,
   type HistoryStream
 } from '../../../../shared/task-history-api'
-import { coverageText, historyCoverage, historyDay } from './history-coverage'
+import { coverageText, historyCoverage, historyDay, historyGaps } from './history-coverage'
 import { TaskBodyView } from './TaskBody'
 import { TaskDetailsDialog } from './TaskDetailsDialog'
+import { RECOVERY } from './task-source-recovery'
 import { TasksViewSwitch } from './TasksViewSwitch'
 import { inTaskScope, type BoardTask, type TaskScope } from './visible-tasks'
 
@@ -142,6 +144,26 @@ function GapRow({
   )
 }
 
+/** A repository in scope the board couldn't confirm: History read none of it, and says why. */
+function UnreadRow({
+  repository,
+  onRefresh
+}: {
+  repository: Extract<BoardRepository, { status: 'problem' }>
+  onRefresh: () => void
+}): React.JSX.Element {
+  return (
+    <li className="type-hint flex min-h-list-row items-center gap-2 px-2 text-warning">
+      <span className="min-w-0 flex-1">
+        {repository.name} couldn’t be read: {repository.message} {RECOVERY[repository.problem]}
+      </span>
+      <Button variant="link" className="h-auto p-0" onClick={onRefresh}>
+        Refresh
+      </Button>
+    </li>
+  )
+}
+
 const historyBody = (entry: BoardTask): React.JSX.Element => (
   <HistoryBody key={entry.key} entry={entry} />
 )
@@ -169,6 +191,14 @@ export function TaskHistory({
 }): React.JSX.Element {
   const state = useTaskHistoryStore()
   const { open, older, retry, cancel, setQuery, rows, streams, reading, query, trimmed } = state
+  // Repositories in scope the board couldn't confirm: never read, so never complete.
+  const unconfirmed = useMemo(
+    () =>
+      repositories.flatMap((repository) =>
+        repository.status === 'problem' && inTaskScope(repository, scope) ? [repository] : []
+      ),
+    [repositories, scope]
+  )
   const listings = useMemo(() => historyListings(repositories, scope), [repositories, scope])
   const identity = useMemo(
     () => (boardKey === null || !verified ? null : historyIdentity(boardKey, scope, listings)),
@@ -230,17 +260,22 @@ export function TaskHistory({
           }),
     [visible, details, session]
   )
-  const coverage = historyCoverage(current ? streams : [], shown.length, current ? trimmed : null)
+  const coverage = historyCoverage(current ? streams : [], shown.length, current ? trimmed : null, {
+    pending: current ? state.pending : 0,
+    above: current ? state.above : 0,
+    unread: unconfirmed.length
+  })
   const failed = current ? streams.filter((stream) => stream.state === 'failed') : []
-  const several = streams.length > 1
+  const several = streams.length + unconfirmed.length > 1
   const busy = reading !== null
 
-  // Rows by month, with each failed repository's gap placed where its reading stopped.
-  const items: React.ReactNode[] = []
+  // Rows by month. Repositories never read come first; each other failed one's gap goes where its
+  // reading stopped.
+  const items: React.ReactNode[] = unconfirmed.map((repository) => (
+    <UnreadRow key={`unread-${repository.id}`} repository={repository} onRefresh={refreshBoard} />
+  ))
   let month: string | null = null
-  const gaps = failed.toSorted(
-    (a, b) => Date.parse(b.readThrough ?? '') - Date.parse(a.readThrough ?? '')
-  )
+  const { unread: neverRead, dated: gaps } = historyGaps(failed)
   const gap = (stream: HistoryStream): React.ReactNode => (
     <GapRow
       key={`gap-${stream.repository}`}
@@ -249,10 +284,11 @@ export function TaskHistory({
       onRetry={() => retry(stream.repository)}
     />
   )
+  items.push(...neverRead.map(gap))
   for (const entry of visible) {
     for (
       let next = gaps[0];
-      next !== undefined && Date.parse(entry.task.updatedAt) < Date.parse(next.readThrough ?? '');
+      next !== undefined && Date.parse(entry.task.updatedAt) < Date.parse(next.readThrough);
       next = gaps[0]
     ) {
       items.push(gap(next))
@@ -315,7 +351,7 @@ export function TaskHistory({
         )}
       </div>
     )
-  else if (streams.length === 0)
+  else if (streams.length === 0 && unconfirmed.length === 0)
     body = (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
         <History
@@ -329,9 +365,9 @@ export function TaskHistory({
   else
     body = (
       <div className="flex flex-col px-6 pb-6">
-        {trimmed === null ? null : (
+        {trimmed === null && state.above === 0 ? null : (
           <p className="type-hint flex items-center gap-2 px-2 pb-2">
-            Newer completed tasks were let go to keep History light.
+            Newer completed tasks aren’t shown, to keep History light.
             <Button
               variant="link"
               className="h-auto p-0"
@@ -393,7 +429,7 @@ export function TaskHistory({
       </header>
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-6 pb-3">
         <span className="type-body mr-2 tabular-nums" aria-live="polite">
-          {current && streams.length > 0
+          {current && (streams.length > 0 || unconfirmed.length > 0)
             ? coverageText(coverage, query, visible.length, now)
             : null}
         </span>
@@ -403,6 +439,7 @@ export function TaskHistory({
           <input
             aria-label={`Search completed tasks in ${scopeLabel}`}
             placeholder="Search completed: title, #number, project"
+            maxLength={HISTORY_QUERY_MAX}
             spellCheck={false}
             value={query}
             onChange={(event) => setQuery(event.target.value)}

@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '../../shared/task-board-api'
-import type { HistoryRow } from '../../shared/task-history-api'
+import { HISTORY_WINDOW, type HistoryRow } from '../../shared/task-history-api'
 import {
   applyHistoryPage,
   failHistoryStream,
   HISTORY_HELD_MAX,
+  HISTORY_STEP_ROWS,
   type HistoryPage,
   historyReadTargets,
   type HistoryStreamState,
   newHistoryStream,
+  newHistoryWindow,
   releaseHistoryRows,
-  retryHistoryStream
+  retryHistoryStream,
+  runHistoryStep
 } from './task-history'
 
 const task = (number: number, updatedAt: string): Task => ({
@@ -39,6 +42,10 @@ const page = (tasks: Task[], endCursor: string | null, total = 99): HistoryPage 
 const shown = (rows: readonly HistoryRow[]): string[] =>
   rows.map((row) => `${row.repository}#${row.task.number}`)
 
+/** Every row that can show, into a window with room for all of them. */
+const releaseAll = (streams: readonly HistoryStreamState[]): HistoryRow[] =>
+  releaseHistoryRows(streams, newHistoryWindow(), Number.POSITIVE_INFINITY).added
+
 const day = (date: number): string => `2026-03-${String(date).padStart(2, '0')}T12:00:00Z`
 
 describe('releaseHistoryRows', () => {
@@ -48,13 +55,13 @@ describe('releaseHistoryRows', () => {
     const streams = [busy, quiet]
     applyHistoryPage(busy, page([task(30, day(30)), task(29, day(29))], 'b1'))
     applyHistoryPage(quiet, page([task(5, day(28)), task(4, day(3))], 'q1'))
-    const first = releaseHistoryRows(streams)
+    const first = releaseAll(streams)
     applyHistoryPage(busy, page([task(27, day(27)), task(26, day(26))], 'b2'))
-    const second = releaseHistoryRows(streams)
+    const second = releaseAll(streams)
     applyHistoryPage(busy, page([task(25, day(25))], null))
-    const third = releaseHistoryRows(streams)
+    const third = releaseAll(streams)
     applyHistoryPage(quiet, page([], null))
-    const last = releaseHistoryRows(streams)
+    const last = releaseAll(streams)
 
     expect(shown(first)).toEqual(['o/busy#30'])
     expect(shown(second)).toEqual(['o/busy#29', 'o/quiet#5', 'o/busy#27'])
@@ -67,13 +74,13 @@ describe('releaseHistoryRows', () => {
     const a = newHistoryStream('o/a')
     const b = newHistoryStream('o/b')
     applyHistoryPage(a, page([task(2, day(10)), task(9, day(10))], null))
-    expect(releaseHistoryRows([a, b])).toEqual([])
+    expect(releaseAll([a, b])).toEqual([])
     applyHistoryPage(b, page([task(7, day(10))], 'b1'))
     // b may still hold another issue updated at the same time.
-    expect(releaseHistoryRows([a, b])).toEqual([])
+    expect(releaseAll([a, b])).toEqual([])
     applyHistoryPage(b, page([], null))
 
-    expect(shown(releaseHistoryRows([a, b]))).toEqual(['o/a#9', 'o/a#2', 'o/b#7'])
+    expect(shown(releaseAll([a, b]))).toEqual(['o/a#9', 'o/a#2', 'o/b#7'])
   })
 
   it('lets the others go on past a failed repository, which holds its place again once retried', () => {
@@ -81,14 +88,14 @@ describe('releaseHistoryRows', () => {
     const other = newHistoryStream('o/other')
     applyHistoryPage(failing, page([task(1, day(20))], 'f1'))
     applyHistoryPage(other, page([task(8, day(25)), task(7, day(10))], 'o1'))
-    expect(shown(releaseHistoryRows([failing, other]))).toEqual(['o/other#8'])
+    expect(shown(releaseAll([failing, other]))).toEqual(['o/other#8'])
     failHistoryStream(failing, { problem: 'unavailable', message: 'GitHub didn’t answer in time.' })
 
-    expect(shown(releaseHistoryRows([failing, other]))).toEqual(['o/failing#1'])
+    expect(shown(releaseAll([failing, other]))).toEqual(['o/failing#1'])
     retryHistoryStream(failing)
     applyHistoryPage(failing, page([task(0, day(5))], 'f2'))
     // Its next page reached day 5: the other's day 10 row may show, its own day 5 row waits.
-    expect(shown(releaseHistoryRows([failing, other]))).toEqual([])
+    expect(shown(releaseAll([failing, other]))).toEqual([])
     expect(failing.state).toBe('more')
   })
 })
@@ -118,7 +125,15 @@ describe('applyHistoryPage', () => {
     applyHistoryPage(moved, { ...page([], 'm1'), nodes: 50, oldest: Date.parse(day(20)) })
 
     expect([moved.state, moved.readMs, moved.dropped]).toEqual(['more', Date.parse(day(20)), 50])
-    expect(shown(releaseHistoryRows([moved, other]))).toEqual(['o/other#8'])
+    expect(shown(releaseAll([moved, other]))).toEqual(['o/other#8'])
+  })
+
+  it('fails, rather than ends, on a last page of issues all read before', () => {
+    const stream = newHistoryStream('o/r')
+    applyHistoryPage(stream, page([task(3, day(20)), task(2, day(19))], 'c1'))
+    applyHistoryPage(stream, page([task(2, day(19))], null))
+
+    expect(stream.state).toBe('failed')
   })
 
   it('fails, rather than ends, on a page that says there is more without a new cursor', () => {
@@ -152,9 +167,9 @@ describe('applyHistoryPage', () => {
     applyHistoryPage(stream, page(tied, 'c1'))
 
     expect(stream.state).toBe('failed')
-    expect(releaseHistoryRows([stream, other])).toEqual([])
+    expect(releaseAll([stream, other])).toEqual([])
     applyHistoryPage(other, page([], null))
-    expect(releaseHistoryRows([stream, other])).toHaveLength(HISTORY_HELD_MAX + 2)
+    expect(releaseAll([stream, other])).toHaveLength(HISTORY_HELD_MAX + 2)
   })
 
   it('ends a repository whose page has no next', () => {
@@ -189,7 +204,7 @@ describe('historyReadTargets', () => {
       read('o/b', [task(5, day(27)), task(4, day(26))], 'b1'),
       read('o/c', [task(1, day(2))], 'c1')
     ]
-    expect(shown(releaseHistoryRows(streams))).toEqual(['o/a#9', 'o/b#5'])
+    expect(shown(releaseAll(streams))).toEqual(['o/a#9', 'o/b#5'])
 
     // b#4 waits only on b, read through the same time; a and c are read past it.
     expect(historyReadTargets(streams, { pages: new Map(), total: 0 })).toEqual(['o/b'])
@@ -208,5 +223,81 @@ describe('historyReadTargets', () => {
       })
     ).toEqual(['o/b'])
     expect(historyReadTargets(streams, { pages: new Map(), total: 16 })).toEqual([])
+  })
+})
+
+/** 41 repositories of 50 completed tasks each, all read to their last page: 2,050 rows. */
+function wideScope(): HistoryStreamState[] {
+  const base = Date.parse('2026-12-01T00:00:00Z')
+  return Array.from({ length: 41 }, (_each, repository) => {
+    const stream = newHistoryStream(`o/r${String(repository).padStart(2, '0')}`)
+    const tasks = Array.from({ length: 50 }, (_task, index) =>
+      task(index + 1, new Date(base - (index * 41 + repository) * 60_000).toISOString())
+    )
+    applyHistoryPage(stream, page(tasks, null))
+    return stream
+  })
+}
+
+describe('the History window', () => {
+  it('shows the newest 2,000 first and every other row on continuing, each once', () => {
+    const streams = wideScope()
+    const window = newHistoryWindow()
+
+    const open = releaseHistoryRows(streams, window, HISTORY_WINDOW)
+    expect(open.added).toHaveLength(HISTORY_WINDOW)
+    expect(shown(open.added.slice(0, 2))).toEqual(['o/r00#1', 'o/r01#1'])
+    expect([open.evicted.length, open.pending, open.above, window.trimmed]).toEqual([
+      0,
+      50,
+      0,
+      false
+    ])
+
+    // Continuing shows the 50 still held, letting the 50 newest go.
+    const older = releaseHistoryRows(streams, window, HISTORY_STEP_ROWS)
+    expect([older.added.length, older.pending, window.rows.length]).toEqual([50, 0, HISTORY_WINDOW])
+    expect(shown(older.evicted)).toEqual(shown(open.added.slice(0, 50)))
+    expect(shown(older.added).at(-1)).toBe('o/r40#50')
+    expect(window.trimmed).toBe(true)
+
+    const all = shown([...open.added, ...older.added])
+    expect(new Set(all).size).toBe(41 * 50)
+    expect(releaseHistoryRows(streams, window, HISTORY_STEP_ROWS).added).toEqual([])
+    // Back to newest starts over: the newest show first again.
+    expect(
+      shown(releaseHistoryRows(wideScope(), newHistoryWindow(), HISTORY_WINDOW).added)[0]
+    ).toBe('o/r00#1')
+  })
+
+  it('keeps a row newer than a full window held, for Back to newest, rather than drop it', () => {
+    const streams = wideScope()
+    const window = newHistoryWindow()
+    releaseHistoryRows(streams, window, HISTORY_WINDOW)
+    releaseHistoryRows(streams, window, HISTORY_STEP_ROWS)
+    // A repository tried again after a failure, its row newer than all the window shows.
+    const late = newHistoryStream('o/late')
+    applyHistoryPage(late, page([task(7, '2026-12-02T00:00:00Z')], null))
+
+    const release = releaseHistoryRows([...streams, late], window, HISTORY_STEP_ROWS)
+    expect([release.added.length, release.above, late.held.length]).toEqual([0, 1, 1])
+  })
+
+  it('reads nothing more while rows already read wait to show', async () => {
+    const streams = wideScope()
+    const window = newHistoryWindow()
+    releaseHistoryRows(streams, window, HISTORY_WINDOW)
+    const reads: string[] = []
+    const step = await runHistoryStep(
+      streams,
+      window,
+      (targets) => {
+        reads.push(...targets.map((stream) => stream.repository))
+        return Promise.resolve([])
+      },
+      { firstPages: false, enough: () => false, limit: 20 },
+      () => false
+    )
+    expect([step?.added.length, step?.pending, reads]).toEqual([20, 30, []])
   })
 })
