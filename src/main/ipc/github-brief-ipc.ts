@@ -25,6 +25,7 @@ import {
   briefSnapshot
 } from '../github/attention-brief'
 import { readAttention } from '../github/attention-store'
+import { onFeatureOff, whileFeatureOn } from '../settings/feature-switch'
 import { settingsStore } from '../settings/settings-store'
 import { handleTrusted } from './trusted-ipc'
 
@@ -302,13 +303,26 @@ const fixed = <T>(answer: Promise<T>, message: string): Promise<T> =>
     throw new Error(message)
   })
 
+/** GitHub turned off: every preview goes, and every brief stops, sent or not. */
+function githubOff(): void {
+  previews.clear()
+  requested.clear()
+  for (const { stop } of running.values()) stop.abort()
+}
+
 export function registerGitHubBriefIpc(): void {
   settingsStore.onChange(({ values }) => settingsChanged(values))
+  onFeatureOff('github', githubOff)
+  // Cancel stays open with GitHub off: it only ever stops and forgets.
   handleTrusted(GITHUB_BRIEF_CHANNELS.preview, (event, request) =>
-    fixed(preview(event.sender, request), 'The brief couldn’t be prepared.')
+    whileFeatureOn('github', () =>
+      fixed(preview(event.sender, request), 'The brief couldn’t be prepared.')
+    )
   )
   handleTrusted(GITHUB_BRIEF_CHANNELS.run, (event, previewId) =>
-    fixed(answered(run(event.sender, previewId)), 'The brief couldn’t be written.')
+    whileFeatureOn('github', () =>
+      fixed(answered(run(event.sender, previewId)), 'The brief couldn’t be written.')
+    )
   )
   handleTrusted(GITHUB_BRIEF_CHANNELS.cancel, (event) => forget(event.sender.id))
 }

@@ -2,6 +2,12 @@
 
 The Tasks view (activity bar, below Git) shows the workflow tasks of the open workspace's projects by stage: To do, In progress, Code review and Done. It is read-only. Nothing in it changes an issue or moves a task; the task workflow does that.
 
+## Turning it off
+
+Settings → Activity bar → **Tasks** (on by default) turns the view off on its own. Off, its button, panel, board, History and details go; Agents shows in its place if it was open, also when a saved layout names Tasks, and the rest of the layout stays. Main refuses every board, details and History read while it is off, before `gh` runs. Turning it off ends every History session, drops the board's lists and confirmations, and stops a read under way before its next `gh` call; nothing it reads afterwards is kept or shown, even once Tasks is back on. A `gh` call already started finishes, and what it returns is dropped. Turned back on, the button returns and nothing opens by itself. Terminals keep running.
+
+Tasks doesn't depend on the GitHub view: with GitHub off it still reads through `gh`, including the repositories pinned in GitHub with a task field.
+
 ## Which projects show
 
 A project shows when its `.hatfield/settings.yaml` configures the task workflow, as the Hatfield task-workflow extension reads it:

@@ -6,6 +6,7 @@ import type { GitHubAccount } from '../../shared/github-attention-api'
 import { HEALTH_READ_LIMIT, type RepositoryHealthView } from '../../shared/repository-health-api'
 import { writeFileAtomic } from '../files/atomic-write'
 import { type GhRun, runGh } from '../git/review'
+import { featureBoundary, featureRun } from '../settings/feature-context'
 import { healthTargets } from './attention-store'
 import { HEALTH_BATCH, healthAnswer, healthQuery } from './default-branch-health'
 import { problemOf, problemText } from './incoming-sources'
@@ -140,6 +141,8 @@ async function refreshAccount(
     })
   }
   const latest = await load()
+  // Turned off meanwhile, GitHub keeps what it had.
+  featureBoundary()
   latest.set(accountKey(account), {
     syncedAt: problem === null ? now : before.syncedAt,
     problem,
@@ -154,7 +157,8 @@ export async function refreshRepositoryHealth(): Promise<RepositoryHealthView> {
   if (targets.status === 'ready')
     await Promise.all(
       targets.accounts.map(({ account, repositories }) => {
-        const key = accountKey(account)
+        // Only a refresh of this same GitHub run is joined: not one begun before GitHub was turned off.
+        const key = `${featureRun()} ${accountKey(account)}`
         const running =
           refreshing.get(key) ??
           refreshAccount(targets.gh, account, repositories).finally(() => refreshing.delete(key))

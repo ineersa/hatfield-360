@@ -1,14 +1,20 @@
 import { DEPENDABOT_CHANNELS } from '../../shared/dependabot-api'
 import { readDependabot, refreshDependabot, snoozeDependabot } from '../github/dependabot-store'
+import { whileFeatureOn } from '../settings/feature-switch'
 import { handleTrusted } from './trusted-ipc'
 
-/** An unexpected failure is reported in fixed words: its own message could quote what was read. */
+/**
+ * Refused while GitHub is off. An unexpected failure is reported in fixed words: its own message
+ * could quote what was read.
+ */
 const fixedFailure =
   <T>(work: () => Promise<T>, message: string): (() => Promise<T>) =>
   () =>
-    work().catch(() => {
-      throw new Error(message)
-    })
+    whileFeatureOn('github', () =>
+      work().catch(() => {
+        throw new Error(message)
+      })
+    )
 
 export function registerDependabotIpc(): void {
   handleTrusted(

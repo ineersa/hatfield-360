@@ -2,6 +2,12 @@
 
 The GitHub view (activity bar, after Git) opens on **Attention**: the signed-in user's open pull requests in every repository, their own and upstream ones, cloned or not, and new issues others opened in the repositories they track, grouped by who has to act. It is not a notification inbox: nothing is marked read on GitHub, and nothing is ever written there. **All**, **Pull requests** and **Issues** pick which kinds show; **Security** shows only [Dependabot alerts](#dependabot-alerts).
 
+## Turning it off
+
+Settings → Activity bar → **GitHub** (on by default) turns Attention, [Repositories](github-repositories.md), Dependabot alerts and Brief me off together. Off, the button, panel and views go; Agents shows in their place if one was open, also when a saved layout names GitHub, and the rest of the layout stays. Main refuses their reads, refreshes, triage, snoozes, pins and briefs while it is off, before `gh` or an agent runs. Turning it off cancels a brief, prepared or sent, and stops a refresh under way before its next `gh` call. Nothing read afterwards is kept or shown, even once GitHub is back on, and a refresh begun before is never joined by a later one. A `gh` call already started finishes. What was kept before (the cached queue, triage, pins) stays for when it is back on. Turned back on, the button returns and nothing opens by itself.
+
+[Tasks](tasks.md), Git and pull request review don't depend on it: they still use `gh`, and Tasks still reads the repositories pinned here.
+
 ## Where the data comes from
 
 - Accounts are those `gh auth status --json hosts` reports as active and confirmed (`state: success`), on github.com or a `<tenant>.ghe.com` host. Each account is a separate queue, kept and triaged by host and login. A cached queue shows only for an account `gh` confirms now: offline, or with a revoked sign-in, nothing cached shows, as nothing says it is still the user's. A page answered for another login is thrown away. Opening the view drops what it showed before until the account is confirmed again, and answers for an earlier opening or another account are dropped.

@@ -254,6 +254,8 @@ function FlagSetting({
     | 'terminal.trimLeadingWhitespaceOnCopy'
     | 'notifications.agentSounds'
     | 'editor.gitBlame'
+    | 'tasks.enabled'
+    | 'github.enabled'
   label: string
   description: string
 }): React.JSX.Element {
@@ -287,6 +289,7 @@ function FlagSetting({
 /** The page's parts, which its jump links scroll to. */
 const SECTIONS = [
   { id: 'appearance', label: 'Appearance' },
+  { id: 'activity-bar', label: 'Activity bar' },
   { id: 'fonts', label: 'Fonts' },
   { id: 'editor-terminal', label: 'Editor & terminal' },
   { id: 'notifications', label: 'Notifications' },
@@ -396,6 +399,18 @@ export function SettingsPage(): React.JSX.Element {
             <div id={anchor('appearance')} className="flex flex-col divide-y divide-separator">
               <ColorThemeSettings />
               <IconThemeSetting />
+            </div>
+            <div id={anchor('activity-bar')} className="flex flex-col divide-y divide-separator">
+              <FlagSetting
+                settingKey="tasks.enabled"
+                label="Tasks"
+                description="The workflow board and History of the workspace’s projects and pinned repositories, read through gh. Off removes the view and reads nothing for it."
+              />
+              <FlagSetting
+                settingKey="github.enabled"
+                label="GitHub"
+                description="Attention, Repositories, Dependabot alerts and Brief me. Off removes the view and stops its reads and briefs. Tasks and Git keep working either way."
+              />
             </div>
             <div id={anchor('fonts')} className="flex flex-col divide-y divide-separator">
               {FONT_SETTINGS.map((setting) => (

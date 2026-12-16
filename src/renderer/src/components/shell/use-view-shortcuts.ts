@@ -4,7 +4,7 @@ import { jumpToNextWaitingAgent } from '@/components/workspace/jump-to-waiting-a
 import { appCommandForKey } from '@/lib/keymap-match'
 import { useKeymapStore } from '@/state/keymap-store'
 import { useNotificationStore } from '@/state/notification-store'
-import { useShellLayoutStore } from '@/state/shell-layout-store'
+import { shownView, useShellLayoutStore } from '@/state/shell-layout-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import { openWorkspaceSwitcher } from './WorkspaceSwitcher'
 
@@ -23,9 +23,9 @@ export function useViewShortcuts(): void {
       else if (command === 'show-files') layout.activateView('files')
       else if (command === 'show-git') layout.activateView('git')
       else if (command === 'toggle-side-panel') {
-        if (layout.settingsOpen || layout.panels[layout.activeView].collapsed) {
-          layout.showPanel(layout.activeView)
-        } else layout.hidePanel(layout.activeView)
+        const view = shownView()
+        if (layout.settingsOpen || layout.panels[view].collapsed) layout.showPanel(view)
+        else layout.hidePanel(view)
       } else if (command === 'toggle-notifications') useNotificationStore.getState().togglePanel()
       else if (command === 'switch-workspace' && useWorkspaceStore.getState().switcherOpen)
         useWorkspaceStore.getState().setSwitcherOpen(false)

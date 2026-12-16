@@ -20,6 +20,7 @@ import {
 } from '../../shared/task-board-api'
 import { findGh, runGh } from '../git/review'
 import { credentialFreeText } from '../github/github-text'
+import { featureBoundary } from '../settings/feature-context'
 import {
   type ListConfirmation,
   type ListPart,
@@ -761,6 +762,8 @@ export async function readCheckedTaskBoard(
   const { board, confirmations } = await readTaskBoard(folders, pins, request, home)
   // One moment's sources for the whole board; each folder's settings are read again.
   const checked = await stillNamed(board, confirmations, await sources(), home)
+  // Turned off meanwhile, Tasks keeps nothing of it.
+  featureBoundary()
   const { repositories } = checked
   if (begun > boardRemembered) {
     boardRemembered = begun
@@ -768,6 +771,13 @@ export async function readCheckedTaskBoard(
     rememberConfirmed(checked, confirmations)
   }
   return checked
+}
+
+/** Tasks turned off: every list and confirmation goes, and no board read under way keeps its own. */
+export function forgetTaskBoard(): void {
+  cache.clear()
+  confirmed.clear()
+  boardRemembered = boardsBegun
 }
 
 const REFRESH_FIRST = 'Refresh the board, then open the task again.'

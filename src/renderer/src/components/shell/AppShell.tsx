@@ -33,13 +33,14 @@ import { useKeymapStore } from '@/state/keymap-store'
 import { useLanguageServerSettingsStore } from '@/state/language-server-settings-store'
 import { useNotificationStore } from '@/state/notification-store'
 import { useSettingsStore } from '@/state/settings-store'
-import { SIDE_PANEL_MIN_WIDTH, useShellLayoutStore } from '@/state/shell-layout-store'
+import { SIDE_PANEL_MIN_WIDTH, useShellLayoutStore, useShownView } from '@/state/shell-layout-store'
 import { useTerminalStore } from '@/state/terminal-store'
 import { useWorktreeStore } from '@/state/worktree-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import { ActivityBar } from './ActivityBar'
 import { LazyEditorTabs, loadEditorTabs } from './LazyEditorTabs'
 import { SHELL_VIEWS } from './shell-views'
+import { useFeatureSwitches } from './use-feature-switches'
 import { SIDE_PANEL_HANDLE_WIDTH, PanelResizeHandle } from './PanelResizeHandle'
 import { StatusBar } from './StatusBar'
 import { ToolWindowStripe } from './ToolWindowStripe'
@@ -50,8 +51,8 @@ const MAIN_AREA_MIN_WIDTH = 120
 
 export function AppShell(): React.JSX.Element {
   useMemorySearchShortcut()
-  const activeView = useShellLayoutStore((state) => state.activeView)
-  const panel = useShellLayoutStore((state) => state.panels[state.activeView])
+  const activeView = useShownView()
+  const panel = useShellLayoutStore((state) => state.panels[activeView])
   const setPanelWidth = useShellLayoutStore((state) => state.setPanelWidth)
   const aside = useRef<HTMLElement>(null)
   const connectWorkspace = useWorkspaceStore((state) => state.connect)
@@ -82,6 +83,7 @@ export function AppShell(): React.JSX.Element {
   useEffect(() => connectKeymap(), [connectKeymap])
   useEffect(() => connectLanguageServerSettings(), [connectLanguageServerSettings])
   useEffect(() => connectLayout(), [connectLayout])
+  useFeatureSwitches()
   useEffect(() => connectFilesSession(), [])
   // The tree's roots follow the workspace with the Files panel closed too: tab actions and links use them.
   const folders = useWorkspaceStore((state) => state.workspace?.folders)

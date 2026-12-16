@@ -12,6 +12,7 @@ import {
 import { isPlainObject } from '../../shared/plain-object'
 import { HEALTH_READ_LIMIT } from '../../shared/repository-health-api'
 import { runGh } from '../git/review'
+import { featureBoundary, featureRun } from '../settings/feature-context'
 import { healthTargets } from './attention-store'
 import {
   ADVISORY_ID,
@@ -74,6 +75,7 @@ function pruneAccount(
 export async function readDependabot(): Promise<DependabotView> {
   await Promise.allSettled(refreshing.values())
   const targets = await healthTargets()
+  featureBoundary()
   if (targets.status !== 'ready') {
     keepOnly([])
     return targets
@@ -138,6 +140,8 @@ async function refreshAccount(
     })
   }
   const after = await healthTargets()
+  // Turned off meanwhile, GitHub keeps what it had.
+  featureBoundary()
   const still =
     after.status === 'ready'
       ? after.accounts.find(
@@ -165,7 +169,8 @@ export async function refreshDependabot(): Promise<DependabotView> {
   if (targets.status === 'ready')
     await Promise.all(
       targets.accounts.map(({ account, repositories }) => {
-        const key = accountKey(account)
+        // Only a refresh of this same GitHub run is joined: not one begun before GitHub was turned off.
+        const key = `${featureRun()} ${accountKey(account)}`
         const running =
           refreshing.get(key) ??
           refreshAccount(targets.gh, account, repositories).finally(() => refreshing.delete(key))
@@ -217,6 +222,7 @@ export async function snoozeDependabot(request: unknown): Promise<DependabotSnoo
     throw new Error('Invalid snooze request.')
   const account = { host, login }
   const targets = await healthTargets()
+  featureBoundary()
   const target =
     targets.status === 'ready'
       ? targets.accounts.find((each) => each.account.host === host && each.account.login === login)

@@ -104,7 +104,7 @@ function flag(value: unknown): Checked<boolean> {
   return typeof value === 'boolean' ? { value } : { problem: 'must be true or false' }
 }
 
-/** A harness or Librarian switch: a value that isn't a boolean turns it off, never on. */
+/** A harness, Librarian or view switch: a value that isn't a boolean turns it off, never on. */
 function offUnlessTrue(value: unknown): Checked<boolean> {
   return typeof value === 'boolean'
     ? { value }
@@ -189,6 +189,8 @@ const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = 
     'must be a whole number of seconds'
   ),
   'memory.librarianTokenVariable': environmentVariable,
+  'tasks.enabled': offUnlessTrue,
+  'github.enabled': offUnlessTrue,
   'notifications.agentSounds': flag,
   'notifications.completedSound': agentSound,
   'notifications.needsInputSound': agentSound,

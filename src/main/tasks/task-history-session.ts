@@ -182,6 +182,8 @@ export function historySessions(sources: HistorySources): {
   details: (owner: number, value: unknown) => Promise<TaskDetailsResult>
   cancel: (owner: number, session: unknown) => void
   close: (owner: number) => void
+  /** Ends every window's session. */
+  closeAll: () => void
 } {
   const sessions = new Map<number, Session>()
 
@@ -381,6 +383,10 @@ export function historySessions(sources: HistorySources): {
       const current = sessions.get(owner)
       if (current !== undefined) current.cancelled = true
       sessions.delete(owner)
+    },
+    closeAll: () => {
+      for (const session of sessions.values()) session.cancelled = true
+      sessions.clear()
     }
   }
 }
