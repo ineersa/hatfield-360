@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { lookedUpPath } from './shell-lookup'
+import { lookedUpPath, pathFromShellOutput } from './shell-lookup'
 
 describe('lookedUpPath', () => {
   it('takes a path as printed', () => {
@@ -21,5 +21,18 @@ describe('lookedUpPath', () => {
     expect(lookedUpPath('claude')).toBeNull()
     expect(lookedUpPath("alias claude='npx claude'")).toBeNull()
     expect(lookedUpPath(null)).toBeNull()
+  })
+})
+
+describe('pathFromShellOutput', () => {
+  it('keeps only absolute search paths in shell order, ignoring startup and logout output', () => {
+    expect(
+      pathFromShellOutput('welcome\0/Users/me/.local/bin::.:bin:/my tools:/usr/bin\0bye')
+    ).toBe('/Users/me/.local/bin:/my tools:/usr/bin')
+  })
+
+  it('leaves the inherited PATH in place when the shell prints no usable result', () => {
+    expect(pathFromShellOutput('/startup/message')).toBeUndefined()
+    expect(pathFromShellOutput('\0.:bin:\0')).toBeUndefined()
   })
 })

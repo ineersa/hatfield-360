@@ -41,6 +41,7 @@ import { registerWebLinkIpc } from './ipc/web-link-ipc'
 import { registerWorkspaceIpc } from './ipc/workspace-ipc'
 import { registerWorktreeIpc } from './ipc/worktree-ipc'
 import { installAppMenu } from './menu/app-menu'
+import { restoreShellPath } from './terminal/shell-lookup'
 import { terminalSessions } from './terminal/terminal-sessions'
 import { createMainWindow } from './window/main-window'
 import { installPermissionPolicy } from './window/permission-policy'
@@ -52,7 +53,8 @@ import { chosenAppTheme, followAppTheme } from './window/window-theme'
 separateDevAppData()
 app.enableSandbox()
 
-void app.whenReady().then(async () => {
+const shellPathReady = restoreShellPath(process.env, process.platform)
+void Promise.all([app.whenReady(), shellPathReady]).then(async () => {
   if (quitting) return
   agentMailServer.useNames(peerNamesFile(() => join(app.getPath('userData'), 'peer-names.json')))
   agentMailServer.useWorkers(workerPanes())
