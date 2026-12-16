@@ -93,6 +93,63 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
           'aria-pressed',
           'false'
         )
+        // Dependabot alerts are a view of their own, read for no account while gh is missing.
+        const security = show.getByRole('button', { name: 'Security', exact: true })
+        const queueSearch = main.getByRole('searchbox', { name: 'Find a pull request or issue' })
+        const securitySearch = main.getByRole('searchbox', { name: 'Find a Dependabot alert' })
+        await queueSearch.fill('queue words')
+        await security.click()
+        await expect(security).toHaveAttribute('aria-pressed', 'true')
+        await expect(show.getByRole('button', { name: 'Issues', exact: true })).toHaveAttribute(
+          'aria-pressed',
+          'false'
+        )
+        // Security's search is its own: the queue's isn't carried in, nor Security's out.
+        await expect(securitySearch).toHaveValue('')
+        await securitySearch.fill('security words')
+        await expect(main.getByRole('button', { name: 'Brief me' })).toHaveCount(0)
+        await expect(main.getByRole('region', { name: 'Dependabot' })).toHaveCount(0)
+        await expect(main).toContainText('gh auth login')
+        expect(await page.evaluate<unknown>('window.desktop.readDependabot()')).toEqual({
+          status: 'no-gh'
+        })
+        expect(await page.evaluate<unknown>('window.desktop.refreshDependabot()')).toEqual({
+          status: 'no-gh'
+        })
+        // Main snoozes only alerts it read for an account gh confirms, and checks what it is sent.
+        expect(
+          await page.evaluate<unknown>(
+            "window.desktop.snoozeDependabot({ account: { host: 'github.com', login: 'ada' }, repository: 'ada/tool', action: 'snooze', alerts: [{ number: 1, advisory: 'GHSA-aaaa-bbbb-cccc', severity: 'high' }] })"
+          )
+        ).toEqual({ status: 'unavailable' })
+        await expect(
+          page.evaluate<unknown>(
+            "window.desktop.snoozeDependabot({ account: { host: 'example.com', login: 'ada' }, repository: 'ada/tool', action: 'snooze', alerts: [] })"
+          )
+        ).rejects.toThrow('The alerts couldn’t be snoozed.')
+        await saveScreenshot(page, 'github-attention-security-no-gh')
+        await show.getByRole('button', { name: 'Issues', exact: true }).click()
+        await expect(security).toHaveAttribute('aria-pressed', 'false')
+        await expect(queueSearch).toHaveValue('queue words')
+        await security.click()
+        await expect(securitySearch).toHaveValue('')
+        // Nor does it outlive leaving the GitHub view, or Attention for Repositories.
+        await securitySearch.fill('security words')
+        await viewButton(page, 'Git').click()
+        await viewButton(page, 'GitHub').click()
+        await expect(security).toHaveAttribute('aria-pressed', 'true')
+        await expect(securitySearch).toHaveValue('')
+        await securitySearch.fill('security words')
+        const destinationList = sidePanel(page, 'GitHub').getByRole('list', {
+          name: 'GitHub destinations'
+        })
+        await destinationList.getByRole('button', { name: 'Repositories' }).click()
+        await destinationList.getByRole('button', { name: 'Attention' }).click()
+        await expect(security).toHaveAttribute('aria-pressed', 'true')
+        await expect(securitySearch).toHaveValue('')
+        await show.getByRole('button', { name: 'Issues', exact: true }).click()
+        await expect(queueSearch).toHaveValue('queue words')
+
         // Sources are per account: with none signed in there is nothing to manage.
         await expect(
           sidePanel(page, 'GitHub').getByRole('button', { name: 'Manage sources…' })
@@ -161,7 +218,7 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
   }
 })
 
-test('Brief me refuses, before reading GitHub, an agent it can’t keep to the items shown, and a preview it never made', async () => {
+test('Brief me refuses, before reading GitHub, a selected agent that is off or can’t be kept to the items shown, and a preview it never made', async () => {
   const [home, cleanHome] = await makeTempDir('home')
   // git, sh and the login shell, nothing else: no gh and no agent, so nothing can be read or sent.
   const [bin, cleanBin] = await makeTempDir('bin')
@@ -174,15 +231,32 @@ test('Brief me refuses, before reading GitHub, an agent it can’t keep to the i
             "window.desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '', basis: '' })"
           )
 
+        // Only the selected agent counts: with Claude Code off, Hatfield with arguments goes on to
+        // GitHub (which, without gh, has nothing to brief); no agent starts for a preview.
+        await settingsWritten(page, 'agents.claude.enabled', false)
         await settingsWritten(page, 'chat.provider', 'hatfield')
+        await settingsWritten(page, 'agents.hatfield', {
+          executable: 'hatfield',
+          args: ['--synthetic-flag'],
+          env: {}
+        })
         expect(await preview()).toEqual({
           status: 'unavailable',
-          message: expect.stringMatching(
-            /^Brief me isn’t available with Hatfield as the chat agent/
-          )
+          message: 'gh isn’t signed in, so there is nothing to brief.'
+        })
+        await settingsWritten(page, 'agents.hatfield.enabled', false)
+        expect(await preview()).toEqual({
+          status: 'unavailable',
+          message: expect.stringMatching(/^Hatfield is turned off in Settings/)
         })
 
         await settingsWritten(page, 'chat.provider', 'claude')
+        expect(await preview()).toEqual({
+          status: 'unavailable',
+          message: expect.stringMatching(/^Claude Code is turned off in Settings/)
+        })
+        // Hatfield stays off: with Claude Code on, only Claude Code's own profile counts.
+        await settingsWritten(page, 'agents.claude.enabled', true)
         await settingsWritten(page, 'agents.claude', {
           executable: 'claude',
           args: ['--add-dir', '/'],

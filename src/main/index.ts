@@ -23,6 +23,7 @@ import { registerFileTreeIpc } from './ipc/file-tree-ipc'
 import { registerGitHubAttentionIpc } from './ipc/github-attention-ipc'
 import { endAttentionBriefs, registerGitHubBriefIpc } from './ipc/github-brief-ipc'
 import { registerRepositoryHealthIpc } from './ipc/repository-health-ipc'
+import { registerDependabotIpc } from './ipc/dependabot-ipc'
 import { registerKeybindingsIpc } from './ipc/keybindings-ipc'
 import { registerMemorySearchIpc } from './ipc/memory-search-ipc'
 import { registerMailboxIpc } from './ipc/mailbox-ipc'
@@ -32,6 +33,9 @@ import { registerSettingsIpc } from './ipc/settings-ipc'
 import { registerShellLayoutIpc } from './ipc/shell-layout-ipc'
 import { registerSourceControlIpc } from './ipc/source-control-ipc'
 import { registerTaskBoardIpc } from './ipc/task-board-ipc'
+import { registerTaskLinkIpc } from './ipc/task-link-ipc'
+import { followFeatureSwitches } from './settings/feature-switch'
+import { registerTaskHistoryIpc } from './ipc/task-history-ipc'
 import { registerTerminalIpc } from './ipc/terminal-ipc'
 import { registerWebLinkIpc } from './ipc/web-link-ipc'
 import { registerWorkspaceIpc } from './ipc/workspace-ipc'
@@ -60,7 +64,10 @@ void app.whenReady().then(async () => {
   registerDiagnosticsIpc()
   registerWorkspaceIpc()
   registerWorktreeIpc()
+  followFeatureSwitches()
   registerTaskBoardIpc()
+  registerTaskLinkIpc()
+  registerTaskHistoryIpc()
   registerSourceControlIpc()
   registerCommitMessageIpc()
   registerFileTreeIpc()
@@ -76,6 +83,7 @@ void app.whenReady().then(async () => {
   registerGitHubAttentionIpc()
   registerGitHubBriefIpc()
   registerRepositoryHealthIpc()
+  registerDependabotIpc()
   registerAgentIpc()
   registerMemorySearchIpc()
   registerMailboxIpc()

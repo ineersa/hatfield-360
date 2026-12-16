@@ -1,0 +1,724 @@
+import {
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  ExternalLink,
+  Lock,
+  NotebookPen,
+  ShieldAlert
+} from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Spinner } from '@/components/ui/spinner'
+import { cn } from '@/lib/class-names'
+import { countedNoun } from '@/lib/counted-noun'
+import { agoText } from '@/lib/elapsed-time'
+import { useDependabotStore } from '@/state/dependabot-store'
+import { useGitHubAttentionStore } from '@/state/github-attention-store'
+import { Notice } from './Notice'
+import type {
+  DependabotAlert,
+  DependabotCoverage,
+  DependabotSeverity,
+  DependabotSource
+} from '../../../../shared/dependabot-api'
+import {
+  confirmedZero,
+  liveUndo,
+  statedText,
+  visibleDependabot,
+  dependabotGroups,
+  ecosystemLabel,
+  type PackageGroup,
+  patchesListed,
+  pressing,
+  type RepositoryGroup,
+  severityCounts
+} from '../../../../shared/dependabot-groups'
+
+export const SEVERITY: Record<DependabotSeverity, { label: string; tone: string }> = {
+  critical: { label: 'Critical', tone: 'text-error' },
+  high: { label: 'High', tone: 'text-warning' },
+  moderate: { label: 'Moderate', tone: 'text-info' },
+  low: { label: 'Low', tone: 'text-muted-foreground' }
+}
+
+export const COVERAGE: Record<DependabotCoverage, string> = {
+  checked: 'Checked',
+  partial: 'Partly read',
+  'not-enabled': 'Not enabled',
+  'no-access': 'No access',
+  unavailable: 'Unavailable',
+  skipped: 'Skipped: past the most a refresh reads',
+  unread: 'Not read yet'
+}
+
+/** A task title that says nothing of the alert: nothing private is filled in for the user. */
+const NEUTRAL_TITLE = 'Review a Dependabot alert'
+
+const SNOOZE_NOTE = 'Snoozed until tomorrow on this machine, or until the app quits'
+
+const repositoryCount = (count: number): string =>
+  `${count} ${count === 1 ? 'repository' : 'repositories'}`
+
+/** The Dependabot sources this opening shows: only of the accounts the queue confirms now. */
+export function useDependabotSources(): DependabotSource[] {
+  const attention = useGitHubAttentionStore((state) => state.view)
+  const view = useDependabotStore((state) => state.view)
+  if (attention?.status !== 'ready' || view?.status !== 'ready') return []
+  return visibleDependabot(view.sources, attention.sources)
+}
+
+const alertsOf = (packages: readonly PackageGroup[]): number =>
+  packages.reduce((sum, each) => sum + each.alerts.length, 0)
+
+/** Moves focus to the row a snooze or Undo named, once it has rendered. */
+function useSnoozeFocus(list: React.RefObject<HTMLDivElement | null>): void {
+  const focus = useDependabotStore((state) => state.focus)
+  useEffect(() => {
+    if (focus === null) return
+    const target = [
+      ...(list.current?.querySelectorAll<HTMLElement>('[data-dependabot-focus]') ?? [])
+    ].find((element) => element.dataset['dependabotFocus'] === focus)
+    target?.focus()
+    useDependabotStore.getState().focused()
+  }, [focus, list])
+}
+
+function Alert({ alert }: { alert: DependabotAlert }): React.JSX.Element {
+  const severity = SEVERITY[alert.severity]
+  return (
+    <li className="flex flex-col gap-1 border-t border-separator py-2 first:border-t-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className={cn('type-hint', severity.tone)}>{severity.label}</span>
+        <span className="min-w-0 flex-1 truncate">{alert.summary || alert.advisory}</span>
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() =>
+            void window.desktop
+              .openWebLink(alert.url)
+              .catch(() => console.error('Opening the link failed.'))
+          }
+        >
+          View on GitHub
+          <ExternalLink aria-hidden />
+        </Button>
+      </div>
+      <p className="type-hint break-words">
+        {[
+          `Alert #${alert.number}`,
+          alert.advisory,
+          alert.vulnerableRange === null ? null : `Vulnerable: ${alert.vulnerableRange}`,
+          alert.firstPatched === null
+            ? 'No patched version listed'
+            : `First patched: ${alert.firstPatched}`,
+          alert.manifest,
+          alert.scope === null ? null : alert.scope === 'runtime' ? 'Runtime' : 'Development',
+          alert.relationship === null
+            ? null
+            : alert.relationship === 'direct'
+              ? 'Direct dependency'
+              : 'Transitive dependency'
+        ]
+          .filter((part) => part !== null)
+          .join(' · ')}
+      </p>
+    </li>
+  )
+}
+
+function PackageRow({
+  group,
+  pkg,
+  next
+}: {
+  group: RepositoryGroup
+  pkg: PackageGroup
+  /** Where focus goes once it is snoozed. */
+  next: string
+}): React.JSX.Element {
+  const expanded = useDependabotStore((state) => state.expandedPackage === pkg.id)
+  const draft = useDependabotStore((state) => state.drafts[pkg.id])
+  const store = useDependabotStore.getState
+  const severity = SEVERITY[pkg.severity]
+  const listed = patchesListed(pkg)
+  const relationship = statedText(
+    pkg,
+    (each) => each.relationship,
+    (value) => (value === 'direct' ? 'Direct' : 'Transitive'),
+    'Direct and transitive',
+    'Directness not stated'
+  )
+  const manifest = statedText(pkg, (each) => each.manifest, String, 'Several manifests', null)
+  const scope = statedText(
+    pkg,
+    (each) => each.scope,
+    (value) => (value === 'runtime' ? 'Runtime' : 'Development'),
+    'Runtime and development',
+    null
+  )
+  const Chevron = expanded ? ChevronDown : ChevronRight
+  const label = `${pkg.package} in ${group.repository}`
+  return (
+    <li className="border-t border-separator first:border-t-0">
+      <button
+        type="button"
+        data-dependabot-focus={pkg.id}
+        aria-expanded={expanded}
+        onClick={() => store().setExpandedPackage(expanded ? null : pkg.id)}
+        className="grid w-full grid-cols-[5.5rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-component px-3 py-2 text-left hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @3xl:grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,14rem)_minmax(0,9rem)_auto]"
+      >
+        <span className={cn('type-description', severity.tone)}>{severity.label}</span>
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate">{pkg.package}</span>
+          <span className="type-hint truncate">
+            {ecosystemLabel(pkg.ecosystem)} · {countedNoun(pkg.alerts.length, 'alert')}
+            {pkg.snoozed.length > 0 ? ` · ${pkg.snoozed.length} snoozed` : ''}
+          </span>
+        </span>
+        <span className="type-description col-start-2 @3xl:col-start-auto">
+          {listed === 0
+            ? 'No patch listed'
+            : listed === pkg.alerts.length
+              ? pkg.alerts.length === 1
+                ? 'Patch listed'
+                : `Patch listed for each alert`
+              : `Patch listed for ${listed} of ${pkg.alerts.length} alerts`}
+        </span>
+        <span className="type-hint col-start-2 @3xl:col-start-auto">{relationship}</span>
+        <Chevron
+          className="col-start-3 row-start-1 size-4 text-muted-foreground @3xl:col-start-auto"
+          strokeWidth={1.75}
+          aria-hidden
+        />
+      </button>
+      {expanded ? (
+        <div className="mx-3 mb-3 flex flex-col gap-2 rounded-component border border-separator px-4 py-3">
+          <p className="type-hint break-words">
+            {[
+              ecosystemLabel(pkg.ecosystem),
+              manifest,
+              scope,
+              'Versions are the advisories’, not the version installed'
+            ]
+              .filter((part) => part !== null)
+              .join(' · ')}
+          </p>
+          <ol aria-label={`Alerts for ${pkg.package}`} className="flex flex-col">
+            {pkg.alerts.map((alert) => (
+              <Alert key={alert.number} alert={alert} />
+            ))}
+          </ol>
+          {pkg.snoozed.length > 0 ? (
+            <p className="type-hint flex flex-wrap items-center gap-x-2">
+              {countedNoun(pkg.snoozed.length, 'alert')} of it snoozed until tomorrow.
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() =>
+                  void store().snooze(
+                    group.account,
+                    group.repository,
+                    pkg.id,
+                    label,
+                    pkg.snoozed,
+                    'restore',
+                    pkg.id
+                  )
+                }
+              >
+                Restore
+              </Button>
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="xs" variant="outline" onClick={() => store().setDrafting(pkg.id)}>
+              <NotebookPen aria-hidden />
+              {draft === undefined ? 'Draft task' : 'Edit draft'}
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() =>
+                void store().snooze(
+                  group.account,
+                  group.repository,
+                  pkg.id,
+                  label,
+                  pkg.alerts,
+                  'snooze',
+                  next
+                )
+              }
+            >
+              <Clock aria-hidden />
+              Snooze until tomorrow
+            </Button>
+            {draft === undefined ? null : (
+              <span className="type-hint min-w-0 truncate">Draft: {draft}</span>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </li>
+  )
+}
+
+function RepositoryRow({
+  group,
+  searching,
+  multipleHosts
+}: {
+  group: RepositoryGroup
+  searching: boolean
+  multipleHosts: boolean
+}): React.JSX.Element {
+  const key = group.key.toLowerCase()
+  const expanded = useDependabotStore((state) => searching || state.expanded[key] === true)
+  const lower = useDependabotStore((state) => searching || state.lower[key] === true)
+  const store = useDependabotStore.getState
+  const top = group.packages[0]
+  const tone = top === undefined ? 'text-muted-foreground' : SEVERITY[top.severity].tone
+  const shownAlerts = alertsOf(group.packages)
+  const listed = group.packages.filter((each) => patchesListed(each) > 0).length
+  const folded = group.packages.filter((each) => !pressing(each.severity))
+  const shown = lower ? group.packages : group.packages.filter((each) => pressing(each.severity))
+  const Chevron = expanded ? ChevronDown : ChevronRight
+  const name = multipleHosts ? group.key : group.repository
+  return (
+    <li className="border-b border-separator last:border-b-0">
+      <button
+        type="button"
+        data-dependabot-focus={key}
+        aria-expanded={expanded}
+        disabled={searching}
+        onClick={() => store().toggleRepository(key)}
+        className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-component px-3 py-2 text-left hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @3xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,16rem)_minmax(0,12rem)_auto]"
+      >
+        <ShieldAlert className={cn('size-4 shrink-0', tone)} strokeWidth={1.75} aria-hidden />
+        <span className="flex min-w-0 flex-col">
+          <span className="type-section-title truncate">{name}</span>
+          <span className="type-hint truncate">
+            {countedNoun(group.packages.length, 'package')} · {countedNoun(shownAlerts, 'alert')}
+            {group.coverage === 'partial'
+              ? group.total === null
+                ? ' · partly read'
+                : ` · ${group.total} open on GitHub, not all shown`
+              : ''}
+          </span>
+        </span>
+        <span className="type-description col-start-2 flex flex-wrap gap-x-2 @3xl:col-start-auto">
+          {severityCounts(group.packages).length === 0 ? (
+            <span className="text-muted-foreground">No package shown</span>
+          ) : (
+            <>
+              <span className="text-muted-foreground">Packages:</span>
+              {severityCounts(group.packages).map(({ severity, count }) => (
+                <span key={severity} className={SEVERITY[severity].tone}>
+                  {count} {severity}
+                </span>
+              ))}
+            </>
+          )}
+        </span>
+        <span className="type-hint col-start-2 @3xl:col-start-auto @3xl:text-right">
+          {listed === 0
+            ? 'No patches listed'
+            : `${listed} of ${countedNoun(group.packages.length, 'package')} with a patch listed`}
+        </span>
+        <Chevron
+          className="col-start-3 row-start-1 size-4 text-muted-foreground @3xl:col-start-auto"
+          strokeWidth={1.75}
+          aria-hidden
+        />
+      </button>
+      {expanded ? (
+        <div className="mb-2 ml-6 flex flex-col">
+          {group.coverage === 'partial' ? (
+            <p className="type-hint px-3 py-1 text-warning">
+              Not every open alert of this repository could be read: more may be on GitHub.
+            </p>
+          ) : null}
+          <ul aria-label={`Packages in ${group.repository}`}>
+            {shown.map((pkg, index) => (
+              <PackageRow
+                key={pkg.id}
+                group={group}
+                pkg={pkg}
+                next={shown[index + 1]?.id ?? shown[index - 1]?.id ?? key}
+              />
+            ))}
+          </ul>
+          {folded.length > 0 && !searching ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="self-start"
+              aria-expanded={lower}
+              onClick={() => store().toggleLower(key)}
+            >
+              {lower ? 'Hide' : 'Show'} {folded.length} moderate or low{' '}
+              {folded.length === 1 ? 'package' : 'packages'}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  )
+}
+
+function DraftForm({ id, saved }: { id: string; saved: string | undefined }): React.JSX.Element {
+  const store = useDependabotStore.getState
+  const [title, setTitle] = useState(saved ?? NEUTRAL_TITLE)
+  return (
+    <form
+      className="flex flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (title.trim() === '') return
+        store().saveDraft(id, title.trim())
+        useDependabotStore.setState({
+          notice: 'Draft saved on this screen only, until you leave GitHub. Nothing was posted.'
+        })
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>Draft a task</DialogTitle>
+        <DialogDescription>
+          A title only, kept on this screen until you leave the GitHub view. Nothing is posted,
+          created or sent, and no alert details are filled in.
+        </DialogDescription>
+      </DialogHeader>
+      <label className="flex flex-col gap-1">
+        <span className="type-description">Task title</span>
+        <Input
+          value={title}
+          maxLength={120}
+          required
+          onChange={(event) => setTitle(event.target.value)}
+        />
+      </label>
+      <DialogFooter>
+        <Button type="button" variant="ghost" onClick={() => store().setDrafting(null)}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={title.trim() === ''}>
+          Save draft
+        </Button>
+      </DialogFooter>
+    </form>
+  )
+}
+
+/** A task title drafted for a package: only a title, on this screen only, never sent anywhere. */
+function DraftDialog({ packages }: { packages: readonly PackageGroup[] }): React.JSX.Element {
+  const drafting = useDependabotStore((state) => state.drafting)
+  const drafts = useDependabotStore((state) => state.drafts)
+  const store = useDependabotStore.getState
+  const open = drafting !== null && packages.some((each) => each.id === drafting)
+  return (
+    <Dialog open={open} onOpenChange={(next) => (next ? undefined : store().setDrafting(null))}>
+      <DialogContent>
+        {drafting === null ? null : (
+          <DraftForm key={drafting} id={drafting} saved={drafts[drafting]} />
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Which repositories in scope were read, and what each read found. */
+function Coverage({
+  sources,
+  groups,
+  multipleHosts,
+  now
+}: {
+  sources: readonly DependabotSource[]
+  groups: readonly RepositoryGroup[]
+  multipleHosts: boolean
+  now: number
+}): React.JSX.Element {
+  const open = useDependabotStore((state) => state.coverageOpen)
+  const store = useDependabotStore.getState
+  const checked = groups.filter((each) => each.coverage === 'checked').length
+  const Chevron = open ? ChevronDown : ChevronRight
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="type-hint flex items-center gap-1.5">
+          <Lock className="size-3.5" aria-hidden />
+          Not included in Brief me
+        </span>
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-expanded={open}
+          onClick={() => store().toggleCoverage()}
+        >
+          {checked} of {repositoryCount(groups.length)} checked
+          <Chevron aria-hidden />
+        </Button>
+      </div>
+      {open ? (
+        <ul aria-label="Dependabot coverage" className="type-description flex flex-col px-3">
+          {groups.map((each) => (
+            <li key={each.key} className="flex flex-wrap gap-x-3">
+              <span className="min-w-0 flex-1 truncate">
+                {multipleHosts ? each.key : each.repository}
+              </span>
+              <span className={cn(each.coverage === 'checked' ? '' : 'text-warning')}>
+                {COVERAGE[each.coverage]}
+                {each.coverage === 'checked'
+                  ? each.total === 0
+                    ? ' · no open alerts'
+                    : ` · ${countedNoun(each.total ?? 0, 'open alert')}`
+                  : ''}
+              </span>
+            </li>
+          ))}
+          {sources.map((source) =>
+            source.syncedAt === null ? null : (
+              <li key={`${source.account.host} ${source.account.login}`} className="type-hint">
+                {source.account.login} · read {agoText(Date.parse(source.syncedAt), now)}
+              </li>
+            )
+          )}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * Open Dependabot alerts of the owned and pinned repositories, between Needs you and Waiting under
+ * All, alone under Security: by repository, then ecosystem and package, most severe first. Nothing
+ * here is briefed, posted or kept on disk.
+ */
+export function DependabotSection({ only }: { only: boolean }): React.JSX.Element | null {
+  const attention = useGitHubAttentionStore((state) => state.view)
+  const scope = useGitHubAttentionStore((state) => state.scope)
+  // Under All the queue's search finds alerts too; under Security only Security's own does.
+  const query = useGitHubAttentionStore((state) => (only ? state.securityQuery : state.query))
+  const now = useGitHubAttentionStore((state) => state.now)
+  const view = useDependabotStore((state) => state.view)
+  const refreshing = useDependabotStore((state) => state.refreshing)
+  const error = useDependabotStore((state) => state.error)
+  const notice = useDependabotStore((state) => state.notice)
+  const undo = useDependabotStore((state) => state.undo)
+  const collapsed = useDependabotStore((state) => state.collapsed)
+  const snoozedOpen = useDependabotStore((state) => state.snoozedOpen)
+  const store = useDependabotStore.getState
+  const list = useRef<HTMLDivElement>(null)
+  useSnoozeFocus(list)
+  const sources = useDependabotSources()
+  if (attention?.status !== 'ready') return null
+  const workspace = attention.workspaceRepositories
+  const searching = query.trim() !== ''
+  const groups = dependabotGroups(sources, scope, query, workspace, now)
+  const inScope = dependabotGroups(sources, scope, '', workspace, now)
+  const listed = groups.filter((each) => each.packages.length > 0 || each.coverage === 'partial')
+  const snoozedPackages = groups.flatMap((group) =>
+    group.snoozedPackages.map((pkg) => ({ group, pkg }))
+  )
+  const packages = listed.reduce((sum, each) => sum + each.packages.length, 0)
+  const alerts = listed.reduce((sum, each) => sum + alertsOf(each.packages), 0)
+  const unconfirmed = inScope.filter((each) => each.coverage !== 'checked').length
+  const snoozedAlerts = inScope.reduce(
+    (sum, group) => sum + group.snoozedPackages.reduce((n, pkg) => n + pkg.snoozed.length, 0),
+    0
+  )
+  // Undo only while what it would restore is still read, snoozed and shown for that account.
+  const undoShown = undo !== null && liveUndo(undo, sources, now)
+  const multipleHosts = new Set(sources.map((source) => source.account.host)).size > 1
+  const open = searching || !collapsed
+  const Chevron = open ? ChevronDown : ChevronRight
+  // Main couldn't say whose alerts to read: that is said, never taken for no repositories.
+  const unavailable =
+    view?.status === 'no-gh'
+      ? 'Dependabot alerts are read through gh, which isn’t on your shell’s PATH.'
+      : view?.status === 'signed-out'
+        ? 'gh isn’t signed in, so no Dependabot alerts were read.'
+        : view?.status === 'failed'
+          ? 'Dependabot alerts couldn’t be read: gh couldn’t say which account it is signed in to.'
+          : null
+  // Nothing to say under All until something was read or failed: the queue's own notices say why.
+  if (
+    !only &&
+    unavailable === null &&
+    error === null &&
+    sources.every((source) => source.syncedAt === null) &&
+    !refreshing
+  )
+    return null
+  const empty =
+    error !== null && view === null
+      ? 'No Dependabot alerts are shown until they are read again.'
+      : view === null || (refreshing && sources.every((source) => source.syncedAt === null))
+        ? 'Reading Dependabot alerts…'
+        : unavailable !== null
+          ? unavailable
+          : searching
+            ? `No alerts match “${query.trim()}”.`
+            : inScope.length === 0
+              ? scope.kind === 'repository'
+                ? 'Not tracked: Dependabot alerts are read only for repositories you own or pin.'
+                : 'No repositories you own or pin in this scope.'
+              : confirmedZero(inScope)
+                ? `No open alerts in the ${repositoryCount(inScope.length)} checked.`
+                : unconfirmed === 0
+                  ? `No alerts shown: ${countedNoun(snoozedAlerts, 'alert')} snoozed until tomorrow, listed below.`
+                  : `No alerts shown${snoozedAlerts > 0 ? ` (${snoozedAlerts} snoozed)` : ''}. ${unconfirmed} of ${inScope.length} ${inScope.length === 1 ? 'repository isn’t' : 'repositories aren’t'} confirmed: see which below${only ? '' : ' under Security'}.`
+  return (
+    <section aria-label="Dependabot" ref={list} className="flex flex-col gap-2">
+      <h2>
+        <button
+          type="button"
+          aria-expanded={open}
+          disabled={searching}
+          onClick={() => store().toggleCollapsed()}
+          className="type-section-title flex items-center gap-1.5 rounded-component py-1 pr-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <Chevron className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+          Dependabot
+          <span className="type-hint">
+            {unavailable !== null || (error !== null && view === null)
+              ? 'unavailable'
+              : sources.every((source) => source.syncedAt === null)
+                ? 'not read yet'
+                : `${countedNoun(packages, 'package')} · ${countedNoun(alerts, 'alert')}${unconfirmed > 0 ? ` · ${unconfirmed} not confirmed` : ''}`}
+          </span>
+          {refreshing ? (
+            <Spinner className="size-3.5" aria-label="Reading Dependabot alerts" />
+          ) : null}
+        </button>
+      </h2>
+      {open ? (
+        <>
+          {only ? (
+            <Coverage sources={sources} groups={inScope} multipleHosts={multipleHosts} now={now} />
+          ) : null}
+          {error === null ? null : (
+            <Notice tone="error">
+              <p>{error}</p>
+            </Notice>
+          )}
+          {sources.map((source) =>
+            source.problem === null ? null : (
+              <Notice key={`${source.account.host} ${source.account.login}`} tone="warning">
+                <p>
+                  Reading Dependabot alerts for {source.account.login} on {source.account.host}{' '}
+                  stopped:{' '}
+                  {source.problem.kind === 'rate-limited'
+                    ? 'GitHub’s rate limit is used up.'
+                    : source.problem.kind === 'offline'
+                      ? 'GitHub could not be reached.'
+                      : source.problem.message}{' '}
+                  Repositories it didn’t reach are unavailable.
+                </p>
+              </Notice>
+            )
+          )}
+          {notice === null ? null : (
+            <Notice tone="info">
+              <p>{notice}</p>
+            </Notice>
+          )}
+          {!undoShown ? null : (
+            <div
+              role="status"
+              className="flex items-center gap-3 rounded-banner bg-hover px-3 py-1.5"
+            >
+              <p className="min-w-0 flex-1 truncate">
+                {SNOOZE_NOTE}: {undo?.label}. The alert stays open on GitHub.
+              </p>
+              <Button size="xs" variant="outline" onClick={() => void store().undoSnooze()}>
+                Undo
+              </Button>
+            </div>
+          )}
+          {listed.length === 0 ? (
+            <p className="type-description px-3 py-2">{empty}</p>
+          ) : (
+            <ul
+              aria-label="Repositories with Dependabot alerts"
+              className="border-t border-separator"
+            >
+              {listed.map((group) => (
+                <RepositoryRow
+                  key={group.key}
+                  group={group}
+                  searching={searching}
+                  multipleHosts={multipleHosts}
+                />
+              ))}
+            </ul>
+          )}
+          {listed.length > 0 && unconfirmed > 0 && !only ? (
+            <p className="type-hint px-3">
+              {unconfirmed} of {inScope.length} repositories in scope aren’t confirmed; Security
+              lists which.
+            </p>
+          ) : null}
+          {snoozedPackages.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="self-start"
+                aria-expanded={snoozedOpen}
+                onClick={() => store().toggleSnoozed()}
+              >
+                {snoozedOpen ? 'Hide' : 'Show'} snoozed (
+                {countedNoun(snoozedPackages.length, 'package')})
+              </Button>
+              {snoozedOpen ? (
+                <ul aria-label="Snoozed packages" className="flex flex-col px-3">
+                  {snoozedPackages.map(({ group, pkg }) => (
+                    <li key={pkg.id} className="flex flex-wrap items-center gap-x-3 py-1">
+                      <span className={cn('type-hint', SEVERITY[pkg.severity].tone)}>
+                        {SEVERITY[pkg.severity].label}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {pkg.package} · {multipleHosts ? group.key : group.repository} ·{' '}
+                        {countedNoun(pkg.snoozed.length, 'alert')}
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() =>
+                          void store().snooze(
+                            group.account,
+                            group.repository,
+                            pkg.id,
+                            `${pkg.package} in ${group.repository}`,
+                            pkg.snoozed,
+                            'restore',
+                            pkg.id
+                          )
+                        }
+                      >
+                        Restore
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+          <DraftDialog packages={groups.flatMap((each) => each.packages)} />
+        </>
+      ) : null}
+    </section>
+  )
+}

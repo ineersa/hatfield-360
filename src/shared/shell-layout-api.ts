@@ -1,6 +1,23 @@
+import type { Settings } from './settings-api'
+
 export const SHELL_VIEW_IDS = ['agents', 'files', 'search', 'git', 'tasks', 'github'] as const
 
 export type ShellViewId = (typeof SHELL_VIEW_IDS)[number]
+
+/** The views Settings can turn off, each by its own switch. */
+const VIEW_SWITCHES: Partial<Record<ShellViewId, 'tasks.enabled' | 'github.enabled'>> = {
+  tasks: 'tasks.enabled',
+  github: 'github.enabled'
+}
+
+/** Whether Settings leave the view on; the others are always on. */
+export const viewEnabled = (values: Settings, view: ShellViewId): boolean => {
+  const key = VIEW_SWITCHES[view]
+  return key === undefined || values[key]
+}
+
+/** Whether the view has a switch in Settings, so it shows only once the user's settings are known. */
+export const viewSwitchable = (view: ShellViewId): boolean => VIEW_SWITCHES[view] !== undefined
 
 export type SidePanelLayout = { width: number; collapsed: boolean }
 

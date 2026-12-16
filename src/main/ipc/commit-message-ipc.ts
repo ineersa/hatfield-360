@@ -58,7 +58,7 @@ const LAUNCHES: Record<CommitMessageProvider, (cwd: string) => Promise<ChatAgent
       app.getVersion(),
       app.getPath('userData')
     ),
-  // Hatfield can't be offered the file_diff tool and has no "no tools": read alone changes nothing.
+  // Hatfield can't be offered the file_diff tool; read only keeps Hatfields older than `--tools=none`.
   hatfield: async (cwd) =>
     hatfieldAgentCommand(
       await settingsStore.agentProfile('hatfield'),

@@ -1,3 +1,4 @@
+import { useDependabotView } from '@/state/dependabot-store'
 import { useAttentionView, useGitHubAttentionStore } from '@/state/github-attention-store'
 import { AttentionQueue } from './AttentionQueue'
 import { RepositoriesView } from './RepositoriesView'
@@ -9,6 +10,7 @@ import { RepositoriesView } from './RepositoriesView'
  */
 export function GitHubMain(): React.JSX.Element {
   useAttentionView()
+  useDependabotView()
   const destination = useGitHubAttentionStore((state) => state.destination)
   return destination === 'repositories' ? <RepositoriesView /> : <AttentionQueue />
 }

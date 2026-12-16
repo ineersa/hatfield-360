@@ -20,6 +20,8 @@ export type TerminalTab = {
   provider?: AgentProvider
   saved?: SavedTerminalTab
   generation?: number
+  /** A task launch the first pane's agent fulfils once, when it starts (task-terminal-link-store). */
+  taskLaunch?: string
 }
 
 type TerminalState = {
@@ -38,7 +40,13 @@ type TerminalState = {
   setMuted: (key: string, muted: boolean) => void
   /** Opens a tab with one shell and shows it in the Agents view. */
   /** `background` leaves the user's tab and view as they are, when one is open. */
-  openTerminal: (cwd: string | null, agent?: AgentLaunch, background?: boolean) => void
+  /** `taskLaunch` ties the agent's terminal to a task once it starts. */
+  openTerminal: (
+    cwd: string | null,
+    agent?: AgentLaunch,
+    background?: boolean,
+    taskLaunch?: string
+  ) => void
   /** Removes the tab; its panes' shells end as the tab unmounts. */
   closeTab: (id: string) => void
   activateTab: (id: string) => void
@@ -82,14 +90,15 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         ? state
         : { muted: muted ? [...state.muted, key] : state.muted.filter((item) => item !== key) }
     ),
-  openTerminal: (cwd, agent, background = false) => {
+  openTerminal: (cwd, agent, background = false, taskLaunch) => {
     const label = cwd ? folderName(cwd) : 'Terminal'
     const tab: TerminalTab = {
       id: crypto.randomUUID(),
       label,
       title: tabTitle(label, agent?.provider),
       cwd,
-      ...(agent ? { agent, provider: agent.provider } : {})
+      ...(agent ? { agent, provider: agent.provider } : {}),
+      ...(agent && taskLaunch !== undefined ? { taskLaunch } : {})
     }
     set((state) => ({
       tabs: [...state.tabs, tab],

@@ -19,9 +19,12 @@ import type { SettingsApi } from './settings-api'
 import type { ShellLayoutApi } from './shell-layout-api'
 import type { SourceControlApi } from './source-control-api'
 import type { RepositoryHealthApi } from './repository-health-api'
+import type { DependabotApi } from './dependabot-api'
 import type { ReviewApi } from './review-api'
 import type { StashApi } from './stash-api'
 import type { TaskBoardApi } from './task-board-api'
+import type { TaskLinkApi } from './task-link-api'
+import type { TaskHistoryApi } from './task-history-api'
 import type { TerminalApi } from './terminal-api'
 import type { WebLinkApi } from './web-link-api'
 import type { WorkspaceApi } from './workspace-api'
@@ -51,6 +54,8 @@ export type DesktopApi = WorkspaceApi &
   WebLinkApi &
   WorktreeApi &
   TaskBoardApi &
+  TaskLinkApi &
+  TaskHistoryApi &
   SourceControlApi &
   BranchApi &
   StashApi &
@@ -58,6 +63,7 @@ export type DesktopApi = WorkspaceApi &
   GitHubAttentionApi &
   GitHubBriefApi &
   RepositoryHealthApi &
+  DependabotApi &
   CommitMessageApi &
   FileTreeApi &
   SearchApi &

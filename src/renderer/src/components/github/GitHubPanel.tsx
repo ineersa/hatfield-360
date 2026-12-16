@@ -10,6 +10,7 @@ import {
   useAttentionView,
   useGitHubAttentionStore
 } from '@/state/github-attention-store'
+import { refreshWithAlerts } from '@/state/dependabot-store'
 import { useRepositoryHealthStore } from '@/state/repository-health-store'
 import { ManageSourcesDialog } from './ManageSourcesDialog'
 import {
@@ -114,7 +115,6 @@ export function GitHubPanel(): React.JSX.Element {
   const view = useGitHubAttentionStore((state) => state.view)
   const now = useGitHubAttentionStore((state) => state.now)
   const refreshing = useGitHubAttentionStore((state) => state.refreshing)
-  const refresh = useGitHubAttentionStore((state) => state.refresh)
   const destination = useGitHubAttentionStore((state) => state.destination)
   const health = useRepositoryHealthStore((state) => state.view)
   const refreshAll = useRepositoryHealthStore((state) => state.refreshAll)
@@ -178,7 +178,7 @@ export function GitHubPanel(): React.JSX.Element {
           label="Refresh"
           tip="Read your pull requests and incoming issues from GitHub again"
           busy={refreshing || healthRefreshing}
-          onClick={() => void (destination === 'repositories' ? refreshAll() : refresh())}
+          onClick={() => void (destination === 'repositories' ? refreshAll() : refreshWithAlerts())}
         >
           <RefreshCw className="size-4.5" strokeWidth={1.75} aria-hidden />
         </PanelHeaderButton>

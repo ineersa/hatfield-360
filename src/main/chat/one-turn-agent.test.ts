@@ -1,3 +1,7 @@
+import type {
+  InitializeResponse,
+  SessionSystemPromptCapabilities
+} from '@agentclientprotocol/sdk/unstable'
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -14,10 +18,20 @@ import {
   contextDiffs
 } from '../git/commit-message-context'
 import { isPlainObject } from '../../shared/plain-object'
+import { ATTENTION_BRIEF_SYSTEM_PROMPT } from '../github/attention-brief'
 import type { ChatAgentCommand } from './chat-agent-launch'
 import { agentsStopped } from './acp-agent-process'
 import { newSessionRequest } from './chat-session-options'
-import { hatfieldConfigOptions, runOneTurn } from './one-turn-agent'
+import type { ChatConfigId } from '../../shared/chat-agent-api'
+import {
+  hatfieldConfigOptions,
+  hatfieldIsolated,
+  oneTurnSessionRequest,
+  requireBriefSetting,
+  runOneTurn,
+  SetupStopped,
+  TurnRefused
+} from './one-turn-agent'
 
 const fixtures = resolve(import.meta.dirname, '../../../tests/fixtures/acp')
 /** The model the Hatfield commit-message cassettes were recorded on: it offers only three efforts. */
@@ -155,7 +169,13 @@ const BRIEF_PROMPT = 'Write the brief.'
 const briefTurn = (cassette: string): Promise<unknown> =>
   runOneTurn(
     { command: replayed(cassette), cwd },
-    { purpose: 'attention-brief', prompt: BRIEF_PROMPT, model: 'haiku', effort: 'low' },
+    {
+      purpose: 'attention-brief',
+      provider: 'claude',
+      prompt: BRIEF_PROMPT,
+      model: 'haiku',
+      effort: 'low'
+    },
     new AbortController().signal
   )
 
@@ -176,7 +196,7 @@ it('refuses a brief, before its prompt, when the chosen model offers no effort t
       : entry
   )
   await expect(briefTurn(cassette)).rejects.toThrow(
-    'Claude Code can’t run on the chat effort "low" from Settings, so nothing was sent.'
+    'Claude Code can’t run on the chat effort chosen in Settings, so nothing was sent.'
   )
 })
 
@@ -184,6 +204,131 @@ it('stops a brief whose agent calls a tool, and drops its answer', async () => {
   // The recorded turn calls file_diff right after its prompt; the recording ends there.
   await expect(briefTurn(await briefCassette(16))).rejects.toThrow(
     'The agent tried to use a tool, so the turn was stopped and its answer dropped.'
+  )
+})
+
+it('refuses a brief on the recorded Hatfield, which promises no isolation, before any session', async () => {
+  // The genuine recording, unchanged: it answers initialize, and has no answer to a brief's session.
+  await expect(
+    runOneTurn(
+      { command: replayed('commit-message'), cwd },
+      {
+        purpose: 'attention-brief',
+        provider: 'hatfield',
+        prompt: BRIEF_PROMPT,
+        model: MODEL,
+        effort: 'low'
+      },
+      new AbortController().signal
+    )
+  ).rejects.toThrow(
+    /^This Hatfield can’t promise a brief session without its own instructions, tools or history/
+  )
+})
+
+/** The session a brief on `provider` asks for. */
+const briefSession = (provider: 'claude' | 'hatfield') =>
+  oneTurnSessionRequest(
+    { purpose: 'attention-brief', provider, prompt: BRIEF_PROMPT, model: '', effort: '' },
+    '/brief',
+    []
+  )
+
+it('asks Hatfield for a brief session with only the brief’s instructions, in override mode, and keeps its other turns appending', () => {
+  expect(briefSession('hatfield')).toEqual({
+    cwd: '/brief',
+    mcpServers: [],
+    systemPrompt: {
+      mode: 'override',
+      content: [{ type: 'text', text: ATTENTION_BRIEF_SYSTEM_PROMPT }]
+    }
+  })
+  // Claude Code's brief: its own system prompt in place of Claude Code's, no setting sources.
+  expect(briefSession('claude')).toMatchObject({
+    cwd: '/brief',
+    mcpServers: [],
+    _meta: {
+      systemPrompt: ATTENTION_BRIEF_SYSTEM_PROMPT,
+      claudeCode: { options: { tools: [], strictMcpConfig: true, settingSources: [] } }
+    }
+  })
+  expect(
+    oneTurnSessionRequest(
+      {
+        purpose: 'commit-message',
+        provider: 'hatfield',
+        prompt: '',
+        model: '',
+        effort: '',
+        diff: async () => ''
+      },
+      '/repo',
+      []
+    ).systemPrompt?.mode
+  ).toBe('append')
+})
+
+it('reports a brief stopped by a settings change before its prompt apart from one the user stopped', async () => {
+  const turn = {
+    purpose: 'attention-brief',
+    provider: 'hatfield',
+    prompt: BRIEF_PROMPT,
+    model: MODEL,
+    effort: 'low'
+  } as const
+  const settingsChange = new AbortController()
+  settingsChange.abort()
+  await expect(
+    runOneTurn(
+      { command: replayed('commit-message'), cwd },
+      turn,
+      new AbortController().signal,
+      settingsChange.signal
+    )
+  ).rejects.toBeInstanceOf(SetupStopped)
+  const stopped = new AbortController()
+  stopped.abort()
+  await expect(
+    runOneTurn(
+      { command: replayed('commit-message'), cwd },
+      turn,
+      stopped.signal,
+      settingsChange.signal
+    )
+  ).resolves.toEqual({ stopReason: 'cancelled', text: '' })
+})
+
+it('holds a brief to the model and effort chosen: empty is Hatfield’s default, anything else must be offered and applied', async () => {
+  // Hatfield's own options once switched to MODEL, read from its genuine recording.
+  const options = await hatfieldConfigOptions(
+    { command: replayed('commit-message-options'), cwd },
+    MODEL,
+    new AbortController().signal
+  )
+  const check =
+    (provider: 'claude' | 'hatfield', configId: ChatConfigId, value: string, applied: boolean) =>
+    () =>
+      requireBriefSetting(provider, options, configId, value, applied)
+  // Nothing to set: Hatfield stays on its default.
+  expect(check('hatfield', 'model', '', true)).not.toThrow()
+  expect(check('hatfield', 'effort', '', true)).not.toThrow()
+  // Offered, and current once set.
+  expect(check('hatfield', 'model', MODEL, false)).not.toThrow()
+  expect(check('hatfield', 'model', MODEL, true)).not.toThrow()
+  expect(check('hatfield', 'effort', 'low', false)).not.toThrow()
+  expect(check('hatfield', 'effort', 'high', true)).not.toThrow()
+  // Offered but not what the session reports running: MODEL runs on high effort.
+  expect(check('hatfield', 'effort', 'low', true)).toThrow(
+    'Hatfield can’t run on the chat effort chosen in Settings, so nothing was sent.'
+  )
+  // Not offered for MODEL, though Hatfield's default model offers it.
+  expect(check('hatfield', 'effort', 'medium', false)).toThrow(
+    'Hatfield can’t run on the chat effort chosen in Settings, so nothing was sent.'
+  )
+  expect(check('hatfield', 'model', 'acme/not-offered', false)).toThrow(TurnRefused)
+  // Claude Code's settings always name a value: empty is no default.
+  expect(check('claude', 'model', '', false)).toThrow(
+    'Claude Code can’t run on the chat model chosen in Settings, so nothing was sent.'
   )
 })
 
@@ -238,4 +383,30 @@ it('diffs at most 50 files, naming how many more are left out, and a stop ends t
     "[3 more files' diffs are left out.]"
   )
   expect(await contextDiffs(cwd, many, AbortSignal.abort())).toBe('<diffs>\n\n</diffs>')
+})
+
+const initializeAnswer = (systemPrompt?: SessionSystemPromptCapabilities): InitializeResponse => ({
+  protocolVersion: 1,
+  agentCapabilities: systemPrompt === undefined ? {} : { sessionCapabilities: { systemPrompt } }
+})
+const promising = (isolation: unknown): InitializeResponse =>
+  initializeAnswer({ mode: { override: { _meta: { 'hatfield.isolation': isolation } } } })
+
+it('takes Hatfield’s isolation promise only as {"version": 1} on its override mode', () => {
+  expect(hatfieldIsolated(promising({ version: 1 }))).toBe(true)
+  for (const refused of [
+    initializeAnswer(),
+    // Append only, as Hatfield v0.1.12 answers.
+    initializeAnswer({}),
+    initializeAnswer({ mode: { override: {} } }),
+    initializeAnswer({ mode: { override: { _meta: {} } } }),
+    // On the wrong level.
+    initializeAnswer({ _meta: { 'hatfield.isolation': { version: 1 } }, mode: { override: {} } }),
+    promising({ version: '1' }),
+    promising({ version: 2 }),
+    promising({ version: 1, tools: true }),
+    promising(1),
+    promising([1])
+  ])
+    expect(hatfieldIsolated(refused)).toBe(false)
 })

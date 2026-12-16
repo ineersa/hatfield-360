@@ -2,6 +2,7 @@ import { notify } from '@/state/notification-store'
 import type { AgentLaunch } from '../../../../shared/agent-api'
 import type { ManagedPane } from '@/lib/pane-manager/pane-manager-types'
 import { discardSession, listenToSession } from '@/lib/terminal-output-router'
+import { noteTerminalExit } from '@/lib/terminal-exits'
 import type { TerminalExit, TerminalSession } from '../../../../shared/terminal-api'
 import { mainErrorMessage } from '@/lib/main-error-message'
 import { hatfieldRestoreTurn } from './hatfield-restore-queue'
@@ -124,6 +125,7 @@ export function startPaneProgram(pane: ManagedPane, program: PaneProgram): PaneS
             }),
           exit: (exit) => {
             exited = true
+            noteTerminalExit(session.id)
             if (!exit.error && !exit.signal && (program.endsOnAnyExitCode || exit.exitCode === 0))
               program.onEnded()
             else {
@@ -190,7 +192,10 @@ export function startPaneShell(
   onStarted?: () => void,
   restoring = false,
   queued?: { first: boolean },
-  onRestart?: () => void
+  onRestart?: () => void,
+  onStartFailed?: () => void,
+  /** Asked just before the agent starts: false drops the launch, and its pane, starting nothing. */
+  stillWanted?: () => boolean
 ): PaneShell {
   const closed = new AbortController()
   // Waits for a queued agent's turn; the returned `done` lets the next one go once this launch settles.
@@ -210,6 +215,10 @@ export function startPaneShell(
       if (restoring && agent && !cwd) throw new Error('The saved terminal folder is unavailable.')
       const { size, done } = await turn(first)
       try {
+        if (stillWanted?.() === false) {
+          onShellEnded()
+          return null
+        }
         return {
           session: await (agent
             ? window.desktop.launchAgent({ ...agent, ...size })
@@ -234,6 +243,7 @@ export function startPaneShell(
         })
     },
     onStartFailed: (error) => {
+      onStartFailed?.()
       if (restoring)
         notify({
           severity: 'error',

@@ -22,7 +22,9 @@ import { SHELL_LAYOUT_CHANNELS } from '../shared/shell-layout-api'
 import { BRANCH_CHANNELS } from '../shared/branch-api'
 import { STASH_CHANNELS } from '../shared/stash-api'
 import { TASK_BOARD_CHANNELS } from '../shared/task-board-api'
+import { TASK_LINK_CHANNELS } from '../shared/task-link-api'
 import { REPOSITORY_HEALTH_CHANNELS } from '../shared/repository-health-api'
+import { DEPENDABOT_CHANNELS } from '../shared/dependabot-api'
 import { REVIEW_CHANNELS } from '../shared/review-api'
 import { GITHUB_ATTENTION_CHANNELS } from '../shared/github-attention-api'
 import { GITHUB_BRIEF_CHANNELS } from '../shared/github-brief-api'
@@ -36,6 +38,7 @@ import { TERMINAL_CHANNELS, type TerminalCommand, type TerminalExit } from '../s
 import { type WorkspaceView, WORKSPACE_CHANNELS } from '../shared/workspace-api'
 import { WEB_LINK_CHANNELS } from '../shared/web-link-api'
 import { type ProjectWorktrees, WORKTREE_CHANNELS } from '../shared/worktree-api'
+import { TASK_HISTORY_CHANNELS } from '../shared/task-history-api'
 
 const desktopApi: DesktopApi = {
   reportSlowTask: (report) => ipcRenderer.invoke(DIAGNOSTICS_CHANNELS.reportSlowTask, report),
@@ -166,6 +169,9 @@ const desktopApi: DesktopApi = {
   listPullRequests: (root) => ipcRenderer.invoke(REVIEW_CHANNELS.pullRequests, root),
   readRepositoryHealth: () => ipcRenderer.invoke(REPOSITORY_HEALTH_CHANNELS.read),
   refreshRepositoryHealth: () => ipcRenderer.invoke(REPOSITORY_HEALTH_CHANNELS.refresh),
+  readDependabot: () => ipcRenderer.invoke(DEPENDABOT_CHANNELS.read),
+  refreshDependabot: () => ipcRenderer.invoke(DEPENDABOT_CHANNELS.refresh),
+  snoozeDependabot: (request) => ipcRenderer.invoke(DEPENDABOT_CHANNELS.snooze, request),
   readAttention: () => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.read),
   refreshAttention: () => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.refresh),
   triageAttention: (request) => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.triage, request),
@@ -278,7 +284,13 @@ const desktopApi: DesktopApi = {
   },
   getShellLayout: () => ipcRenderer.invoke(SHELL_LAYOUT_CHANNELS.get),
   saveShellLayout: (layout) => ipcRenderer.invoke(SHELL_LAYOUT_CHANNELS.save, layout),
-  readTaskBoard: () => ipcRenderer.invoke(TASK_BOARD_CHANNELS.read),
+  readTaskBoard: (request) => ipcRenderer.invoke(TASK_BOARD_CHANNELS.read, request),
+  readTaskDetails: (request) => ipcRenderer.invoke(TASK_BOARD_CHANNELS.details, request),
+  readTaskHistory: (request) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.read, request),
+  cancelTaskHistory: (session) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.cancel, session),
+  closeTaskHistory: () => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.close),
+  readHistoryDetails: (request) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.details, request),
+  taskDestinations: (repository) => ipcRenderer.invoke(TASK_LINK_CHANNELS.destinations, repository),
   spawnTerminal: (request) => ipcRenderer.invoke(TERMINAL_CHANNELS.spawn, request),
   writeTerminal: (id, data) => ipcRenderer.invoke(TERMINAL_CHANNELS.write, id, data),
   resizeTerminal: (id, cols, rows) => ipcRenderer.invoke(TERMINAL_CHANNELS.resize, id, cols, rows),

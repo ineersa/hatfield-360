@@ -1,11 +1,16 @@
 import type { QueueEntry } from '../../shared/github-attention'
 import type { AttentionSource } from '../../shared/github-attention-api'
-import { briefBasis, briefEntries } from '../../shared/github-brief'
+import {
+  type BriefAgentSelection,
+  briefAgentOf,
+  briefBasis,
+  briefEntries,
+  sameBriefAgent
+} from '../../shared/github-brief'
 import type { BriefItem, BriefPoint, BriefRequest } from '../../shared/github-brief-api'
-import type { AgentProfile } from '../../shared/agent-api'
 import { isPlainObject } from '../../shared/plain-object'
-import type { ChatProvider } from '../../shared/settings-api'
-import { githubText, safeRepository } from './github-text'
+import { CHAT_PROVIDERS, type Settings } from '../../shared/settings-api'
+import { credentialFreeText, githubText, safeRepository } from './github-text'
 
 /** gh's own credentials, which a briefing agent never inherits from the app or a shell startup file. */
 export const GITHUB_AUTH_ENV: readonly string[] = [
@@ -16,17 +21,30 @@ export const GITHUB_AUTH_ENV: readonly string[] = [
 ]
 
 /**
- * Why a brief can't run on the chat agent from Settings, or null when it can. Hatfield adds its own
- * instruction files to every session, and a Claude Code profile's arguments could add folders,
- * tools, servers or instructions: a brief must have none of them.
+ * Why a brief can't run on the chat agent selected in Settings, or null when it can; only that agent
+ * is looked at. It must be on with a usable profile, and a model and effort not shaped like a
+ * credential. A Claude Code profile's arguments could add
+ * folders, tools, servers or instructions, which a brief must have none of. Hatfield's arguments go
+ * before `acp --temporary --tools=none`; whether it keeps a session isolated is asked of Hatfield
+ * itself when the brief is sent.
  */
 export function briefAgentRefusal(
-  provider: ChatProvider,
-  claude: Pick<AgentProfile, 'args'>
+  selection: BriefAgentSelection,
+  profileUsable: boolean
 ): string | null {
-  if (provider === 'hatfield')
-    return 'Brief me isn’t available with Hatfield as the chat agent: Hatfield adds its own instruction files to every session, so a brief couldn’t be kept to the items shown. Nothing was sent.'
-  return claude.args.length > 0
+  const name =
+    CHAT_PROVIDERS.find(({ value }) => value === selection.provider)?.name ?? 'The chat agent'
+  if (!selection.enabled)
+    return `${name} is turned off in Settings, so nothing was sent. Turn it on, or choose another chat agent in Settings.`
+  if (!profileUsable)
+    return `The ${name} launch profile in settings.json can’t be used, so nothing was sent. Fix it in Settings.`
+  // The model and effort are shown and sent as they are: none may be shaped like a credential.
+  if (
+    githubText(selection.model) !== selection.model ||
+    githubText(selection.effort) !== selection.effort
+  )
+    return `The ${name} chat model or effort in Settings looks like a credential, so nothing was sent. Choose another in Settings.`
+  return selection.provider === 'claude' && selection.profile.args.length > 0
     ? 'Brief me runs Claude Code only from a launch profile without arguments, since arguments could give it folders, tools, servers or instructions. Nothing was sent. The profile is in Settings → Agent launch profiles.'
     : null
 }
@@ -57,10 +75,6 @@ const PATHS: readonly RegExp[] = [
   /(?<![\w.~/\\-])(?:~[\w.-]*|\.{1,2}|\$\{?\w+\}?|%\w+%)?[\\/][\w.~$%@+-][^\s"'<>|`,;)\]]*/g,
   /\b[\w.-]+(?:[\\/][\w.@%+-]+){2,}/g
 ]
-/** A credential written as a setting, variable or header: `password: x`, `GH_TOKEN=x`, `Authorization: Basic x`. */
-const SECRET_SETTING =
-  /\b((?:[a-z\d]+[_-])+(?:key|token|secret|password|passwd|pwd|pass)|(?:proxy-)?authorization|password|passwd|pwd|passphrase|secret|apikey|token|cookie)(["']?\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?[^\s,;]+/gi
-const BASIC_CREDENTIAL = /\b(basic|digest)\s+(?=[a-z\d+/]*[\d+/=])[a-z\d+/]{8,}={0,2}/gi
 /** A long run of letters and digits, as keys and tokens of no known shape are. */
 const KEY_SHAPED = /(?<![\w+/=-])(?=[\w+/=-]*\d)(?=[\w+/=-]*[a-z])[\w+/=-]{32,}/gi
 
@@ -76,13 +90,17 @@ function plainLine(text: string): string {
     .replace(TAG, ' ')
     .replace(MARKDOWN_LINK, '$1')
     .replace(LINK, '[link]')
-  clean = githubText(clean)
-    .replace(SECRET_SETTING, '$1$2[redacted]')
-    .replace(BASIC_CREDENTIAL, '$1 [redacted]')
-    .replace(BARE_LINK, '[link]')
+  clean = credentialFreeText(clean).replace(BARE_LINK, '[link]')
   for (const path of PATHS) clean = clean.replace(path, '[path]')
   return clean.replace(KEY_SHAPED, '[redacted]').replace(/\s+/g, ' ').trim()
 }
+
+/**
+ * Whether text holds a credential or key as {@link plainLine} finds them (token shapes, credentials
+ * written as settings or headers, Basic credentials, long key-like runs): such a value isn't shown.
+ */
+export const credentialShaped = (text: string): boolean =>
+  credentialFreeText(text).replace(KEY_SHAPED, '[redacted]') !== text
 
 const cut = (text: string, limit: number): string =>
   text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text
@@ -243,4 +261,28 @@ export function briefSnapshot(
   })
   const readAt = readTimes.toSorted()[0] ?? ''
   return { status: 'ready', items, omitted, unconfirmed, readAt, basis }
+}
+
+/**
+ * Counts changes of the chat agent selected in Settings, as Settings change: its switch, profile,
+ * model or effort, or another agent selected. Turning it off and on again counts twice; other
+ * settings don't count. The first Settings seen are where counting starts.
+ */
+export class BriefAgentRevision {
+  #last: BriefAgentSelection | null = null
+  #value = 0
+
+  get value(): number {
+    return this.#value
+  }
+
+  /** Takes Settings as they are now; true when the selected agent changed since the last ones. */
+  saw(values: Settings): boolean {
+    const next = briefAgentOf(values)
+    const last = this.#last
+    this.#last = next
+    if (last === null || sameBriefAgent(last, next)) return false
+    this.#value++
+    return true
+  }
 }
