@@ -18,6 +18,7 @@ import { isPlainObject } from '../../shared/plain-object'
 import type { PaneLayout } from '../../shared/terminal-workspace-api'
 import { agentSnapshot, trackAgentSessions } from '../agent-status/agent-sessions'
 import { worktreeStore } from '../git/worktree-store'
+import { sandboxRoots } from '../../shared/agent-sandboxes'
 import { agentFolders } from '../../shared/project-repositories'
 import { settingsStore } from '../settings/settings-store'
 import { gridSize, isTerminalId } from '../terminal/terminal-request'
@@ -77,7 +78,9 @@ export function registerAgentIpc(): void {
       throw new Error('Invalid agent launch request.')
     const size = gridSize(value.cols, value.rows)
     if (!size) throw new Error('Invalid agent terminal size.')
-    const { target, provider } = value
+    const { target, provider, sandbox } = value
+    if (sandbox !== undefined && ('worker' in target || 'restore' in target || 'recent' in target))
+      throw new Error('Sandboxes only support new sessions.')
     if (typeof target.worker === 'string') {
       const ticket = takeWorkerTicket(event.sender, target.worker, provider)
       if (!ticket) throw new Error('This worker is no longer wanted.')
@@ -219,6 +222,26 @@ export function registerAgentIpc(): void {
       const linked = worktreeStore.view().find((entry) => entry.folder === project)
       if (cwd !== project && !agentFolders(linked).includes(cwd))
         throw new Error('Choose a worktree belonging to this project.')
+    }
+    if (sandbox !== undefined) {
+      const trees = worktreeStore.view().find((entry) => entry.folder === project)
+      if (
+        !isPlainObject(sandbox) ||
+        typeof sandbox.root !== 'string' ||
+        typeof sandbox.name !== 'string' ||
+        !project ||
+        !folders.some((folder) => folder.path === project) ||
+        (cwd !== project && !agentFolders(trees).includes(cwd)) ||
+        !sandboxRoots(project, cwd, trees).includes(sandbox.root)
+      )
+        throw new Error('Choose a sandbox for this project or repository.')
+      const { root, name } = sandbox
+      const profile = await settingsStore.agentProfile(provider, { root, name })
+      return launch(event.sender, provider, profile, project, {
+        ...size,
+        cwd: await existingDirectory(cwd),
+        sandbox: name
+      })
     }
     return launch(event.sender, provider, await settingsStore.agentProfile(provider), project, {
       ...size,

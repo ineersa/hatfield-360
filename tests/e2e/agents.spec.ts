@@ -675,6 +675,53 @@ test("a launch profile settings.json sets but that can't be used starts nothing,
   }
 })
 
+test('a named sandbox is a fresh launch only in its own workspace root', async () => {
+  const { project, userDataDir, cleanup } = await seed()
+  try {
+    await withApp(
+      async (_app, page) => {
+        await page.getByRole('button', { name: 'Settings', exact: true }).click()
+        await page.getByRole('button', { name: 'Add Claude sandbox' }).click()
+        await page
+          .getByRole('combobox', { name: 'Project, repository or worktree' })
+          .selectOption(project)
+        await page.getByRole('textbox', { name: 'Sandbox name' }).fill('prod-loops')
+        await page.getByRole('textbox', { name: 'Sandbox executable' }).fill('/bin/cat')
+        await page.getByRole('textbox', { name: 'Sandbox arguments (JSON array)' }).fill('["-u"]')
+        await saveScreenshot(page, 'sandbox-settings')
+        await page.getByRole('button', { name: 'Save sandbox' }).click()
+        await expect(page.getByRole('button', { name: 'Edit prod-loops' })).toBeEnabled()
+        await page.getByRole('button', { name: 'Close Settings' }).click()
+        const other = join(userDataDir, '..', 'side-project')
+        await expect(
+          page.evaluate(
+            ({ project: root, other: cwd }) =>
+              globalThis.desktop.launchAgent({
+                provider: 'claude',
+                target: { project: cwd, cwd },
+                sandbox: { root, name: 'prod-loops' },
+                cols: 80,
+                rows: 24
+              }),
+            { project, other }
+          )
+        ).rejects.toThrow('Choose a sandbox for this project or repository')
+        await launch(page, 'Claude')
+        await expect(page.getByRole('menuitem', { name: 'Default', exact: true })).toBeVisible()
+        await saveScreenshot(page, 'sandbox-menu')
+        await page.getByRole('menuitem', { name: 'prod-loops' }).click()
+        await expect(
+          page.getByRole('button', { name: /Claude .*\[sandbox prod-loops\]/ })
+        ).toBeVisible()
+        await saveScreenshot(page, 'sandbox-launch')
+      },
+      { userDataDir }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
 test('agent launch settings are validated and a missing executable keeps diagnostics until the pane closes', async () => {
   const { userDataDir, cleanup } = await seed()
   const missing = join(userDataDir, 'missing-agent-command')

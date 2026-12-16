@@ -1,6 +1,46 @@
+import { ChevronRight } from 'lucide-react'
 import type { ComponentProps } from 'react'
 import { ContextMenu as ContextMenuPrimitive } from 'radix-ui'
 import { cn } from '@/lib/class-names'
+
+const contentClass =
+  'type-menu-item z-50 min-w-48 overflow-hidden rounded-popup border border-popover-border bg-popover p-1 shadow-lg'
+const itemClass =
+  'flex h-list-row cursor-default items-center gap-2 rounded-component px-2 outline-hidden select-none focus:bg-popover-selection focus:text-popover-selection-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground'
+
+export const ContextMenuSub = ContextMenuPrimitive.Sub
+
+export function ContextMenuSubTrigger({
+  children
+}: ComponentProps<typeof ContextMenuPrimitive.SubTrigger>): React.JSX.Element {
+  return (
+    <ContextMenuPrimitive.SubTrigger
+      className={cn(
+        itemClass,
+        'data-[state=open]:bg-popover-selection data-[state=open]:text-popover-selection-foreground'
+      )}
+    >
+      {children}
+      <ChevronRight className="ml-auto" aria-hidden />
+    </ContextMenuPrimitive.SubTrigger>
+  )
+}
+
+export function ContextMenuSubContent(
+  props: ComponentProps<typeof ContextMenuPrimitive.SubContent>
+): React.JSX.Element {
+  return (
+    <ContextMenuPrimitive.Portal>
+      <ContextMenuPrimitive.SubContent
+        className={cn(
+          contentClass,
+          'max-h-(--radix-context-menu-content-available-height) overflow-y-auto'
+        )}
+        {...props}
+      />
+    </ContextMenuPrimitive.Portal>
+  )
+}
 
 export function ContextMenu(
   props: ComponentProps<typeof ContextMenuPrimitive.Root>
@@ -22,10 +62,7 @@ export function ContextMenuContent({
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
-        className={cn(
-          'type-menu-item z-50 min-w-48 overflow-hidden rounded-popup border border-popover-border bg-popover p-1 shadow-lg',
-          className
-        )}
+        className={cn(contentClass, className)}
         {...props}
       />
     </ContextMenuPrimitive.Portal>
@@ -39,10 +76,7 @@ export function ContextMenuItem({
   return (
     <ContextMenuPrimitive.Item
       data-slot="context-menu-item"
-      className={cn(
-        'flex h-list-row cursor-default items-center gap-2 rounded-component px-2 outline-hidden select-none focus:bg-popover-selection focus:text-popover-selection-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
-        className
-      )}
+      className={cn(itemClass, className)}
       {...props}
     />
   )

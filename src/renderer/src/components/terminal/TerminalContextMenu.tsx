@@ -1,6 +1,9 @@
-import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
+import { AgentLaunchItem } from './AgentLaunchItem'
 import { useEnabledAgentProviders } from '@/state/settings-store'
-import { AGENT_PROVIDERS, type AgentProvider } from '../../../../shared/agent-api'
+import { useWorkspaceStore } from '@/state/workspace-store'
+import { useWorktreeStore } from '@/state/worktree-store'
+import { projectOf } from './NewSessionMenu'
+import type { AgentProvider, SandboxKey } from '../../../../shared/agent-api'
 import type { Terminal } from '@xterm/xterm'
 import {
   Clipboard,
@@ -45,6 +48,7 @@ const CLIPBOARD_KEYS =
  */
 export function TerminalContextMenu({
   activeTerminal,
+  activeCwd,
   activeTerminalId,
   runCommand,
   launchSplit,
@@ -54,11 +58,12 @@ export function TerminalContextMenu({
   zoomed,
   children
 }: {
+  activeCwd: () => string | null
   activeTerminal: () => Terminal | null
   /** The terminal (PTY) the active pane runs, once it has started. */
   activeTerminalId: () => string | null
   runCommand: (command: 'split-right' | 'split-down' | 'close-pane' | 'toggle-zoom') => void
-  launchSplit: (provider: AgentProvider) => void
+  launchSplit: (provider: AgentProvider, sandbox?: SandboxKey) => void
   canLaunch: () => boolean
   rearrangePanes: () => void
   canRearrange: () => boolean
@@ -67,6 +72,8 @@ export function TerminalContextMenu({
   children: ReactNode
 }): React.JSX.Element {
   const keymap = useKeymapStore((state) => state.shell)
+  const [cwd, setCwd] = useState<string | null>(null)
+  const [project, setProject] = useState<string | null>(null)
   const [launchable, setLaunchable] = useState(false)
   const providers = useEnabledAgentProviders()
   const [rearrangeable, setRearrangeable] = useState(false)
@@ -86,6 +93,15 @@ export function TerminalContextMenu({
         if (open) {
           setHasSelection(activeTerminal()?.hasSelection() ?? false)
           setLaunchable(canLaunch())
+          const folder = activeCwd()
+          setCwd(folder)
+          setProject(
+            projectOf(
+              folder,
+              useWorkspaceStore.getState().workspace?.folders ?? [],
+              useWorktreeStore.getState().projects
+            )
+          )
           setRearrangeable(canRearrange())
           setIsZoomed(zoomed())
           const terminalId = activeTerminalId()
@@ -138,14 +154,15 @@ export function TerminalContextMenu({
         </ContextMenuItem>
         {providers.length > 0 && <ContextMenuSeparator />}
         {providers.map((provider) => (
-          <ContextMenuItem
+          <AgentLaunchItem
             key={provider}
+            provider={provider}
+            project={project}
+            cwd={cwd}
             disabled={!launchable}
-            onSelect={() => launchSplit(provider)}
-          >
-            <AgentProviderIcon provider={provider} />
-            Launch {AGENT_PROVIDERS[provider]} in New Split
-          </ContextMenuItem>
+            suffix=" in New Split"
+            launch={(sandbox) => launchSplit(provider, sandbox)}
+          />
         ))}
         {linked === null ? null : (
           <>

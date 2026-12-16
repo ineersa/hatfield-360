@@ -1,6 +1,6 @@
 import { useShellLayoutStore } from '@/state/shell-layout-store'
 import { useTerminalStore } from '@/state/terminal-store'
-import type { AgentLaunch, AgentProvider } from '../../../../shared/agent-api'
+import type { AgentLaunch, AgentProvider, SandboxKey } from '../../../../shared/agent-api'
 import type { TerminalCommand } from '../../../../shared/terminal-api'
 
 /** Pane commands for one tab's panes; menu items and shortcuts reach the active tab through this. */
@@ -14,7 +14,7 @@ export type TerminalTabController = {
   selectTerminal: (id: string) => boolean
   selectPendingConversation: (keys: ReadonlySet<string>, reported: Set<string>) => boolean
   splitConversation: (agent: AgentLaunch, cwd: string | null) => boolean
-  launchSplit: (provider: AgentProvider) => void
+  launchSplit: (provider: AgentProvider, sandbox?: SandboxKey) => void
   focus: () => void
   /** The folder the active pane was opened in; a split can belong to another project than its tab. */
   activeCwd: () => string | null

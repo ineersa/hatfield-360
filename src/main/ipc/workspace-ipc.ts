@@ -45,6 +45,8 @@ export function registerWorkspaceIpc(): void {
         placement &&
         sessions.findLast((item) => item.terminalId === terminalId && item.process === 'running')
       if (terminalId && !placement) ended.add(leaf.id)
+      // A sandbox owns its session ID. Never replay it through the ordinary provider on reopen.
+      if (session?.sandbox) return { kind: 'pane', id: leaf.id, cwd: session.cwd }
       if (!session) {
         if (terminalId && terminalSessions.manualPlacement(terminalId)) delete leaf.agent
         return { ...leaf, cwd: placement?.cwd ?? leaf.cwd }
