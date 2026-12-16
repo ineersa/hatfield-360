@@ -666,19 +666,21 @@ export function rememberConfirmed(
   }
 }
 
-/** Where the board reads from now: the open workspace's folders and the pins held, asked anew each time. */
-export type TaskSources = () => Promise<{
-  folders: readonly string[]
-  pins: readonly PinnedTaskSource[]
-}>
+/** The open workspace's folders and the pins held, at one moment. */
+type SourcesNow = { folders: readonly string[]; pins: readonly PinnedTaskSource[] }
 
-/** Whether a confirmation's source is still one the board reads: its folder's settings, or its pin. */
+/** Where the board reads from now, asked anew each time. */
+export type TaskSources = () => Promise<SourcesNow>
+
+/**
+ * Whether a confirmation's source is still one the board reads, by the sources at one moment: its
+ * pin, or its folder and that folder's settings as they are now.
+ */
 async function stillEligible(
   confirmation: ListConfirmation,
-  sources: TaskSources,
+  { folders, pins }: SourcesNow,
   home?: string
 ): Promise<boolean> {
-  const { folders, pins } = await sources()
   const { source } = confirmation
   const same = (other: TaskWorkflowSource): boolean =>
     other.host === source.host &&
@@ -696,13 +698,41 @@ async function stillEligible(
   }
 }
 
+/**
+ * The board with only the repositories the sources at one moment still name: pins as
+ * {@link pinnedChecked} keeps them, and each confirmed repository's pin, or folder and settings as
+ * they are now. One no longer named goes whole, its lists and confirmation with it.
+ */
+export async function stillNamed(
+  board: TaskBoard,
+  confirmations: Map<string, ListConfirmation>,
+  now: SourcesNow,
+  home?: string
+): Promise<TaskBoard> {
+  const pinned = pinnedChecked(board, now.pins)
+  const kept = await Promise.all(
+    pinned.repositories.map(async (repository) => {
+      const confirmation = confirmations.get(repository.id.toLowerCase())
+      return confirmation === undefined || (await stillEligible(confirmation, now, home))
+    })
+  )
+  const repositories = pinned.repositories.filter((_repository, index) => kept[index] === true)
+  const named = new Set(repositories.map((repository) => repository.id.toLowerCase()))
+  for (const repository of board.repositories)
+    if (!named.has(repository.id.toLowerCase())) {
+      cache.drop(repository.id)
+      confirmations.delete(repository.id.toLowerCase())
+    }
+  return { ...pinned, repositories }
+}
+
 let boardsBegun = 0
 let boardRemembered = 0
 
 /**
  * The board as {@link readTaskBoard} reads it from the sources as they are, then checked against
- * them as they are once it was read: a repository a pin no longer holds goes, name and all, and one
- * whose folder left or whose settings changed meanwhile shows as not read. Only the latest board
+ * them as they are once it was read: a repository no longer named (a pin gone, its folder left or
+ * its settings changed meanwhile) goes, name, tasks and all, with its lists. Only the latest board
  * read begun sets what details may be read for and which repositories' lists are kept.
  */
 export async function readCheckedTaskBoard(
@@ -713,25 +743,9 @@ export async function readCheckedTaskBoard(
   const begun = ++boardsBegun
   const { folders, pins } = await sources()
   const { board, confirmations } = await readTaskBoard(folders, pins, request, home)
-  const pinned = pinnedChecked(board, (await sources()).pins)
-  const repositories = await Promise.all(
-    pinned.repositories.map(async (repository): Promise<TaskRepository> => {
-      const confirmation = confirmations.get(repository.id.toLowerCase())
-      if (confirmation === undefined || (await stillEligible(confirmation, sources, home)))
-        return repository
-      cache.drop(repository.id)
-      confirmations.delete(repository.id.toLowerCase())
-      return {
-        ...repository,
-        status: 'problem',
-        problem: 'failed',
-        message: 'Its settings changed while the tasks were read; refresh the board.',
-        viewer: null,
-        confirmation: null
-      }
-    })
-  )
-  const checked = { ...pinned, repositories }
+  // One moment's sources for the whole board; each folder's settings are read again.
+  const checked = await stillNamed(board, confirmations, await sources(), home)
+  const { repositories } = checked
   if (begun > boardRemembered) {
     boardRemembered = begun
     cache.keepRepositories(repositories.map((repository) => repository.id))
@@ -838,8 +852,10 @@ export async function readTaskDetails(
   if (asked === null) throw new Error('Invalid task request.')
   const unavailable = { status: 'unavailable', message: REFRESH_FIRST } as const
   const listed = listedFor(asked)
-  if (listed === null || !(await stillEligible(listed.confirmation, sources, home)))
+  if (listed === null || !(await stillEligible(listed.confirmation, await sources(), home)))
     return unavailable
+  // A board read may have finished while eligibility was checked.
+  if (listedFor(asked)?.token !== listed.token) return unavailable
   const { source, root } = listed.confirmation
   const gh = await findGh(root)
   if (gh === null)
@@ -861,10 +877,7 @@ export async function readTaskDetails(
   if (run.exitCode !== 0) return { status: 'failed', message: ghProblem(run, source.host).message }
   const details = parseTaskDetails(run.stdout, listed.confirmation, asked)
   // A board read, a folder or pin gone or settings changed meanwhile: the answer is no longer the card's.
-  const still = listedFor(asked)
-  return still !== null &&
-    still.token === listed.token &&
-    (await stillEligible(still.confirmation, sources, home))
-    ? details
-    : unavailable
+  if (listedFor(asked)?.token !== listed.token) return unavailable
+  if (!(await stillEligible(listed.confirmation, await sources(), home))) return unavailable
+  return listedFor(asked)?.token === listed.token ? details : unavailable
 }

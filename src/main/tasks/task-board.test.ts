@@ -12,6 +12,7 @@ import {
   readTaskDetails,
   rememberConfirmed,
   settledStages,
+  stillNamed,
   taskExcerpt
 } from './task-board'
 import { type ListConfirmation, confirmationToken } from './task-list-cache'
@@ -551,6 +552,46 @@ describe('readTaskDetails', () => {
     confirm(listed)
     confirm(timedOut(null))
     await expect(read(asked)).resolves.toMatchObject({ status: 'unavailable' })
+  })
+
+  it('leaves out, whole, a listed repository no longer named once the board was read', async () => {
+    const pinned = { ...confirmation, pinViewer: 'octo' }
+    const shown = async (
+      repository: TaskRepository,
+      kept: ListConfirmation,
+      now: { folders: string[]; pins: { source: typeof SOURCE; viewer: string }[] }
+    ) => {
+      const confirmations = new Map([['ineersa/hatfield-360', kept]])
+      const board = await stillNamed(
+        { repositories: [repository], unconfigured: [], readAt: '2026-12-13T12:00:00Z' },
+        confirmations,
+        now,
+        home
+      )
+      return { serialized: JSON.stringify(board), confirmed: confirmations.size }
+    }
+    settings('ineersa/hatfield-360')
+    // Still named: shown with its tasks.
+    expect(
+      (await shown(listed, confirmation, { folders: [folder], pins: [] })).serialized
+    ).toContain('Issue 212')
+    const gone = [
+      // Its folder left the workspace.
+      await shown(listed, confirmation, { folders: [], pins: [] }),
+      // Its pin is no longer held, or held for another account.
+      await shown(row('ineersa/hatfield-360', [], { viewer: 'octo' }, { review: [task] }), pinned, {
+        folders: [],
+        pins: [{ source: SOURCE, viewer: 'lin' }]
+      })
+    ]
+    // Its settings now name another field.
+    settings('ineersa/hatfield-360', 'Workflow')
+    gone.push(await shown(listed, confirmation, { folders: [folder], pins: [] }))
+    for (const { serialized, confirmed } of gone) {
+      expect(serialized).not.toContain('Issue 212')
+      expect(serialized).not.toContain('hatfield-360')
+      expect(confirmed).toBe(0)
+    }
   })
 
   it('forgets every listing once a board read finds nothing named', async () => {

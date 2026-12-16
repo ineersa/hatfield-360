@@ -40,19 +40,27 @@ export function githubText(text: string): string {
 
 /**
  * A credential written as a setting, variable or header: `password: x`, `GH_TOKEN=x`,
- * `Authorization: Basic x`. A backtick ends it, so Markdown's code spans stay closed.
+ * `Authorization: Basic x`, and its whole value: a quoted one to its closing quote, one in
+ * backticks to the same run of backticks, anything else to the next space. A quote or backtick run
+ * left open takes the rest of the line. Only backticks closing the value are given back, for
+ * Markdown's code spans.
  */
 const SECRET_SETTING =
-  /\b((?:[a-z\d]+[_-])+(?:key|token|secret|password|passwd|pwd|pass)|(?:proxy-)?authorization|password|passwd|pwd|passphrase|secret|apikey|token|cookie)(["']?\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?(`?)[^\s,;`]+/gi
+  /\b((?:[a-z\d]+[_-])+(?:key|token|secret|password|passwd|pwd|pass)|(?:proxy-)?authorization|password|passwd|pwd|passphrase|secret|apikey|token|cookie)(["']?\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?(?:"[^"\n]*(?:"|$)|'[^'\n]*(?:'|$)|(`+)[^\n]*?(?:\3|$)|\S*?(`*)(?=\s|$))/gim
 const BASIC_CREDENTIAL = /\b(basic|digest)\s+(?=[a-z\d+/]*[\d+/=])[a-z\d+/]{8,}={0,2}/gi
 
 /**
  * {@link githubText}, and credentials written as settings, variables or headers (`GH_TOKEN=x`,
- * `password: x`, `Authorization: Basic x`) redacted too; Markdown and other text stay as written.
+ * `password: x`, `Authorization: Basic x`) redacted too, whole; Markdown and other text stay as
+ * written.
  */
 export const credentialFreeText = (text: string): string =>
   githubText(text)
-    .replace(SECRET_SETTING, '$1$2$3[redacted]')
+    .replace(
+      SECRET_SETTING,
+      (_whole, name: string, separator: string, _ticks?: string, closing?: string) =>
+        `${name}${separator}[redacted]${closing ?? ''}`
+    )
     .replace(BASIC_CREDENTIAL, '$1 [redacted]')
 
 /** `owner/repo`, as GitHub names repositories. */
