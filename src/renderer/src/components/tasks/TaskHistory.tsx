@@ -5,28 +5,53 @@ import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
 import type { BoardRepository } from '@/state/task-board-sync'
-import { useTaskHistoryStore } from '@/state/task-history-store'
-import { historyMatcher, type HistoryStream } from '../../../../shared/task-history-api'
+import { historyDetailsKey, useTaskHistoryStore } from '@/state/task-history-store'
+import {
+  type HistoryListing,
+  historyMatcher,
+  type HistoryStream
+} from '../../../../shared/task-history-api'
 import { coverageText, historyCoverage, historyDay } from './history-coverage'
+import { TaskBodyView } from './TaskBody'
 import { TaskDetailsDialog } from './TaskDetailsDialog'
 import { TasksViewSwitch } from './TasksViewSwitch'
 import { inTaskScope, type BoardTask, type TaskScope } from './visible-tasks'
 
-/**
- * What History is read for: the board's scope, and each repository in it with the account and
- * field the board confirmed. Any change (account, access, settings, scope) starts History over.
- */
-export function historyIdentity(
-  key: string,
-  scope: TaskScope,
-  repositories: readonly BoardRepository[]
-): string {
-  const confirmed = repositories.flatMap((repository) =>
+/** The repositories in scope the board shows listed, each under the confirmation it shows. */
+const historyListings = (
+  repositories: readonly BoardRepository[],
+  scope: TaskScope
+): HistoryListing[] =>
+  repositories.flatMap((repository) =>
     repository.status === 'listed' && inTaskScope(repository, scope)
-      ? [`${repository.id}\t${repository.viewer}\t${repository.field}`]
+      ? [{ id: repository.id, confirmation: repository.confirmation }]
       : []
   )
+
+/**
+ * What History is read for: the board's scope, and each repository in it under the confirmation
+ * (folder, settings, pin, account and field) the board shows. Any change starts History over.
+ */
+function historyIdentity(key: string, scope: TaskScope, listings: readonly HistoryListing[]) {
+  const confirmed = listings.map((listing) => `${listing.id}\t${listing.confirmation}`)
   return [key, JSON.stringify(scope), ...confirmed.toSorted()].join('\n')
+}
+
+/** A History row's issue body, read when shown, only while the session still shows the row. */
+function HistoryBody({ entry }: { entry: BoardTask }): React.JSX.Element {
+  const key = useTaskHistoryStore((state) =>
+    state.session === null ? null : historyDetailsKey(state.session, entry.repository, entry.task)
+  )
+  const details = useTaskHistoryStore((state) => (key === null ? undefined : state.details[key]))
+  const readDetails = useTaskHistoryStore((state) => state.readDetails)
+  const missing = key !== null && details === undefined
+  // Read once, when not held: a failure waits for Try again.
+  useEffect(() => {
+    if (missing) readDetails(entry.repository, entry.task)
+  }, [missing, entry.repository, entry.task, readDetails])
+  return (
+    <TaskBodyView details={details} retry={() => readDetails(entry.repository, entry.task, true)} />
+  )
 }
 
 const WEEK = 7 * 24 * 60 * 60_000
@@ -117,6 +142,10 @@ function GapRow({
   )
 }
 
+const historyBody = (entry: BoardTask): React.JSX.Element => (
+  <HistoryBody key={entry.key} entry={entry} />
+)
+
 /** Completed tasks of the board's scope, newest updated first, read on demand: the History view. */
 export function TaskHistory({
   boardKey,
@@ -135,9 +164,10 @@ export function TaskHistory({
 }): React.JSX.Element {
   const state = useTaskHistoryStore()
   const { open, older, retry, cancel, setQuery, rows, streams, reading, query, trimmed } = state
+  const listings = useMemo(() => historyListings(repositories, scope), [repositories, scope])
   const identity = useMemo(
-    () => (boardKey === null || !verified ? null : historyIdentity(boardKey, scope, repositories)),
-    [boardKey, verified, scope, repositories]
+    () => (boardKey === null || !verified ? null : historyIdentity(boardKey, scope, listings)),
+    [boardKey, verified, scope, listings]
   )
   const forget = useTaskHistoryStore((each) => each.forget)
   useEffect(() => {
@@ -145,8 +175,8 @@ export function TaskHistory({
     // Unconfirmed accounts or another scope: what History read goes, search and all.
     if (identity === null) {
       if (held !== null) forget()
-    } else if (identity !== held) open(identity, scope)
-  }, [identity, scope, open, forget])
+    } else if (identity !== held) open(identity, scope, listings)
+  }, [identity, scope, listings, open, forget])
   const current = identity !== null && state.identity === identity
 
   const [selected, setSelected] = useState<string | null>(null)
@@ -179,6 +209,21 @@ export function TaskHistory({
         ? shown
         : shown.filter((row) => matches(row.task, names.get(row.repository) ?? [])),
     [shown, matches, names]
+  )
+  // A row whose body was read shows its summary in the reader.
+  const details = state.details
+  const session = state.session
+  const withExcerpts = useMemo(
+    () =>
+      session === null
+        ? visible
+        : visible.map((row) => {
+            const read = details[historyDetailsKey(session, row.repository, row.task)]
+            return read?.status === 'read'
+              ? { ...row, task: { ...row.task, excerpt: read.excerpt } }
+              : row
+          }),
+    [visible, details, session]
   )
   const coverage = historyCoverage(current ? streams : [], shown.length, current ? trimmed : null)
   const failed = current ? streams.filter((stream) => stream.state === 'failed') : []
@@ -235,7 +280,8 @@ export function TaskHistory({
 
   const searching = query.trim() !== ''
   let body: React.ReactNode
-  if (!current && state.error === null)
+  // Nothing shows for a scope until its first read answered.
+  if ((!current && state.error === null) || reading === 'open')
     body = (
       <div className="flex flex-1 items-center justify-center gap-2 p-8">
         <Spinner aria-hidden />
@@ -247,7 +293,7 @@ export function TaskHistory({
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
         <p className="type-description">{state.error}</p>
         {identity === null ? null : (
-          <Button variant="outline" onClick={() => open(identity, scope)}>
+          <Button variant="outline" onClick={() => open(identity, scope, listings)}>
             Try again
           </Button>
         )}
@@ -274,7 +320,7 @@ export function TaskHistory({
               variant="link"
               className="h-auto p-0"
               disabled={identity === null}
-              onClick={() => (identity === null ? undefined : open(identity, scope))}
+              onClick={() => (identity === null ? undefined : open(identity, scope, listings))}
             >
               Back to newest
             </Button>
@@ -320,7 +366,7 @@ export function TaskHistory({
           size="icon"
           aria-label="Read completed tasks again from the newest"
           disabled={busy || identity === null}
-          onClick={() => (identity === null ? undefined : open(identity, scope))}
+          onClick={() => (identity === null ? undefined : open(identity, scope, listings))}
         >
           {reading === 'open' ? <Spinner aria-hidden /> : <RotateCw aria-hidden />}
         </Button>
@@ -360,12 +406,14 @@ export function TaskHistory({
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{body}</div>
       <TaskDetailsDialog
-        tasks={visible}
+        tasks={withExcerpts}
         selected={selected}
         opener={opener}
         repositories={byId}
         onSelect={setSelected}
         onClose={() => setSelected(null)}
+        body={historyBody}
+        closeLabel="Back to History"
       />
     </div>
   )

@@ -45,6 +45,10 @@ function Detail({ term, children }: { term: string; children: React.ReactNode })
   )
 }
 
+const boardBody = (entry: BoardTask, repository: BoardRepository): React.JSX.Element => (
+  <TaskBody key={entry.key} entry={entry} repository={repository} />
+)
+
 /**
  * The selected task's issue as written, read-only, with previous and next through the board's
  * visible tasks.
@@ -55,7 +59,9 @@ export function TaskDetailsDialog({
   repositories,
   opener,
   onSelect,
-  onClose
+  onClose,
+  body = boardBody,
+  closeLabel = 'Back to board'
 }: {
   /** The visible tasks in board order. */
   tasks: readonly BoardTask[]
@@ -65,6 +71,9 @@ export function TaskDetailsDialog({
   repositories: ReadonlyMap<string, BoardRepository>
   onSelect: (key: string) => void
   onClose: () => void
+  /** The issue body of the task shown: the board's own unless History shows it. */
+  body?: (entry: BoardTask, repository: BoardRepository) => React.ReactNode
+  closeLabel?: string
 }): React.JSX.Element {
   // The last task shown stays while the dialog closes.
   const [shown, setShown] = useState(selected)
@@ -115,7 +124,7 @@ export function TaskDetailsDialog({
               tabIndex={0}
               className="min-w-0 flex-1 px-6 py-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:overflow-y-auto"
             >
-              <TaskBody key={entry.key} entry={entry} repository={repository} />
+              {body(entry, repository)}
             </section>
             <dl className="flex shrink-0 flex-col gap-3 border-t border-separator px-6 py-4 md:w-64 md:overflow-y-auto md:border-t-0 md:border-l">
               <Detail term={repository.projects.length === 1 ? 'Project' : 'Projects'}>
@@ -187,7 +196,7 @@ export function TaskDetailsDialog({
                 <ExternalLink aria-hidden />
               </Button>
               <DialogClose asChild>
-                <Button>Back to board</Button>
+                <Button>{closeLabel}</Button>
               </DialogClose>
             </div>
           </DialogFooter>

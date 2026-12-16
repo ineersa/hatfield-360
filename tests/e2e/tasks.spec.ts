@@ -186,3 +186,108 @@ test('the Tasks board opens on active work grouped by project, keeps its choices
     await cleanup()
   }
 })
+
+test('History opens beside the board with a search of its own, and main reads nothing it didn’t confirm or show', async () => {
+  const [dir, cleanup] = await makeTempDir('tasks-history')
+  const root = await realpath(dir)
+  const plain = join(root, 'plain-project')
+  const home = join(root, 'home')
+  await mkdir(plain)
+  await mkdir(home)
+  const [userData, cleanUserData] = await seedWorkspace([{ path: plain, kind: 'project' }])
+  try {
+    await withApp(
+      async (_app, page) => {
+        const views = page.getByRole('navigation', { name: 'Views' })
+        const main = page.getByRole('main', { name: 'Tasks' })
+        await views.getByRole('button', { name: 'Tasks', exact: true }).click()
+        const switcher = main.getByRole('tablist', { name: 'Tasks view' })
+        await expect(switcher.getByRole('tab', { name: 'Board' })).toHaveAttribute(
+          'aria-selected',
+          'true'
+        )
+        const find = main.getByRole('textbox', { name: 'Find a task' })
+        await find.fill('rotate keys')
+
+        await switcher.getByRole('tab', { name: 'History' }).click()
+        await expect(switcher.getByRole('tab', { name: 'History' })).toHaveAttribute(
+          'aria-selected',
+          'true'
+        )
+        await expect(main).toContainText('No project in this scope has a task workflow')
+        const search = main.getByRole('textbox', {
+          name: 'Search completed tasks in Current workspace'
+        })
+        await expect(search).toHaveValue('')
+        await search.fill('login')
+        await saveScreenshot(page, 'tasks-history-empty')
+
+        // Each search is its own: the board's stays the board's.
+        await switcher.getByRole('tab', { name: 'History' }).press('ArrowRight')
+        await expect(switcher.getByRole('tab', { name: 'Board' })).toBeFocused()
+        await expect(find).toHaveValue('rotate keys')
+        await switcher.getByRole('tab', { name: 'Board' }).click()
+        await switcher.getByRole('tab', { name: 'History' }).click()
+        await expect(search).toHaveValue('login')
+        // Leaving the view forgets what History read, search and all.
+        await views.getByRole('button', { name: 'Agents', exact: true }).click()
+        await views.getByRole('button', { name: 'Tasks', exact: true }).click()
+        await expect(search).toHaveValue('')
+        // History answered for the window; on the board it opens no session of its own meanwhile.
+        await expect(main).toContainText('No project in this scope has a task workflow')
+        await switcher.getByRole('tab', { name: 'Board' }).click()
+        await expect(find).toBeVisible()
+
+        // The renderer names a session and rows it was shown, never a cursor or a repository main
+        // didn't confirm.
+        const answers: unknown = await page.evaluate(`(async () => {
+          const opened = await window.desktop.readTaskHistory({
+            kind: 'open',
+            scope: { kind: 'tracked' },
+            repositories: [{ id: 'acme/app', confirmation: '0123456789abcdef0123456789abcdef' }]
+          })
+          const empty = await window.desktop.readTaskHistory({
+            kind: 'open',
+            scope: { kind: 'tracked' },
+            repositories: []
+          })
+          return {
+            opened,
+            empty: { status: empty.status, rows: empty.rows, streams: empty.streams },
+            cursor: await window.desktop
+              .readTaskHistory({ kind: 'page', session: empty.session, cursor: 'Y3Vyc29y' })
+              .then(() => 'read', () => 'refused'),
+            other: await window.desktop.readTaskHistory({ kind: 'older', session: 'elsewhere', query: '' }),
+            unshown: await window.desktop.readHistoryDetails({
+              session: empty.session,
+              repository: 'acme/app',
+              number: 7,
+              updatedAt: '2026-12-13T10:00:00Z'
+            }),
+            malformed: await window.desktop
+              .readHistoryDetails({ session: empty.session, repository: 'acme/app', number: -1 })
+              .then(() => 'read', () => 'refused')
+          }
+        })()`)
+        expect(answers).toEqual({
+          opened: {
+            status: 'reset',
+            message: 'The signed-in account, access or task settings changed; History started over.'
+          },
+          empty: { status: 'read', rows: [], streams: [] },
+          cursor: 'refused',
+          other: { status: 'stale' },
+          unshown: {
+            status: 'unavailable',
+            message: 'History no longer shows this task. Show History again, then open it.'
+          },
+          malformed: 'refused'
+        })
+      },
+      { userDataDir: userData, env: { HOME: home } }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanup()
+  }
+})

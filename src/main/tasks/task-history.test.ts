@@ -16,7 +16,6 @@ import {
 const task = (number: number, updatedAt: string): Task => ({
   number,
   title: `Task ${number}`,
-  body: '',
   excerpt: '',
   url: `https://github.com/o/r/issues/${number}`,
   closed: true,

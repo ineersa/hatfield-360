@@ -1,4 +1,4 @@
-import type { Task, TaskSourceProblem } from './task-board-api'
+import type { Task, TaskDetailsResult, TaskSourceProblem } from './task-board-api'
 
 /** Issues read per page of one repository's completed tasks. */
 export const HISTORY_PAGE = 50
@@ -44,12 +44,29 @@ export type HistoryStream = {
 }
 
 export type HistoryRequest =
-  /** Starts History over: the newest page of each repository in scope. */
-  | { kind: 'open'; scope: HistoryScope }
+  /**
+   * Starts History over: the newest page of each repository in scope, of those the board shows
+   * listed, each under the confirmation (its opaque token) it shows.
+   */
+  | { kind: 'open'; scope: HistoryScope; repositories: HistoryListing[] }
   /** Reads older pages, bounded; with a query, until enough rows match it. */
   | { kind: 'older'; session: string; query: string }
   /** Reads a failed repository again, after confirming it again. */
   | { kind: 'retry'; session: string; repository: string }
+
+/** A repository as the board shows it listed: History reads it only under that confirmation. */
+export type HistoryListing = { id: string; confirmation: string }
+
+/** The most repositories one History session reads. */
+export const HISTORY_REPOSITORIES_MAX = 256
+
+/** A row History showed, as shown: its body is read only while the session still shows it. */
+export type HistoryDetailsRequest = {
+  session: string
+  repository: string
+  number: number
+  updatedAt: string
+}
 
 export type HistoryAnswer =
   | {
@@ -69,7 +86,8 @@ export type HistoryAnswer =
 export const TASK_HISTORY_CHANNELS = {
   read: 'task-history:read',
   cancel: 'task-history:cancel',
-  close: 'task-history:close'
+  close: 'task-history:close',
+  details: 'task-history:details'
 } as const
 
 export type TaskHistoryApi = {
@@ -79,6 +97,8 @@ export type TaskHistoryApi = {
   cancelTaskHistory: (session: string) => Promise<void>
   /** Forgets the window's History session. */
   closeTaskHistory: () => Promise<void>
+  /** Reads the issue body of a row the window's current History session shows. */
+  readHistoryDetails: (request: HistoryDetailsRequest) => Promise<TaskDetailsResult>
 }
 
 /** Newest updated first; then by repository and number, so equal times always sort alike. */

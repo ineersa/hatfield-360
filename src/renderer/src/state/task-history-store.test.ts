@@ -7,7 +7,6 @@ const row = (repository: string, number: number, minute: number): HistoryRow => 
   task: {
     number,
     title: `Task ${number}`,
-    body: '',
     excerpt: '',
     url: `https://github.com/${repository}/issues/${number}`,
     closed: true,

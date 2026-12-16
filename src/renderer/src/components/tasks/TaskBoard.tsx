@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Lock, RotateCw, Rows3, Search, SquareKanban, TriangleAlert } from 'lucide-react'
+import {
+  Check,
+  History,
+  Lock,
+  RotateCw,
+  Rows3,
+  Search,
+  SquareKanban,
+  TriangleAlert
+} from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -115,11 +124,42 @@ function droppedStages(
 function StageFooter({
   totals,
   searching,
-  loading
+  loading,
+  history
 }: {
   totals: { read: number; total: number; reading: boolean }
   searching: boolean
   /** A board read is under way. */
+  loading: boolean
+  /** Done's way to every completed task of its scope, in History. */
+  history?: { label: string; open: () => void }
+}): React.JSX.Element | null {
+  const counts = <StageCounts totals={totals} searching={searching} loading={loading} />
+  if (history === undefined || totals.reading) return counts
+  return (
+    <div className="flex flex-col items-start gap-1">
+      {counts}
+      <Button
+        variant="link"
+        size="sm"
+        className="h-auto px-1 pb-1"
+        aria-label={history.label}
+        onClick={history.open}
+      >
+        <History aria-hidden />
+        All completed in History
+      </Button>
+    </div>
+  )
+}
+
+function StageCounts({
+  totals,
+  searching,
+  loading
+}: {
+  totals: { read: number; total: number; reading: boolean }
+  searching: boolean
   loading: boolean
 }): React.JSX.Element | null {
   if (totals.reading)
@@ -269,6 +309,7 @@ export function TaskBoard(): React.JSX.Element {
   }, [key, open, follow])
   useEffect(() => close, [close])
   const view = useTaskHistoryStore((each) => each.view)
+  const setView = useTaskHistoryStore((each) => each.setView)
   // History's reads go with the view: they are read again when it opens again.
   const forgetHistory = useTaskHistoryStore((each) => each.forget)
   useEffect(() => forgetHistory, [forgetHistory])
@@ -434,7 +475,22 @@ export function TaskBoard(): React.JSX.Element {
                           onOpen={openTask}
                         />
                       ))}
-                      <StageFooter totals={totals} searching={searching} loading={state.loading} />
+                      <StageFooter
+                        totals={totals}
+                        searching={searching}
+                        loading={state.loading}
+                        {...(stage === 'DONE'
+                          ? {
+                              history: {
+                                label: `All completed tasks of ${repository.name} in History`,
+                                open: () => {
+                                  state.setScope({ kind: 'repository', id: repository.id })
+                                  setView('history')
+                                }
+                              }
+                            }
+                          : {})}
+                      />
                     </div>
                   )
                 })}
@@ -472,7 +528,19 @@ export function TaskBoard(): React.JSX.Element {
                   onOpen={openTask}
                 />
               ))}
-              <StageFooter totals={totals} searching={searching} loading={state.loading} />
+              <StageFooter
+                totals={totals}
+                searching={searching}
+                loading={state.loading}
+                {...(stage === 'DONE'
+                  ? {
+                      history: {
+                        label: `All completed tasks of ${scopeLabel} in History`,
+                        open: () => setView('history')
+                      }
+                    }
+                  : {})}
+              />
             </section>
           )
         })}

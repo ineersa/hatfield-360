@@ -8,7 +8,7 @@ import { handleTrusted } from './trusted-ipc'
 import { worktreesListed } from './worktree-ipc'
 
 /** The folders whose settings name task repositories, and the pins held: main's, never the renderer's. */
-const taskSources: TaskSources = async () => {
+export const taskSources: TaskSources = async () => {
   await worktreesListed()
   const folders = worktreeStore.view().flatMap((project) => {
     const repositories = projectRepositories(project).map((repository) => repository.folder)

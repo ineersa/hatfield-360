@@ -54,7 +54,7 @@ const stageSelection = (stage: WorkflowStage): string =>
 const FIELD_VALUES = `issueFieldValues(first:50){pageInfo{hasNextPage}nodes{...on IssueFieldSingleSelectValue{name optionId field{...on IssueFieldSingleSelect{id}}}}}`
 
 /** What the board lists of an issue (taskOf's input): no body. */
-const TASK_NODE = `number title state updatedAt author{login}assignees(first:10){nodes{login}}${FIELD_VALUES}closedByPullRequestsReferences(first:5,includeClosedPrs:true){nodes{number url state}}linkedBranches(first:5){nodes{ref{name}}}`
+export const TASK_NODE = `number title state updatedAt author{login}assignees(first:10){nodes{login}}${FIELD_VALUES}closedByPullRequestsReferences(first:5,includeClosedPrs:true){nodes{number url state}}linkedBranches(first:5){nodes{ref{name}}}`
 
 /** The stages each list holds. */
 const LIST_STAGES: Record<ListPart, readonly WorkflowStage[]> = {
@@ -185,7 +185,8 @@ function inStage(values: unknown, field: WorkflowField, stage: WorkflowStage): b
   return read === stage || (read === null && more)
 }
 
-function taskOf(
+/** An issue as the board shows it, when it is one in the stage asked for; else null. */
+export function taskOf(
   node: unknown,
   stage: WorkflowStage,
   field: WorkflowField,
@@ -306,7 +307,7 @@ export function settledStages(
   return settled
 }
 
-const repositoryId = (source: TaskWorkflowSource): string =>
+export const repositoryId = (source: TaskWorkflowSource): string =>
   `${source.host === 'github.com' ? '' : `${source.host}/`}${source.owner}/${source.repo}`
 
 /** A repository pinned in the GitHub view with its workflow field, for the account (`viewer`) that pinned it. */
@@ -624,7 +625,13 @@ export async function readTaskBoard(
 }
 
 /** A repository the board last showed listed: what it was confirmed under and the tasks it listed. */
-type Listed = { confirmation: ListConfirmation; token: string; tasks: Set<string> }
+type Listed = {
+  confirmation: ListConfirmation
+  token: string
+  tasks: Set<string>
+  name: string
+  projects: readonly string[]
+}
 
 const listedTask = (number: number, stage: WorkflowStage, updatedAt: string): string =>
   `${number} ${stage} ${updatedAt}`
@@ -658,13 +665,22 @@ export function rememberConfirmed(
           listed.map((task) => listedTask(task.number, task.stage, task.updatedAt))
         )
       )
-      confirmed.set(key, { confirmation, token: repository.confirmation, tasks })
+      confirmed.set(key, {
+        confirmation,
+        token: repository.confirmation,
+        tasks,
+        name: repository.name,
+        projects: repository.projects
+      })
     } else if (repository.problem === 'unavailable' && repository.confirmation !== null) {
       const before = earlier.get(key)
       if (before?.token === repository.confirmation) confirmed.set(key, before)
     }
   }
 }
+
+/** The repositories the latest board read showed listed, as confirmed: History reads only these. */
+export const confirmedListings = (): ReadonlyMap<string, Readonly<Listed>> => confirmed
 
 /** The open workspace's folders and the pins held, at one moment. */
 type SourcesNow = { folders: readonly string[]; pins: readonly PinnedTaskSource[] }
@@ -676,7 +692,7 @@ export type TaskSources = () => Promise<SourcesNow>
  * Whether a confirmation's source is still one the board reads, by the sources at one moment: its
  * pin, or its folder and that folder's settings as they are now.
  */
-async function stillEligible(
+export async function stillEligible(
   confirmation: ListConfirmation,
   { folders, pins }: SourcesNow,
   home?: string
@@ -839,24 +855,22 @@ function listedFor(asked: TaskDetailsRequest): Listed | null {
 }
 
 /**
- * One listed task's issue body, read-only: only a task the latest board read listed, under the
- * confirmation it was listed with, while its folder or pin still names it, both when it is asked
- * and when GitHub has answered. Every failure is said in the app's words.
+ * A listed task's issue body, read-only, under `confirmation`, while `holds` (its listing) and the
+ * confirmation's folder or pin hold, both when it is asked and once GitHub has answered. Every
+ * failure is said in the app's words.
  */
-export async function readTaskDetails(
-  request: unknown,
+export async function readListedBody(
+  task: { number: number; stage: WorkflowStage; updatedAt: string },
+  confirmation: ListConfirmation,
+  holds: () => boolean,
   sources: TaskSources,
   home?: string
 ): Promise<TaskDetailsResult> {
-  const asked = detailsRequest(request)
-  if (asked === null) throw new Error('Invalid task request.')
   const unavailable = { status: 'unavailable', message: REFRESH_FIRST } as const
-  const listed = listedFor(asked)
-  if (listed === null || !(await stillEligible(listed.confirmation, await sources(), home)))
-    return unavailable
+  if (!holds() || !(await stillEligible(confirmation, await sources(), home))) return unavailable
   // A board read may have finished while eligibility was checked.
-  if (listedFor(asked)?.token !== listed.token) return unavailable
-  const { source, root } = listed.confirmation
+  if (!holds()) return unavailable
+  const { source, root } = confirmation
   const gh = await findGh(root)
   if (gh === null)
     return { status: 'failed', message: 'gh, the GitHub CLI, is not on your shell’s PATH.' }
@@ -870,14 +884,37 @@ export async function readTaskDetails(
     '-f',
     `name=${source.repo}`,
     '-F',
-    `number=${asked.number}`,
+    `number=${task.number}`,
     '-f',
     `query=${TASK_DETAILS_QUERY}`
   ])
   if (run.exitCode !== 0) return { status: 'failed', message: ghProblem(run, source.host).message }
-  const details = parseTaskDetails(run.stdout, listed.confirmation, asked)
+  const details = parseTaskDetails(run.stdout, confirmation, task)
   // A board read, a folder or pin gone or settings changed meanwhile: the answer is no longer the card's.
-  if (listedFor(asked)?.token !== listed.token) return unavailable
-  if (!(await stillEligible(listed.confirmation, await sources(), home))) return unavailable
-  return listedFor(asked)?.token === listed.token ? details : unavailable
+  if (!holds()) return unavailable
+  if (!(await stillEligible(confirmation, await sources(), home))) return unavailable
+  return holds() ? details : unavailable
+}
+
+/**
+ * One listed task's issue body, read-only: only a task the latest board read listed, under the
+ * confirmation it was listed with, while its folder or pin still names it, both when it is asked
+ * and when GitHub has answered. Every failure is said in the app's words.
+ */
+export async function readTaskDetails(
+  request: unknown,
+  sources: TaskSources,
+  home?: string
+): Promise<TaskDetailsResult> {
+  const asked = detailsRequest(request)
+  if (asked === null) throw new Error('Invalid task request.')
+  const listed = listedFor(asked)
+  if (listed === null) return { status: 'unavailable', message: REFRESH_FIRST }
+  return readListedBody(
+    asked,
+    listed.confirmation,
+    () => listedFor(asked)?.token === listed.token,
+    sources,
+    home
+  )
 }

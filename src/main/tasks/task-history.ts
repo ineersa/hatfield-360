@@ -146,10 +146,10 @@ export function releaseHistoryRows(streams: readonly HistoryStreamState[]): Hist
 }
 
 /** At most this many repositories are read at once. */
-export const HISTORY_READS = 4
+const HISTORY_READS = 4
 
 /** Pages one step reads: per repository, and in all. */
-export const HISTORY_STEP_PAGES = { stream: 4, total: 16 } as const
+const HISTORY_STEP_PAGES = { stream: 4, total: 16 } as const
 
 /** Pages read so far in a step: per repository, and in all. */
 export type HistoryStepUse = { pages: Map<string, number>; total: number }

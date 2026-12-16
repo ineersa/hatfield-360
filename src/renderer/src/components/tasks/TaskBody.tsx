@@ -3,7 +3,7 @@ import { NotificationMarkdown } from '@/components/notifications/NotificationMar
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useTaskBoardStore } from '@/state/task-board-store'
-import { type BoardRepository, detailsIdentity } from '@/state/task-board-sync'
+import { type BoardRepository, type DetailsState, detailsIdentity } from '@/state/task-board-sync'
 import type { BoardTask } from './visible-tasks'
 
 /**
@@ -27,6 +27,17 @@ export function TaskBody({
   useEffect(() => {
     if (missing) readDetails(repository, entry.task)
   }, [missing, repository, entry.task, readDetails])
+  return <TaskBodyView details={details} retry={() => readDetails(repository, entry.task, true)} />
+}
+
+/** An issue body as read, being read, or why it couldn't be, with Try again after a failure. */
+export function TaskBodyView({
+  details,
+  retry
+}: {
+  details: DetailsState | undefined
+  retry: () => void
+}): React.JSX.Element {
   if (details === undefined || details.status === 'reading')
     return (
       <p className="type-hint flex items-center gap-2" role="status">
@@ -45,11 +56,7 @@ export function TaskBody({
           The issue couldn’t be read. {details.message}
         </p>
         {details.status === 'failed' ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => readDetails(repository, entry.task, true)}
-          >
+          <Button variant="outline" size="sm" onClick={retry}>
             Try again
           </Button>
         ) : null}

@@ -288,6 +288,7 @@ const desktopApi: DesktopApi = {
   readTaskHistory: (request) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.read, request),
   cancelTaskHistory: (session) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.cancel, session),
   closeTaskHistory: () => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.close),
+  readHistoryDetails: (request) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.details, request),
   spawnTerminal: (request) => ipcRenderer.invoke(TERMINAL_CHANNELS.spawn, request),
   writeTerminal: (id, data) => ipcRenderer.invoke(TERMINAL_CHANNELS.write, id, data),
   resizeTerminal: (id, cols, rows) => ipcRenderer.invoke(TERMINAL_CHANNELS.resize, id, cols, rows),
