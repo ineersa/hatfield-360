@@ -9,6 +9,7 @@ import type { BoardRepository } from '@/state/task-board-sync'
 import { WelcomeScreen } from '@/components/workspace/WelcomeScreen'
 import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
+import { useLinkedTaskReveal } from './linked-task-reveal'
 import type { TaskSourceProblem, WorkflowStage } from '../../../../shared/task-board-api'
 import { TaskCard } from './TaskCard'
 import { TaskDetailsDialog } from './TaskDetailsDialog'
@@ -240,6 +241,8 @@ export function TaskBoard(): React.JSX.Element {
     () => visibleTasks(repositories, { scope, query, hideDone }),
     [repositories, scope, query, hideDone]
   )
+  // Open Linked Task from a terminal: the task opens once this board's own read confirms it.
+  useLinkedTaskReveal(verified, repositories, scope, openTask)
   const stages = shownStages(hideDone)
   // Previous and next follow the board as it is laid out.
   const ordered: BoardTask[] = groupByProject

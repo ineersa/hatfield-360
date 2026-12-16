@@ -15,6 +15,7 @@ import { ageText } from '@/lib/elapsed-time'
 import type { BoardRepository } from '@/state/task-board-sync'
 import type { WorkflowStage } from '../../../../shared/task-board-api'
 import { TASK_STAGES } from './task-stages'
+import { TaskTerminalsDetail } from './TaskTerminals'
 import type { BoardTask } from './visible-tasks'
 
 /** Links main built or checked: the repository's own issue and pull request pages. */
@@ -126,6 +127,7 @@ export function TaskDetailsDialog({
                 {repository.projects.join(', ')}
               </Detail>
               <Detail term={repository.field}>{TASK_STAGES[entry.task.stage].label}</Detail>
+              <TaskTerminalsDetail repository={repository} number={entry.task.number} />
               <Detail term="Assigned to">
                 {entry.task.assignees.length === 0 ? 'No one' : entry.task.assignees.join(', ')}
               </Detail>

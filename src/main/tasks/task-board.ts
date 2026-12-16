@@ -202,7 +202,8 @@ export function parseTasks(
   }
 }
 
-const repositoryId = (source: TaskWorkflowSource): string =>
+/** A task repository's identity: `owner/repo`, with its host first when it isn't github.com. */
+export const repositoryId = (source: TaskWorkflowSource): string =>
   `${source.host === 'github.com' ? '' : `${source.host}/`}${source.owner}/${source.repo}`
 
 /** A repository pinned in the GitHub view with its workflow field, for the account (`viewer`) that pinned it. */

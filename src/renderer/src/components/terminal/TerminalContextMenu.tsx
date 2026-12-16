@@ -11,6 +11,8 @@ import {
   Minimize2,
   Move,
   Rows2,
+  SquareKanban,
+  Unlink,
   X
 } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
@@ -26,6 +28,12 @@ import { terminalShortcutLabel } from '@/lib/keymap-match'
 import { rendererPlatform } from '@/lib/shortcut-keys'
 import { useKeymapStore } from '@/state/keymap-store'
 import { usePinnedCloseStore } from '@/state/pinned-close'
+import {
+  linkOf,
+  revealLinkedTask,
+  unlinkTerminal,
+  useTaskTerminalLinkStore
+} from '@/state/task-terminal-link-store'
 import { copyTerminalSelection, pasteIntoTerminal } from './terminal-clipboard'
 
 const CLIPBOARD_KEYS =
@@ -37,6 +45,7 @@ const CLIPBOARD_KEYS =
  */
 export function TerminalContextMenu({
   activeTerminal,
+  activeTerminalId,
   runCommand,
   launchSplit,
   canLaunch,
@@ -46,6 +55,8 @@ export function TerminalContextMenu({
   children
 }: {
   activeTerminal: () => Terminal | null
+  /** The terminal (PTY) the active pane runs, once it has started. */
+  activeTerminalId: () => string | null
   runCommand: (command: 'split-right' | 'split-down' | 'close-pane' | 'toggle-zoom') => void
   launchSplit: (provider: AgentProvider) => void
   canLaunch: () => boolean
@@ -61,6 +72,8 @@ export function TerminalContextMenu({
   const [rearrangeable, setRearrangeable] = useState(false)
   const [isZoomed, setIsZoomed] = useState(false)
   const [hasSelection, setHasSelection] = useState(false)
+  // The pane's terminal when it is linked to a task; the task itself isn't named here.
+  const [linked, setLinked] = useState<string | null>(null)
   const closeAfterMenu = useRef<(() => void) | null>(null)
   const withTerminal = (action: (terminal: Terminal) => void) => () => {
     const terminal = activeTerminal()
@@ -75,6 +88,10 @@ export function TerminalContextMenu({
           setLaunchable(canLaunch())
           setRearrangeable(canRearrange())
           setIsZoomed(zoomed())
+          const terminalId = activeTerminalId()
+          setLinked(
+            linkOf(useTaskTerminalLinkStore.getState().links, terminalId) ? terminalId : null
+          )
         }
         // Back to typing in the terminal once the closing menu has let go of focus, unless Close
         // Pane, run only then, is asking about a pinned session.
@@ -130,6 +147,19 @@ export function TerminalContextMenu({
             Launch {AGENT_PROVIDERS[provider]} in New Split
           </ContextMenuItem>
         ))}
+        {linked === null ? null : (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={() => revealLinkedTask(linked)}>
+              <SquareKanban aria-hidden />
+              Open Linked Task
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => unlinkTerminal(linked)}>
+              <Unlink aria-hidden />
+              Unlink Task
+            </ContextMenuItem>
+          </>
+        )}
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={withTerminal((terminal) => terminal.clear())}>
           <Eraser aria-hidden />

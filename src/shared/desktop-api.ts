@@ -23,6 +23,7 @@ import type { DependabotApi } from './dependabot-api'
 import type { ReviewApi } from './review-api'
 import type { StashApi } from './stash-api'
 import type { TaskBoardApi } from './task-board-api'
+import type { TaskLinkApi } from './task-link-api'
 import type { TerminalApi } from './terminal-api'
 import type { WebLinkApi } from './web-link-api'
 import type { WorkspaceApi } from './workspace-api'
@@ -52,6 +53,7 @@ export type DesktopApi = WorkspaceApi &
   WebLinkApi &
   WorktreeApi &
   TaskBoardApi &
+  TaskLinkApi &
   SourceControlApi &
   BranchApi &
   StashApi &

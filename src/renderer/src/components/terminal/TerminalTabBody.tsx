@@ -11,6 +11,7 @@ import { useKeymapStore } from '@/state/keymap-store'
 import { useTerminalStore, type TerminalTab } from '@/state/terminal-store'
 import { clearExited, startPaneShell, type PaneShell } from './pane-shell'
 import { useAgentSessionStore } from '@/state/agent-session-store'
+import { fulfilTaskLaunch } from '@/state/task-terminal-link-store'
 import {
   currentGpuAcceleration,
   currentTerminalOptions,
@@ -112,6 +113,9 @@ export function TerminalTabBody({
         const key = conversationKey({ ...saved.agent, cwd: saved.cwd })
         if (key) pane.container.dataset.pendingConversation = key
       }
+      // Only the tab's own first launch fulfils its task launch; restarts and splits never do.
+      const taskLaunch =
+        !saved && agent !== undefined && agent === tab.agent ? tab.taskLaunch : undefined
       bindClipboardKeys(pane.terminal)
       bindProgramCopy(pane.terminal)
       shells.set(
@@ -121,10 +125,16 @@ export function TerminalTabBody({
           leaf.cwd,
           () => panes.closePane(pane.id),
           agent,
-          publishActivePane,
+          taskLaunch === undefined
+            ? publishActivePane
+            : () => {
+                publishActivePane()
+                fulfilTaskLaunch(taskLaunch, pane.container.dataset.terminalId)
+              },
           Boolean(saved) || Boolean(agent && 'recent' in agent.target),
           saved?.agent?.provider === 'hatfield' ? { first: mountedActive.current } : undefined,
-          () => restart(pane, agent)
+          () => restart(pane, agent),
+          taskLaunch === undefined ? undefined : () => fulfilTaskLaunch(taskLaunch, undefined)
         )
       )
       checkpoint()
@@ -216,6 +226,10 @@ export function TerminalTabBody({
       panes.getPanes().find((item) => item.container.dataset.terminalId === id)
     terminalTabControllers.set(tab.id, {
       hasTerminal: (id) => findTerminal(id) !== undefined,
+      isLive: (id) => {
+        const pane = findTerminal(id)
+        return pane !== undefined && pane.container.dataset.exited === undefined
+      },
       run: (command) => {
         const activePane = panes.getActivePane()
         if (command === 'focus-next-pane') panes.focusSibling(1)
@@ -313,6 +327,9 @@ export function TerminalTabBody({
     <>
       <TerminalContextMenu
         activeTerminal={() => manager.current?.getActivePane()?.terminal ?? null}
+        activeTerminalId={() =>
+          manager.current?.getActivePane()?.container.dataset.terminalId ?? null
+        }
         launchSplit={(provider) => terminalTabControllers.get(tab.id)?.launchSplit(provider)}
         canLaunch={() => {
           const pane = manager.current?.getActivePane()

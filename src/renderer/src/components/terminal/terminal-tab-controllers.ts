@@ -7,6 +7,8 @@ import type { TerminalCommand } from '../../../../shared/terminal-api'
 export type TerminalTabController = {
   run: (command: Exclude<TerminalCommand, 'new-terminal' | 'next-tab' | 'previous-tab'>) => void
   hasTerminal: (id: string) => boolean
+  /** Whether one of the tab's panes runs the terminal and its program hasn't ended. */
+  isLive: (id: string) => boolean
   /** Closes the pane; `ask` first confirms closing a pinned session. */
   closeTerminal: (id: string, ask: boolean) => boolean
   selectTerminal: (id: string) => boolean
@@ -29,6 +31,12 @@ export function selectTerminal(id: string): boolean {
     useShellLayoutStore.getState().showAgents()
     return true
   }
+  return false
+}
+
+/** Whether a pane of this window runs the terminal and its program hasn't ended. */
+export function isTerminalLive(id: string): boolean {
+  for (const controller of terminalTabControllers.values()) if (controller.isLive(id)) return true
   return false
 }
 

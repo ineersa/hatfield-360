@@ -27,7 +27,7 @@ export const inTaskScope = (
   scope.kind === 'tracked' ||
   (scope.kind === 'workspace' ? repository.projects.length > 0 : scope.id === repository.id)
 
-const taskKey = (repository: string, number: number): string => `${repository}#${number}`
+export const taskKey = (repository: string, number: number): string => `${repository}#${number}`
 
 /** The stages the board shows: Done goes when hidden. */
 export const shownStages = (hideDone: boolean): readonly WorkflowStage[] =>
