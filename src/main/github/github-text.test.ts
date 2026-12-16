@@ -42,7 +42,13 @@ describe('credentialFreeText', () => {
       `Authorization: "Bearer left ${MARK}"`,
       `api_key=left;${MARK}`,
       `password: left,${MARK}`,
-      `secret:\n${MARK}`
+      `secret:\n${MARK}`,
+      JSON.stringify({ password: `left"${MARK}` }),
+      JSON.stringify({ password: `left" ${MARK} more` }),
+      JSON.stringify({ password: `left\\" ${MARK}` }),
+      `GH_TOKEN=\`left\`${MARK}`,
+      `password="left"${MARK}`,
+      `password='left\\' ${MARK}'`
     ])
       expect(credentialFreeText(`Before ${text}\nAfter`)).not.toContain(MARK)
     // Closed delimiters end the value: what follows stays.
@@ -50,7 +56,8 @@ describe('credentialFreeText', () => {
       `password=[redacted] then ${MARK}`
     )
     expect(credentialFreeText(`\`token: \`\`x\`\`\` and ${MARK}`)).toBe(
-      `\`token: [redacted]\` and ${MARK}`
+      // Backticks ending the value are given back: nothing of it but backticks.
+      `\`token: [redacted]\`\`\` and ${MARK}`
     )
   })
 })

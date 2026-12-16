@@ -101,7 +101,7 @@ describe('plainText', () => {
         500
       )
     ).toBe(
-      'password: [redacted] Authorization: [redacted] api_key=[redacted]; key [redacted]; [redacted]; [link]'
+      'password: [redacted] Authorization: [redacted] api_key=[redacted] key [redacted]; [redacted]; [link]'
     )
   })
 
