@@ -1,4 +1,8 @@
 import type { Notice } from './notice'
+import type { PhpServer } from './settings-api'
+
+/** The languages PHP's server serves, whichever one Settings choose. */
+export const PHP_LANGUAGES = ['php']
 
 /** The two blocks a server's entry in language-servers.json may set. */
 export const LANGUAGE_SERVER_OPTION_BLOCKS = ['settings', 'initializationOptions'] as const
@@ -35,7 +39,9 @@ export type LanguageServerOverview = {
   workspace: LanguageServerOptionBlock[]
   /** Options in the workspace file it doesn't take, as dotted paths. */
   refused: string[]
-  /** Only for PHP. */
+  /** Only for PHP: the server Settings choose, which `command` describes. */
+  phpServer?: PhpServer
+  /** Only for PHP while Intelephense is chosen. */
   licence?: IntelephenseLicence
 }
 

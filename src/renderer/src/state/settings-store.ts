@@ -29,10 +29,14 @@ type SettingsState = {
 }
 
 /**
- * Settings whose change navigates and clears what a view held: shown only once main has saved them,
- * so a change it refuses leaves everything as it was.
+ * Settings whose change navigates and clears what a view held, or restarts a language server: shown
+ * only once main has saved them, so a change it refuses leaves everything as it was.
  */
-const CONFIRMED_FIRST: readonly SettingKey[] = ['tasks.enabled', 'github.enabled']
+const CONFIRMED_FIRST: readonly SettingKey[] = [
+  'tasks.enabled',
+  'github.enabled',
+  'languageServers.php.server'
+]
 
 const failed = (error: unknown): void => {
   notify({ severity: 'error', title: 'Settings', body: mainErrorMessage(error) })

@@ -11,7 +11,8 @@ import { gitIgnoreRules } from '../git/ignore-rules'
 import { intelephenseExclude } from './intelephense-exclude'
 import { indexNeedsClearing } from './intelephense-index'
 import { isPythonLibraryFolder, libraryFoldersBesideHome } from './library-folders'
-import type { IntelephenseLicence } from '../../shared/language-server-settings-api'
+import { type IntelephenseLicence, PHP_LANGUAGES } from '../../shared/language-server-settings-api'
+import type { PhpServer } from '../../shared/settings-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type { OptionPaths } from './language-server-options'
 
@@ -190,23 +191,37 @@ async function typescriptCommand(): Promise<ServerCommand | { missing: string }>
   }
 }
 
-/** An executable the user installs themselves, found on PATH. */
+/**
+ * Where `executable` is in the folders of a PATH value, as an absolute file, or null. A relative entry
+ * (`.`, `bin`) is skipped: the server would start from it in its own folder, a project.
+ */
+export async function executableOnPath(
+  executable: string,
+  path: string | undefined
+): Promise<string | null> {
+  const names =
+    process.platform === 'win32' ? [`${executable}.exe`, `${executable}.cmd`] : [executable]
+  for (const folder of (path ?? '').split(delimiter).filter((each) => isAbsolute(each))) {
+    for (const name of names) {
+      const file = join(folder, name)
+      const found = await access(file, constants.X_OK).then(
+        () => true,
+        () => false
+      )
+      if (found) return file
+    }
+  }
+  return null
+}
+
+/** An executable the user installs themselves, found on the app's PATH. */
 const onPath =
   (executable: string, args: string[], install: string) =>
   async (): Promise<ServerCommand | { missing: string }> => {
-    const names =
-      process.platform === 'win32' ? [`${executable}.exe`, `${executable}.cmd`] : [executable]
-    for (const folder of (process.env['PATH'] ?? '').split(delimiter).filter(Boolean)) {
-      for (const name of names) {
-        const file = join(folder, name)
-        const found = await access(file, constants.X_OK).then(
-          () => true,
-          () => false
-        )
-        if (found) return { file, args, node: false }
-      }
-    }
-    return { missing: `${executable} isn't installed. ${install}` }
+    const file = await executableOnPath(executable, process.env['PATH'])
+    return file === null
+      ? { missing: `${executable} isn't installed. ${install}` }
+      : { file, args, node: false }
   }
 
 /**
@@ -488,7 +503,7 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
   },
   {
     name: 'PHP',
-    languages: ['php'],
+    languages: PHP_LANGUAGES,
     command: nodeScript(() => require.resolve('intelephense/lib/intelephense.js'), '--stdio'),
     librarySources: packageFolder(
       () => require.resolve('intelephense/lib/intelephense.js'),
@@ -528,6 +543,37 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
     configure: rustConfiguration
   }
 ]
+
+/**
+ * Phpactor's own config, applied over every other it reads: no project autoloader (`composer.enable`
+ * includes it, running the project's code) and none of the project's tools. A project's
+ * `.phpactor.json` loads only once the user trusts it themselves (`phpactor config:trust`); the app
+ * never asks, so the page can't grant it.
+ */
+const PHPACTOR_CONFIG = {
+  'language_server.enable_trust_check': false,
+  'composer.enable': false,
+  'language_server_phpstan.enabled': false,
+  'language_server_psalm.enabled': false,
+  'language_server_php_cs_fixer.enabled': false,
+  'php_code_sniffer.enabled': false
+}
+
+/**
+ * The user's own Phpactor, chosen in Settings instead of Intelephense. It takes none of PHP's
+ * options from language-servers.json (Intelephense's, licence included), as it isn't named there.
+ */
+export const PHPACTOR: LanguageServerDefinition = {
+  name: 'Phpactor',
+  languages: PHP_LANGUAGES,
+  command: onPath(
+    'phpactor',
+    ['language-server', `--config-extra=${JSON.stringify(PHPACTOR_CONFIG)}`],
+    'Install it so `phpactor` is on the PATH the app starts with, then choose Recheck in Settings → Language servers.'
+  ),
+  // Trusting every project's config would load a repository's `.phpactor.json` unasked.
+  configure: fixed({ environment: { PHPACTOR_UNCONDITIONAL_TRUST: null } })
+}
 
 const sources = new WeakMap<LanguageServerDefinition, Promise<string[]>>()
 
@@ -587,5 +633,17 @@ export const allLibraryRoots = async (): Promise<string[]> =>
 
 export const languageServers = (): readonly LanguageServerDefinition[] => LANGUAGE_SERVERS
 
-export const serverForLanguage = (languageId: string): LanguageServerDefinition | undefined =>
-  LANGUAGE_SERVERS.find((server) => server.languages.includes(languageId))
+/** Every server that may serve PHP's files, the one Settings choose or not. */
+export const phpServerNames = (): string[] =>
+  [...LANGUAGE_SERVERS, PHPACTOR]
+    .filter((server) => server.languages.some((language) => PHP_LANGUAGES.includes(language)))
+    .map((server) => server.name)
+
+/** The server for a language; PHP's is the one Settings choose. */
+export const serverForLanguage = (
+  languageId: string,
+  php: PhpServer = 'intelephense'
+): LanguageServerDefinition | undefined =>
+  php === 'phpactor' && PHPACTOR.languages.includes(languageId)
+    ? PHPACTOR
+    : LANGUAGE_SERVERS.find((server) => server.languages.includes(languageId))

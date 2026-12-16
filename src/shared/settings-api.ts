@@ -71,6 +71,8 @@ export type Settings = {
   'editor.lineHeight': number
   /** Show who last changed the caret's line, and why, at its end. */
   'editor.gitBlame': boolean
+  /** The PHP language server: the bundled Intelephense, or the user's own Phpactor from PATH. */
+  'languageServers.php.server': PhpServer
   'workbench.iconTheme': IconTheme
   /** The UI chrome's colours, text styles and shapes. */
   'workbench.colorTheme': AppThemeId
@@ -119,6 +121,14 @@ export const COMMIT_MESSAGE_EFFORTS: readonly { value: string; name: string }[] 
 
 /** Room for a page of rules, not a document. */
 export const COMMIT_MESSAGE_INSTRUCTIONS_LIMIT = 4000
+
+/** One PHP language server runs at a time; nothing falls back to the other when it can't. */
+export type PhpServer = 'intelephense' | 'phpactor'
+
+export const PHP_SERVERS: readonly { value: PhpServer; name: string }[] = [
+  { value: 'intelephense', name: 'Intelephense' },
+  { value: 'phpactor', name: 'Phpactor' }
+]
 
 export type IconTheme = 'catppuccin' | 'lucide'
 
@@ -188,6 +198,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // JetBrains IDEs' default line spacing.
   'editor.lineHeight': 1.2,
   'editor.gitBlame': false,
+  'languageServers.php.server': 'intelephense',
   'workbench.iconTheme': 'catppuccin',
   'workbench.colorTheme': 'islands-dark',
   'editor.colorTheme': 'islands-dark',

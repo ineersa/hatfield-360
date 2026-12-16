@@ -7,8 +7,10 @@ import {
   type LanguageServerOptionBlock,
   type LanguageServerOverview,
   type LanguageServerSettingsView,
-  type LanguageServersOverview
+  type LanguageServersOverview,
+  PHP_LANGUAGES
 } from '../../shared/language-server-settings-api'
+import { settingsStore } from '../settings/settings-store'
 import { UserConfigFile } from '../settings/user-config-file'
 import { workspaceStore } from '../workspace/workspace-store'
 import {
@@ -22,6 +24,7 @@ import {
   intelephenseLicence,
   type LanguageServerDefinition,
   languageServers,
+  PHPACTOR,
   type ServerConfiguration
 } from './language-server-registry'
 import { languageServerSessions } from './language-server-sessions'
@@ -127,10 +130,20 @@ const blocksOf = (options: ServerOptions | undefined): LanguageServerOptionBlock
 
 /** Every server, whether it can run, and what the user and the workspace set for it. */
 export async function languageServerOverview(): Promise<LanguageServersOverview> {
-  const [user, workspace] = await Promise.all([languageServersFile.options(), workspaceOptions()])
+  const [user, workspace, settings] = await Promise.all([
+    languageServersFile.options(),
+    workspaceOptions(),
+    settingsStore.view().catch(() => {
+      throw new Error('Settings couldn’t be read, so the PHP language server can’t be shown.')
+    })
+  ])
+  const php = settings.values['languageServers.php.server']
   const servers = await Promise.all(
-    languageServers().map(async (definition): Promise<LanguageServerOverview> => {
-      const { name, languages } = definition
+    languageServers().map(async (listed): Promise<LanguageServerOverview> => {
+      const { name, languages } = listed
+      const isPhp = languages.some((language) => PHP_LANGUAGES.includes(language))
+      // PHP's row shows the server Settings choose; finding Phpactor never starts it.
+      const definition = isPhp && php === 'phpactor' ? PHPACTOR : listed
       const command = definition.bundled
         ? ({ kind: 'bundled' } as const)
         : await definition.command().then(
@@ -145,7 +158,7 @@ export async function languageServerOverview(): Promise<LanguageServersOverview>
               }) as const
           )
       const licence =
-        name === 'PHP'
+        isPhp && definition === listed
           ? {
               ...(await intelephenseLicence()),
               fromSettings: user[name]?.initializationOptions?.['licenceKey'] !== undefined
@@ -158,6 +171,7 @@ export async function languageServerOverview(): Promise<LanguageServersOverview>
         user: blocksOf(user[name]),
         workspace: blocksOf(workspace.options[name]),
         refused: workspace.refused[name] ?? [],
+        ...(isPhp ? { phpServer: php } : {}),
         ...(licence ? { licence } : {})
       }
     })

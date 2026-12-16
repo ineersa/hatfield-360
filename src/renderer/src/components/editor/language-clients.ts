@@ -31,8 +31,10 @@ import { restartDelay } from '@/lib/restart-backoff'
 import { useEditorTabStore } from '@/state/editor-tab-store'
 import { useLanguageServerStore } from '@/state/language-server-store'
 import { notify } from '@/state/notification-store'
+import { useSettingsStore } from '@/state/settings-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import { useWorktreeStore } from '@/state/worktree-store'
+import { PHP_LANGUAGES } from '../../../../shared/language-server-settings-api'
 import { isPlainObject } from '../../../../shared/plain-object'
 import type {
   LanguageServerConnection,
@@ -358,6 +360,24 @@ window.desktop.subscribeLanguageServerStatus((status: LanguageServerStatus) => {
       if (language !== undefined) void attachLanguageServer(path, language)
     }
   }
+})
+
+/**
+ * Open files of these languages without a server (none installed, or one Settings no longer choose)
+ * ask main again; one whose connection is still being asked is asked anew, and main answers both alike.
+ */
+export function reattachUnconnected(languages: readonly string[]): void {
+  for (const [path, language] of fileLanguages) {
+    if (!languages.includes(language) || fileConnections.has(path)) continue
+    wanted.delete(path)
+    void attachLanguageServer(path, language)
+  }
+}
+// PHP's files that found no server try the one Settings now choose; main stops the running ones.
+useSettingsStore.subscribe((state, previous) => {
+  const key = 'languageServers.php.server'
+  if (previous.loaded && state.values[key] !== previous.values[key])
+    reattachUnconnected(PHP_LANGUAGES)
 })
 
 /** Open files left without a server because their folder left the workspace try again. */
