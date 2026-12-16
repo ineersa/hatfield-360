@@ -107,6 +107,10 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
         expect(
           await outcome(page, "desktop.readTaskBoard({ done: false, reread: 'none' })")
         ).toMatch(/^resolved /)
+        // So does looking up where a task's agent could start: no workspace folder names it.
+        expect(await outcome(page, "desktop.taskDestinations('acme/app')")).toMatch(
+          /^resolved \{"generation":\d+,"destinations":\[\]\}$/
+        )
         await viewButton(page, 'Tasks').click()
         await expect(
           page.getByRole('complementary', { name: 'Tasks panel' }).getByRole('heading', {
@@ -123,7 +127,8 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
         await expect(viewButton(page, 'Agents')).toHaveAttribute('aria-pressed', 'true')
         for (const call of [
           "desktop.readTaskBoard({ done: false, reread: 'none' })",
-          'desktop.readTaskHistory({ kind: "open", scope: { kind: "workspace" }, repositories: [] })'
+          'desktop.readTaskHistory({ kind: "open", scope: { kind: "workspace" }, repositories: [] })',
+          "desktop.taskDestinations('acme/app')"
         ])
           expect(await outcome(page, call)).toContain('Tasks is turned off in Settings.')
         expect(await outcome(page, 'desktop.closeTaskHistory()')).toBe('resolved null')

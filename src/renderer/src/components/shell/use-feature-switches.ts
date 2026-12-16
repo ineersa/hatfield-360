@@ -7,6 +7,7 @@ import { useSettingsStore } from '@/state/settings-store'
 import { useShellLayoutStore } from '@/state/shell-layout-store'
 import { useTaskBoardStore } from '@/state/task-board-store'
 import { useTaskHistoryStore } from '@/state/task-history-store'
+import { forgetTaskLinks } from '@/state/task-terminal-link-store'
 import { viewEnabled } from '../../../../shared/shell-layout-api'
 
 const SWITCHED_VIEWS = ['tasks', 'github'] as const
@@ -17,6 +18,8 @@ const SWITCHED_VIEWS = ['tasks', 'github'] as const
  */
 const CLEAR: Record<(typeof SWITCHED_VIEWS)[number], () => void> = {
   tasks: () => {
+    // First, so the board starting over reads as no failure to a pending Open Linked Task.
+    forgetTaskLinks()
     useTaskBoardStore.getState().close()
     useTaskHistoryStore.getState().forget()
     useTaskBoardStore.setState(useTaskBoardStore.getInitialState())

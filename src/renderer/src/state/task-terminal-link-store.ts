@@ -2,7 +2,8 @@ import { create } from 'zustand'
 import { isTerminalLive } from '@/components/terminal/terminal-tab-controllers'
 import { onTerminalExit } from '@/lib/terminal-exits'
 import { notify } from './notification-store'
-import { useShellLayoutStore } from './shell-layout-store'
+import { useSettingsStore } from './settings-store'
+import { useShellLayoutStore, viewAvailable } from './shell-layout-store'
 import { useTaskBoardStore } from './task-board-store'
 import { useTaskHistoryStore } from './task-history-store'
 import {
@@ -40,6 +41,27 @@ export const useTaskTerminalLinkStore = create<TaskTerminalLinkState>(() => ({
 
 const set = useTaskTerminalLinkStore.setState
 const get = useTaskTerminalLinkStore.getState
+
+/** Counts the times Tasks was turned off: a Start agent asked for before never opens a tab after. */
+let epoch = 0
+
+/** Marks a Start agent's start: hand it back to {@link launchStillWanted} before the tab opens. */
+export const taskLaunchEpoch = (): number => epoch
+
+/** Whether a Start agent begun at `asked` may still open its tab: Tasks is on and wasn't turned off since. */
+export function launchStillWanted(asked: number): boolean {
+  const { loaded, values } = useSettingsStore.getState()
+  return asked === epoch && viewAvailable('tasks', loaded, values)
+}
+
+/**
+ * Tasks turned off: every link, Start agent waiting for its terminal and Open Linked Task goes.
+ * The terminals keep running, untied.
+ */
+export function forgetTaskLinks(): void {
+  epoch++
+  set({ links: [], launches: [], reveal: null })
+}
 
 /** What the board, if it is confirmed for the signed-in account now, says of the task. */
 function boardAccess(task: TaskRef): ReturnType<typeof taskAccess> | 'unread' {
@@ -118,6 +140,8 @@ export function fulfilTaskLaunch(token: string, terminalId: string | undefined):
 
 /** Open Linked Task: shows the Tasks view, which opens the task once a fresh read confirms it. */
 export function revealLinkedTask(terminalId: string): void {
+  // With Tasks off there is no task to show; its links are gone with it.
+  if (!launchStillWanted(epoch)) return
   const link = linkOf(get().links, terminalId)
   const generation = currentTerminalGeneration()
   if (link === undefined || link.generation !== generation || !isTerminalLive(terminalId)) {
