@@ -24,7 +24,9 @@ import {
   Pin,
   PinOff,
   Repeat,
+  SquareKanban,
   SquareTerminal,
+  Unlink,
   Users,
   X
 } from 'lucide-react'
@@ -36,6 +38,12 @@ import { isPinned } from '@/state/pinned-sessions'
 import { pinKey } from '../../../../shared/pinned-session'
 import { closeTerminal, selectTerminal } from '@/components/terminal/terminal-tab-controllers'
 import { useTerminalStore } from '@/state/terminal-store'
+import {
+  linkOf,
+  revealLinkedTask,
+  unlinkTerminal,
+  useTaskTerminalLinkStore
+} from '@/state/task-terminal-link-store'
 import { mainErrorMessage } from '@/lib/main-error-message'
 
 export function useAgentSessions() {
@@ -210,6 +218,7 @@ export function AgentSessionRows({
   const setPinned = useTerminalStore((state) => state.setPinned)
   const muted = useTerminalStore((state) => state.muted)
   const setMuted = useTerminalStore((state) => state.setMuted)
+  const links = useTaskTerminalLinkStore((state) => state.links)
   const focusAfterMenu = useRef<string | null>(null)
   const afterMenu = useRef<(() => void) | null>(null)
   return (
@@ -433,6 +442,22 @@ export function AgentSessionRows({
                     Copy session ID
                   </ContextMenuItem>
                 ) : null}
+                {linkOf(links, session.terminalId) === undefined ? null : (
+                  <>
+                    <ContextMenuItem
+                      onSelect={() => {
+                        afterMenu.current = () => revealLinkedTask(session.terminalId)
+                      }}
+                    >
+                      <SquareKanban aria-hidden />
+                      Open linked task
+                    </ContextMenuItem>
+                    <ContextMenuItem onSelect={() => unlinkTerminal(session.terminalId)}>
+                      <Unlink aria-hidden />
+                      Unlink task
+                    </ContextMenuItem>
+                  </>
+                )}
                 <ContextMenuItem
                   onSelect={() => {
                     afterMenu.current = () => {

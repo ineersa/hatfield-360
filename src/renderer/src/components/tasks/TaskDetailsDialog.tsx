@@ -9,6 +9,7 @@ import type { BoardRepository } from '@/state/task-board-sync'
 import type { WorkflowStage } from '../../../../shared/task-board-api'
 import { TaskBody } from './TaskBody'
 import { TaskProjectMark } from './TaskProjectMark'
+import { TaskTerminalsDetail } from './TaskTerminals'
 import { TASK_STAGES } from './task-stages'
 import type { BoardTask } from './visible-tasks'
 
@@ -62,7 +63,8 @@ export function TaskDetailsDialog({
   onSelect,
   onClose,
   body = boardBody,
-  closeLabel = 'Back to board'
+  closeLabel = 'Back to board',
+  terminals = false
 }: {
   /** The visible tasks in board order. */
   tasks: readonly BoardTask[]
@@ -75,6 +77,8 @@ export function TaskDetailsDialog({
   /** The issue body of the task shown: the board's own unless History shows it. */
   body?: (entry: BoardTask, repository: BoardRepository) => React.ReactNode
   closeLabel?: string
+  /** The task's linked terminals and agent launches: the board's reader only, never History's. */
+  terminals?: boolean
 }): React.JSX.Element {
   // The last task shown stays while the dialog closes.
   const [shown, setShown] = useState(selected)
@@ -162,6 +166,9 @@ export function TaskDetailsDialog({
               <Detail term={repository.projects.length === 1 ? 'Project' : 'Projects'}>
                 {repository.projects.join(', ')}
               </Detail>
+              {terminals ? (
+                <TaskTerminalsDetail repository={repository} number={entry.task.number} />
+              ) : null}
               <Detail term="Assigned to">
                 {entry.task.assignees.length === 0 ? 'No one' : entry.task.assignees.join(', ')}
               </Detail>

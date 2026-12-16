@@ -26,6 +26,7 @@ import { useTaskBoardStore, useTaskScopeKey } from '@/state/task-board-store'
 import { useTaskHistoryStore } from '@/state/task-history-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import { ACTIVE_STAGES, type WorkflowStage } from '../../../../shared/task-board-api'
+import { useLinkedTaskReveal } from './linked-task-reveal'
 import { TaskCard } from './TaskCard'
 import { TaskDetailsDialog } from './TaskDetailsDialog'
 import { TaskHistory } from './TaskHistory'
@@ -343,6 +344,12 @@ export function TaskBoard(): React.JSX.Element {
     setOpener(task)
     select(task)
   }
+  // Open Linked Task from a terminal: the task opens once this board's own read confirms it,
+  // selected by the repository that read listed it under.
+  useLinkedTaskReveal(verified, repositories, scope, (repository, task) => {
+    setOpener(task)
+    setSelection(selectionOf(repository, task))
+  })
   const scopeLabel =
     scoped?.name ?? (scope.kind === 'tracked' ? 'All tracked' : 'Current workspace')
 
@@ -615,6 +622,7 @@ export function TaskBoard(): React.JSX.Element {
         repositories={byId}
         onSelect={select}
         onClose={() => setSelection(null)}
+        terminals
       />
     </div>
   )
