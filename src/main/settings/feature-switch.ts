@@ -32,7 +32,10 @@ export function onFeatureOff(feature: Feature, listener: () => void): void {
  * the feature was turned off under is refused too, even when it is back on by its end.
  */
 export async function whileFeatureOn<T>(feature: Feature, work: () => Promise<T>): Promise<T> {
-  const { values } = await settingsStore.view()
+  // Unreadable, nothing says the feature is on; the read's own error could quote the file's path.
+  const { values } = await settingsStore.view().catch(() => {
+    throw new Error('Settings couldn’t be read, so nothing was read or started.')
+  })
   saw(values)
   if (!featureOn(values, feature)) throw new FeatureOff(feature)
   return runForFeature(feature, async () => {

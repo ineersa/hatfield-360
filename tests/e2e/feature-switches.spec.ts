@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { accessSync, constants } from 'node:fs'
-import { readFile, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
-import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+import { makeTempDir, requireFolderPermissions, saveScreenshot, withApp } from './launch-app'
 import { settingsWritten } from './settings-file'
 
 const views = (page: Page) => page.getByRole('navigation', { name: 'Views' })
@@ -79,7 +79,9 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
         )
 
         // Off while it is the view behind Settings: Settings stays, and Agents takes its place.
-        await github.uncheck()
+        // Shown once main has saved it.
+        await github.click()
+        await expect(github).not.toBeChecked()
         await settingsWritten(page, 'github.enabled', false)
         await expect(viewButton(page, 'GitHub')).toHaveCount(0)
         await expect(settingsMain(page)).toBeVisible()
@@ -120,7 +122,9 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
 
         // Tasks off too, from its own view.
         await viewButton(page, 'Settings').click()
-        await tasks.uncheck()
+        // Shown once main has saved it.
+        await tasks.click()
+        await expect(tasks).not.toBeChecked()
         await settingsWritten(page, 'tasks.enabled', false)
         await expect(viewButton(page, 'Tasks')).toHaveCount(0)
         await viewButton(page, 'Settings').click()
@@ -167,6 +171,85 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
         expect(saved.panels['github']?.width).toBe(420)
       },
       { userDataDir: userData, env }
+    )
+  } finally {
+    await cleanBin()
+    await cleanHome()
+    await cleanUserData()
+  }
+})
+
+test('a switch main can’t save changes nothing: the view, its place and the layout stay', async () => {
+  requireFolderPermissions()
+  const [userData, cleanUserData] = await makeTempDir('user-data')
+  const [home, cleanHome] = await makeTempDir('home')
+  const [bin, cleanBin] = await makeTempDir('bin')
+  for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  await writeFile(join(userData, 'window-state.json'), layout('tasks'))
+  try {
+    await withApp(
+      async (_app, page) => {
+        await expect(viewButton(page, 'Tasks')).toHaveAttribute('aria-pressed', 'true')
+        await viewButton(page, 'Settings').click()
+        const tasks = settingsMain(page).getByRole('checkbox', { name: /^Tasks/ })
+        await expect(tasks).toBeChecked()
+        // Nothing can be written in the app's data folder: settings.json can't be saved.
+        await chmod(userData, 0o555)
+        try {
+          await tasks.click()
+          await expect(
+            page
+              .getByRole('region', { name: 'Notification toasts' })
+              .getByRole('alert', { name: 'Settings' })
+          ).toBeVisible()
+        } finally {
+          await chmod(userData, 0o755)
+        }
+        await expect(tasks).toBeChecked()
+        await expect(viewButton(page, 'Tasks')).toBeVisible()
+        await viewButton(page, 'Settings').click()
+        await expect(viewButton(page, 'Tasks')).toHaveAttribute('aria-pressed', 'true')
+        expect(
+          await page.evaluate<{ activeView: string }>('desktop.getShellLayout()')
+        ).toMatchObject({ activeView: 'tasks' })
+        expect(
+          await outcome(page, "desktop.readTaskBoard({ done: false, reread: 'none' })")
+        ).toMatch(/^resolved /)
+      },
+      { userDataDir: userData, env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') } }
+    )
+  } finally {
+    await cleanBin()
+    await cleanHome()
+    await cleanUserData()
+  }
+})
+
+test('with settings.json unreadable, Tasks and GitHub stay off and main refuses them in its own words', async () => {
+  const [userData, cleanUserData] = await makeTempDir('user-data')
+  const [home, cleanHome] = await makeTempDir('home')
+  const [bin, cleanBin] = await makeTempDir('bin')
+  for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  // A folder where the file should be: reading it fails, with an error that names its path.
+  await mkdir(join(userData, 'settings.json'))
+  await writeFile(join(userData, 'window-state.json'), layout('github'))
+  try {
+    await withApp(
+      async (_app, page) => {
+        await expect(viewButton(page, 'Agents')).toHaveAttribute('aria-pressed', 'true')
+        await expect(viewButton(page, 'Tasks')).toHaveCount(0)
+        await expect(viewButton(page, 'GitHub')).toHaveCount(0)
+        for (const call of [
+          'desktop.readAttention()',
+          "desktop.readTaskBoard({ done: false, reread: 'none' })",
+          "desktop.taskDestinations('acme/app')"
+        ]) {
+          const answer = await outcome(page, call)
+          expect(answer).toContain('Settings couldn’t be read, so nothing was read or started.')
+          expect(answer).not.toContain(userData)
+        }
+      },
+      { userDataDir: userData, env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') } }
     )
   } finally {
     await cleanBin()

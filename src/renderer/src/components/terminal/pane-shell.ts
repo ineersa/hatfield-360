@@ -193,7 +193,9 @@ export function startPaneShell(
   restoring = false,
   queued?: { first: boolean },
   onRestart?: () => void,
-  onStartFailed?: () => void
+  onStartFailed?: () => void,
+  /** Asked just before the agent starts: false drops the launch, and its pane, starting nothing. */
+  stillWanted?: () => boolean
 ): PaneShell {
   const closed = new AbortController()
   // Waits for a queued agent's turn; the returned `done` lets the next one go once this launch settles.
@@ -213,6 +215,10 @@ export function startPaneShell(
       if (restoring && agent && !cwd) throw new Error('The saved terminal folder is unavailable.')
       const { size, done } = await turn(first)
       try {
+        if (stillWanted?.() === false) {
+          onShellEnded()
+          return null
+        }
         return {
           session: await (agent
             ? window.desktop.launchAgent({ ...agent, ...size })

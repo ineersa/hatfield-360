@@ -323,8 +323,24 @@ type Configured = {
   viewer: string | null
 }
 
+const boardLists = taskListCache()
+
+/** A change of the lists, refused to work of a Tasks run turned off since it began, failures included. */
+const guarded =
+  <A extends unknown[], R>(change: (...args: A) => R) =>
+  (...args: A): R => {
+    featureBoundary()
+    return change(...args)
+  }
+
 /** The board's lists of every repository, in memory only. */
-const cache = taskListCache()
+const cache = {
+  ...boardLists,
+  store: guarded(boardLists.store),
+  drop: guarded(boardLists.drop),
+  keepOnly: guarded(boardLists.keepOnly),
+  keepRepositories: guarded(boardLists.keepRepositories)
+}
 
 /** List reads under way, by confirmation and list: one read answers every board read asking. */
 const reading = new Map<string, Promise<ListRead>>()

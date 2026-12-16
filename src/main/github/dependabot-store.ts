@@ -12,7 +12,7 @@ import {
 import { isPlainObject } from '../../shared/plain-object'
 import { HEALTH_READ_LIMIT } from '../../shared/repository-health-api'
 import { runGh } from '../git/review'
-import { featureBoundary, featureRun } from '../settings/feature-context'
+import { featureBoundary, featureRun, ofThisRun } from '../settings/feature-context'
 import { healthTargets } from './attention-store'
 import {
   ADVISORY_ID,
@@ -73,7 +73,8 @@ function pruneAccount(
  * each owns or pins now. Asks GitHub only who is signed in.
  */
 export async function readDependabot(): Promise<DependabotView> {
-  await Promise.allSettled(refreshing.values())
+  // Only this run's refreshes: one begun before GitHub was turned off is never waited on.
+  await Promise.allSettled(ofThisRun(refreshing))
   const targets = await healthTargets()
   featureBoundary()
   if (targets.status !== 'ready') {

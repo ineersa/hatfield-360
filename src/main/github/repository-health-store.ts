@@ -6,7 +6,7 @@ import type { GitHubAccount } from '../../shared/github-attention-api'
 import { HEALTH_READ_LIMIT, type RepositoryHealthView } from '../../shared/repository-health-api'
 import { writeFileAtomic } from '../files/atomic-write'
 import { type GhRun, runGh } from '../git/review'
-import { featureBoundary, featureRun } from '../settings/feature-context'
+import { featureBoundary, featureRun, ofThisRun } from '../settings/feature-context'
 import { healthTargets } from './attention-store'
 import { HEALTH_BATCH, healthAnswer, healthQuery } from './default-branch-health'
 import { problemOf, problemText } from './incoming-sources'
@@ -73,7 +73,8 @@ function save(saved: Map<string, HealthState>): Promise<void> {
  * owns or pins now: another login's are never shown. Asks GitHub only who is signed in.
  */
 export async function readRepositoryHealth(): Promise<RepositoryHealthView> {
-  await Promise.allSettled(refreshing.values())
+  // Only this run's refreshes: one begun before GitHub was turned off is never waited on.
+  await Promise.allSettled(ofThisRun(refreshing))
   const targets = await healthTargets()
   if (targets.status !== 'ready') return targets
   const saved = await load()

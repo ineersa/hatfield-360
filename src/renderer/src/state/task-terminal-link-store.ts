@@ -124,6 +124,13 @@ export function beginTaskLaunch(task: TaskRef, generation: number): string {
   return token
 }
 
+/** Whether the tab's Start agent is still wanted now: Tasks is on and hasn't dropped it. */
+export const taskLaunchPending = (token: string): boolean =>
+  launchStillWanted(epoch) &&
+  get().launches.some(
+    (launch) => launch.token === token && launch.generation === currentTerminalGeneration()
+  )
+
 /**
  * The tab's agent started in `terminalId`, or couldn't start (undefined): the launch is used up
  * either way. It is tied only to a terminal still live in the workspace it was asked in.

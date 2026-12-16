@@ -76,3 +76,9 @@ export function featureRun(): string {
   const ticket = running.getStore()
   return ticket === undefined ? '' : `${ticket.feature} ${ticket.revision}`
 }
+
+/** The work under way, keyed `${featureRun()} …`, of the run the caller belongs to: none of an earlier one. */
+export function ofThisRun<T>(underway: ReadonlyMap<string, T>): T[] {
+  const prefix = `${featureRun()} `
+  return [...underway].flatMap(([key, work]) => (key.startsWith(prefix) ? [work] : []))
+}

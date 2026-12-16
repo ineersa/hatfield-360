@@ -22,7 +22,7 @@ import { isPlainObject } from '../../shared/plain-object'
 import { projectRepositories } from '../../shared/project-repositories'
 import { writeFileAtomic } from '../files/atomic-write'
 import { findGh, originOnGitHub, runGh } from '../git/review'
-import { featureBoundary, featureRun } from '../settings/feature-context'
+import { featureBoundary, featureRun, ofThisRun } from '../settings/feature-context'
 import { worktreeStore } from '../git/worktree-store'
 import type { PinnedTaskSource } from '../tasks/task-board'
 import { taskWorkflowSource } from '../tasks/task-workflow'
@@ -425,7 +425,8 @@ async function refreshAccount(gh: string, account: GitHubAccount): Promise<void>
  * A refresh under way is waited for, so this never answers with less than it will have read.
  */
 export async function readAttention(): Promise<AttentionView> {
-  await Promise.allSettled(refreshing.values())
+  // Only this run's refreshes: one begun before GitHub was turned off is never waited on.
+  await Promise.allSettled(ofThisRun(refreshing))
   const gh = await findGh(homedir())
   if (gh === null) return { status: 'no-gh' }
   const signedIn = await signedInAccounts(gh)
@@ -585,7 +586,8 @@ export type HealthTargets =
  * is signed in; what discovery last found is reused.
  */
 export async function healthTargets(): Promise<HealthTargets> {
-  await Promise.allSettled(refreshing.values())
+  // Only this run's refreshes: one begun before GitHub was turned off is never waited on.
+  await Promise.allSettled(ofThisRun(refreshing))
   const gh = await findGh(homedir())
   if (gh === null) return { status: 'no-gh' }
   const signedIn = await signedInAccounts(gh)

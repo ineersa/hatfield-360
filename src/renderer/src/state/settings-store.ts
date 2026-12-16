@@ -28,6 +28,12 @@ type SettingsState = {
   openFile: () => Promise<void>
 }
 
+/**
+ * Settings whose change navigates and clears what a view held: shown only once main has saved them,
+ * so a change it refuses leaves everything as it was.
+ */
+const CONFIRMED_FIRST: readonly SettingKey[] = ['tasks.enabled', 'github.enabled']
+
 const failed = (error: unknown): void => {
   notify({ severity: 'error', title: 'Settings', body: mainErrorMessage(error) })
 }
@@ -64,13 +70,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     update: async (key, value) => {
       // Shown at once; main's answer (checked, clamped) replaces it, or a failure puts the old value back.
       const previous = get().values
-      if (value !== null) set({ values: { ...previous, [key]: value } })
+      const optimistic = value !== null && !CONFIRMED_FIRST.includes(key)
+      if (optimistic) set({ values: { ...previous, [key]: value } })
       try {
         await window.desktop.updateSetting(key, value)
         return true
       } catch (error) {
         // Only this key goes back, and only if nothing (another update, main) changed it since.
-        if (value !== null)
+        if (optimistic)
           set((state) =>
             state.values[key] === value ? { values: { ...state.values, [key]: previous[key] } } : {}
           )
