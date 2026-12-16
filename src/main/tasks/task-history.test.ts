@@ -12,8 +12,7 @@ import {
   newHistoryStream,
   newHistoryWindow,
   releaseHistoryRows,
-  retryHistoryStream,
-  runHistoryStep
+  retryHistoryStream
 } from './task-history'
 
 const task = (number: number, updatedAt: string): Task => ({
@@ -270,34 +269,32 @@ describe('the History window', () => {
     ).toBe('o/r00#1')
   })
 
-  it('keeps a row newer than a full window held, for Back to newest, rather than drop it', () => {
+  it('counts rows newer than a full window for Back to newest, and reads on past them after a Retry', () => {
+    // 41 repositories read to their end and a 42nd that failed before its first page.
     const streams = wideScope()
-    const window = newHistoryWindow()
-    releaseHistoryRows(streams, window, HISTORY_WINDOW)
-    releaseHistoryRows(streams, window, HISTORY_STEP_ROWS)
-    // A repository tried again after a failure, its row newer than all the window shows.
     const late = newHistoryStream('o/late')
-    applyHistoryPage(late, page([task(7, '2026-12-02T00:00:00Z')], null))
-
-    const release = releaseHistoryRows([...streams, late], window, HISTORY_STEP_ROWS)
-    expect([release.added.length, release.above, late.held.length]).toEqual([0, 1, 1])
-  })
-
-  it('reads nothing more while rows already read wait to show', async () => {
-    const streams = wideScope()
+    failHistoryStream(late, { problem: 'unavailable', message: 'gh did not answer.' })
+    const all = [...streams, late]
     const window = newHistoryWindow()
-    releaseHistoryRows(streams, window, HISTORY_WINDOW)
-    const reads: string[] = []
-    const step = await runHistoryStep(
-      streams,
-      window,
-      (targets) => {
-        reads.push(...targets.map((stream) => stream.repository))
-        return Promise.resolve([])
-      },
-      { firstPages: false, enough: () => false, limit: 20 },
-      () => false
+    releaseHistoryRows(all, window, HISTORY_WINDOW)
+    releaseHistoryRows(all, window, HISTORY_STEP_ROWS)
+    expect(window.rows).toHaveLength(HISTORY_WINDOW)
+
+    // Retried, its first page is 50 tasks newer than all the full window shows, of 100.
+    retryHistoryStream(late)
+    const newer = Array.from({ length: 50 }, (_each, index) =>
+      task(
+        1000 + index,
+        new Date(Date.parse('2026-12-10T00:00:00Z') - index * 60_000).toISOString()
+      )
     )
-    expect([step?.added.length, step?.pending, reads]).toEqual([20, 30, []])
+    applyHistoryPage(late, page(newer, 'l1', 100))
+    const release = releaseHistoryRows(all, window, HISTORY_STEP_ROWS)
+
+    // The one at the time read through waits for the next page; the rest are counted, not held.
+    expect([release.added.length, release.above, release.pending, late.held.length]).toEqual([
+      0, 49, 0, 1
+    ])
+    expect(historyReadTargets(all, { pages: new Map(), total: 0 })).toEqual(['o/late'])
   })
 })

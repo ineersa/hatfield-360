@@ -26,6 +26,11 @@ export type HistoryStreamState = {
   held: Task[]
   /** Issue numbers read: a number read again is a duplicate. */
   seen: Set<number>
+  /**
+   * Rows read newer than a full window's newest, counted for Back to newest rather than held:
+   * the window only moves further back, so they could never show in it.
+   */
+  above: number
 }
 
 /** One page of a repository's DONE issues as read: `tasks` are those in a form to show and still DONE. */
@@ -52,7 +57,8 @@ export const newHistoryStream = (repository: string): HistoryStreamState => ({
   dropped: 0,
   changed: 0,
   held: [],
-  seen: new Set()
+  seen: new Set(),
+  above: 0
 })
 
 export function failHistoryStream(stream: HistoryStreamState, problem: WorkflowProblem): void {
@@ -107,7 +113,7 @@ export function applyHistoryPage(stream: HistoryStreamState, page: HistoryPage):
     oldest = oldest === null ? page.oldest : Math.min(oldest, page.oldest)
   stream.readMs = oldest
   stream.dropped += page.nodes - page.tasks.length
-  stream.total = Math.max(page.total, stream.shown + stream.held.length)
+  stream.total = Math.max(page.total, stream.shown + stream.held.length + stream.above)
   // A page of issues all read before moves nowhere, whatever its cursor says, last page or not.
   if (page.tasks.length > 0 && fresh === 0) {
     failHistoryStream(stream, NO_PROGRESS)
@@ -150,7 +156,7 @@ export type HistoryRelease = {
   evicted: HistoryRow[]
   /** Rows that could show but wait for the next step: the step's or the window's room ran out. */
   pending: number
-  /** Rows newer than a full window's newest: Back to newest shows them. */
+  /** Rows newer than a full window's newest, over all streams so far: Back to newest shows them. */
   above: number
 }
 
@@ -184,7 +190,13 @@ export function releaseHistoryRows(
   let threshold = -Infinity
   for (const stream of streams) {
     if (stream.state !== 'more') continue
-    if (stream.readMs === null) return { added: [], evicted: [], pending: 0, above: 0 }
+    if (stream.readMs === null)
+      return {
+        added: [],
+        evicted: [],
+        pending: 0,
+        above: streams.reduce((sum, each) => sum + each.above, 0)
+      }
     threshold = Math.max(threshold, stream.readMs)
   }
   const candidates = streams
@@ -199,7 +211,7 @@ export function releaseHistoryRows(
   const added: HistoryRow[] = []
   const evicted: HistoryRow[] = []
   const taken = new Set<Task>()
-  let above = 0
+  const passed = new Set<Task>()
   let index = 0
   for (; index < candidates.length && added.length < limit; index++) {
     const candidate = candidates[index]
@@ -208,7 +220,9 @@ export function releaseHistoryRows(
       const newest = window.rows[0]
       if (newest === undefined) break
       if (historyOrder(candidate.row, newest) < 0) {
-        above++
+        // Not held: held rows newer than every time read would hold back the reads past them.
+        passed.add(candidate.row.task)
+        candidate.stream.above++
         continue
       }
       // Never let go of a row the renderer hasn't been sent yet.
@@ -222,10 +236,11 @@ export function releaseHistoryRows(
     taken.add(candidate.row.task)
   }
   for (const stream of streams) {
-    const kept = stream.held.filter((task) => !taken.has(task))
-    stream.shown += stream.held.length - kept.length
+    const kept = stream.held.filter((task) => !taken.has(task) && !passed.has(task))
+    stream.shown += stream.held.filter((task) => taken.has(task)).length
     stream.held = kept
   }
+  const above = streams.reduce((sum, stream) => sum + stream.above, 0)
   return { added, evicted, pending: candidates.length - index, above }
 }
 
