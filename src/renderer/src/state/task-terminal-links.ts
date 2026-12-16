@@ -62,21 +62,19 @@ export const linksAfterRead = <T extends TaskRef>(
 ): T[] => links.filter((link) => taskAccess(link, repositories) !== 'revoked')
 
 /**
- * Where a linked task is on a board read at or after `since`. `open`: confirmed and read, with its
- * repository as the board names it. `not-read`: confirmed, but not among the tasks read (beyond a stage's limit). `waiting`:
- * the board hasn't been read since. `unconfirmed` and `revoked` as `taskAccess` says.
+ * Where a linked task is on a board read that confirmed its account. `open`: read, with its
+ * repository as the board names it. `not-read`: not among the tasks read (beyond a stage's limit,
+ * or completed tasks not loaded). `unconfirmed` and `revoked` as `taskAccess` says.
  */
 export type LinkedTaskPlace =
   | { kind: 'open'; repository: string; stage: WorkflowStage }
   | { kind: 'not-read' }
-  | { kind: 'waiting' }
   | { kind: 'unconfirmed' }
   | { kind: 'revoked' }
 
 export function linkedTaskPlace(
   task: TaskRef,
-  repositories: readonly BoardRepository[],
-  since: number
+  repositories: readonly BoardRepository[]
 ): LinkedTaskPlace {
   const access = taskAccess(task, repositories)
   if (access !== 'confirmed') return { kind: access }
@@ -84,10 +82,29 @@ export function linkedTaskPlace(
     (each) => each.id.toLowerCase() === task.repository.toLowerCase()
   )
   if (repository?.status !== 'listed') return { kind: 'unconfirmed' }
-  if (repository.readAt === null || repository.readAt < since) return { kind: 'waiting' }
   for (const stage of WORKFLOW_STAGES) {
     if (repository.stages[stage].tasks.some((each) => each.number === task.number))
       return { kind: 'open', repository: repository.id, stage }
   }
   return { kind: 'not-read' }
 }
+
+/**
+ * Open Linked Task, from one terminal's link: it opens the task only after a board read confirmed
+ * since it was asked (`confirmedReads` beyond `afterRead`), never from an earlier or cached read.
+ */
+export type TaskReveal = {
+  task: TaskRef
+  terminalId: string
+  generation: number
+  afterRead: number
+}
+
+/** A reveal stands only while the very link it came from does: same terminal, task and workspace. */
+export const revealHolds = (reveal: TaskReveal, links: readonly TaskTerminalLink[]): boolean =>
+  links.some(
+    (link) =>
+      link.terminalId === reveal.terminalId &&
+      link.generation === reveal.generation &&
+      sameTask(link, reveal.task)
+  )

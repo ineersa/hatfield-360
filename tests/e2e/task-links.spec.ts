@@ -36,10 +36,16 @@ test('Start agent is offered only in the workspace folders whose own settings na
   const other = join(root, 'other')
   await mkdir(join(other, '.hatfield'), { recursive: true })
   await writeFile(join(other, '.hatfield', 'settings.yaml'), workflow('team/other'))
+  // The user's own settings name team/app for every folder; a project without its own names nothing.
+  await mkdir(join(home, '.hatfield'))
+  await writeFile(join(home, '.hatfield', 'settings.yaml'), workflow('team/app'))
+  const bare = join(root, 'bare')
+  await mkdir(bare)
   const [userData, cleanUserData] = await seedWorkspace([
     { path: app, kind: 'project' },
     { path: twin, kind: 'project' },
-    { path: other, kind: 'project' }
+    { path: other, kind: 'project' },
+    { path: bare, kind: 'project' }
   ])
   try {
     await withApp(

@@ -7,14 +7,16 @@ import {
   dropTaskLinks,
   useTaskTerminalLinkStore
 } from '@/state/task-terminal-link-store'
-import { linkedTaskPlace } from '@/state/task-terminal-links'
+import { linkedTaskPlace, revealHolds } from '@/state/task-terminal-links'
+import { isTerminalLive } from '@/components/terminal/terminal-tab-controllers'
 import { currentTerminalGeneration } from '@/state/terminal-workspace'
 import { inTaskScope, taskKey, type TaskScope } from './visible-tasks'
 
 /**
- * Opens the task a terminal's Open Linked Task asked for, once the board's read since then confirms
- * it for the same account, making it visible first (scope, filter, Done). It never opens another
- * account's or another workspace's task, nor one from an earlier read.
+ * Opens the task a terminal's Open Linked Task asked for, once a board read completed since then
+ * confirms it for the same account, making it visible first (scope, filter, Done). It never opens
+ * another account's or another workspace's task, nor one from an earlier or cached read. A read
+ * that fails ends the request (task-terminal-link-store), so it never opens later.
  */
 export function useLinkedTaskReveal(
   verified: boolean,
@@ -23,15 +25,19 @@ export function useLinkedTaskReveal(
   open: (key: string) => void
 ): void {
   const reveal = useTaskTerminalLinkStore((state) => state.reveal)
+  const confirmedReads = useTaskTerminalLinkStore((state) => state.confirmedReads)
   useEffect(() => {
-    if (reveal === null || !verified) return
-    if (reveal.generation !== currentTerminalGeneration()) {
-      clearReveal()
-      return
-    }
-    const place = linkedTaskPlace(reveal.task, repositories, reveal.since)
-    if (place.kind === 'waiting') return
+    if (reveal === null) return
+    if (!verified || confirmedReads <= reveal.afterRead) return
     clearReveal()
+    const { links } = useTaskTerminalLinkStore.getState()
+    if (
+      reveal.generation !== currentTerminalGeneration() ||
+      !revealHolds(reveal, links) ||
+      !isTerminalLive(reveal.terminalId)
+    )
+      return
+    const place = linkedTaskPlace(reveal.task, repositories)
     if (place.kind === 'revoked') {
       dropTaskLinks(reveal.task)
       notify({
@@ -53,7 +59,7 @@ export function useLinkedTaskReveal(
       notify({
         severity: 'info',
         title: 'The linked task isn’t on the board',
-        body: 'Only the most recently updated tasks of each stage are read. The link is kept.'
+        body: 'It is beyond the tasks read for its stage, or among completed tasks not loaded. The link is kept.'
       })
       return
     }
@@ -64,5 +70,5 @@ export function useLinkedTaskReveal(
     if (board.query !== '') board.setQuery('')
     if (place.stage === 'DONE' && board.hideDone) board.setHideDone(false)
     open(taskKey(place.repository, reveal.task.number))
-  }, [reveal, verified, repositories, scope, open])
+  }, [reveal, confirmedReads, verified, repositories, scope, open])
 }

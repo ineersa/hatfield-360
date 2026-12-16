@@ -3,6 +3,7 @@ import type { StageTasks, Task } from '../../../shared/task-board-api'
 import type { BoardRepository } from './task-board-sync'
 import {
   linkedTaskPlace,
+  revealHolds,
   linksAfterRead,
   linkTerminal,
   type TaskTerminalLink
@@ -121,11 +122,8 @@ describe('linksAfterRead', () => {
 describe('linkedTaskPlace', () => {
   const ref = { repository: 'team/app', viewer: 'octo', number: 7 }
 
-  it('waits for a read made after Open Linked Task, then finds the task', () => {
-    expect(linkedTaskPlace(ref, [listed('team/app', 'octo', 1000, [7])], 2000)).toEqual({
-      kind: 'waiting'
-    })
-    expect(linkedTaskPlace(ref, [listed('team/app', 'octo', 3000, [7])], 2000)).toEqual({
+  it('finds the task in a confirmed read, however long ago the list was cached', () => {
+    expect(linkedTaskPlace(ref, [listed('team/app', 'octo', 1, [7])])).toEqual({
       kind: 'open',
       repository: 'team/app',
       stage: 'IN-PROGRESS'
@@ -133,16 +131,37 @@ describe('linkedTaskPlace', () => {
   })
 
   it('tells a task the read didn’t include from one the account can’t see', () => {
-    expect(linkedTaskPlace(ref, [listed('team/app', 'octo', 3000, [8])], 2000)).toEqual({
+    expect(linkedTaskPlace(ref, [listed('team/app', 'octo', 3000, [8])])).toEqual({
       kind: 'not-read'
     })
-    expect(linkedTaskPlace(ref, [listed('team/app', 'hubot', 3000, [7])], 2000)).toEqual({
+    expect(linkedTaskPlace(ref, [listed('team/app', 'hubot', 3000, [7])])).toEqual({
       kind: 'revoked'
     })
   })
 
   it('doesn’t open a task from a read kept after a passing failure', () => {
     const stale = { ...listed('team/app', 'octo', 3000, [7]), stale: 'GitHub didn’t answer.' }
-    expect(linkedTaskPlace(ref, [stale], 2000)).toEqual({ kind: 'unconfirmed' })
+    expect(linkedTaskPlace(ref, [stale])).toEqual({ kind: 'unconfirmed' })
+  })
+})
+
+describe('revealHolds', () => {
+  const reveal = {
+    task: { repository: 'team/app', viewer: 'octo', number: 7 },
+    terminalId: 'pty-1',
+    generation: 1,
+    afterRead: 0
+  }
+
+  it('holds only while the very link it was asked from stands', () => {
+    expect(revealHolds(reveal, [link('team/app', 'octo', 7, 'pty-1')])).toBe(true)
+    // Unlinked, or the pane ended or was restarted (a new terminal holds the task now).
+    expect(revealHolds(reveal, [link('team/app', 'octo', 7, 'pty-2')])).toBe(false)
+    // Moved to another task.
+    expect(revealHolds(reveal, [link('team/app', 'octo', 8, 'pty-1')])).toBe(false)
+    // Another workspace's terminals.
+    expect(revealHolds(reveal, [{ ...link('team/app', 'octo', 7, 'pty-1'), generation: 2 }])).toBe(
+      false
+    )
   })
 })

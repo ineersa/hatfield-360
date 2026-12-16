@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -6,8 +6,6 @@ import type { ProjectWorktrees } from '../../shared/worktree-api'
 import { taskDestinations } from './task-destinations'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'task-destinations-')))
-const home = join(root, 'home')
-mkdirSync(home)
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 function folder(path: string, settings: string | null): string {
@@ -49,7 +47,7 @@ describe('taskDestinations', () => {
       { folder: broken, status: 'not-git' }
     ]
 
-    expect(await taskDestinations('team/app', projects, home)).toEqual([
+    expect(await taskDestinations('team/app', projects)).toEqual([
       { project: app, cwd: app, name: 'app', branch: 'main' },
       { project: app, cwd: feature, name: 'app-feature', branch: 'task/issue-7' },
       { project: twin, cwd: twin, name: 'app', branch: null }
@@ -58,17 +56,28 @@ describe('taskDestinations', () => {
 
   it('names nothing for a repository no project names, such as one only pinned', async () => {
     const app = folder('five/app', workflow('team/app'))
-    expect(
-      await taskDestinations('team/pinned', [{ folder: app, status: 'not-git' }], home)
-    ).toEqual([])
+    expect(await taskDestinations('team/pinned', [{ folder: app, status: 'not-git' }])).toEqual([])
   })
 
   it('tells a ghe.com tenant’s repository from github.com’s of the same name', async () => {
     const tenant = folder('six/app', workflow('acme.ghe.com/team/app'))
     const projects: ProjectWorktrees[] = [{ folder: tenant, status: 'not-git' }]
-    expect(await taskDestinations('team/app', projects, home)).toEqual([])
-    expect(await taskDestinations('acme.ghe.com/team/app', projects, home)).toEqual([
+    expect(await taskDestinations('team/app', projects)).toEqual([])
+    expect(await taskDestinations('acme.ghe.com/team/app', projects)).toEqual([
       { project: tenant, cwd: tenant, name: 'app', branch: null }
+    ])
+  })
+
+  it('names a checkout reached by several paths once, by the path launches accept, with its branch', async () => {
+    const real = folder('seven/app', workflow('team/app'))
+    const alias = join(root, 'seven', 'alias')
+    symlinkSync(real, alias)
+    // The workspace names the link; git lists the resolved checkout.
+    const projects: ProjectWorktrees[] = [
+      { folder: alias, status: 'git', worktrees: [tree(real, 'main', true)] }
+    ]
+    expect(await taskDestinations('team/app', projects)).toEqual([
+      { project: alias, cwd: alias, name: 'alias', branch: 'main' }
     ])
   })
 })

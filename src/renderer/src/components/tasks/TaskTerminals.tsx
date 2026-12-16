@@ -39,6 +39,9 @@ import {
   type AgentSession
 } from '../../../../shared/agent-api'
 import type { TaskDestination } from '../../../../shared/task-link-api'
+import { tabLabels } from '../editor/editor-tab-labels'
+import { pinnedTabIds, stripOrder } from '@/state/pinned-sessions'
+import { terminalPlaces } from './terminal-places'
 import type { BoardTask } from './visible-tasks'
 
 /** The task as its repository's confirmed, current read names it; null while that isn't so. */
@@ -56,15 +59,22 @@ type TerminalPlace = {
   session: AgentSession | undefined
 }
 
-function useTerminalPlaces(): (terminalId: string) => TerminalPlace | undefined {
+/** This window's terminals in strip order, and each one's place told apart from the others'. */
+function useTerminalPlaces(): {
+  order: string[]
+  placeOf: (terminalId: string) => TerminalPlace | undefined
+} {
   const tabs = useTerminalStore((state) => state.tabs)
   const tabTerminals = useTerminalStore((state) => state.tabTerminals)
+  const pinned = useTerminalStore((state) => state.pinned)
   const sessions = useAgentSessionStore((state) => state.sessions)
-  return (terminalId) => {
-    for (const tab of tabs) {
-      const panes = tabTerminals[tab.id] ?? []
-      const index = panes.indexOf(terminalId)
-      if (index === -1) continue
+  const strip = stripOrder(tabs, pinnedTabIds(tabTerminals, sessions, pinned))
+  const places = terminalPlaces(strip, tabTerminals)
+  return {
+    order: strip.flatMap((tab) => tabTerminals[tab.id] ?? []),
+    placeOf: (terminalId) => {
+      const place = places.get(terminalId)
+      if (place === undefined) return undefined
       const session = sessions.find(
         (each) => each.terminalId === terminalId && each.process === 'running'
       )
@@ -73,11 +83,10 @@ function useTerminalPlaces(): (terminalId: string) => TerminalPlace | undefined 
         name: session
           ? `${AGENT_PROVIDERS[session.provider]} · ${agentSessionIdentity(session).displayName}`
           : 'Shell',
-        place: panes.length > 1 ? `${tab.label} · pane ${index + 1} of ${panes.length}` : tab.label,
+        place,
         session
       }
     }
-    return undefined
   }
 }
 
@@ -123,11 +132,11 @@ function openTerminal(terminalId: string): void {
 /** The live terminals linked to the task, in the order they were linked. */
 function useLinkedTerminals(task: TaskRef | null): TerminalPlace[] {
   const links = useTaskTerminalLinkStore((state) => state.links)
-  const place = useTerminalPlaces()
+  const { placeOf } = useTerminalPlaces()
   if (task === null) return []
   return links.flatMap((link) => {
     if (!sameTask(link, task)) return []
-    return place(link.terminalId) ?? []
+    return placeOf(link.terminalId) ?? []
   })
 }
 
@@ -267,27 +276,34 @@ function StartAgentMenu({ task }: { task: TaskRef }): React.JSX.Element {
         No project in this workspace uses this repository
       </DropdownMenuItem>
     )
-  else
-    items = destinations.destinations.map((destination, index) => (
-      <div key={destination.cwd} role="group" aria-label={destination.name}>
-        {index > 0 ? <DropdownMenuSeparator /> : null}
-        <DropdownMenuLabel className="flex flex-col" title={destination.cwd}>
-          <span className="truncate">{destination.name}</span>
-          {destination.branch === null ? null : (
-            <span className="type-hint truncate">{destination.branch}</span>
-          )}
-        </DropdownMenuLabel>
-        {providers.map((provider) => (
-          <DropdownMenuItem
-            key={provider}
-            onSelect={() => void startAgent(task, provider, destination)}
-          >
-            <AgentProviderIcon provider={provider} />
-            Launch {AGENT_PROVIDERS[provider]} in {destination.name}
-          </DropdownMenuItem>
-        ))}
-      </div>
-    ))
+  else {
+    // Folders of the same name show the parent folders that tell them apart, as terminal tabs do.
+    const labels = tabLabels(destinations.destinations.map((destination) => destination.cwd))
+    items = destinations.destinations.map((destination, index) => {
+      const folder = labels.get(destination.cwd)?.folder
+      const label = folder ? `${destination.name} · ${folder}` : destination.name
+      return (
+        <div key={destination.cwd} role="group" aria-label={label}>
+          {index > 0 ? <DropdownMenuSeparator /> : null}
+          <DropdownMenuLabel className="flex flex-col" title={destination.cwd}>
+            <span className="truncate">{label}</span>
+            {destination.branch === null ? null : (
+              <span className="type-hint truncate">{destination.branch}</span>
+            )}
+          </DropdownMenuLabel>
+          {providers.map((provider) => (
+            <DropdownMenuItem
+              key={provider}
+              onSelect={() => void startAgent(task, provider, destination)}
+            >
+              <AgentProviderIcon provider={provider} />
+              Launch {AGENT_PROVIDERS[provider]} in {label}
+            </DropdownMenuItem>
+          ))}
+        </div>
+      )
+    })
+  }
   return (
     <DropdownMenu onOpenChange={(open) => (open ? read() : undefined)}>
       <DropdownMenuTrigger asChild>
@@ -304,21 +320,21 @@ function StartAgentMenu({ task }: { task: TaskRef }): React.JSX.Element {
 }
 
 function LinkTerminalMenu({ task }: { task: TaskRef }): React.JSX.Element {
-  const tabs = useTerminalStore((state) => state.tabs)
-  const tabTerminals = useTerminalStore((state) => state.tabTerminals)
   const links = useTaskTerminalLinkStore((state) => state.links)
-  const place = useTerminalPlaces()
+  const { order, placeOf } = useTerminalPlaces()
   // Taken when the menu opens: a terminal that ended since is refused when chosen.
   const [open, setOpen] = useState<TerminalPlace[]>([])
   const choices = (): TerminalPlace[] =>
-    tabs.flatMap((tab) =>
-      (tabTerminals[tab.id] ?? []).flatMap((terminalId) =>
-        isTerminalLive(terminalId) ? (place(terminalId) ?? []) : []
-      )
-    )
+    order.flatMap((terminalId) => (isTerminalLive(terminalId) ? (placeOf(terminalId) ?? []) : []))
   const choose = (terminal: TerminalPlace, move: boolean): void => {
     const result = linkTask(task, terminal.terminalId, move)
     if (result === 'gone') notify({ severity: 'warning', title: 'Terminal is no longer available' })
+    else if (result === 'unconfirmed')
+      notify({
+        severity: 'warning',
+        title: 'The task is no longer confirmed for this account',
+        body: 'Refresh the tasks, then link the terminal again.'
+      })
     else if (result === 'linked-elsewhere')
       notify({
         severity: 'warning',
