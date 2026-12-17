@@ -17,6 +17,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
 import {
+  actionsOwner,
   type JobsView,
   type RunFilter,
   useRepositoryActionsStore
@@ -111,13 +112,21 @@ const plural = (count: number, one: string, many = `${one}s`): string =>
   `${count} ${count === 1 ? one : many}`
 
 /** A run's jobs, read on demand at the attempt listed: those that didn't pass, the rest counted. */
-function Jobs({ run, jobs }: { run: ActionsRun; jobs: JobsView | undefined }): React.JSX.Element {
-  if (jobs === undefined || jobs.status === 'reading')
+function Jobs({
+  run,
+  jobs
+}: {
+  run: ActionsRun
+  jobs: JobsView | undefined
+}): React.JSX.Element | null {
+  if (jobs?.status === 'reading')
     return (
       <p className="type-description flex items-center gap-2">
         <Spinner className="size-4" aria-hidden /> Reading the jobs of attempt {run.attempt}…
       </p>
     )
+  // Not asked for: a newer attempt replaced the one opened, which closed it.
+  if (jobs === undefined) return null
   if (jobs.status === 'error') return <p className="type-description text-error">{ERROR}</p>
   if (jobs.status === 'busy')
     return (
@@ -136,7 +145,8 @@ function Jobs({ run, jobs }: { run: ActionsRun; jobs: JobsView | undefined }): R
     .map((state) => [state, jobs.jobs.filter((job) => job.state === state).length] as const)
     .filter(([, count]) => count > 0)
     .map(([state, count]) => `${count} ${STATES[state].label.toLowerCase()}`)
-  const unread = jobs.total - jobs.jobs.length - jobs.malformed
+  const listed = jobs.jobs.length + jobs.malformed
+  const unread = jobs.total - listed
   return (
     <div className="flex flex-col gap-1">
       <h5 className="type-group-label">
@@ -159,7 +169,9 @@ function Jobs({ run, jobs }: { run: ActionsRun; jobs: JobsView | undefined }): R
       ) : null}
       {unread > 0 ? (
         <p className="type-hint">
-          Only the first {ACTIONS_JOBS_READ} were read: {plural(unread, 'job')} aren’t shown.
+          {listed === ACTIONS_JOBS_READ
+            ? `Only the first ${ACTIONS_JOBS_READ} were read: ${plural(unread, 'job')} aren’t shown.`
+            : `GitHub counts ${plural(jobs.total, 'job')} but listed ${listed}: the rest aren’t shown.`}
         </p>
       ) : null}
       {jobs.malformed > 0 ? (
@@ -267,22 +279,28 @@ export function ActionsRunsSection({
   row: OverviewRow
   now: number
 }): React.JSX.Element {
-  const view = useRepositoryActionsStore((state) => state.view)
+  const owner = actionsOwner(row.account, row.repository)
+  // Only this account and repository's listing shows: never another's, even for a moment.
+  const view = useRepositoryActionsStore((state) => (state.owner === owner ? state.view : null))
   const loadingMore = useRepositoryActionsStore((state) => state.loadingMore)
-  const filter = useRepositoryActionsStore((state) => state.filter)
-  const workflow = useRepositoryActionsStore((state) => state.workflow)
-  const ref = useRepositoryActionsStore((state) => state.ref)
+  const filter = useRepositoryActionsStore((state) =>
+    state.owner === owner ? state.filter : 'all'
+  )
+  const workflow = useRepositoryActionsStore((state) =>
+    state.owner === owner ? state.workflow : null
+  )
+  const ref = useRepositoryActionsStore((state) => (state.owner === owner ? state.ref : null))
   const store = useRepositoryActionsStore.getState
   const readable = row.role !== 'contribution' && !row.archived
-  const { key, repository } = row
+  const { repository } = row
   const { host, login } = row.account
 
   // Rows are rebuilt on every read: the listing follows the repository, not the row object.
   useEffect(() => {
     const actions = useRepositoryActionsStore.getState()
-    if (readable) void actions.open(key, { host, login }, repository)
+    if (readable) void actions.open({ host, login }, repository)
     return () => actions.close()
-  }, [readable, key, host, login, repository])
+  }, [readable, host, login, repository])
 
   // HEAD's evidence only from a read that confirms it: an earlier one may not be HEAD now.
   const branch = row.confirmed ? (row.entry?.health?.branch ?? null) : null
@@ -327,7 +345,7 @@ export function ActionsRunsSection({
           size="sm"
           variant="outline"
           disabled={view?.status === 'reading' || loadingMore}
-          onClick={() => void store().open(key, { host, login }, repository)}
+          onClick={() => void store().open({ host, login }, repository)}
         >
           <RefreshCw aria-hidden />
           Refresh runs

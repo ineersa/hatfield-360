@@ -7,7 +7,8 @@ import {
   type ActionsState
 } from '../../shared/repository-actions-api'
 import { credentialFreeText } from './github-text'
-import { parsed, positive, type RepositoryIdentity } from './repository-rest'
+import { redactedText } from './pull-request-attention'
+import { parsed, positive, type RepositoryIdentity, utcInstant } from './repository-rest'
 
 /** The REST path of a page of the repository's runs, newest first. */
 export const runsPath = (repository: string, page: number): string =>
@@ -53,22 +54,21 @@ function actionsState(status: unknown, conclusion: unknown): ActionsState | null
     : null
 }
 
-/** A UTC time as GitHub's REST API writes it; null otherwise. */
-function timeOf(value: unknown): string | null {
-  if (
-    typeof value !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value)
-  )
-    return null
-  const time = Date.parse(value)
-  return Number.isNaN(time) ? null : new Date(time).toISOString()
-}
-
-/** Text from GitHub fit to keep: credentials redacted first, then on one line and cut to `limit`. */
+/**
+ * Free text from GitHub fit to keep: links without their queries and credentials redacted first
+ * ({@link redactedText}), then on one line and cut to `limit`.
+ */
 function shown(value: string, limit: number): string {
-  const line = credentialFreeText(value).replace(/\s+/g, ' ').trim()
+  const line = redactedText(value).replace(/\s+/g, ' ').trim()
   return line.length > limit ? `${line.slice(0, limit - 1)}…` : line
 }
+
+/** A name kept only as GitHub gave it: one that would need redacting isn't kept at all. */
+const plainName = (value: unknown, limit: number): value is string =>
+  typeof value === 'string' &&
+  value.length > 0 &&
+  value.length <= limit &&
+  credentialFreeText(value) === value
 
 const NAME_LIMIT = 120
 const TITLE_LIMIT = 200
@@ -92,8 +92,8 @@ function runOf(value: unknown, host: string, identity: RepositoryIdentity): Acti
     conclusion
   } = value
   const state = actionsState(status, conclusion)
-  const createdAt = timeOf(value['created_at'])
-  const updatedAt = timeOf(value['updated_at'])
+  const createdAt = utcInstant(value['created_at'])
+  const updatedAt = utcInstant(value['updated_at'])
   if (
     !positive(id) ||
     !positive(number) ||
@@ -102,7 +102,8 @@ function runOf(value: unknown, host: string, identity: RepositoryIdentity): Acti
     typeof title !== 'string' ||
     typeof event !== 'string' ||
     !EVENT.test(event) ||
-    (ref !== null && typeof ref !== 'string') ||
+    !plainName(event, 40) ||
+    (ref !== null && !plainName(ref, REF_LIMIT)) ||
     typeof sha !== 'string' ||
     !SHA.test(sha) ||
     state === null ||
@@ -117,7 +118,7 @@ function runOf(value: unknown, host: string, identity: RepositoryIdentity): Acti
     workflow: shown(name, NAME_LIMIT),
     title: shown(title, TITLE_LIMIT),
     event,
-    ref: ref === null ? null : shown(ref, REF_LIMIT),
+    ref,
     sha,
     state,
     createdAt,
@@ -128,9 +129,12 @@ function runOf(value: unknown, host: string, identity: RepositoryIdentity): Acti
 
 export type RunsPage = {
   total: number
+  /** One per run id, at the newest attempt the page lists. */
   runs: ActionsRun[]
   /** Entries left out: not in a form this app knows. */
   malformed: number
+  /** Entries of a run the page lists twice, left out for its newest. */
+  duplicates: number
 }
 
 /**
@@ -150,11 +154,13 @@ export function runsPage(
     !Number.isSafeInteger(total) ||
     total < 0 ||
     !Array.isArray(entries) ||
-    entries.length > ACTIONS_RUNS_PAGE
+    entries.length > ACTIONS_RUNS_PAGE ||
+    entries.length > total
   )
     return null
-  const runs: ActionsRun[] = []
+  const runs = new Map<number, ActionsRun>()
   let malformed = 0
+  let duplicates = 0
   for (const entry of entries) {
     const repository = isPlainObject(entry) ? entry['repository'] : null
     // A run that doesn't say which repository it ran in isn't shown as this one's.
@@ -169,17 +175,23 @@ export function runsPage(
     )
       return 'foreign'
     const run = runOf(entry, host, identity)
-    if (run === null) malformed++
-    else runs.push(run)
+    if (run === null) {
+      malformed++
+      continue
+    }
+    const before = runs.get(run.id)
+    if (before !== undefined) duplicates++
+    if (before === undefined || run.attempt > before.attempt) runs.set(run.id, run)
   }
-  return { total, runs, malformed }
+  return { total, runs: [...runs.values()], malformed, duplicates }
 }
 
 export type JobsPage = { total: number; jobs: ActionsJob[]; malformed: number }
 
 /**
  * The jobs of `GET .../runs/{run}/attempts/{attempt}/jobs`: every one must name that run and
- * attempt, or nothing of the answer is kept (null, as for an answer in another form).
+ * attempt, each once, and no more than GitHub counts, or nothing of the answer is kept (null, as
+ * for an answer in another form).
  */
 export function jobsPage(json: string, run: number, attempt: number): JobsPage | null {
   const value = parsed(json)
@@ -190,15 +202,19 @@ export function jobsPage(json: string, run: number, attempt: number): JobsPage |
     !Number.isSafeInteger(total) ||
     total < 0 ||
     !Array.isArray(entries) ||
-    entries.length > ACTIONS_JOBS_READ
+    entries.length > ACTIONS_JOBS_READ ||
+    entries.length > total
   )
     return null
   const jobs: ActionsJob[] = []
+  const ids = new Set<unknown>()
   let malformed = 0
   for (const entry of entries) {
     if (!isPlainObject(entry) || entry['run_id'] !== run || entry['run_attempt'] !== attempt)
       return null
     const { id, name, status, conclusion } = entry
+    if (ids.has(id)) return null
+    ids.add(id)
     const state = actionsState(status, conclusion)
     if (!positive(id) || typeof name !== 'string' || state === null) malformed++
     else jobs.push({ id, name: shown(name, NAME_LIMIT), state })

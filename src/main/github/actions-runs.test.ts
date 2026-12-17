@@ -57,6 +57,7 @@ describe('runsPage', () => {
     expect(answer).toEqual({
       total: 57,
       malformed: 0,
+      duplicates: 0,
       runs: [
         {
           id: 30433642,
@@ -99,23 +100,49 @@ describe('runsPage', () => {
         run({ head_sha: 'not-a-sha' }),
         run({ created_at: '10 Dec 2026' }),
         run({ run_attempt: 0 }),
+        run({ created_at: '2026-02-30T00:00:00Z' }),
         run({ conclusion: 'action_required' })
       ]),
       'github.com',
       IDENTITY
     )
-    expect(answer).toMatchObject({ malformed: 4, runs: [{ state: 'action-required' }] })
+    expect(answer).toMatchObject({ malformed: 5, runs: [{ state: 'action-required' }] })
+  })
+
+  it('leaves out a run whose event or ref is shaped like a credential, never rewriting it', () => {
+    const marker = `ghp_${'a'.repeat(30)}`
+    const answer = runsPage(
+      page([run({ id: 1, event: marker }), run({ id: 2, head_branch: marker }), run({ id: 3 })]),
+      'github.com',
+      IDENTITY
+    )
+    expect(answer).toMatchObject({ malformed: 2, runs: [{ id: 3, event: 'push', ref: 'main' }] })
+    expect(JSON.stringify(answer)).not.toContain(marker)
+  })
+
+  it('lists a run the page has twice once, at its newest attempt', () => {
+    expect(
+      runsPage(
+        page([run({ run_attempt: 1 }), run({ run_attempt: 3 }), run({ run_attempt: 2 })]),
+        'github.com',
+        IDENTITY
+      )
+    ).toMatchObject({ duplicates: 2, runs: [{ id: 30433642, attempt: 3 }] })
   })
 
   it('redacts credentials in titles before cutting them to one line', () => {
     const token = `ghp_${'a'.repeat(36)}`
     const answer = runsPage(
-      page([run({ display_title: `Deploy\nwith ${token} ${'x'.repeat(300)}` })]),
+      page([
+        run({
+          display_title: `Deploy\nwith ${token} https://cdn.example/a.zip?sig=fictional ${'x'.repeat(300)}`
+        })
+      ]),
       'github.com',
       IDENTITY
     )
     const title = answer !== null && answer !== 'foreign' ? answer.runs[0]?.title : undefined
-    expect(title?.startsWith('Deploy with [redacted] xxx')).toBe(true)
+    expect(title?.startsWith('Deploy with [redacted] https://cdn.example/a.zip xxx')).toBe(true)
     expect(title).toHaveLength(200)
   })
 })
@@ -152,6 +179,15 @@ describe('jobsPage', () => {
         { id: 399444497, name: 'Lint', state: 'queued' }
       ]
     })
+  })
+
+  it('takes nothing of an answer listing a job twice or more jobs than it counts', () => {
+    expect(
+      jobsPage(JSON.stringify({ total_count: 2, jobs: [job(), job()] }), 30433642, 2)
+    ).toBeNull()
+    expect(
+      jobsPage(JSON.stringify({ total_count: 1, jobs: [job(), job({ id: 2 })] }), 30433642, 2)
+    ).toBeNull()
   })
 
   it('takes nothing of an answer with a job of another attempt', () => {

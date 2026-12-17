@@ -9,6 +9,7 @@ import {
 import { featureBoundary, featureRun } from '../settings/feature-context'
 import { jobsPage, jobsPath, runsPage, runsPath } from './actions-runs'
 import {
+  type ReadRefusal,
   readIdentity,
   repositoryTarget,
   type RepositoryTarget,
@@ -59,11 +60,22 @@ function drop(listing: Listing): void {
   if (listings.get(listing.owner) === listing) listings.delete(listing.owner)
 }
 
-/** Ends a read: past `featureBoundary`, and still the page's listing for a target still read for. */
-async function confirmed(listing: Listing, target: RepositoryTarget): Promise<boolean> {
+const CHANGED = { status: 'problem', problem: 'changed' } as const
+
+/**
+ * Between gh calls: still the page's latest listing of this GitHub run, for the target confirmed
+ * again now. Null to go on; otherwise the answer to give instead, and nothing more is asked.
+ */
+async function recheck(
+  listing: Listing,
+  target: RepositoryTarget
+): Promise<{ status: 'refused'; reason: ReadRefusal } | typeof CHANGED | null> {
+  featureBoundary()
+  if (!current(listing)) return CHANGED
   const still = await stillTarget(target)
   featureBoundary()
-  return still && current(listing)
+  if (!current(listing) || still === 'changed') return CHANGED
+  return still === null ? null : { status: 'refused', reason: still }
 }
 
 /**
@@ -91,19 +103,23 @@ async function step<T extends { status: string }>(
 /** Reads the listing's next page: the runs it lists for the first time, or at a newer attempt. */
 async function readPage(listing: Listing, target: RepositoryTarget): Promise<ActionsListing> {
   const identity = await readIdentity(target)
+  const afterIdentity = await recheck(listing, target)
+  if (afterIdentity !== null) return afterIdentity
   if ('refused' in identity) return { status: 'refused', reason: identity.refused }
   if ('problem' in identity) return { status: 'problem', problem: identity.problem }
   if (listing.identity !== null && listing.identity.id !== identity.identity.id)
     return { status: 'problem', problem: 'moved' }
   const page = listing.pages + 1
   const read = await restGet(target, runsPath(identity.identity.repository, page))
+  const afterRuns = await recheck(listing, target)
+  if (afterRuns !== null) return afterRuns
   if ('problem' in read) return { status: 'problem', problem: read.problem }
   const answer = runsPage(read.json, target.account.host, identity.identity)
   if (answer === 'foreign') return { status: 'problem', problem: 'moved' }
   if (answer === null) return { status: 'problem', problem: 'unknown-form' }
-  if (!(await confirmed(listing, target))) return { status: 'problem', problem: 'changed' }
   // Runs started since the first page shift the later ones: some come again, some are skipped.
   if (listing.total !== null && answer.total !== listing.total) listing.gaps.add('drift')
+  if (answer.duplicates > 0) listing.gaps.add('drift')
   const runs: ActionsRun[] = []
   for (const run of answer.runs) {
     const before = listing.listed.get(run.id)
@@ -163,8 +179,9 @@ export async function openActionsRuns(owner: number, request: unknown): Promise<
   listings.set(owner, listing)
   return step(listing, async (): Promise<ActionsListing> => {
     const target = await repositoryTarget(asked.account, asked.repository)
+    featureBoundary()
+    if (!current(listing)) return CHANGED
     if ('refused' in target) return { status: 'refused', reason: target.refused }
-    if (!current(listing)) return { status: 'problem', problem: 'changed' }
     listing.target = target
     return readPage(listing, target)
   })
@@ -184,14 +201,10 @@ function latest(owner: number, request: unknown): Listing | null {
 /** Reads the listing's next page, at most {@link ACTIONS_PAGES_READ}. */
 export async function moreActionsRuns(owner: number, request: unknown): Promise<ActionsListing> {
   const listing = latest(owner, request)
-  if (listing === null) return { status: 'problem', problem: 'changed' }
+  if (listing === null) return CHANGED
   const { target } = listing
   if (target === null || !listing.more) throw new Error('No more runs to read.')
-  return step(listing, async () => {
-    const now = await repositoryTarget(target.account, target.repository)
-    if ('refused' in now) return { status: 'refused', reason: now.refused }
-    return readPage(listing, target)
-  })
+  return step(listing, async () => (await recheck(listing, target)) ?? readPage(listing, target))
 }
 
 /**
@@ -205,24 +218,27 @@ export async function readActionsJobs(
   attempt: unknown
 ): Promise<ActionsJobs> {
   const listing = latest(owner, request)
-  if (listing === null) return { status: 'problem', problem: 'changed' }
+  if (listing === null) return CHANGED
   if (typeof run !== 'number' || typeof attempt !== 'number' || listing.listed.get(run) !== attempt)
     return { status: 'not-listed' }
   const { target, identity: listed } = listing
-  if (target === null || listed === null) return { status: 'problem', problem: 'changed' }
+  if (target === null || listed === null) return CHANGED
   return step(listing, async (): Promise<ActionsJobs> => {
-    const now = await repositoryTarget(target.account, target.repository)
-    if ('refused' in now) return { status: 'refused', reason: now.refused }
+    const before = await recheck(listing, target)
+    if (before !== null) return before
     // The name may now be another repository's: only the same one, by id, is asked about.
     const identity = await readIdentity(target)
+    const afterIdentity = await recheck(listing, target)
+    if (afterIdentity !== null) return afterIdentity
     if ('refused' in identity) return { status: 'refused', reason: identity.refused }
     if ('problem' in identity) return { status: 'problem', problem: identity.problem }
     if (identity.identity.id !== listed.id) return { status: 'problem', problem: 'moved' }
     const read = await restGet(target, jobsPath(identity.identity.repository, run, attempt))
+    const afterJobs = await recheck(listing, target)
+    if (afterJobs !== null) return afterJobs
     if ('problem' in read) return { status: 'problem', problem: read.problem }
     const answer = jobsPage(read.json, run, attempt)
     if (answer === null) return { status: 'problem', problem: 'unknown-form' }
-    if (!(await confirmed(listing, target))) return { status: 'problem', problem: 'changed' }
     // A newer attempt listed meanwhile: this one's jobs aren't shown as the run's.
     if (listing.listed.get(run) !== attempt) return { status: 'not-listed' }
     return {

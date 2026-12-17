@@ -36,8 +36,8 @@ export type JobsView =
 export type RunFilter = 'all' | 'failed' | 'active' | 'cancelled' | 'passed'
 
 type RepositoryActionsState = {
-  /** The repository the runs are of, by `host/owner/repo`; null while none is open. */
-  key: string | null
+  /** Whose runs show: {@link actionsOwner} of the account and repository; null while none is open. */
+  owner: string | null
   view: ActionsView | null
   loadingMore: boolean
   /** Jobs read by run id, of the attempt listed. */
@@ -48,7 +48,7 @@ type RepositoryActionsState = {
   workflow: string | null
   ref: string | null
   /** Starts a listing of the repository's runs: on opening its Actions, and on Refresh. */
-  open: (key: string, account: GitHubAccount, repository: string) => Promise<void>
+  open: (account: GitHubAccount, repository: string) => Promise<void>
   more: () => Promise<void>
   /** Shows or hides a run's jobs, reading them the first time. */
   toggle: (run: ActionsRun) => Promise<void>
@@ -59,8 +59,12 @@ type RepositoryActionsState = {
 /** Each listing this page starts; an answer for an earlier one is dropped. */
 let opened = 0
 
+/** The account and repository a listing is for: what shows is only ever this owner's. */
+export const actionsOwner = (account: GitHubAccount, repository: string): string =>
+  `${account.host} ${account.login} ${repository.toLowerCase()}`
+
 const CLEARED = {
-  key: null,
+  owner: null,
   view: null,
   loadingMore: false,
   jobs: {},
@@ -85,9 +89,8 @@ function merged(runs: readonly ActionsRun[], page: readonly ActionsRun[]): Actio
 }
 
 export const useRepositoryActionsStore = create<RepositoryActionsState>((set, get) => {
-  /** A listing that ended (a refusal, a failure): nothing of it stays. */
-  const ended = (view: ActionsView): void =>
-    set({ view, jobs: {}, expanded: null, loadingMore: false })
+  /** A listing that ended (a refusal, a failure): nothing of it stays, its filters' names neither. */
+  const ended = (view: ActionsView): void => set({ ...CLEARED, owner: get().owner, view })
 
   const applyPage = (id: number, answer: ActionsListing): void => {
     if (id !== opened) {
@@ -97,18 +100,24 @@ export const useRepositoryActionsStore = create<RepositoryActionsState>((set, ge
     }
     if (answer.status === 'busy') return
     if (answer.status !== 'ready') return ended(answer)
-    const { view, jobs } = get()
+    const { view, jobs, expanded, workflow, ref } = get()
     const before = view?.status === 'ready' && view.listing === answer.listing ? view.runs : []
-    // A run listed again at a newer attempt: the earlier attempt's jobs aren't its.
+    // A run listed again at a newer attempt: the earlier attempt's jobs aren't its, nor is it open.
+    const replaced = new Set(answer.runs.map((run) => run.id))
     const kept = Object.fromEntries(
-      Object.entries(jobs).filter(([run]) => !answer.runs.some((each) => String(each.id) === run))
+      Object.entries(jobs).filter(([run]) => !replaced.has(Number(run)))
     )
+    const runs = merged(before, answer.runs)
     set({
+      // A workflow or ref no run read has any more can't be picked, so it isn't kept picked.
+      workflow: runs.some((run) => run.workflow === workflow) ? workflow : null,
+      ref: runs.some((run) => run.ref === ref) ? ref : null,
+      expanded: expanded !== null && replaced.has(expanded) ? null : expanded,
       view: {
         status: 'ready',
         listing: answer.listing,
         repository: answer.repository,
-        runs: merged(before, answer.runs),
+        runs,
         total: answer.total,
         pages: answer.pages,
         more: answer.more,
@@ -122,14 +131,15 @@ export const useRepositoryActionsStore = create<RepositoryActionsState>((set, ge
 
   return {
     ...CLEARED,
-    open: async (key, account, repository) => {
+    open: async (account, repository) => {
       const { view } = get()
       if (view?.status === 'ready') forget(view.listing)
       const id = ++opened
-      // Filters stay for the same repository's Refresh; another repository starts afresh.
+      const owner = actionsOwner(account, repository)
+      // Filters stay for the same account and repository's Refresh; anything else starts afresh.
       set({
-        ...(get().key === key ? {} : CLEARED),
-        key,
+        ...(get().owner === owner ? {} : CLEARED),
+        owner,
         view: { status: 'reading' },
         jobs: {},
         expanded: null,

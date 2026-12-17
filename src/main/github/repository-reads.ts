@@ -64,10 +64,16 @@ export async function repositoryTarget(
   return { gh: targets.gh, account: confirmed.account, repository: name }
 }
 
-/** Whether the target is still one now, for the same gh, account and repository. */
-export async function stillTarget(target: RepositoryTarget): Promise<boolean> {
+/**
+ * Null while the target is still one now, for the same gh, account and repository; else why not:
+ * a refusal, or `changed` for another gh or name. Asks gh who is signed in.
+ */
+export async function stillTarget(
+  target: RepositoryTarget
+): Promise<ReadRefusal | 'changed' | null> {
   const now = await repositoryTarget(target.account, target.repository)
-  return 'gh' in now && now.gh === target.gh && now.repository === target.repository
+  if ('refused' in now) return now.refused
+  return now.gh === target.gh && now.repository === target.repository ? null : 'changed'
 }
 
 /** One read-only GET of `path` on the target's host: its output, or why it failed. */
