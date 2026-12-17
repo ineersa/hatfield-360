@@ -6,6 +6,7 @@ import {
   type AttentionReason,
   type AttentionSource,
   type AttentionTriage,
+  type AttentionView,
   type AuthoredIssue,
   type GitHubAccount
 } from './github-attention-api'
@@ -305,4 +306,57 @@ export function authoredShown(
       a.item.key.toLowerCase().localeCompare(b.item.key.toLowerCase())
   )
   return { shown, outOfScope, tasks, unmatched }
+}
+
+/** `scope`, unless it names a repository none of `repositories` is: then every repository. */
+export const keptScope = (scope: QueueScope, repositories: readonly string[]): QueueScope =>
+  scope.kind === 'repository' && !inWorkspace(scope.repository, repositories)
+    ? { kind: 'all' }
+    : scope
+
+/** The verified accounts a view was read for, as one key; null when it confirms none. */
+export const viewersOf = (view: AttentionView | null): string | null =>
+  view?.status === 'ready' && view.sources.length > 0
+    ? view.sources
+        .map(({ account }) => `${account.host} ${account.login}`)
+        .toSorted()
+        .join('\n')
+    : null
+
+/** What of Created by me is the user's own private choice: its search and its narrowing. */
+export type AuthoredPrivacy = {
+  /** The verified accounts its search and narrowing were made under; null before any. */
+  viewers: string | null
+  query: string
+  scope: QueueScope
+  /** The scope given back on leaving Created by me. */
+  scopeBefore: QueueScope | null
+}
+
+/**
+ * Created by me's search and narrowing once a view is applied. Kept only under the exact same
+ * verified accounts (host and login, all of them): any loss or change, a view confirming none
+ * included, clears the search and every narrowing to a repository the other views don't list.
+ * Under the same accounts, a narrowing to a repository only Created by me lists is kept while
+ * its listings are read again (`settled` false), and only while they still list it after.
+ */
+export function authoredPrivacy(
+  before: AuthoredPrivacy,
+  view: AttentionView | null,
+  /** `host/owner/repo` the other views list. */
+  ordinary: readonly string[],
+  /** `host/owner/repo` of the listings of Created by me as they are now. */
+  own: readonly string[],
+  settled: boolean
+): AuthoredPrivacy {
+  const viewers = viewersOf(view)
+  const scopeBefore = before.scopeBefore === null ? null : keptScope(before.scopeBefore, ordinary)
+  if (viewers === null || (before.viewers !== null && before.viewers !== viewers))
+    return { viewers, query: '', scope: keptScope(before.scope, ordinary), scopeBefore }
+  return {
+    viewers,
+    query: before.query,
+    scope: settled ? keptScope(before.scope, [...ordinary, ...own]) : before.scope,
+    scopeBefore
+  }
 }

@@ -2,10 +2,12 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import {
   attentionStale,
-  inWorkspace,
+  authoredPrivacy,
   type ItemFilter,
+  keptScope,
   repositoryOf,
-  type QueueScope
+  type QueueScope,
+  viewersOf
 } from '../../../shared/github-attention'
 import type {
   AttentionGroup,
@@ -79,6 +81,8 @@ type GitHubAttentionState = {
   authored: Record<string, AuthoredRead>
   /** The scope Created by me widened to every repository, given back on leaving it. */
   scopeBefore: QueueScope | null
+  /** The verified accounts Created by me's search and narrowing were made under (`viewersOf`). */
+  authoredViewers: string | null
   /** Issues' details by {@link detailsKey}, as read on expanding them; dropped with each view applied. */
   details: Record<string, IssueDetailsResult | 'reading'>
   /** Counts the views applied: details read for an earlier one are dropped when they arrive. */
@@ -203,12 +207,6 @@ const ordinaryRepositories = (view: AttentionView | null): string[] =>
         ...source.incoming.owned.map((each) => `${source.account.host}/${each.repository}`)
       ])
 
-/** `scope`, unless it names a repository none of `repositories` is: then every repository. */
-const keptScope = (scope: QueueScope, repositories: readonly string[]): QueueScope =>
-  scope.kind === 'repository' && !inWorkspace(scope.repository, repositories)
-    ? { kind: 'all' }
-    : scope
-
 export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) => {
   const authoredShows = (): boolean => {
     const { filter, security, issues } = get()
@@ -231,6 +229,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       authoredQuery: '',
       hideTasks: false,
       scopeBefore: null,
+      authoredViewers: null,
       // A repository only Created by me listed never narrows the other views.
       scope: keptScope(
         issues === 'authored' && scopeBefore !== null ? scopeBefore : scope,
@@ -308,16 +307,53 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
                   problem: 'Reading your issues was interrupted. Refresh to read them again.'
                 }
             : { ...current, reading: false, problem: result.message }
-    set((state) => ({
-      authored: { ...state.authored, [id]: next },
-      // Unconfirmed, or nothing listed after a failure: the search for it goes too.
-      ...(result.status === 'unavailable' || (result.status === 'failed' && !more)
-        ? { authoredQuery: '' }
-        : {})
-    }))
+    set((state) => ({ authored: { ...state.authored, [id]: next } }))
+    // Unconfirmed, or nothing listed after a failure: what it showed and was narrowed to goes too.
+    settle(result.status === 'unavailable' || (result.status === 'failed' && !more))
     if (result.status === 'unavailable') void request(() => window.desktop.readAttention())
     // Main no longer holds the listing being continued: it is listed again from the start.
     if (result.status === 'stale' && more) void readAuthored(account, false)
+  }
+
+  /**
+   * Created by me's search and narrowing after its listings changed: `lost` clears the search, the
+   * selection, details and a narrowing to a repository no listing left has; otherwise they stay
+   * only under the same verified accounts, and a narrowing only while it is still listed.
+   */
+  const settle = (lost: boolean): void => {
+    const state = get()
+    const reads = Object.values(state.authored)
+    const own = reads.flatMap((read) => (read.listing?.items ?? []).map(repositoryOf))
+    const ordinary = ordinaryRepositories(state.view)
+    if (lost) {
+      set({
+        authoredQuery: '',
+        selected: null,
+        expanded: null,
+        details: {},
+        generation: state.generation + 1,
+        scope: keptScope(state.scope, [...ordinary, ...own])
+      })
+      return
+    }
+    const privacy = authoredPrivacy(
+      {
+        viewers: state.authoredViewers,
+        query: state.authoredQuery,
+        scope: state.scope,
+        scopeBefore: state.scopeBefore
+      },
+      state.view,
+      ordinary,
+      own,
+      reads.length > 0 && reads.every((read) => !read.reading)
+    )
+    set({
+      authoredViewers: privacy.viewers,
+      authoredQuery: privacy.query,
+      scope: privacy.scope,
+      scopeBefore: privacy.scopeBefore
+    })
   }
 
   /** Applies a view, dropping a repository filter, selection or undo it no longer has. */
@@ -333,21 +369,30 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       (sources.some((source) => source.items.some((item) => item.key === key)) ||
         kept.some(([, each]) => each.listing?.items.some((item) => item.key === key) === true))
     const repositories = ordinaryRepositories(view)
-    // While Created by me shows, a repository only it lists may narrow it.
-    const own = authoredShows()
-      ? kept.flatMap(([, each]) => (each.listing?.items ?? []).map(repositoryOf))
-      : []
-    const { scopeBefore } = get()
+    const { scopeBefore, authoredViewers, authoredQuery } = get()
+    // Created by me's search and narrowing: under the exact same verified accounts only.
+    const privacy = authoredShows()
+      ? authoredPrivacy(
+          { viewers: authoredViewers, query: authoredQuery, scope, scopeBefore },
+          view,
+          repositories,
+          kept.flatMap(([, each]) => (each.listing?.items ?? []).map(repositoryOf)),
+          kept.length > 0 && kept.every(([, each]) => !each.reading)
+        )
+      : {
+          viewers: null,
+          query: authoredQuery,
+          scope: keptScope(scope, repositories),
+          scopeBefore: scopeBefore === null ? null : keptScope(scopeBefore, repositories)
+        }
     set({
       view,
       error: null,
       now: Date.now(),
-      // Kept while Created by me reads again (its rows briefly gone); not past an account's loss.
-      scope:
-        authoredShows() && kept.length === Object.keys(authored).length
-          ? scope
-          : keptScope(scope, [...repositories, ...own]),
-      scopeBefore: scopeBefore === null ? null : keptScope(scopeBefore, repositories),
+      scope: privacy.scope,
+      scopeBefore: privacy.scopeBefore,
+      authoredViewers: privacy.viewers,
+      authoredQuery: privacy.query,
       selected: has(selected) ? selected : null,
       expanded: has(expanded) ? expanded : null,
       undo:
@@ -358,8 +403,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       // details again, and answers to reads under way are dropped.
       details: {},
       generation: get().generation + 1,
-      authored: Object.fromEntries(kept),
-      ...(kept.length < Object.keys(authored).length ? { authoredQuery: '' } : {})
+      authored: Object.fromEntries(kept)
     })
     if (authoredShows())
       for (const { account } of sources)
@@ -407,6 +451,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     authoredQuery: '',
     authored: {},
     scopeBefore: null,
+    authoredViewers: null,
     details: {},
     generation: 0,
     selected: null,
@@ -608,6 +653,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
         security: false,
         securityQuery: '',
         scopeBefore: get().scope,
+        authoredViewers: viewersOf(get().view),
         scope: { kind: 'all' },
         authoredState: 'open',
         authoredQuery: '',

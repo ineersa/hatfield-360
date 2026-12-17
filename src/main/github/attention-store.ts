@@ -701,7 +701,9 @@ export async function readAuthoredIssues(request: unknown): Promise<AuthoredResu
     ...(before?.next ? ['-f', `after=${before.next}`] : [])
   ])
   featureBoundary()
-  if (!current()) return { status: 'stale' }
+  // Overtaken, or the listing continued was dropped meanwhile (access lost on a details read):
+  // a continuation never brings it back.
+  if (!current() || (before !== null && authored.get(key) !== before)) return { status: 'stale' }
   // gh exits 1 when GitHub answers with errors beside its data (a result in an organization the
   // account can't read through this sign-in): what it did answer is read, the rest left out.
   const page =
