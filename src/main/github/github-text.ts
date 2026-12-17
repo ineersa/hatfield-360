@@ -112,3 +112,13 @@ export const safeRepository = (name: unknown): name is string =>
   // `.` and `..` are no names: in a link they would point at another page.
   name.split('/').every((part) => part !== '.' && part !== '..') &&
   githubText(name) === name
+
+/** GitHub's global ids: `PR_kwDO…` and the older base64 kind. */
+const NODE_ID = /^[A-Za-z0-9_=+/-]{4,120}$/
+
+/**
+ * Whether `id` is one of GitHub's ids this app keeps, matches by and sends over IPC: nothing else,
+ * and nothing in it shaped like a credential.
+ */
+export const safeNodeId = (id: unknown): id is string =>
+  typeof id === 'string' && NODE_ID.test(id) && credentialFreeText(id) === id

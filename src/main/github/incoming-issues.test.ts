@@ -253,6 +253,39 @@ const opened = (count: number, start: number, newest: string) =>
     createdAt: new Date(Date.parse(newest) - index * 60_000).toISOString()
   }))
 
+describe('GitHub’s ids of an issue and its repository', () => {
+  it('are kept with what is read, and none for a read kept before they were', () => {
+    const json = JSON.stringify({
+      data: {
+        viewer: { login: 'ada' },
+        r0: {
+          id: 'R_kgDOwidgets',
+          nameWithOwner: 'acme/widgets',
+          viewerCanSeeIssueFields: true,
+          issueFields: { pageInfo: { hasNextPage: false }, nodes: [] },
+          issues: {
+            totalCount: 1,
+            nodes: [{ ...issueNode({ number: 5, createdAt: BASELINE }), id: 'I_kwDOfive' }]
+          }
+        }
+      }
+    })
+    const repository = issuesAnswer(json, 1)?.repositories[0]
+    if (!repository) throw new Error('The answer was not read.')
+    // Read back from the cache, as kept.
+    const stored = storedRepository(JSON.parse(JSON.stringify(repository)))
+    if (!stored) throw new Error('Not kept')
+    expect(shown(stored)?.items[0]).toMatchObject({
+      id: 'I_kwDOfive',
+      repositoryId: 'R_kgDOwidgets'
+    })
+    expect(shown(read([{ number: 5, createdAt: BASELINE }]))?.items[0]).toMatchObject({
+      id: null,
+      repositoryId: null
+    })
+  })
+})
+
 describe('carriedOver', () => {
   it('keeps unseen issues a read stopping short didn’t reach, unconfirmed, and drops them on a complete read', () => {
     const earlier = read(opened(3, 3, '2026-12-13T10:00:00Z'))
@@ -405,6 +438,7 @@ describe('ownedPage', () => {
             pageInfo: { hasNextPage: true, endCursor: 'Y3Vyc29y' },
             nodes: [
               {
+                id: 'R_kgDOfork',
                 nameWithOwner: 'ada/fork',
                 isFork: true,
                 isArchived: false,
@@ -421,9 +455,19 @@ describe('ownedPage', () => {
       total: 101,
       next: 'Y3Vyc29y',
       repositories: [
-        { repository: 'ada/fork', fork: true, archived: false, issuesEnabled: false, openIssues: 0 }
+        {
+          repository: 'ada/fork',
+          id: 'R_kgDOfork',
+          fork: true,
+          archived: false,
+          issuesEnabled: false,
+          openIssues: 0
+        }
       ]
     })
+    // An id shaped like a credential is never kept: the repository is listed without one.
+    const credential = json.replace('R_kgDOfork', `ghp_${'x'.repeat(36)}`)
+    expect(ownedPage(credential)?.repositories[0]?.id).toBeNull()
   })
 })
 

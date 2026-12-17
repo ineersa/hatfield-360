@@ -37,6 +37,8 @@ const pullRequest = (
   prChecks: AttentionChecks
 ): PullRequestItem => ({
   key: `github.com/${repository}#${number}`,
+  id: null,
+  repositoryId: null,
   kind: 'pull-request',
   host: 'github.com',
   repository,
@@ -62,6 +64,7 @@ const trackedRepository = (
   excluded: IncomingRepository['excluded'] = null
 ) => ({
   repository,
+  id: null,
   owned: false,
   tracked: true,
   readAt: null,
@@ -91,14 +94,36 @@ const attention: AttentionSource = {
     syncedAt: '2026-12-13T11:58:00Z',
     problem: null,
     owned: [
-      { repository: 'ada/tool', fork: false, archived: false, issuesEnabled: true, openIssues: 1 },
-      { repository: 'ada/old', fork: false, archived: true, issuesEnabled: true, openIssues: 0 },
-      { repository: 'ada/quiet', fork: true, archived: false, issuesEnabled: false, openIssues: 0 }
+      {
+        repository: 'ada/tool',
+        id: null,
+        fork: false,
+        archived: false,
+        issuesEnabled: true,
+        openIssues: 1
+      },
+      {
+        repository: 'ada/old',
+        id: null,
+        fork: false,
+        archived: true,
+        issuesEnabled: true,
+        openIssues: 0
+      },
+      {
+        repository: 'ada/quiet',
+        id: null,
+        fork: true,
+        archived: false,
+        issuesEnabled: false,
+        openIssues: 0
+      }
     ],
     ownedTotal: 3,
     stopped: [],
     repositories: [trackedRepository('acme/gears'), trackedRepository('acme/legacy', 'archived')]
-  }
+  },
+  visibility: { status: 'ready', ignored: [], hidden: [] }
 }
 
 const entry = (

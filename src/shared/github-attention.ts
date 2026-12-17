@@ -8,7 +8,8 @@ import {
   type AttentionTriage,
   type AttentionView,
   type AuthoredIssue,
-  type GitHubAccount
+  type GitHubAccount,
+  type IncomingOverview
 } from './github-attention-api'
 
 /**
@@ -138,6 +139,170 @@ function matchesQuery(item: Listed, query: string): boolean {
   return words.every((word) => text.includes(word))
 }
 
+/** What was read for an account that names repositories: its items, and those it owns or tracks. */
+export type RepositoryListing = {
+  items: readonly AttentionItem[]
+  incoming: Pick<IncomingOverview, 'owned' | 'repositories'>
+}
+
+/** A repository an account's listing names: as first spelled, every id read for it, and why. */
+export type ListedRepository = {
+  repository: string
+  ids: Set<string | null>
+  owned: boolean
+  tracked: boolean
+  pullRequests: boolean
+  issues: boolean
+}
+
+/** One account's listing, indexed once: its repositories by {@link repositoryIdentity}, and what each id is called now. */
+type ListingIndex = {
+  repositories: Map<string, ListedRepository>
+  names: Map<string, ListedName>
+}
+
+/** What an id of the account's listing is called now; an item's key too. */
+export type ListedName = { name: string; title: string | null; key: string | null }
+
+/** Each listing's index, built once: sources are replaced, never changed, when anything is read. */
+const indexes = new WeakMap<RepositoryListing, ListingIndex>()
+
+function indexOf(listing: RepositoryListing): ListingIndex {
+  const known = indexes.get(listing)
+  if (known !== undefined) return known
+  const repositories = new Map<string, ListedRepository>()
+  const add = (
+    repository: string,
+    id: string | null,
+    why: Partial<Omit<ListedRepository, 'repository' | 'ids'>>
+  ): void => {
+    const key = repositoryIdentity(repository)
+    const listed = repositories.get(key) ?? {
+      repository,
+      ids: new Set<string | null>(),
+      owned: false,
+      tracked: false,
+      pullRequests: false,
+      issues: false
+    }
+    listed.ids.add(id)
+    repositories.set(key, { ...listed, ...why, ids: listed.ids })
+  }
+  const names = new Map<string, ListedName>()
+  for (const item of listing.items) {
+    add(
+      item.repository,
+      item.repositoryId,
+      item.kind === 'issue' ? { issues: true } : { pullRequests: true }
+    )
+    if (item.id !== null)
+      names.set(item.id, {
+        name: `${item.repository}#${item.number}`,
+        title: item.title,
+        key: item.key
+      })
+  }
+  for (const each of listing.incoming.repositories)
+    add(each.repository, each.id, each.tracked ? { tracked: true } : {})
+  for (const each of listing.incoming.owned) add(each.repository, each.id, { owned: true })
+  for (const { repository, ids } of repositories.values())
+    for (const id of ids)
+      if (id !== null && !names.has(id)) names.set(id, { name: repository, title: null, key: null })
+  const index = { repositories, names }
+  indexes.set(listing, index)
+  return index
+}
+
+/** What an account's Attention leaves out, by GitHub's ids: none when its rules can't be read. */
+type LeftOut = { items: ReadonlySet<string>; repositories: ReadonlySet<string> }
+
+const NOTHING_LEFT_OUT: LeftOut = { items: new Set(), repositories: new Set() }
+const leftOuts = new WeakMap<AttentionSource['visibility'], LeftOut>()
+
+function leftOut(source: Pick<AttentionSource, 'visibility'>): LeftOut {
+  const { visibility } = source
+  if (visibility.status !== 'ready') return NOTHING_LEFT_OUT
+  const known = leftOuts.get(visibility)
+  if (known !== undefined) return known
+  const out = {
+    items: new Set(visibility.ignored.map((rule) => rule.id)),
+    repositories: new Set(visibility.hidden.map((rule) => rule.id))
+  }
+  leftOuts.set(visibility, out)
+  return out
+}
+
+/**
+ * The account's items Attention shows: not ignored, and not of a hidden repository, matched by
+ * GitHub's ids. An item read before ids were kept matches no rule: nothing is hidden by name.
+ */
+export function shownItems(source: Pick<AttentionSource, 'items' | 'visibility'>): AttentionItem[] {
+  const out = leftOut(source)
+  if (out.items.size === 0 && out.repositories.size === 0) return [...source.items]
+  return source.items.filter(
+    (item) =>
+      !(item.id !== null && out.items.has(item.id)) &&
+      !(item.repositoryId !== null && out.repositories.has(item.repositoryId))
+  )
+}
+
+/**
+ * Whether the account's saved rules may leave the item out but can't be checked for it: rules of a
+ * kind exist and the item lacks the id they match by (read before ids were kept), or the rules
+ * can't be read. Shown, never briefed: nothing is matched by name.
+ */
+export function unresolvedItem(
+  source: Pick<AttentionSource, 'visibility'>,
+  item: AttentionItem
+): boolean {
+  const { visibility } = source
+  if (visibility.status !== 'ready') return true
+  return (
+    (visibility.ignored.length > 0 && item.id === null) ||
+    (visibility.hidden.length > 0 && item.repositoryId === null)
+  )
+}
+
+/** `owner/repo` as the account's listing names it, with every id read for it and why it is listed. */
+export const listedRepository = (
+  listing: RepositoryListing,
+  repository: string
+): ListedRepository | undefined => indexOf(listing).repositories.get(repositoryIdentity(repository))
+
+/**
+ * The one id `owner/repo` is listed under now, with its name as listed. Null when it isn't
+ * listed, or is listed without an id (read before ids were kept) or with two (one renamed and
+ * another made in its place): nothing is guessed by name; a read tells them apart.
+ */
+export function repositoryIdOf(
+  listing: RepositoryListing,
+  repository: string
+): { id: string; repository: string } | null {
+  const listed = listedRepository(listing, repository)
+  const [id] = listed?.ids ?? []
+  return listed === undefined || listed.ids.size !== 1 || typeof id !== 'string'
+    ? null
+    : { id, repository: listed.repository }
+}
+
+/** The id `owner/repo` is hidden from the account's Attention by, when an id listed for it is; else null. */
+export function hiddenRepositoryId(
+  source: Pick<AttentionSource, 'items' | 'incoming' | 'visibility'>,
+  repository: string
+): string | null {
+  const ids = listedRepository(source, repository)?.ids ?? []
+  const { repositories } = leftOut(source)
+  return [...ids].find((id) => id !== null && repositories.has(id)) ?? null
+}
+
+/**
+ * The name each id of the account's listing has now: `owner/repo#number` for an item (with its
+ * title), `owner/repo` for a repository. What a rule shows when its id is listed.
+ */
+export const currentNames = (
+  source: Pick<AttentionSource, 'items' | 'incoming'>
+): ReadonlyMap<string, ListedName> => indexOf(source).names
+
 export type QueueEntry = { item: AttentionItem; account: AttentionSource['account'] }
 
 export type QueueGroups = Record<AttentionGroup | 'set-aside', QueueEntry[]>
@@ -162,7 +327,7 @@ export function queueGroups(
     'set-aside': []
   }
   for (const source of sources)
-    for (const item of source.items) {
+    for (const item of shownItems(source)) {
       if (!KINDS[filter].includes(item.kind)) continue
       if (!inScope(item, scope, workspaceRepositories) || !matchesQuery(item, query)) continue
       const group = setAside(source.triage[item.key], item, now)
@@ -210,14 +375,17 @@ function addCount(counts: RepositoryCounts, repository: string, count: number): 
   else known.count += count
 }
 
-/** How many items need the user, by repository: what the side panel counts. */
+/**
+ * How many items need the user, by repository: what the side panel counts. Ignored items and
+ * hidden repositories add nothing, not even a repository to list.
+ */
 export function needsYouByRepository(
   sources: readonly AttentionSource[],
   now: number
 ): RepositoryCounts {
   const counts: RepositoryCounts = new Map()
   for (const source of sources)
-    for (const item of source.items) {
+    for (const item of shownItems(source)) {
       const needed =
         attentionGroup(item, now) === 'needs-you' &&
         counted(item) &&
@@ -359,4 +527,31 @@ export function authoredPrivacy(
     scope: settled ? keptScope(before.scope, [...ordinary, ...own]) : before.scope,
     scopeBefore
   }
+}
+
+/** Which accounts a view confirms, in any order; what isn't a ready view names its status. */
+const confirmedKey = (view: AttentionView | null): string =>
+  view === null
+    ? 'none'
+    : view.status === 'ready'
+      ? view.sources
+          .map(({ account }) => `${account.host} ${account.login}`)
+          .toSorted()
+          .join(',')
+      : view.status
+
+/** The accounts a view confirmed, and how many times they changed. */
+export type ConfirmedIdentity = { key: string; generation: number }
+
+/**
+ * The identity after `view` is applied: a new generation whenever the confirmed accounts differ,
+ * so an account lost and confirmed again is a new one. What was asked for under another generation
+ * is never applied.
+ */
+export function nextIdentity(
+  identity: ConfirmedIdentity,
+  view: AttentionView | null
+): ConfirmedIdentity {
+  const key = confirmedKey(view)
+  return key === identity.key ? identity : { key, generation: identity.generation + 1 }
 }

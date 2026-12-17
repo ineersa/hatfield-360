@@ -5,11 +5,15 @@ import {
   authoredShown,
   compareAttention,
   countOf,
+  listedRepository,
   mergedCounts,
   needsYouByRepository,
+  nextIdentity,
   queueGroups,
+  repositoryIdOf,
   sameScope,
   setAside,
+  unresolvedItem,
   snoozeUntil
 } from './github-attention'
 import type {
@@ -35,6 +39,8 @@ const marks = (changes: Partial<AttentionMarks> = {}): AttentionMarks => ({
 
 const item = (number: number, changes: Partial<PullRequestItem> = {}): PullRequestItem => ({
   key: `github.com/acme/widgets#${number}`,
+  id: null,
+  repositoryId: null,
   kind: 'pull-request',
   host: 'github.com',
   repository: 'acme/widgets',
@@ -118,7 +124,8 @@ const source = (
     ownedTotal: 0,
     stopped: [],
     repositories: []
-  }
+  },
+  visibility: { status: 'ready', ignored: [], hidden: [] }
 })
 const numbers = (entries: { item: AttentionItem }[]) => entries.map((entry) => entry.item.number)
 
@@ -183,6 +190,8 @@ describe('queueGroups', () => {
 
 const issue = (number: number, changes: Partial<IssueItem> = {}): IssueItem => ({
   key: `github.com/acme/widgets#${number}`,
+  id: null,
+  repositoryId: null,
   kind: 'issue',
   host: 'github.com',
   repository: 'acme/widgets',
@@ -425,5 +434,141 @@ describe('authoredPrivacy', () => {
     expect(authoredPrivacy(ordinary, viewing('ada'), ORDINARY, [], false).scope).toEqual(
       ordinary.scope
     )
+  })
+})
+
+const ignoring = (
+  items: AttentionItem[],
+  ignored: string[],
+  hidden: string[] = []
+): AttentionSource => ({
+  ...source(items),
+  visibility: {
+    status: 'ready',
+    ignored: ignored.map((id) => ({ id, name: 'acme/widgets#1' })),
+    hidden: hidden.map((id) => ({ id, name: 'acme/widgets' }))
+  }
+})
+const keyed = (number: number, repository: string, repositoryId: string | null) =>
+  item(number, {
+    key: `github.com/${repository}#${number}`,
+    repository,
+    id: `PR_n${number}`,
+    repositoryId
+  })
+
+describe('what Attention leaves out', () => {
+  it('keeps an ignored item out of lists, counts and search, whatever activity it has', () => {
+    const stale = keyed(7, 'acme/widgets', 'R_widgets')
+    // New activity: it would resurface after Reviewed or Snooze, not after Ignore.
+    const active = { ...stale, marks: marks({ responseAt: '2026-12-13T11:00:00Z' }) }
+    const sources = [ignoring([active, keyed(8, 'acme/widgets', 'R_widgets')], ['PR_n7'])]
+    const groups = queueGroups(sources, { kind: 'all' }, 'all', '', [], NOW)
+    expect(
+      Object.values(groups)
+        .flat()
+        .map((entry) => entry.item.number)
+    ).toEqual([8])
+    expect(queueGroups(sources, { kind: 'all' }, 'all', '#7', [], NOW)['needs-you']).toEqual([])
+    expect(countOf(needsYouByRepository(sources, NOW), 'github.com/acme/widgets')).toBe(1)
+  })
+
+  it('hides a repository by its id: still after a rename, not for another one that took its name', () => {
+    const renamed = keyed(1, 'acme/cogs', 'R_gears')
+    const reused = keyed(2, 'acme/gears', 'R_new')
+    const sources = [ignoring([renamed, reused], [], ['R_gears'])]
+    const shown = Object.values(queueGroups(sources, { kind: 'all' }, 'all', '', [], NOW)).flat()
+    expect(shown.map((entry) => entry.item.repository)).toEqual(['acme/gears'])
+    // Hidden adds no repository to the side panel, not even one counted 0.
+    const counts = needsYouByRepository(sources, NOW)
+    expect([...counts.values()].map((each) => each.repository)).toEqual(['github.com/acme/gears'])
+  })
+
+  it('leaves items read before ids were kept, and every item when the rules can’t be read, shown', () => {
+    const legacy = item(7)
+    expect(legacy.id).toBeNull()
+    const sources = [ignoring([legacy], ['PR_n7'], ['R_widgets'])]
+    expect(queueGroups(sources, { kind: 'all' }, 'all', '', [], NOW)['needs-you']).toHaveLength(1)
+    const unreadable: AttentionSource = {
+      ...source([keyed(7, 'acme/widgets', 'R_widgets')]),
+      visibility: { status: 'unreadable' }
+    }
+    expect(
+      queueGroups([unreadable], { kind: 'all' }, 'all', '', [], NOW)['needs-you']
+    ).toHaveLength(1)
+  })
+
+  it('names a repository by one id only: none for two under one name, or one read without an id', () => {
+    const one = source([keyed(1, 'acme/gears', 'R_gears')])
+    expect(repositoryIdOf(one, 'ACME/gears')).toEqual({ id: 'R_gears', repository: 'acme/gears' })
+    const two = source([keyed(1, 'acme/gears', 'R_gears'), keyed(2, 'acme/gears', 'R_new')])
+    expect(repositoryIdOf(two, 'acme/gears')).toBeNull()
+    expect(repositoryIdOf(source([item(1)]), 'acme/widgets')).toBeNull()
+  })
+
+  it('can’t check an item without the id a saved rule of its kind matches by', () => {
+    const legacy = item(7)
+    const halfRead = { ...keyed(8, 'acme/widgets', null) }
+    expect(unresolvedItem(source([legacy]), legacy)).toBe(false)
+    expect(unresolvedItem(ignoring([legacy], ['PR_n1']), legacy)).toBe(true)
+    // An ignore rule needs only the item's own id; a hidden repository, the repository's.
+    expect(unresolvedItem(ignoring([halfRead], ['PR_n1']), halfRead)).toBe(false)
+    expect(unresolvedItem(ignoring([halfRead], [], ['R_gears']), halfRead)).toBe(true)
+    const unreadable: AttentionSource = {
+      ...source([halfRead]),
+      visibility: { status: 'unreadable' }
+    }
+    expect(unresolvedItem(unreadable, keyed(9, 'acme/widgets', 'R_widgets'))).toBe(true)
+  })
+
+  it('says why a repository is listed from the account’s own listing, by name in any case', () => {
+    const listing = {
+      ...source([keyed(1, 'acme/gears', 'R_gears')]),
+      incoming: {
+        syncedAt: null,
+        problem: null,
+        ownedTotal: 1,
+        owned: [
+          {
+            repository: 'acme/gears',
+            id: 'R_gears',
+            fork: false,
+            archived: false,
+            issuesEnabled: true,
+            openIssues: 0
+          }
+        ],
+        repositories: []
+      }
+    }
+    expect(listedRepository(listing, 'ACME/Gears')).toMatchObject({
+      repository: 'acme/gears',
+      owned: true,
+      tracked: false,
+      pullRequests: true,
+      issues: false
+    })
+    expect(listedRepository(listing, 'acme/widgets')).toBeUndefined()
+  })
+})
+
+describe('nextIdentity', () => {
+  const ada = { host: 'github.com', login: 'ada' }
+  const lin = { host: 'tenant.ghe.com', login: 'lin' }
+  const view = (...accounts: (typeof ada)[]): AttentionView => ({
+    status: 'ready',
+    sources: accounts.map((account) => ({ ...source([]), account })),
+    workspaceRepositories: []
+  })
+
+  it('starts a new generation whenever the confirmed accounts change, also back to the same ones', () => {
+    const first = nextIdentity({ key: 'none', generation: 0 }, view(ada))
+    expect(nextIdentity(first, view(ada))).toBe(first)
+    const lost = nextIdentity(first, { status: 'signed-out' })
+    const back = nextIdentity(lost, view(ada))
+    expect(new Set([first.generation, lost.generation, back.generation]).size).toBe(3)
+    const both = nextIdentity(back, view(ada, lin))
+    expect(nextIdentity(both, view(lin, ada))).toBe(both)
+    expect(nextIdentity(both, view(ada)).generation).not.toBe(both.generation)
   })
 })

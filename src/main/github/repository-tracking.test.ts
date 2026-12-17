@@ -17,6 +17,7 @@ import {
 
 const owned = (repository: string): OwnedRepository => ({
   repository,
+  id: null,
   fork: false,
   archived: false,
   issuesEnabled: true,

@@ -9,7 +9,7 @@ import type {
 import { isPlainObject } from '../../shared/plain-object'
 import { type GhRun, runGh, SIGNED_OUT_EXIT } from '../git/review'
 import { instant } from './authored-issues'
-import { credentialFreeText, safeRepository } from './github-text'
+import { credentialFreeText, safeNodeId, safeRepository } from './github-text'
 import { isStopped, trackedRepositories, type Tracking } from './repository-tracking'
 import {
   carriedOver,
@@ -44,6 +44,8 @@ type RepositoryState = {
   problem: string | null
   /** Archived, or with issues off: nothing of it is read or shown. */
   excluded: 'archived' | 'issues-off' | null
+  /** GitHub's id for it, from the answer that excluded it: never carried from an earlier one. */
+  id?: string
 }
 
 /** An account's incoming issues as kept: discovery's list and each tracked repository's read. */
@@ -72,11 +74,12 @@ const time = (value: unknown): value is string => instant(value) !== null
 
 function ownedOf(value: unknown): OwnedRepository | null {
   if (!isPlainObject(value)) return null
-  const { repository, fork, archived, issuesEnabled, openIssues } = value
+  const { repository, id, fork, archived, issuesEnabled, openIssues } = value
   if (!safeRepository(repository)) return null
   if (typeof fork !== 'boolean' || typeof archived !== 'boolean') return null
   if (typeof issuesEnabled !== 'boolean' || typeof openIssues !== 'number') return null
-  return { repository, fork, archived, issuesEnabled, openIssues }
+  // Discovered before ids were kept: none is guessed.
+  return { repository, id: safeNodeId(id) ? id : null, fork, archived, issuesEnabled, openIssues }
 }
 
 /** Carried issue nodes read back through the kept fields. */
@@ -113,7 +116,9 @@ function repositoryStateOf(value: unknown): RepositoryState | null {
       : (FIELDS_PROBLEMS.find((each) => each === saved) ?? null)
   // Read back through the kept fields again: nothing else of the file reaches the queue.
   const stored = read === null || excluded !== null ? null : storedRepository(read)
+  const { id } = value
   return {
+    ...(excluded !== null && safeNodeId(id) ? { id } : {}),
     repository,
     owned,
     baselineAt,
@@ -215,13 +220,15 @@ const NOT_REACHED =
 const INACCESSIBLE = 'The signed-in account can’t read it, or it was renamed, moved or deleted.'
 const UNKNOWN_FORM = 'GitHub answered in a form this app does not know.'
 
-/** A repository nothing is read of: archived, or with issues off. */
+/** A repository nothing is read of: archived, or with issues off, as the answer with `id` said. */
 const excludedState = (
   entry: Tracked,
   before: RepositoryState | undefined,
   excluded: 'archived' | 'issues-off',
-  now: string
+  now: string,
+  id: string | null
 ): RepositoryState => ({
+  ...(id === null ? {} : { id }),
   repository: entry.repository,
   owned: entry.owned,
   baselineAt: baselineOf(before, now),
@@ -268,7 +275,8 @@ export function incomingPlan(input: {
           entry,
           before,
           each.archived ? 'archived' : 'issues-off',
-          now
+          now,
+          each.id
         )
       continue
     }
@@ -348,8 +356,9 @@ export function repositoryRead(input: {
   if (typeof isArchived !== 'boolean' || typeof hasIssuesEnabled !== 'boolean')
     return kept(UNKNOWN_FORM)
   const named = { ...entry, repository: name }
-  if (isArchived) return excludedState(named, before, 'archived', now)
-  if (!hasIssuesEnabled) return excludedState(named, before, 'issues-off', now)
+  const id = safeNodeId(read['id']) ? read['id'] : null
+  if (isArchived) return excludedState(named, before, 'archived', now, id)
+  if (!hasIssuesEnabled) return excludedState(named, before, 'issues-off', now, id)
   const baselineAt = baselineOf(before, now)
   const issues = incomingIssues({
     account,
@@ -527,6 +536,8 @@ export function incomingView(
   const items: IssueItem[] = []
   const repositories: IncomingRepository[] = []
   const explicit = new Set(tracking.tracked.map((name) => name.toLowerCase()))
+  // A read that kept no id (none open, or from before ids were kept) is known by discovery's.
+  const ownedIds = new Map(state.owned.map((each) => [each.repository.toLowerCase(), each.id]))
   for (const [key, each] of Object.entries(state.repositories)) {
     // Stopped, or neither owned nor tracked any more: nothing of it shows, whatever was kept.
     if (isStopped(tracking, each.repository) || (!each.owned && !explicit.has(key))) continue
@@ -544,8 +555,11 @@ export function incomingView(
             confirmed: each.problem === null && problem === null
           })
     if (read !== null) items.push(...read.items)
+    const id = each.read?.['id']
     repositories.push({
       repository: each.repository,
+      // Excluded, nothing was kept of it but the id of the answer that excluded it.
+      id: safeNodeId(id) ? id : (ownedIds.get(key) ?? each.id ?? null),
       owned: each.owned,
       tracked: explicit.has(key),
       readAt: each.readAt,
@@ -568,6 +582,7 @@ export function incomingView(
     )
       repositories.push({
         repository,
+        id: null,
         owned: false,
         tracked: true,
         readAt: null,

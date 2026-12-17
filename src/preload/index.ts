@@ -181,6 +181,7 @@ const desktopApi: DesktopApi = {
   readAuthoredIssues: (request) =>
     ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.authoredIssues, request),
   forgetAuthoredIssues: () => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.forgetAuthored),
+  changeVisibility: (request) => ipcRenderer.invoke(GITHUB_ATTENTION_CHANNELS.visibility, request),
   previewAttentionBrief: (request) => ipcRenderer.invoke(GITHUB_BRIEF_CHANNELS.preview, request),
   runAttentionBrief: (previewId) => ipcRenderer.invoke(GITHUB_BRIEF_CHANNELS.run, previewId),
   cancelAttentionBrief: () => ipcRenderer.invoke(GITHUB_BRIEF_CHANNELS.cancel),

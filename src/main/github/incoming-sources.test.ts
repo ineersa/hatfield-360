@@ -20,6 +20,7 @@ const EARLIER = '2026-12-10T12:00:00Z'
 
 const owned = (repository: string, changes: Partial<OwnedRepository> = {}): OwnedRepository => ({
   repository,
+  id: null,
   fork: false,
   archived: false,
   issuesEnabled: true,
@@ -30,12 +31,13 @@ const owned = (repository: string, changes: Partial<OwnedRepository> = {}): Owne
 /** One repository answered as GitHub would, through the batch parser: one recent issue by someone else. */
 function answered(
   name: string,
-  changes: { isArchived?: boolean; hasIssuesEnabled?: boolean } = {}
+  changes: { isArchived?: boolean; hasIssuesEnabled?: boolean; id?: string } = {}
 ): Record<string, unknown> | null {
   const json = JSON.stringify({
     data: {
       viewer: { login: 'ada' },
       r0: {
+        ...(changes.id === undefined ? {} : { id: changes.id }),
         nameWithOwner: name,
         isArchived: changes.isArchived ?? false,
         hasIssuesEnabled: changes.hasIssuesEnabled ?? true,
@@ -346,5 +348,80 @@ describe('incoming state across reads and restarts', () => {
     expect(
       incomingView(ACCOUNT, NO_INCOMING, { tracked: [], stopped: ['acme/old'] }).overview.stopped
     ).toEqual(['acme/old'])
+  })
+})
+
+describe('an owned repository’s id', () => {
+  it('is discovery’s when its read kept none: a confirmed zero names it like its pull requests do', () => {
+    const tool = owned('ada/tool', { id: 'R_kgDOtool', openIssues: 0 })
+    const { repositories } = incomingPlan({
+      owned: [tool],
+      total: 1,
+      previous: NO_INCOMING,
+      tracking: { tracked: [], stopped: [] },
+      classify,
+      now: NOW
+    })
+    const state = saved({
+      ...NO_INCOMING,
+      syncedAt: NOW,
+      owned: [tool],
+      ownedTotal: 1,
+      repositories
+    })
+    expect(
+      incomingView(ACCOUNT, state, { tracked: [], stopped: [] }).overview.repositories
+    ).toMatchObject([{ repository: 'ada/tool', id: 'R_kgDOtool' }])
+  })
+})
+
+describe('an excluded repository’s id', () => {
+  const entry = { repository: 'acme/widgets', owned: false, fields: [], fieldsProblem: null }
+  const tracking = { tracked: ['acme/widgets'], stopped: [] }
+  const idOf = (state: IncomingState): (string | null)[] =>
+    incomingView(ACCOUNT, saved(state), tracking).overview.repositories.map((each) => each.id)
+  const excluded = (read: Record<string, unknown> | null, before = withWidgets(false)) =>
+    repositoryRead({
+      account: ACCOUNT,
+      entry,
+      before: before.repositories['acme/widgets'],
+      read,
+      failed: null,
+      now: NOW
+    })
+
+  it('is the one the answer that excluded it gave, kept across a restart with nothing else of it', () => {
+    for (const changes of [{ isArchived: true }, { hasIssuesEnabled: false }]) {
+      const state = excluded(answered('acme/widgets', { ...changes, id: 'R_kgDOwidgets' }))
+      expect(state.read).toBeNull()
+      expect(idOf({ ...NO_INCOMING, repositories: { 'acme/widgets': state } })).toEqual([
+        'R_kgDOwidgets'
+      ])
+    }
+  })
+
+  it('is discovery’s current one when it has one', () => {
+    const state = excluded(answered('acme/widgets', { isArchived: true, id: 'R_kgDOwidgets' }))
+    expect(
+      idOf({
+        ...NO_INCOMING,
+        owned: [owned('acme/widgets', { id: 'R_kgDOcurrent', archived: true })],
+        repositories: { 'acme/widgets': state }
+      })
+    ).toEqual(['R_kgDOcurrent'])
+  })
+
+  it('is never carried from an earlier answer: one without an id, a failure or another repository leaves none', () => {
+    const before = excluded(answered('acme/widgets', { isArchived: true, id: 'R_kgDOwidgets' }))
+    const earlier = { ...NO_INCOMING, repositories: { 'acme/widgets': before } }
+    for (const read of [
+      answered('acme/widgets', { isArchived: true }),
+      answered('acme/widgets', { isArchived: true, id: `ghp_${'x'.repeat(36)}` }),
+      answered('acme/renamed', { isArchived: true, id: 'R_kgDOrenamed' }),
+      null
+    ])
+      expect(
+        idOf({ ...NO_INCOMING, repositories: { 'acme/widgets': excluded(read, earlier) } })
+      ).toEqual([null])
   })
 })

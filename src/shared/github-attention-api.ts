@@ -82,6 +82,10 @@ export type AttentionChecks = {
 type AttentionEntry = {
   /** `host/owner/repo#number`: stable for the item's life; pull requests and issues share numbers. */
   key: string
+  /** GitHub's id for it, which a rename or a reused name doesn't change; null when read before ids were kept. */
+  id: string | null
+  /** GitHub's id for its repository; null when read before ids were kept. */
+  repositoryId: string | null
   host: string
   /** `owner/repo`. */
   repository: string
@@ -160,6 +164,8 @@ export type WorkflowEvidence =
 export type IncomingRepository = {
   /** `owner/repo`, on the account's host. */
   repository: string
+  /** GitHub's id for it; null before a read that kept one. */
+  id: string | null
   owned: boolean
   /** Tracked by the user's choice, owned or not. */
   tracked: boolean
@@ -181,6 +187,8 @@ export type IncomingRepository = {
 export type OwnedRepository = {
   /** `owner/repo`. */
   repository: string
+  /** GitHub's id for it; null when discovered before ids were kept. */
+  id: string | null
   fork: boolean
   archived: boolean
   issuesEnabled: boolean
@@ -211,6 +219,17 @@ export type AttentionProblem =
   | { kind: 'offline' }
   | { kind: 'failed'; message: string }
 
+/**
+ * Something Attention leaves out on this machine, whatever activity it has: GitHub's id for it,
+ * and the name it was last verified under (`owner/repo#number` or `owner/repo`).
+ */
+export type VisibilityRule = { id: string; name: string }
+
+export type AttentionVisibility =
+  | { status: 'ready'; ignored: VisibilityRule[]; hidden: VisibilityRule[] }
+  /** The saved rules couldn't be read: nothing is left out, none can change, nothing is briefed. */
+  | { status: 'unreadable' }
+
 /** One account's queue: what was read last, and how the latest refresh went. */
 export type AttentionSource = {
   account: GitHubAccount
@@ -224,6 +243,8 @@ export type AttentionSource = {
   incoming: IncomingOverview
   /** Set-aside items, by key. */
   triage: Record<string, AttentionTriage>
+  /** What the account's Attention leaves out: ignored items and hidden repositories. */
+  visibility: AttentionVisibility
 }
 
 export type AttentionView =
@@ -257,6 +278,25 @@ export type TriageResult =
    * gh isn't signed in to that account now, the pull request left its queue, or this machine's
    * saved GitHub or Tasks files can't be read: nothing was set aside.
    */
+  | { status: 'unavailable' }
+
+/**
+ * Leaves an item or a repository out of Attention for the account, or brings it back, on this
+ * machine only. `id` is GitHub's id as the window was shown it, under `key` or `repository`.
+ */
+export type VisibilityRequest = { account: GitHubAccount } & (
+  | { change: 'ignore'; key: string; id: string }
+  | { change: 'hide'; repository: string; id: string }
+  | { change: 'restore'; id: string }
+  | { change: 'show'; id: string }
+)
+
+export type VisibilityResult =
+  | { status: 'done'; visibility: AttentionVisibility }
+  /** What main read now isn't what the window showed under that name: nothing changed. */
+  | { status: 'changed' }
+  | { status: 'invalid'; message: string }
+  /** gh doesn't confirm that account now: nothing changed. */
   | { status: 'unavailable' }
 
 /**
@@ -362,7 +402,8 @@ export const GITHUB_ATTENTION_CHANNELS = {
   tracking: 'github-attention:tracking',
   issueDetails: 'github-attention:issue-details',
   authoredIssues: 'github-attention:authored-issues',
-  forgetAuthored: 'github-attention:forget-authored'
+  forgetAuthored: 'github-attention:forget-authored',
+  visibility: 'github-attention:visibility'
 } as const
 
 export type GitHubAttentionApi = {
@@ -374,6 +415,8 @@ export type GitHubAttentionApi = {
   triageAttention: (request: TriageRequest) => Promise<TriageResult>
   /** Tracks a repository for the account, stops or restores it; on this machine only. */
   changeTracking: (request: TrackingRequest) => Promise<TrackingResult>
+  /** Ignores an item or hides a repository from Attention, or brings it back; on this machine only. */
+  changeVisibility: (request: VisibilityRequest) => Promise<VisibilityResult>
   /**
    * Lists the account's own issues, or continues its latest listing; read from GitHub each time
    * and kept in main's memory only, never with the queue.

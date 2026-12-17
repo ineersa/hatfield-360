@@ -3,6 +3,8 @@ import { create } from 'zustand'
 import {
   attentionStale,
   authoredPrivacy,
+  type ConfirmedIdentity,
+  nextIdentity,
   type ItemFilter,
   keptScope,
   repositoryOf,
@@ -12,6 +14,7 @@ import {
 import type {
   AttentionGroup,
   AttentionItem,
+  AttentionSource,
   AttentionView,
   AuthoredListing,
   AuthoredResult,
@@ -20,7 +23,8 @@ import type {
   IssueDetailsResult,
   TrackingRequest,
   TrackingResult,
-  TriageAction
+  TriageAction,
+  VisibilityRequest
 } from '../../../shared/github-attention-api'
 import type { RepositoryHealthView } from '../../../shared/repository-health-api'
 import { confirmedView } from '../../../shared/repository-overview'
@@ -49,8 +53,31 @@ export type AuthoredRead = {
   problem: string | null
 }
 
-/** The last Reviewed or Snooze, which Undo takes back. */
-type TriageUndo = { account: GitHubAccount; key: string; title: string; done: string }
+/**
+ * The last change Undo takes back, for the account it was made for: a Reviewed or Snooze (its
+ * triage cleared), or an ignore, hide or restore (the request that reverses it).
+ */
+type AttentionUndo = {
+  account: GitHubAccount
+  /** The accounts' generation it was made under: another one has nothing to take back. */
+  generation: number
+  title: string
+  done: string
+  revert:
+    | { kind: 'triage'; key: string }
+    | { kind: 'visibility'; request: VisibilityRequest; focus: { key: string | null } | null }
+}
+
+/** What a visibility change says when it is done, what reverses it, and where focus goes. */
+export type VisibilityEffect = {
+  title: string
+  done: string
+  undo: VisibilityRequest | null
+  /** A row, or the list when null; focus stays where it is without one (in a dialog). */
+  focusAfter: { key: string | null } | null
+  /** Where a refusal shows: the queue's notice, or the Ignored and hidden list it came from. */
+  report: 'queue' | 'list'
+}
 
 type GitHubAttentionState = {
   /** What main read for the accounts gh confirmed; null until it answers for this opening. */
@@ -58,8 +85,15 @@ type GitHubAttentionState = {
   refreshing: boolean
   /** A call to main that failed, in the app's words; the last view stays. */
   error: string | null
-  /** Why the last Reviewed, Snooze or Undo didn't happen. */
+  /** Why the last Reviewed, Snooze, ignore, hide, restore or Undo didn't happen. */
   notice: string | null
+  /** A change is waiting for main to confirm the account: no other starts meanwhile. */
+  pending: boolean
+  /** The list of ignored items and hidden repositories is open. */
+  restoring: boolean
+  /** Why the list's last Restore didn't happen, shown in the list. */
+  restoreNotice: string | null
+  setRestoring: (restoring: boolean) => void
   destination: GitHubDestination
   /**
    * Manage repositories shows in the main area, over the destination, which Back shows again as it
@@ -102,8 +136,9 @@ type GitHubAttentionState = {
   generation: number
   selected: string | null
   expanded: string | null
-  collapsed: Record<QueueSection, boolean>
-  undo: TriageUndo | null
+  /** Sections the user opened or closed; the others are as {@link defaultCollapsed} has them. */
+  collapsed: Partial<Record<QueueSection, boolean>>
+  undo: AttentionUndo | null
   /** Where focus goes once the queue has rendered a change: a row, or the list when it's gone. */
   focus: { key: string | null } | null
   /** The time ages, groups and snoozes are judged at. */
@@ -130,7 +165,12 @@ type GitHubAttentionState = {
     action: TriageAction,
     focusAfter: string | null
   ) => Promise<void>
-  /** Takes the last Reviewed or Snooze back, focusing the row that came back. */
+  /**
+   * Ignores an item or hides a repository, or brings one back, for the account; then focuses
+   * `effect.focusAfter`. True when it was done.
+   */
+  changeVisibility: (request: VisibilityRequest, effect: VisibilityEffect) => Promise<boolean>
+  /** Takes the last change back, focusing what came back. */
   undoTriage: () => Promise<void>
   /** Focus moved as asked; the row it reached, if any, is the selected one. */
   focused: (key: string | null) => void
@@ -167,7 +207,8 @@ type GitHubAttentionState = {
   setSecurityQuery: (query: string) => void
   select: (key: string | null) => void
   setExpanded: (key: string | null) => void
-  toggleSection: (section: QueueSection) => void
+  /** The user opened or closed a section that was `shown` or not: their choice is kept. */
+  toggleSection: (section: QueueSection, shown: boolean) => void
   /**
    * Shows an item: its section open, the search cleared and every kind shown when they hide it,
    * expanded and focused.
@@ -183,6 +224,15 @@ type GitHubAttentionState = {
 export const showsAuthored = (
   state: Pick<GitHubAttentionState, 'filter' | 'security' | 'issues'>
 ): boolean => state.filter === 'issues' && !state.security && state.issues === 'authored'
+
+/**
+ * Whether the ordinary queue shows, where Ignore, Hide, their Undo and Ignored and hidden belong:
+ * Attention, not Security, Created by me or Manage repositories over it.
+ */
+export const showsOrdinaryQueue = (
+  state: Pick<GitHubAttentionState, 'destination' | 'filter' | 'security' | 'issues' | 'managing'>
+): boolean =>
+  state.destination === 'attention' && !state.security && !state.managing && !showsAuthored(state)
 
 /**
  * What Attention's Refresh does now, said the same in the header and the side panel: Created by
@@ -222,6 +272,17 @@ const trackingForgets: TrackingForget[] = []
 export function onTrackingAnswered(forget: TrackingForget): void {
   trackingForgets.push(forget)
 }
+
+/** The accounts the view confirms: a change asked for under another generation is dropped. */
+let identity: ConfirmedIdentity = { key: 'none', generation: 0 }
+/**
+ * What a change main confirmed made, by account, over views read before it (request ids up to
+ * `after`): their answers still apply, with this account's ignore rules or triage as changed.
+ */
+const newer = new Map<
+  string,
+  { after: number; patch: Partial<Pick<AttentionSource, 'visibility' | 'triage'>> }
+>()
 /** The last view {@link GitHubAttentionState.reconcile} made, so the same change reads main once. */
 let reconciled: string | null = null
 
@@ -242,6 +303,15 @@ let applied = 0
 /** Counts refreshes asked for: only the latest one's end clears `refreshing`. */
 let refreshes = 0
 
+/** Sections closed until the user opens them; Quiet opens of itself when nothing else shows. */
+export const defaultCollapsed: Record<QueueSection, boolean> = {
+  'needs-you': false,
+  waiting: false,
+  quiet: true,
+  uncertain: false,
+  'set-aside': true
+}
+
 const DONE: Record<Exclude<TriageAction, 'clear'>, string> = {
   reviewed: 'Marked reviewed',
   'snooze-tomorrow': 'Snoozed until tomorrow',
@@ -250,6 +320,20 @@ const DONE: Record<Exclude<TriageAction, 'clear'>, string> = {
 
 const sameAccount = (a: GitHubAccount, b: GitHubAccount): boolean =>
   a.host === b.host && a.login === b.login
+
+const accountKey = (account: GitHubAccount): string => `${account.host} ${account.login}`
+
+/** A view read before a change, with what the change made for its account. */
+function withNewer(view: AttentionView, id: number): AttentionView {
+  if (view.status !== 'ready' || newer.size === 0) return view
+  const sources = view.sources.map((source) => {
+    const change = newer.get(accountKey(source.account))
+    return change !== undefined && id <= change.after ? { ...source, ...change.patch } : source
+  })
+  // A view read after a change holds it already.
+  for (const [key, change] of newer) if (change.after < id) newer.delete(key)
+  return { ...view, sources }
+}
 
 const stale = (view: AttentionView, now: number): boolean =>
   view.status === 'ready' && attentionStale(view.sources, now)
@@ -424,6 +508,11 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       key !== null &&
       (sources.some((source) => source.items.some((item) => item.key === key)) ||
         kept.some(([, each]) => each.listing?.items.some((item) => item.key === key) === true))
+    const before = identity.generation
+    identity = nextIdentity(identity, view)
+    // Other accounts, or the same ones confirmed again: nothing asked for before applies to them.
+    const confirmedAgain = identity.generation !== before
+    if (confirmedAgain) newer.clear()
     const repositories = ordinaryRepositories(view)
     const { scopeBefore, authoredViewers, authoredQuery } = get()
     // Created by me's search and narrowing: under the exact same verified accounts only.
@@ -458,9 +547,14 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
           ? manageTarget
           : null,
       undo:
-        undo !== null && sources.some((source) => sameAccount(source.account, undo.account))
+        undo !== null &&
+        !confirmedAgain &&
+        sources.some((source) => sameAccount(source.account, undo.account))
           ? undo
           : null,
+      ...(confirmedAgain
+        ? { pending: false, notice: null, restoring: false, restoreNotice: null, focus: null }
+        : {}),
       // What was read may have changed, or be another account's: an expanded issue reads its
       // details again, and answers to reads under way are dropped.
       details: {},
@@ -481,7 +575,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       const view = await call()
       if (opened !== session || id < applied) return
       applied = id
-      apply(view)
+      apply(withNewer(view, id))
     } catch {
       // Main's message isn't shown: it could quote anything it read.
       if (opened === session && id >= applied) set({ error: 'The pull requests couldn’t be read.' })
@@ -522,13 +616,11 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     generation: 0,
     selected: null,
     expanded: null,
-    collapsed: {
-      'needs-you': false,
-      waiting: false,
-      quiet: true,
-      uncertain: false,
-      'set-aside': true
-    },
+    pending: false,
+    restoring: false,
+    restoreNotice: null,
+    setRestoring: (restoring) => set({ restoring, restoreNotice: null }),
+    collapsed: {},
     undo: null,
     focus: null,
     now: Date.now(),
@@ -539,6 +631,8 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     },
     close: () => {
       session++
+      identity = { key: 'closed', generation: identity.generation + 1 }
+      newer.clear()
       // Created by me's private search, rows and scope go first; the scope it gives back is the
       // one judged next.
       const left = leftAuthored()
@@ -552,6 +646,9 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
         refreshing: false,
         error: null,
         notice: null,
+        pending: false,
+        restoring: false,
+        restoreNotice: null,
         selected: null,
         expanded: null,
         undo: null,
@@ -596,8 +693,11 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       }
     },
     triage: async (account, item, action, focusAfter) => {
-      const opened = session
+      // One change at a time: another waits until main has answered this one.
+      if (get().pending) return
+      const { generation } = identity
       const { key, title } = item
+      set({ pending: true })
       let result
       try {
         result = await window.desktop.triageAttention({
@@ -607,53 +707,146 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
           seen: action === 'clear' ? null : item.marks
         })
       } catch {
-        if (opened === session)
+        if (generation === identity.generation)
           set({
+            pending: false,
             error:
               action === 'clear'
                 ? 'The pull request couldn’t be returned to the queue.'
-                : 'The pull request couldn’t be set aside.'
+                : 'The pull request couldn’t be set aside.',
+            focus: { key }
           })
         return
       }
+      // An answer for accounts the view no longer confirms as they were is dropped, title and all.
       const { view } = get()
-      // An answer for an account the view no longer shows is dropped, and its title with it.
-      if (
-        opened !== session ||
-        view?.status !== 'ready' ||
-        !view.sources.some((source) => sameAccount(source.account, account))
-      )
-        return
+      if (generation !== identity.generation || view?.status !== 'ready') return
       if (result.status !== 'done') {
         set({
+          pending: false,
           notice:
             result.status === 'changed'
               ? `“${title}” has news since it was shown, so nothing changed; it shows as it is now.`
-              : 'gh isn’t signed in to that account now, or the pull request left the queue; nothing changed.'
+              : 'gh isn’t signed in to that account now, or the pull request left the queue; nothing changed.',
+          focus: { key }
         })
         void readAgain()
         return
       }
+      newer.set(accountKey(account), {
+        after: issued,
+        patch: { ...newer.get(accountKey(account))?.patch, triage: result.triage }
+      })
       const sources = view.sources.map((source) =>
         sameAccount(source.account, account) ? { ...source, triage: result.triage } : source
       )
       set({
+        pending: false,
         view: { ...view, sources },
         now: Date.now(),
         error: null,
         notice: null,
         expanded: get().expanded === key ? null : get().expanded,
-        undo: action === 'clear' ? null : { account, key, title, done: DONE[action] },
+        undo:
+          action === 'clear'
+            ? null
+            : { account, generation, title, done: DONE[action], revert: { kind: 'triage', key } },
         focus: { key: focusAfter }
       })
     },
+    changeVisibility: async (change, effect) => {
+      if (get().pending) return false
+      const { generation } = identity
+      const { account } = change
+      // Nothing changed: focus stays on an item that is still there, else goes where asked.
+      const unchanged =
+        effect.focusAfter !== null && change.change === 'ignore'
+          ? { key: change.key }
+          : effect.focusAfter
+      /** A refusal, where the user asked: the queue, or the list open over it. */
+      const refused = (message: string): void =>
+        set(
+          effect.report === 'list'
+            ? { pending: false, restoreNotice: message }
+            : { pending: false, notice: message, focus: unchanged }
+        )
+      set({ pending: true, restoreNotice: null })
+      let result
+      try {
+        result = await window.desktop.changeVisibility(change)
+      } catch {
+        if (generation === identity.generation) refused('Attention couldn’t be changed.')
+        return false
+      }
+      const { view } = get()
+      // An answer for accounts the view no longer confirms as they were is dropped, labels and all.
+      if (generation !== identity.generation || view?.status !== 'ready') return false
+      if (result.status !== 'done') {
+        refused(
+          result.status === 'invalid'
+            ? result.message
+            : result.status === 'changed'
+              ? 'What GitHub listed under that name changed since it was shown, or was read before this version of the app; nothing changed. Refresh, then try again.'
+              : 'gh isn’t signed in to that account now; nothing changed.'
+        )
+        void readAgain()
+        return false
+      }
+      // Views read before this change still apply, with its rules for this account.
+      newer.set(accountKey(account), {
+        after: issued,
+        patch: { ...newer.get(accountKey(account))?.patch, visibility: result.visibility }
+      })
+      const sources = view.sources.map((source) =>
+        sameAccount(source.account, account) ? { ...source, visibility: result.visibility } : source
+      )
+      const { undo } = effect
+      set({
+        pending: false,
+        view: { ...view, sources },
+        now: Date.now(),
+        error: null,
+        notice: null,
+        restoreNotice: null,
+        undo:
+          undo === null
+            ? null
+            : {
+                account,
+                generation,
+                title: effect.title,
+                done: effect.done,
+                revert: {
+                  kind: 'visibility',
+                  request: undo,
+                  // Back where the change was made: the row that comes back, else the list.
+                  focus: { key: change.change === 'ignore' ? change.key : null }
+                }
+              },
+        focus: effect.focusAfter
+      })
+      return true
+    },
     undoTriage: async () => {
-      const { undo, view } = get()
-      if (undo === null || view?.status !== 'ready') return
-      const item = view.sources
-        .find((source) => sameAccount(source.account, undo.account))
-        ?.items.find((each) => each.key === undo.key)
-      if (item !== undefined) await get().triage(undo.account, item, 'clear', undo.key)
+      const { undo, view, pending } = get()
+      if (undo === null || view?.status !== 'ready' || pending) return
+      if (undo.generation !== identity.generation) return
+      const source = view.sources.find((each) => sameAccount(each.account, undo.account))
+      if (source === undefined) return
+      const { revert } = undo
+      if (revert.kind === 'visibility') {
+        // Taking it back leaves nothing to take back in turn.
+        await get().changeVisibility(revert.request, {
+          title: undo.title,
+          done: 'Undone',
+          undo: null,
+          focusAfter: revert.focus,
+          report: 'queue'
+        })
+        return
+      }
+      const item = source.items.find((each) => each.key === revert.key)
+      if (item !== undefined) await get().triage(undo.account, item, 'clear', revert.key)
     },
     focused: (key) => set({ focus: null, ...(key === null ? {} : { selected: key }) }),
     readDetails: async (account, key) => {
@@ -697,7 +890,12 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       return result
     },
     setManaging: (managing, target) => {
-      set({ managing, manageTarget: managing ? (target ?? null) : null })
+      // Ignored and hidden closes with nothing to return to: Manage takes the main area.
+      set({
+        managing,
+        manageTarget: managing ? (target ?? null) : null,
+        ...(managing ? { restoring: false, restoreNotice: null } : {})
+      })
       // Back to Created by me: an account confirmed meanwhile is listed, nothing else read again.
       const { view } = get()
       if (!managing && authoredShows() && view?.status === 'ready')
@@ -802,10 +1000,8 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     setSecurityQuery: (securityQuery) => set({ securityQuery }),
     select: (key) => set({ selected: key }),
     setExpanded: (key) => set({ expanded: key, ...(key === null ? {} : { selected: key }) }),
-    toggleSection: (section) =>
-      set((state) => ({
-        collapsed: { ...state.collapsed, [section]: !state.collapsed[section] }
-      })),
+    toggleSection: (section, shown) =>
+      set((state) => ({ collapsed: { ...state.collapsed, [section]: shown } })),
     reveal: (key, section, { clearQuery, showAll }) =>
       set((state) => ({
         ...leftAuthored(),

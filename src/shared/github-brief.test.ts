@@ -24,6 +24,8 @@ const pr = (
   repository = 'acme/widgets'
 ): PullRequestItem => ({
   key: `github.com/${repository}#${number}`,
+  id: null,
+  repositoryId: null,
   kind: 'pull-request',
   host: 'github.com',
   repository,
@@ -47,6 +49,8 @@ const pr = (
 
 const issue = (number: number, changes: Partial<IssueItem> = {}): IssueItem => ({
   key: `github.com/acme/widgets#${number}`,
+  id: null,
+  repositoryId: null,
   kind: 'issue',
   host: 'github.com',
   repository: 'acme/widgets',
@@ -86,6 +90,7 @@ const source = (
     stopped: [],
     repositories: []
   },
+  visibility: { status: 'ready', ignored: [], hidden: [] },
   ...changes
 })
 

@@ -556,3 +556,33 @@ describe('confirmedAccounts', () => {
     expect(confirmedAccounts('not json')).toHaveProperty('failed')
   })
 })
+
+const withIds = (ids: { id?: unknown; repositoryId?: unknown }) => ({
+  ...pullRequest({}),
+  ...('id' in ids ? { id: ids.id } : {}),
+  repository: {
+    nameWithOwner: 'acme/widgets',
+    ...('repositoryId' in ids ? { id: ids.repositoryId } : {})
+  }
+})
+/** The one item of a page as it is kept and read back. */
+const readKept = (node: unknown) => {
+  const kept = keptPage(page([node]))
+  if (kept === null) throw new Error('Not kept')
+  return attentionItems([kept], account)?.items[0]
+}
+
+describe('GitHub’s ids of a pull request and its repository', () => {
+  it('are kept with the page and read back', () => {
+    const item = readKept(withIds({ id: 'PR_kwDOAAbc', repositoryId: 'R_kgDOAAbc' }))
+    expect(item).toMatchObject({ id: 'PR_kwDOAAbc', repositoryId: 'R_kgDOAAbc' })
+  })
+
+  it('are none in a page kept before they were read, or when shaped like a credential', () => {
+    expect(readKept(withIds({}))).toMatchObject({ id: null, repositoryId: null })
+    expect(readKept(withIds({ id: TOKEN, repositoryId: TOKEN }))).toMatchObject({
+      id: null,
+      repositoryId: null
+    })
+  })
+})

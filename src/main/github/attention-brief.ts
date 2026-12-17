@@ -222,10 +222,14 @@ export function briefPoints(reply: string, items: readonly BriefItem[]): BriefPo
   return points.length > 0 ? points : null
 }
 
+const UNRESOLVED =
+  'The items under Needs you were read before this version of the app, so whether you ignored or hid them can’t be checked. Nothing was sent. Refresh, then brief again.'
+
 /**
  * What a brief of `request` would send from the queue main read, or `changed` when that queue isn't
  * the one the window showed (`request.basis`): another account, another read, other items or
  * another scope, filter or search. The window's basis is only compared, never used to pick items.
+ * When which items the user left out of Attention can't be told, nothing is briefed.
  */
 export function briefSnapshot(
   sources: readonly AttentionSource[],
@@ -235,15 +239,23 @@ export function briefSnapshot(
 ):
   | { status: 'changed' }
   | { status: 'empty' }
+  | { status: 'unavailable'; message: string }
   | {
       status: 'ready'
       items: BriefItem[]
       omitted: number
       unconfirmed: number
+      unresolved: number
       readAt: string
       basis: string
     } {
-  const { entries, omitted, unconfirmed } = briefEntries(
+  if (sources.some((source) => source.visibility.status !== 'ready'))
+    return {
+      status: 'unavailable',
+      message:
+        'The saved list of ignored items and hidden repositories can’t be read, so nothing was sent.'
+    }
+  const { entries, omitted, unconfirmed, unresolved } = briefEntries(
     sources,
     request,
     workspaceRepositories,
@@ -252,6 +264,7 @@ export function briefSnapshot(
   const basis = briefBasis(sources, entries)
   if (basis !== request.basis) return { status: 'changed' }
   const items = briefItems(entries)
+  if (items.length === 0 && unresolved > 0) return { status: 'unavailable', message: UNRESOLVED }
   if (items.length === 0) return { status: 'empty' }
   // When each briefed item was read: pull requests and issues are read apart.
   const readTimes = entries.flatMap(({ account, item }) => {
@@ -260,7 +273,7 @@ export function briefSnapshot(
     return typeof readAt === 'string' ? [readAt] : []
   })
   const readAt = readTimes.toSorted()[0] ?? ''
-  return { status: 'ready', items, omitted, unconfirmed, readAt, basis }
+  return { status: 'ready', items, omitted, unconfirmed, unresolved, readAt, basis }
 }
 
 /**

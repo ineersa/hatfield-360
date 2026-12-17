@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { AttentionSource } from '../../../shared/github-attention-api'
 import type { RepositoryHealthSource } from '../../../shared/repository-health-api'
-import { attentionRefresh, useGitHubAttentionStore } from './github-attention-store'
+import {
+  attentionRefresh,
+  showsOrdinaryQueue,
+  useGitHubAttentionStore
+} from './github-attention-store'
 
 const store = useGitHubAttentionStore.getState
 const sample = { kind: 'repository', repository: 'github.com/example/sample' } as const
@@ -92,7 +96,8 @@ const source = (account: { host: string; login: string }): AttentionSource => ({
     stopped: [],
     repositories: []
   },
-  triage: {}
+  triage: {},
+  visibility: { status: 'ready', ignored: [], hidden: [] }
 })
 const health = (account: { host: string; login: string }): RepositoryHealthSource => ({
   account,
@@ -128,6 +133,43 @@ describe('the repository Manage repositories was opened for', () => {
     both()
     store().reconcile({ status: 'signed-out' })
     expect(store().manageTarget).toBeNull()
+    store().close()
+  })
+})
+
+describe('where Ignore, Hide and Ignored and hidden are offered', () => {
+  const ordinary = {
+    destination: 'attention',
+    filter: 'all',
+    security: false,
+    issues: 'incoming',
+    managing: false
+  } as const
+
+  it('is the ordinary queue only: not Repositories, Security, Created by me or Manage over it', () => {
+    expect(showsOrdinaryQueue(ordinary)).toBe(true)
+    expect(showsOrdinaryQueue({ ...ordinary, filter: 'issues' })).toBe(true)
+    for (const elsewhere of [
+      { ...ordinary, destination: 'repositories' },
+      { ...ordinary, security: true },
+      { ...ordinary, filter: 'issues', issues: 'authored' },
+      { ...ordinary, managing: true }
+    ] as const)
+      expect(showsOrdinaryQueue(elsewhere)).toBe(false)
+  })
+
+  it('follows the store as Security and Manage open and close', () => {
+    store().open()
+    store().setDestination('attention')
+    expect(showsOrdinaryQueue(store())).toBe(true)
+    store().setSecurity()
+    expect(showsOrdinaryQueue(store())).toBe(false)
+    store().setFilter('all')
+    expect(showsOrdinaryQueue(store())).toBe(true)
+    store().setManaging(true)
+    expect(showsOrdinaryQueue(store())).toBe(false)
+    store().setManaging(false)
+    expect(showsOrdinaryQueue(store())).toBe(true)
     store().close()
   })
 })

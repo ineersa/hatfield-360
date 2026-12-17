@@ -35,6 +35,8 @@ const entry = (number: number, changes: Partial<PullRequestItem> = {}): QueueEnt
   account,
   item: {
     key: `github.com/acme/widgets#${number}`,
+    id: null,
+    repositoryId: null,
     kind: 'pull-request',
     host: 'github.com',
     repository: 'acme/widgets',
@@ -183,6 +185,8 @@ describe('briefItems of an issue', () => {
         account,
         item: {
           key: 'github.com/acme/widgets#12',
+          id: null,
+          repositoryId: null,
           kind: 'issue',
           host: 'github.com',
           repository: 'acme/widgets',
@@ -393,7 +397,8 @@ const source = (owner: GitHubAccount, items: PullRequestItem[]): AttentionSource
     ownedTotal: 0,
     stopped: [],
     repositories: []
-  }
+  },
+  visibility: { status: 'ready', ignored: [], hidden: [] }
 })
 const pr = (number: number, repository = 'acme/widgets'): PullRequestItem => {
   const { item } = entry(number, {
@@ -404,6 +409,12 @@ const pr = (number: number, repository = 'acme/widgets'): PullRequestItem => {
   if (item.kind !== 'pull-request') throw new Error('Not a pull request')
   return item
 }
+/** A pull request read with GitHub's ids. */
+const withIds = (number: number, repository: string): PullRequestItem => ({
+  ...pr(number, repository),
+  id: `PR_n${number}`,
+  repositoryId: `R_${repository.replace('/', '_')}`
+})
 const keys = (taken: ReturnType<typeof briefSnapshot>) =>
   taken.status === 'ready' ? taken.items.map((item) => item.key) : taken.status
 
@@ -464,5 +475,60 @@ describe('briefSnapshot', () => {
     expect(
       briefSnapshot(visible, [], { ...ALL, filter: 'issues', basis: shown(visible).basis }, NOW)
     ).toEqual({ status: 'changed' })
+  })
+  it('never briefs an item ignored or of a hidden repository, nor anything when the rules can’t be read', () => {
+    const items = [withIds(1, 'acme/widgets'), withIds(2, 'acme/widgets'), withIds(3, 'acme/gears')]
+    const before = [source(account, items)]
+    const after = [
+      {
+        ...source(account, items),
+        visibility: {
+          status: 'ready' as const,
+          ignored: [{ id: 'PR_n1', name: 'acme/widgets#1' }],
+          hidden: [{ id: 'R_acme_gears', name: 'acme/gears' }]
+        }
+      }
+    ]
+    expect(keys(briefSnapshot(after, [], shown(after), NOW))).toEqual(['github.com/acme/widgets#2'])
+    // Ignored after the window showed it: the brief it asked for is out of date.
+    expect(briefSnapshot(after, [], shown(before), NOW)).toEqual({ status: 'changed' })
+    const unreadable = [
+      { ...source(account, items), visibility: { status: 'unreadable' as const } }
+    ]
+    expect(briefSnapshot(unreadable, [], shown(unreadable), NOW).status).toBe('unavailable')
+  })
+
+  it('never briefs an item read without the id a saved rule matches by, even under the hidden name, and says so', () => {
+    const legacy = pr(1, 'acme/gears')
+    const hiding = {
+      status: 'ready' as const,
+      ignored: [],
+      hidden: [{ id: 'R_acme_gears', name: 'acme/gears' }]
+    }
+    const mixed = [{ ...source(account, [legacy, withIds(2, 'acme/widgets')]), visibility: hiding }]
+    const taken = briefSnapshot(mixed, [], shown(mixed), NOW)
+    expect(keys(taken)).toEqual(['github.com/acme/widgets#2'])
+    expect(taken).toMatchObject({ unresolved: 1 })
+    // Nothing else to send: refused, with Refresh as the way out, rather than an empty brief.
+    const only = [{ ...source(account, [legacy]), visibility: hiding }]
+    expect(briefSnapshot(only, [], shown(only), NOW)).toMatchObject({ status: 'unavailable' })
+    // An ignore rule needs the item's own id; a repository rule, its repository's.
+    const ignoring = {
+      status: 'ready' as const,
+      ignored: [{ id: 'PR_n9', name: 'acme/widgets#9' }],
+      hidden: []
+    }
+    const halfRead = { ...withIds(3, 'acme/widgets'), repositoryId: null }
+    const partly = [{ ...source(account, [legacy, halfRead]), visibility: ignoring }]
+    expect(keys(briefSnapshot(partly, [], shown(partly), NOW))).toEqual([
+      'github.com/acme/widgets#3'
+    ])
+  })
+
+  it('briefs items read without ids as before while no rule is saved', () => {
+    const sources = [source(account, [pr(1), pr(2, 'acme/gears')])]
+    const taken = briefSnapshot(sources, [], shown(sources), NOW)
+    expect(keys(taken)).toHaveLength(2)
+    expect(taken).toMatchObject({ unresolved: 0 })
   })
 })

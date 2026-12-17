@@ -17,6 +17,7 @@ import { agoText } from '@/lib/elapsed-time'
 import { refreshAttention } from '@/state/dependabot-store'
 import {
   attentionRefresh,
+  defaultCollapsed,
   type QueueSection,
   useAttentionView,
   useGitHubAttentionStore
@@ -24,12 +25,16 @@ import {
 import { useGitHubBriefStore } from '@/state/github-brief-store'
 import {
   counted,
+  hiddenRepositoryId,
   type ItemFilter,
   queueGroups,
   type QueueEntry,
   type QueueGroups,
   repositoryIdentity,
-  repositoryOf
+  repositoryOf,
+  type QueueScope,
+  repositoryIdOf,
+  shownItems
 } from '../../../../shared/github-attention'
 import { AUTHORED_LIMIT, type AttentionSource } from '../../../../shared/github-attention-api'
 import { briefBasis, briefEntries } from '../../../../shared/github-brief'
@@ -39,6 +44,7 @@ import { AuthoredIssues } from './AuthoredIssues'
 import { Notice } from './Notice'
 import { keyKeptByControl } from './row-list-keys'
 import { DependabotSection } from './DependabotSection'
+import { HiddenFromAttentionDialog, openHiddenFromAttention } from './HiddenFromAttentionDialog'
 
 const SECTIONS: { section: QueueSection; title: string }[] = [
   { section: 'needs-you', title: 'Needs you' },
@@ -382,6 +388,61 @@ function IssuesBar({
 }
 
 /**
+ * A repository scope hidden from Attention (picked before it was hidden, or from Repositories):
+ * what that means, and the way back.
+ */
+function HiddenScope({
+  scope,
+  sources
+}: {
+  scope: QueueScope
+  sources: readonly AttentionSource[]
+}): React.JSX.Element | null {
+  const pending = useGitHubAttentionStore((state) => state.pending)
+  if (scope.kind !== 'repository') return null
+  const host = scope.repository.slice(0, scope.repository.indexOf('/'))
+  const name = scope.repository.slice(host.length + 1)
+  // One account per host: the one gh confirms there.
+  const source = sources.find((each) => each.account.host === host)
+  const id = source === undefined ? null : hiddenRepositoryId(source, name)
+  if (source === undefined || id === null) return null
+  const { account } = source
+  const listed = repositoryIdOf(source, name)
+  return (
+    <Notice tone="info">
+      <p>
+        {name} is hidden from Attention: its pull requests and issues don’t show or count here.
+        Hiding it changes nothing in what is tracked; Security and Repositories show it as before.
+      </p>
+      <Button
+        size="sm"
+        variant="outline"
+        className="self-start"
+        disabled={pending}
+        onClick={() =>
+          void useGitHubAttentionStore.getState().changeVisibility(
+            { account, change: 'show', id },
+            {
+              title: name,
+              done: 'Shown in Attention',
+              // Hidden again only as it is listed now, under the same id.
+              undo:
+                listed?.id === id
+                  ? { account, change: 'hide', repository: listed.repository, id }
+                  : null,
+              focusAfter: { key: null },
+              report: 'queue'
+            }
+          )
+        }
+      >
+        Show in Attention
+      </Button>
+    </Notice>
+  )
+}
+
+/**
  * The GitHub view's main area: the signed-in user's open pull requests, grouped by who has to act,
  * most pressing first. Rows expand in place; Reviewed and Snooze set one aside on this machine.
  */
@@ -406,6 +467,7 @@ export function AttentionQueue(): React.JSX.Element {
   const collapsed = useGitHubAttentionStore((state) => state.collapsed)
   const undo = useGitHubAttentionStore((state) => state.undo)
   const notice = useGitHubAttentionStore((state) => state.notice)
+  const pending = useGitHubAttentionStore((state) => state.pending)
   const focus = useGitHubAttentionStore((state) => state.focus)
   const now = useGitHubAttentionStore((state) => state.now)
   const store = useGitHubAttentionStore.getState
@@ -429,18 +491,29 @@ export function AttentionQueue(): React.JSX.Element {
   const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
   const groups = queueGroups(sources, scope, filter, query, workspace, now)
   const searching = query.trim() !== ''
-  const open = (section: QueueSection): boolean => searching || !collapsed[section]
+  // A scope with nothing but Quiet items shows them at once, unless the user closed Quiet.
+  const onlyQuiet =
+    groups.quiet.length > 0 &&
+    groups['needs-you'].length === 0 &&
+    groups.waiting.length === 0 &&
+    groups.uncertain.length === 0
+  const open = (section: QueueSection): boolean =>
+    searching ||
+    !(collapsed[section] ?? (section === 'quiet' ? !onlyQuiet : defaultCollapsed[section]))
   // The rows on screen, in order, for the arrow keys.
   const visible: QueueEntry[] = SECTIONS.flatMap(({ section }) =>
     open(section) ? groups[section] : []
   )
   const shownCount = SECTIONS.reduce((sum, { section }) => sum + groups[section].length, 0)
-  const everyItem = sources.reduce(
-    (sum, source) =>
+  const ofFilter = (items: readonly { kind: string }[]): number =>
+    items.filter((item) => filter === 'all' || (filter === 'issues') === (item.kind === 'issue'))
+      .length
+  const everyItem = sources.reduce((sum, source) => sum + ofFilter(shownItems(source)), 0)
+  const unreadableRules = sources.some((source) => source.visibility.status !== 'ready')
+  const rules = sources.reduce(
+    (sum, { visibility }) =>
       sum +
-      source.items.filter(
-        (item) => filter === 'all' || (filter === 'issues') === (item.kind === 'issue')
-      ).length,
+      (visibility.status === 'ready' ? visibility.ignored.length + visibility.hidden.length : 0),
     0
   )
   const things =
@@ -679,11 +752,26 @@ export function AttentionQueue(): React.JSX.Element {
                 now={now}
               />
             ))}
+            {unreadableRules ? (
+              <Notice tone="warning">
+                <p>
+                  The saved list of ignored items and hidden repositories can’t be read, so
+                  everything shows, nothing can be ignored or hidden, and Brief me sends nothing. It
+                  is github-attention-visibility.json in the app’s data folder.
+                </p>
+              </Notice>
+            ) : null}
+            <HiddenScope scope={scope} sources={sources} />
             {notice === null ? null : (
               <Notice tone="info">
                 <p>{notice}</p>
               </Notice>
             )}
+            {pending ? (
+              <p role="status" className="type-hint flex items-center gap-1.5">
+                <Spinner className="size-3.5" aria-hidden /> Checking the gh account…
+              </p>
+            ) : null}
             {undo === null ? null : (
               <div
                 role="status"
@@ -692,7 +780,12 @@ export function AttentionQueue(): React.JSX.Element {
                 <p className="min-w-0 flex-1 truncate">
                   {undo.done}: {undo.title}
                 </p>
-                <Button size="xs" variant="outline" onClick={() => void store().undoTriage()}>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() => void store().undoTriage()}
+                >
                   Undo
                 </Button>
               </div>
@@ -710,6 +803,10 @@ export function AttentionQueue(): React.JSX.Element {
                       : scope.kind === 'workspace'
                         ? `No ${things} in this workspace’s repositories.`
                         : `No ${things} here.`}
+                {/* Never counted: a count here would tell what a search or scope matches among them. */}
+                {rules > 0 && !neverRead
+                  ? ' Ignored items and hidden repositories don’t show here.'
+                  : ''}
               </p>
             ) : null}
             {view?.status === 'ready' && shownCount === 0 && filter === 'issues' && !neverRead ? (
@@ -741,7 +838,7 @@ export function AttentionQueue(): React.JSX.Element {
                         type="button"
                         aria-expanded={shown}
                         disabled={searching}
-                        onClick={() => store().toggleSection(section)}
+                        onClick={() => store().toggleSection(section, shown)}
                         className="type-section-title flex items-center gap-1.5 rounded-component py-1 pr-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                       >
                         <Chevron
@@ -781,6 +878,23 @@ export function AttentionQueue(): React.JSX.Element {
                             onToggle={() =>
                               store().setExpanded(expanded === item.key ? null : item.key)
                             }
+                            pending={pending}
+                            onIgnore={() => {
+                              const { id } = item
+                              if (id === null) return
+                              const at = visible.findIndex((entry) => entry.item.key === item.key)
+                              const near = visible[at + 1] ?? visible[at - 1]
+                              void store().changeVisibility(
+                                { account, change: 'ignore', key: item.key, id },
+                                {
+                                  title: item.title,
+                                  done: 'Ignored',
+                                  undo: { account, change: 'restore', id },
+                                  focusAfter: { key: near?.item.key ?? null },
+                                  report: 'queue'
+                                }
+                              )
+                            }}
                             onTriage={(action) => {
                               // Focus stays in the list: on the row that came back, else the next row,
                               // else the one before, else the list itself.
@@ -802,9 +916,20 @@ export function AttentionQueue(): React.JSX.Element {
                 </Fragment>
               )
             })}
+            {rules > 0 ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                className="self-start"
+                onClick={openHiddenFromAttention}
+              >
+                {`Ignored and hidden (${rules})…`}
+              </Button>
+            ) : null}
           </>
         )}
       </div>
+      <HiddenFromAttentionDialog sources={sources} returnFocus={() => list.current?.focus()} />
     </div>
   )
 }
