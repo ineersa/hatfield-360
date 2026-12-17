@@ -54,7 +54,7 @@ How the rules reach Phpactor:
 
 The index is the app's own. It lives in `language-servers/phpactor/<hash>` in the app's data folder, with one folder per project root and set of exclusions. Phpactor never removes what an index already holds, so when the rules or your excluded folders change, the next start builds a fresh index instead of reusing one that still lists files now left out. Phpactor's own index in `~/.cache/phpactor` and any other editor's index are left untouched. Index folders for rule sets no longer in use stay until you delete them.
 
-Phpactor itself still indexes a file you save, even in an excluded folder; that file stays in the index until its rules change.
+Phpactor indexes any document an editor reports as saved over the language-server protocol (`textDocument/didSave`) without checking its exclusions. A file reported that way from an excluded folder stays in the index, even across restarts, until the rules change. Saving in the app (Ctrl+S / Cmd+S) doesn't do this: it writes the file to disk and doesn't put an ignored file back in the index, as checked by hand with a real Phpactor.
 
 ## Limits of what is tested
 

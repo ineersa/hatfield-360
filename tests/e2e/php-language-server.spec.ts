@@ -81,6 +81,17 @@ test('the PHP server is Intelephense until Phpactor is chosen by keyboard, which
       await openSettings(page)
       await expect(choice(page, 'Phpactor')).toBeChecked()
       await expect(phpRow(page)).toContainText(PHPACTOR_MISSING)
+
+      // Searching Settings for Phpactor, or its setting's key, finds the PHP row and nothing else.
+      const gpu = page.getByRole('checkbox', { name: 'Terminal GPU rendering' })
+      const search = page.getByRole('searchbox', { name: 'Search settings' })
+      for (const query of ['phpactor', 'languageServers.php.server']) {
+        await search.fill(query)
+        await expect(choice(page, 'Phpactor')).toBeVisible()
+        await expect(gpu).toBeHidden()
+      }
+      await search.press('Escape')
+      await expect(search).toHaveValue('')
       await phpRow(page).getByRole('button', { name: 'Reset PHP server' }).click()
       await expect(choice(page, 'Intelephense')).toBeChecked()
       expect(await savedSettings(userData)).not.toHaveProperty('languageServers.php.server')
