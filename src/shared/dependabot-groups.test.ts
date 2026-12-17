@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import type { DependabotAlert, DependabotSnooze, DependabotSource } from './dependabot-api'
+import type {
+  DependabotAlert,
+  DependabotCoverage,
+  DependabotSnooze,
+  DependabotSource
+} from './dependabot-api'
+import type { QueueScope } from './github-attention'
 import type { AttentionSource } from './github-attention-api'
 import {
   catchUpDue,
   confirmedZero,
+  coverageTally,
   dependabotGroups,
+  dependabotPhase,
   livePackages,
   liveUndo,
   packageId,
@@ -393,5 +401,204 @@ describe('catch-up after unpinning and pinning again', () => {
       true
     )
     expect(catchUpDue([unread], kept)).toEqual(['github.com ada acme/gears'])
+  })
+})
+
+/** The queue after its first listing of the account's owned repositories (made-up names). */
+const discovered = (
+  login: string,
+  owned: string[],
+  fields: { pins?: string[]; archived?: string[]; ownedTotal?: number } = {}
+): AttentionSource => {
+  const base = queue(login, fields.pins ?? [], [
+    ...owned.map((repository) => ({ repository, archived: false })),
+    ...(fields.archived ?? []).map((repository) => ({ repository, archived: true }))
+  ])
+  return {
+    ...base,
+    incoming: {
+      ...base.incoming,
+      syncedAt: '2026-12-15T11:58:00.000Z',
+      ownedTotal: fields.ownedTotal ?? base.incoming.ownedTotal
+    }
+  }
+}
+const read = (
+  repositories: { repository: string; coverage: DependabotCoverage }[]
+): DependabotSource => ({
+  ...source([]),
+  repositories: repositories.map(({ repository, coverage }) => ({
+    repository,
+    coverage,
+    total: coverage === 'checked' ? 0 : null,
+    alerts: []
+  }))
+})
+const WORKSPACE = ['github.com/ada/tool']
+const inScope = (
+  sources: DependabotSource[],
+  attention: AttentionSource[],
+  scope: QueueScope = ALL
+) => dependabotGroups(visibleDependabot(sources, attention), scope, '', WORKSPACE, NOW)
+
+const phase = (
+  groups: ReturnType<typeof inScope>,
+  attention: AttentionSource[],
+  queueRefreshing: boolean,
+  busy: boolean,
+  scope: QueueScope = ALL
+) => dependabotPhase(groups, attention, scope, WORKSPACE, queueRefreshing, busy)
+
+const one = (repository: string): QueueScope => ({
+  kind: 'repository',
+  repository: `github.com/${repository}`
+})
+
+describe('what the scope’s coverage can say', () => {
+  it('tells first discovery, reading newly found repositories and a finished read apart', () => {
+    // A cold open: the first read found no targets yet, but it has a time.
+    const empty = read([])
+    const finding = [queue('ada', [], [])]
+    expect(phase(inScope([empty], finding), finding, true, false)).toEqual({
+      phase: 'discovering',
+      unanswered: 0,
+      listing: 'running',
+      archived: 0
+    })
+    // Discovery listed two: the earlier empty read is no answer for them, while main is asked again.
+    const found = [discovered('ada', ['ada/tool', 'ada/lib'])]
+    expect(phase(inScope([empty], found), found, false, true)).toMatchObject({
+      phase: 'reading',
+      unanswered: 2,
+      listing: 'done'
+    })
+    // Nothing asked of main any more: still not read, never none tracked.
+    expect(phase(inScope([empty], found), found, false, false)).toMatchObject({
+      phase: 'read',
+      unanswered: 2
+    })
+    const unread = read([
+      { repository: 'ada/tool', coverage: 'unread' },
+      { repository: 'ada/lib', coverage: 'unread' }
+    ])
+    const pending = inScope([unread], found)
+    expect(phase(pending, found, false, true)).toMatchObject({ phase: 'reading', unanswered: 0 })
+    expect(coverageTally(pending)).toEqual([{ coverage: 'unread', count: 2 }])
+    expect(confirmedZero(pending)).toBe(false)
+    // GitHub answered: one checked with none open, one with alerts off; neither failed, not zero.
+    const answered = inScope(
+      [
+        read([
+          { repository: 'ada/tool', coverage: 'checked' },
+          { repository: 'ada/lib', coverage: 'not-enabled' }
+        ])
+      ],
+      found
+    )
+    expect(phase(answered, found, false, false)).toMatchObject({ phase: 'read', unanswered: 0 })
+    expect(coverageTally(answered)).toEqual([
+      { coverage: 'checked', count: 1 },
+      { coverage: 'not-enabled', count: 1 }
+    ])
+    expect(confirmedZero(answered)).toBe(false)
+    // Still unread once no read runs: it waits for Refresh, not shown as being read.
+    expect(phase(pending, found, false, false).phase).toBe('read')
+  })
+
+  it('never says none tracked when the first listing of owned repositories failed', () => {
+    // Listing failed: no listing time, nothing listing now.
+    const failed = [queue('ada', [], [])]
+    expect(phase(inScope([read([])], failed), failed, false, false)).toEqual({
+      phase: 'unlisted',
+      unanswered: 0,
+      listing: 'failed',
+      archived: 0
+    })
+    expect(phase([], failed, false, true, one('ada/tool')).phase).toBe('unlisted')
+    // A pin is read, but the owned ones are unknown: coverage isn't complete.
+    const pinned = [queue('ada', ['acme/gears'], [])]
+    const gears = inScope([read([{ repository: 'acme/gears', coverage: 'checked' }])], pinned)
+    expect(confirmedZero(gears)).toBe(true)
+    expect(phase(gears, pinned, false, false)).toMatchObject({ phase: 'read', listing: 'failed' })
+    // The one repository in scope is known: the listing doesn't matter to it.
+    expect(phase(gears, pinned, false, false, one('acme/gears')).listing).toBe('done')
+  })
+
+  it('says none tracked only once discovery finished, archived where known', () => {
+    const none = [discovered('ada', [])]
+    expect(phase(inScope([read([])], none), none, true, false).phase).toBe('untracked')
+    const owned = [discovered('ada', ['ada/tool'], { archived: ['ada/old'] })]
+    const checked = [read([{ repository: 'ada/tool', coverage: 'checked' }])]
+    const contribution = inScope(checked, owned, one('acme/upstream'))
+    expect(contribution).toEqual([])
+    expect(phase(contribution, owned, false, true, one('acme/upstream'))).toEqual({
+      phase: 'untracked',
+      unanswered: 0,
+      listing: 'done',
+      archived: 0
+    })
+    expect(confirmedZero(contribution)).toBe(false)
+    expect(phase([], owned, false, false, one('ada/old'))).toMatchObject({
+      phase: 'untracked',
+      archived: 1
+    })
+    expect(confirmedZero(inScope(checked, owned))).toBe(true)
+  })
+
+  it('says when only the most recently updated owned repositories were listed', () => {
+    const capped = [discovered('ada', ['ada/tool'], { ownedTotal: 3 })]
+    const groups = inScope([read([{ repository: 'ada/tool', coverage: 'checked' }])], capped)
+    expect(phase(groups, capped, false, false)).toMatchObject({ phase: 'read', listing: 'capped' })
+  })
+
+  it('counts unanswered repositories only in the scope shown', () => {
+    const found = [discovered('ada', ['ada/tool', 'ada/lib'], { pins: ['acme/gears'] })]
+    // Main hasn't answered for this account at all yet.
+    expect(phase([], found, false, true)).toMatchObject({ phase: 'reading', unanswered: 3 })
+    const partly = [read([{ repository: 'ada/lib', coverage: 'checked' }])]
+    expect(phase(inScope(partly, found), found, false, true).unanswered).toBe(2)
+    expect(
+      phase(inScope(partly, found, { kind: 'workspace' }), found, false, true, {
+        kind: 'workspace'
+      })
+    ).toMatchObject({ phase: 'reading', unanswered: 1 })
+    expect(
+      phase(inScope(partly, found, one('ada/lib')), found, false, true, one('ada/lib'))
+    ).toMatchObject({ phase: 'read', unanswered: 0 })
+    expect(
+      phase(inScope(partly, found, one('Acme/Gears')), found, false, false, one('Acme/Gears'))
+    ).toMatchObject({ phase: 'read', unanswered: 1 })
+  })
+
+  it('counts each reason a read is incomplete apart, read ones first', () => {
+    const states: DependabotCoverage[] = [
+      'unread',
+      'no-access',
+      'checked',
+      'skipped',
+      'not-enabled',
+      'unavailable',
+      'partial',
+      'no-access'
+    ]
+    const repositories = states.map((coverage, index) => ({
+      repository: `ada/r${index}`,
+      coverage
+    }))
+    const attention = [
+      discovered(
+        'ada',
+        repositories.map((each) => each.repository)
+      )
+    ]
+    expect(coverageTally(inScope([read(repositories)], attention))).toEqual([
+      { coverage: 'checked', count: 1 },
+      { coverage: 'partial', count: 1 },
+      { coverage: 'not-enabled', count: 1 },
+      { coverage: 'no-access', count: 2 },
+      { coverage: 'unavailable', count: 1 },
+      { coverage: 'skipped', count: 1 },
+      { coverage: 'unread', count: 1 }
+    ])
   })
 })

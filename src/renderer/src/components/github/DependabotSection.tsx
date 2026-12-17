@@ -34,11 +34,14 @@ import type {
 } from '../../../../shared/dependabot-api'
 import {
   confirmedZero,
+  coverageTally,
+  dependabotPhase,
   liveUndo,
   statedText,
   visibleDependabot,
   dependabotGroups,
   ecosystemLabel,
+  type OwnedListing,
   type PackageGroup,
   patchesListed,
   pressing,
@@ -70,6 +73,76 @@ const SNOOZE_NOTE = 'Snoozed until tomorrow on this machine, or until the app qu
 
 const repositoryCount = (count: number): string =>
   `${count} ${count === 1 ? 'repository' : 'repositories'}`
+
+type Gap = Exclude<DependabotCoverage, 'checked'>
+
+/** Each reason a scope's answer is incomplete, short for the heading. */
+const GAP_SHORT: Record<Gap, (count: number, reading: boolean) => string> = {
+  partial: (count) => `${repositoryCount(count)} partly read`,
+  'not-enabled': (count) => `${repositoryCount(count)} with alerts off`,
+  'no-access': (count) => `${repositoryCount(count)} without access`,
+  unavailable: (count) => `${repositoryCount(count)} unavailable`,
+  skipped: (count) => `${repositoryCount(count)} skipped`,
+  unread: (count, reading) =>
+    reading ? `reading ${repositoryCount(count)}` : `${repositoryCount(count)} not read yet`
+}
+
+/** Each reason a scope's answer is incomplete, with what can be done about it. */
+const GAP_NOTE: Record<Gap, (count: number, reading: boolean) => string> = {
+  partial: (count) => `${repositoryCount(count)} partly read: more alerts may be open on GitHub.`,
+  'not-enabled': (count) =>
+    `Dependabot alerts are off on GitHub for ${repositoryCount(count)}, so nothing was checked there.`,
+  'no-access': (count) =>
+    `GitHub refused this account the alerts of ${repositoryCount(count)}: check its access on GitHub.`,
+  unavailable: (count) => `${repositoryCount(count)} couldn’t be read: Refresh to try again.`,
+  skipped: (count) =>
+    `${repositoryCount(count)} past the most a refresh reads: review them under Manage sources.`,
+  unread: (count, reading) =>
+    reading
+      ? `Reading ${repositoryCount(count)}…`
+      : `${repositoryCount(count)} not read yet: Refresh to read.`
+}
+
+/** A coverage list row's next step, after its state. */
+const COVERAGE_NEXT: Record<Gap, (reading: boolean) => string> = {
+  partial: () => 'more may be open on GitHub',
+  'not-enabled': () => 'alerts are off on GitHub',
+  'no-access': () => 'check this account’s access on GitHub',
+  unavailable: () => 'Refresh to try again',
+  skipped: () => 'review Manage sources',
+  unread: (reading) => (reading ? 'reading…' : 'Refresh to read')
+}
+
+/** Why the scope may hold owned repositories none of whose alerts is tracked. */
+const LISTING: Record<Exclude<OwnedListing, 'done'>, { short: string; note: string }> = {
+  running: {
+    short: 'listing owned repositories',
+    note: 'Still listing the repositories you own: more may be tracked once it ends.'
+  },
+  failed: {
+    short: 'owned repositories not listed',
+    note: 'The repositories you own couldn’t be listed: Refresh to try again.'
+  },
+  capped: {
+    short: 'not every owned repository listed',
+    note: 'Only your most recently updated repositories are listed, as Manage sources says.'
+  }
+}
+
+/** The scope's gaps; repositories main hasn't answered for yet count as not read. */
+function gapsOf(
+  groups: readonly RepositoryGroup[],
+  unanswered: number
+): { coverage: Gap; count: number }[] {
+  const gaps = coverageTally(groups).flatMap(({ coverage, count }) =>
+    coverage === 'checked' ? [] : [{ coverage, count }]
+  )
+  if (unanswered === 0) return gaps
+  const unread = gaps.find((each) => each.coverage === 'unread')
+  return unread === undefined
+    ? [...gaps, { coverage: 'unread', count: unanswered }]
+    : gaps.map((each) => (each === unread ? { ...each, count: each.count + unanswered } : each))
+}
 
 /** The Dependabot sources this opening shows: only of the accounts the queue confirms now. */
 export function useDependabotSources(): DependabotSource[] {
@@ -484,16 +557,28 @@ function Coverage({
   sources,
   groups,
   multipleHosts,
+  reading,
+  unanswered,
+  listing,
+  none,
   now
 }: {
   sources: readonly DependabotSource[]
   groups: readonly RepositoryGroup[]
   multipleHosts: boolean
+  /** A read runs for repositories in scope not read yet. */
+  reading: boolean
+  /** Tracked in scope, not in main's answer yet. */
+  unanswered: number
+  listing: OwnedListing
+  /** What the count says while nothing in scope is tracked. */
+  none: string
   now: number
 }): React.JSX.Element {
   const open = useDependabotStore((state) => state.coverageOpen)
   const store = useDependabotStore.getState
   const checked = groups.filter((each) => each.coverage === 'checked').length
+  const tracked = groups.length + unanswered
   const Chevron = open ? ChevronDown : ChevronRight
   return (
     <div className="flex flex-col gap-1">
@@ -508,7 +593,7 @@ function Coverage({
           aria-expanded={open}
           onClick={() => store().toggleCoverage()}
         >
-          {checked} of {repositoryCount(groups.length)} checked
+          {tracked === 0 ? none : `${checked} of ${repositoryCount(tracked)} checked`}
           <Chevron aria-hidden />
         </Button>
       </div>
@@ -519,16 +604,35 @@ function Coverage({
               <span className="min-w-0 flex-1 truncate">
                 {multipleHosts ? each.key : each.repository}
               </span>
-              <span className={cn(each.coverage === 'checked' ? '' : 'text-warning')}>
+              <span
+                className={cn(
+                  each.coverage === 'checked' ||
+                    each.coverage === 'not-enabled' ||
+                    (each.coverage === 'unread' && reading)
+                    ? ''
+                    : 'text-warning'
+                )}
+              >
                 {COVERAGE[each.coverage]}
                 {each.coverage === 'checked'
                   ? each.total === 0
                     ? ' · no open alerts'
                     : ` · ${countedNoun(each.total ?? 0, 'open alert')}`
-                  : ''}
+                  : ` · ${COVERAGE_NEXT[each.coverage](reading)}`}
               </span>
             </li>
           ))}
+          {unanswered > 0 ? (
+            <li className="flex flex-wrap gap-x-3">
+              <span className="min-w-0 flex-1 truncate">
+                {repositoryCount(unanswered)} not in the latest read
+              </span>
+              <span className={reading ? '' : 'text-warning'}>
+                {COVERAGE.unread} · {COVERAGE_NEXT.unread(reading)}
+              </span>
+            </li>
+          ) : null}
+          {listing === 'done' ? null : <li className="text-warning">{LISTING[listing].note}</li>}
           {sources.map((source) =>
             source.syncedAt === null ? null : (
               <li key={`${source.account.host} ${source.account.login}`} className="type-hint">
@@ -553,8 +657,10 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
   // Under All the queue's search finds alerts too; under Security only Security's own does.
   const query = useGitHubAttentionStore((state) => (only ? state.securityQuery : state.query))
   const now = useGitHubAttentionStore((state) => state.now)
+  const queueRefreshing = useGitHubAttentionStore((state) => state.refreshing)
   const view = useDependabotStore((state) => state.view)
   const refreshing = useDependabotStore((state) => state.refreshing)
+  const asking = useDependabotStore((state) => state.asking)
   const error = useDependabotStore((state) => state.error)
   const notice = useDependabotStore((state) => state.notice)
   const undo = useDependabotStore((state) => state.undo)
@@ -575,7 +681,57 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
   )
   const packages = listed.reduce((sum, each) => sum + each.packages.length, 0)
   const alerts = listed.reduce((sum, each) => sum + alertsOf(each.packages), 0)
-  const unconfirmed = inScope.filter((each) => each.coverage !== 'checked').length
+  const { phase, unanswered, listing, archived } = dependabotPhase(
+    inScope,
+    attention.sources,
+    scope,
+    workspace,
+    queueRefreshing,
+    refreshing || asking
+  )
+  const reading = phase === 'reading'
+  const gaps = gapsOf(inScope, unanswered)
+  // No open alerts only from a complete answer for every repository tracked, all of them listed.
+  const zero = phase === 'read' && unanswered === 0 && listing === 'done' && confirmedZero(inScope)
+  const checked = inScope.filter((each) => each.coverage === 'checked').length
+  // Counts mean something only once a repository in scope was read, wholly or in part.
+  const read = checked > 0 || inScope.some((each) => each.coverage === 'partial')
+  const gapNotes = [
+    ...gaps.map(({ coverage, count }) => GAP_NOTE[coverage](count, reading)),
+    listing === 'done' ? null : LISTING[listing].note
+  ]
+    .filter((note) => note !== null)
+    .join(' ')
+  const repositoryScope = scope.kind === 'repository'
+  // Nothing in scope is tracked: why, archived where the queue knows it, never a zero.
+  const none =
+    phase === 'discovering'
+      ? { heading: 'listing owned repositories…', body: 'Listing the repositories you own…' }
+      : phase === 'unlisted'
+        ? {
+            heading: 'owned repositories not listed',
+            body: 'The repositories you own couldn’t be listed, so it isn’t known which are tracked here. Refresh to try again.'
+          }
+        : repositoryScope && archived > 0
+          ? {
+              heading: 'archived, not read',
+              body: 'Archived: Dependabot alerts aren’t read for archived repositories.'
+            }
+          : repositoryScope
+            ? {
+                heading: 'not tracked',
+                body: 'Not tracked: Dependabot alerts are read only for repositories you own or track under Manage sources.'
+              }
+            : {
+                heading: 'no tracked repositories',
+                body: [
+                  'No repositories you own or track under Manage sources in this scope.',
+                  archived > 0 ? `${repositoryCount(archived)} archived, not read.` : null,
+                  listing === 'done' ? null : LISTING[listing].note
+                ]
+                  .filter((part) => part !== null)
+                  .join(' ')
+              }
   const snoozedAlerts = inScope.reduce(
     (sum, group) => sum + group.snoozedPackages.reduce((n, pkg) => n + pkg.snoozed.length, 0),
     0
@@ -603,24 +759,56 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
     !refreshing
   )
     return null
+  const tracked = phase === 'read' || phase === 'reading'
   const empty =
     error !== null && view === null
       ? 'No Dependabot alerts are shown until they are read again.'
-      : view === null || (refreshing && sources.every((source) => source.syncedAt === null))
+      : view === null
         ? 'Reading Dependabot alerts…'
         : unavailable !== null
           ? unavailable
-          : searching
-            ? `No alerts match “${query.trim()}”.`
-            : inScope.length === 0
-              ? scope.kind === 'repository'
-                ? 'Not tracked: Dependabot alerts are read only for repositories you own or pin.'
-                : 'No repositories you own or pin in this scope.'
-              : confirmedZero(inScope)
-                ? `No open alerts in the ${repositoryCount(inScope.length)} checked.`
-                : unconfirmed === 0
-                  ? `No alerts shown: ${countedNoun(snoozedAlerts, 'alert')} snoozed until tomorrow, listed below.`
-                  : `No alerts shown${snoozedAlerts > 0 ? ` (${snoozedAlerts} snoozed)` : ''}. ${unconfirmed} of ${inScope.length} ${inScope.length === 1 ? 'repository isn’t' : 'repositories aren’t'} confirmed: see which below${only ? '' : ' under Security'}.`
+          : !tracked
+            ? none.body
+            : [
+                searching
+                  ? // No match only among alerts read: what isn't read yet follows.
+                    read
+                    ? `No alerts match “${query.trim()}” among those read.`
+                    : null
+                  : snoozedAlerts > 0
+                    ? `No alerts shown: ${countedNoun(snoozedAlerts, 'alert')} snoozed until tomorrow, listed below.`
+                    : checked > 0
+                      ? `No open alerts in the ${repositoryCount(checked)} checked.`
+                      : null,
+                gapNotes,
+                only || gapNotes === '' ? null : 'Security lists each repository.'
+              ]
+                .filter((part) => part !== null && part !== '')
+                .join(' ') || 'Reading Dependabot alerts…'
+  // The heading says the same as what it folds: never a zero it has no read for.
+  const heading =
+    unavailable !== null || (error !== null && view === null)
+      ? 'unavailable'
+      : view === null
+        ? 'reading…'
+        : !tracked
+          ? none.heading
+          : [
+              !read
+                ? null
+                : zero
+                  ? 'no open alerts'
+                  : packages === 0 && alerts === 0
+                    ? searching
+                      ? 'no alerts match'
+                      : 'no alerts shown'
+                    : `${countedNoun(packages, 'package')} · ${countedNoun(alerts, 'alert')}${searching ? ' match' : ''}`,
+              snoozedAlerts > 0 ? `${countedNoun(snoozedAlerts, 'alert')} snoozed` : null,
+              ...gaps.map(({ coverage, count }) => GAP_SHORT[coverage](count, reading)),
+              listing === 'done' ? null : LISTING[listing].short
+            ]
+              .filter((part) => part !== null)
+              .join(' · ')
   return (
     <section
       aria-label="Dependabot"
@@ -638,13 +826,7 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
         >
           <Chevron className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
           Dependabot
-          <span className="type-hint">
-            {unavailable !== null || (error !== null && view === null)
-              ? 'unavailable'
-              : sources.every((source) => source.syncedAt === null)
-                ? 'not read yet'
-                : `${countedNoun(packages, 'package')} · ${countedNoun(alerts, 'alert')}${unconfirmed > 0 ? ` · ${unconfirmed} not confirmed` : ''}`}
-          </span>
+          <span className="type-hint">{heading}</span>
           {refreshing ? (
             <Spinner className="size-3.5" aria-label="Reading Dependabot alerts" />
           ) : null}
@@ -653,7 +835,16 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
       {open ? (
         <>
           {only ? (
-            <Coverage sources={sources} groups={inScope} multipleHosts={multipleHosts} now={now} />
+            <Coverage
+              sources={sources}
+              groups={inScope}
+              multipleHosts={multipleHosts}
+              reading={reading}
+              unanswered={unanswered}
+              listing={listing}
+              none={`${none.heading.charAt(0).toUpperCase()}${none.heading.slice(1)}`}
+              now={now}
+            />
           ) : null}
           {error === null ? null : (
             <Notice tone="error">
@@ -711,10 +902,10 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
               ))}
             </ul>
           )}
-          {listed.length > 0 && unconfirmed > 0 && !only ? (
+          {listed.length > 0 && gapNotes !== '' ? (
             <p className="type-hint px-3">
-              {unconfirmed} of {inScope.length} repositories in scope aren’t confirmed; Security
-              lists which.
+              {gapNotes}
+              {only ? '' : ' Security lists each repository.'}
             </p>
           ) : null}
           {snoozedPackages.length > 0 ? (

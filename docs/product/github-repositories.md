@@ -30,7 +30,7 @@ A repository that is owned or pinned and holds the user's pull requests is one r
 
 ## Security
 
-A **Security** column shows each owned or pinned repository's open [Dependabot alerts](github-attention.md#dependabot-alerts), from the same read as Attention's: the count of packages at its most severe level and how many packages have alerts, or why there's nothing to count (_No open alerts_, _Partly read_, _Not enabled_, _No access_, _Unavailable_, _Not read yet_). Contributions say _Not tracked_; archived repositories aren't read. The count opens Attention under Security, scoped to that repository with Security's own search empty (Attention's search is kept for later), with its alerts expanded. It never changes the checks verdict, and isn't counted in the side panel.
+A **Security** column shows each owned or pinned repository's open [Dependabot alerts](github-attention.md#dependabot-alerts), from the same read as Attention's: the count of packages at its most severe level and how many packages have alerts, or why there's nothing to count (_No open alerts_, _Partly read_, _Not enabled_, _No access_, _Unavailable_, _Not read yet_, or _Reading…_ while a read for it runs). Contributions say _Not tracked_; archived repositories aren't read. The count opens Attention under Security, scoped to that repository with Security's own search empty (Attention's search is kept for later), with its alerts expanded. It never changes the checks verdict, and isn't counted in the side panel.
 
 ## Freshness and confirmed counts
 

@@ -116,6 +116,11 @@ function matches(repository: string, alert: DependabotAlert, words: readonly str
   return words.every((word) => text.includes(word))
 }
 
+/** Whether `host/owner/repo` is in the queue's scope. */
+const inScope = (key: string, scope: QueueScope, workspaceRepositories: readonly string[]) =>
+  scope.kind === 'all' ||
+  inWorkspace(key, scope.kind === 'workspace' ? workspaceRepositories : [scope.repository])
+
 /**
  * Every account's repositories in the scope, each with its alerts grouped by ecosystem and package,
  * snoozed ones apart. A search keeps only the packages it matches (by repository, ecosystem,
@@ -133,8 +138,7 @@ export function dependabotGroups(
   const groups = sources.flatMap((source) =>
     source.repositories.flatMap((each): RepositoryGroup[] => {
       const key = `${source.account.host}/${each.repository}`
-      if (scope.kind === 'workspace' && !inWorkspace(key, workspaceRepositories)) return []
-      if (scope.kind === 'repository' && !inWorkspace(key, [scope.repository])) return []
+      if (!inScope(key, scope, workspaceRepositories)) return []
       const byPackage = new Map<string, { shown: DependabotAlert[]; hidden: DependabotAlert[] }>()
       for (const alert of each.alerts) {
         if (words.length > 0 && !matches(each.repository, alert, words)) continue
@@ -218,18 +222,117 @@ export function statedText<T>(
 export const confirmedZero = (groups: readonly RepositoryGroup[]): boolean =>
   groups.length > 0 && groups.every((each) => each.coverage === 'checked' && each.total === 0)
 
+/** The order a summary names coverage in: what was read, then each reason it is incomplete. */
+const COVERAGE_ORDER: readonly DependabotCoverage[] = [
+  'checked',
+  'partial',
+  'not-enabled',
+  'no-access',
+  'unavailable',
+  'skipped',
+  'unread'
+]
+
+/**
+ * How many repositories are in each coverage state, in {@link COVERAGE_ORDER}, only states with
+ * any: alerts off, no access, a failed read and not read yet are never one count.
+ */
+export const coverageTally = (
+  groups: readonly RepositoryGroup[]
+): { coverage: DependabotCoverage; count: number }[] =>
+  COVERAGE_ORDER.flatMap((coverage) => {
+    const count = groups.filter((each) => each.coverage === coverage).length
+    return count === 0 ? [] : [{ coverage, count }]
+  })
+
+/**
+ * How far the queue listed the accounts' owned repositories, as far as the scope needs it:
+ * - `done`: every account's owned repositories are listed, or the scope is one repository known;
+ * - `running`: an account's were never listed and the queue is listing them now;
+ * - `failed`: an account's were never listed and nothing is listing them;
+ * - `capped`: only an account's most recently updated ones are listed.
+ * Short of `done`, the scope may hold owned repositories none of whose alerts is tracked.
+ */
+export type OwnedListing = 'done' | 'running' | 'failed' | 'capped'
+
+/**
+ * What the scope's alerts can say now:
+ * - `discovering`: none tracked in scope while the owned repositories are listed for the first time;
+ * - `unlisted`: none tracked in scope, and the owned repositories were never listed: not known;
+ * - `untracked`: no repository in scope is owned or pinned (`archived` counts those left out);
+ * - `reading`: one tracked in scope isn't read yet, or isn't in main's answer yet, and a read or
+ *   refresh runs: an earlier read, of other repositories, isn't its answer;
+ * - `read`: every one has an answer, or waits for Refresh.
+ */
+export type DependabotPhase = {
+  phase: 'discovering' | 'unlisted' | 'untracked' | 'reading' | 'read'
+  /** Tracked in scope, but not in main's answer yet: not read, never a zero. */
+  unanswered: number
+  listing: OwnedListing
+  /** Archived repositories in scope, owned or pinned: never read. */
+  archived: number
+}
+
+/** The archived repositories the queue knows of the account, owned or pinned; `owner/repo`, lower case. */
+const archivedOf = (source: AttentionSource): Set<string> =>
+  new Set([
+    ...source.incoming.owned
+      .filter((each) => each.archived)
+      .map((each) => each.repository.toLowerCase()),
+    ...source.incoming.repositories
+      .filter((each) => each.excluded === 'archived')
+      .map((each) => each.repository.toLowerCase())
+  ])
+
+export function dependabotPhase(
+  groups: readonly RepositoryGroup[],
+  attention: readonly AttentionSource[],
+  scope: QueueScope,
+  workspaceRepositories: readonly string[],
+  queueRefreshing: boolean,
+  busy: boolean
+): DependabotPhase {
+  const scoped = (source: AttentionSource, repositories: Iterable<string>): string[] =>
+    [...repositories]
+      .filter((repository) =>
+        inScope(`${source.account.host}/${repository}`, scope, workspaceRepositories)
+      )
+      .map((repository) => repositoryKey(source.account, repository))
+  const targets = new Set(attention.flatMap((source) => scoped(source, alertTargets(source))))
+  const archived = new Set(attention.flatMap((source) => scoped(source, archivedOf(source))))
+  const answered = new Set(groups.map((each) => repositoryKey(each.account, each.repository)))
+  const unanswered = [...targets].filter((key) => !answered.has(key)).length
+  // One repository known to the queue needs no other listing; anything wider may hold unlisted ones.
+  const known = scope.kind === 'repository' && targets.size + archived.size > 0
+  const listing: OwnedListing = known
+    ? 'done'
+    : attention.some((source) => source.incoming.syncedAt === null)
+      ? queueRefreshing
+        ? 'running'
+        : 'failed'
+      : attention.some((source) => source.incoming.ownedTotal > source.incoming.owned.length)
+        ? 'capped'
+        : 'done'
+  const phase =
+    busy && (unanswered > 0 || groups.some((each) => each.coverage === 'unread'))
+      ? 'reading'
+      : groups.length > 0 || targets.size > 0
+        ? 'read'
+        : listing === 'running'
+          ? 'discovering'
+          : listing === 'failed'
+            ? 'unlisted'
+            : 'untracked'
+  return { phase, unanswered, listing, archived: archived.size }
+}
+
 /**
  * The repositories alerts are read for, as main picks them from the queue's own read: those the
  * account pins and those it owns, archived ones left out; `owner/repo` in lower case.
  */
 function alertTargets(source: AttentionSource): Set<string> {
   const { incoming } = source
-  const archived = new Set([
-    ...incoming.owned.filter((each) => each.archived).map((each) => each.repository.toLowerCase()),
-    ...incoming.repositories
-      .filter((each) => each.excluded === 'archived')
-      .map((each) => each.repository.toLowerCase())
-  ])
+  const archived = archivedOf(source)
   return new Set(
     [
       ...incoming.repositories.filter((each) => each.pinned).map((each) => each.repository),

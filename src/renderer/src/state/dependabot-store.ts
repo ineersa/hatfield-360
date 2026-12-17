@@ -31,6 +31,8 @@ type DependabotState = {
   /** What main read this opening, for the accounts gh confirms; null until it answers. */
   view: DependabotView | null
   refreshing: boolean
+  /** A read or refresh asked of main for this opening and these accounts hasn't answered yet. */
+  asking: boolean
   /** A call to main that failed, in the app's words. */
   error: string | null
   /** Why the last snooze or restore didn't happen. */
@@ -109,6 +111,8 @@ let stale = false
 
 /** Counts changes of the queue's accounts: an answer asked for before one is dropped. */
 let epoch = 0
+/** Reads and refreshes asked of main for this opening and accounts that haven't answered. */
+let inFlight = 0
 
 const FAILED = 'Dependabot alerts couldn’t be read.'
 
@@ -124,6 +128,7 @@ const sameAccount = (a: GitHubAccount, b: GitHubAccount): boolean =>
 const CLOSED = {
   view: null,
   refreshing: false,
+  asking: false,
   error: null,
   notice: null,
   expanded: {},
@@ -184,9 +189,13 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
     const opened = session
     const accounts = epoch
     const before = snoozed
+    inFlight++
+    set({ asking: true })
+    // Only an answer of this opening and these accounts ends what it counts: they reset it.
+    const current = (): boolean => opened === session && accounts === epoch
     try {
       const view = await call()
-      if (opened !== session || accounts !== epoch || id < applied) return
+      if (!current() || id < applied) return
       applied = id
       set({ view, error: null })
       settle()
@@ -195,10 +204,15 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
     } catch {
       // Main's message isn't shown: it could quote anything it read. What was shown before isn't
       // confirmed any more, so it goes too.
-      if (opened !== session || accounts !== epoch || id < applied) return
+      if (!current() || id < applied) return
       applied = id
       set({ error: FAILED, view: null })
       settle()
+    } finally {
+      if (current()) {
+        inFlight--
+        if (inFlight === 0) set({ asking: false })
+      }
     }
   }
 
@@ -209,6 +223,7 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
       session++
       active = true
       stale = false
+      inFlight = 0
       clearSecuritySearch()
       asked = new Set()
       accountsKey = null
@@ -221,6 +236,7 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
       session++
       active = false
       stale = false
+      inFlight = 0
       clearSecuritySearch()
       asked = new Set()
       accountsKey = null
@@ -230,18 +246,22 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
     read: () => (active ? request(() => window.desktop.readDependabot()) : Promise.resolve()),
     refresh: async () => {
       const opened = session
+      const accounts = epoch
+      // Another opening or other accounts reset what this one marks: it stops there.
+      const current = (): boolean => opened === session && accounts === epoch
       if (get().refreshing || !active) return
       set({ refreshing: true })
       await request(() => window.desktop.refreshDependabot())
-      if (opened !== session) return
+      if (!current()) return
       markAsked(get().view)
-      set({ refreshing: false })
-      // Pinned or discovered while it read: main's view names it unread, and it is read once.
-      if (stale) {
+      // Pinned or discovered while it read: main's view names it unread, and it is read once. Still
+      // refreshing meanwhile, so an earlier read never stands as the answer for those.
+      while (stale) {
         stale = false
         await get().read()
-        if (opened !== session) return
+        if (!current()) return
       }
+      set({ refreshing: false })
       await get().catchUp()
     },
     catchUp: async () => {
@@ -270,6 +290,8 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
         // Another account, or one gone: nothing drafted, opened, searched or snoozed for the
         // earlier ones stays, and nothing asked for them is shown when it comes.
         epoch++
+        inFlight = 0
+        stale = false
         clearSecuritySearch()
         set({
           ...CLOSED,
@@ -395,8 +417,9 @@ export function useDependabotView(): void {
   }, [])
   useEffect(() => {
     if (attention === null) return
+    useDependabotStore.getState().reconcile(attention.status === 'ready' ? attention.sources : [])
+    // As reconciled: other accounts end the earlier refresh, so these are read now.
     const store = useDependabotStore.getState()
-    store.reconcile(attention.status === 'ready' ? attention.sources : [])
     if (store.refreshing) {
       stale = true
       return
@@ -404,8 +427,13 @@ export function useDependabotView(): void {
     // Not read, or the last read failed: Refresh reads again, nothing here loops.
     if (store.view === null) return
     const opened = session
+    const accounts = epoch
     void store
       .read()
-      .then(() => (opened === session ? useDependabotStore.getState().catchUp() : undefined))
+      .then(() =>
+        opened === session && accounts === epoch
+          ? useDependabotStore.getState().catchUp()
+          : undefined
+      )
   }, [attention])
 }
