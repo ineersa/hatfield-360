@@ -4,6 +4,13 @@ import { CopyableCommand } from '@/components/git/CopyableCommand'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
@@ -164,6 +171,38 @@ const FILTERS: { filter: ItemFilter; label: string }[] = [
   { filter: 'pull-requests', label: 'Pull requests' },
   { filter: 'issues', label: 'Issues' }
 ]
+
+/** The Show buttons as one labelled picker, where the main area is too narrow for them. */
+function ShowPicker(): React.JSX.Element {
+  const filter = useGitHubAttentionStore((state) => state.filter)
+  const security = useGitHubAttentionStore((state) => state.security)
+  const setFilter = useGitHubAttentionStore((state) => state.setFilter)
+  const setSecurity = useGitHubAttentionStore((state) => state.setSecurity)
+  return (
+    <Select
+      value={security ? 'security' : filter}
+      onValueChange={(value) => {
+        if (value === 'security') setSecurity()
+        else {
+          const chosen = FILTERS.find((each) => each.filter === value)
+          if (chosen) setFilter(chosen.filter)
+        }
+      }}
+    >
+      <SelectTrigger size="sm" aria-label="Show" className="shrink-0 @lg:hidden">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper" align="start">
+        {FILTERS.map((each) => (
+          <SelectItem key={each.filter} value={each.filter}>
+            {each.label}
+          </SelectItem>
+        ))}
+        <SelectItem value="security">Security</SelectItem>
+      </SelectContent>
+    </Select>
+  )
+}
 
 /** Why there is no queue at all: no gh, signed out, or gh failing. */
 function Unavailable(): React.JSX.Element | null {
@@ -330,80 +369,86 @@ export function AttentionQueue(): React.JSX.Element {
 
   return (
     <div className="@container flex min-w-0 flex-1 flex-col">
+      {/* The title and actions on one line, what shows and the search on another when they don't fit. */}
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-separator px-5 py-3">
-        <h1 className="type-page-title">Attention</h1>
-        <span className="type-description min-w-0 flex-1 truncate">{scopeLabel}</span>
-        {refreshing ? (
-          <span className="type-hint flex items-center gap-1.5">
-            <Spinner className="size-3.5" aria-hidden />
-            Reading GitHub…
-          </span>
-        ) : null}
-        <ButtonGroup aria-label="Show">
-          {FILTERS.map((each) => (
-            <Button
-              key={each.filter}
-              size="sm"
-              variant="outline"
-              aria-pressed={!security && filter === each.filter}
-              onClick={() => store().setFilter(each.filter)}
-              className={cn(!security && filter === each.filter && 'bg-selection-inactive')}
-            >
-              {each.label}
-            </Button>
-          ))}
+        <div className="flex min-w-0 flex-auto items-center gap-x-4">
+          <h1 className="type-page-title">Attention</h1>
+          <span className="type-description min-w-0 flex-1 truncate">{scopeLabel}</span>
+          {refreshing ? (
+            <span className="type-hint flex shrink-0 items-center gap-1.5">
+              <Spinner className="size-3.5" aria-hidden />
+              Reading GitHub…
+            </span>
+          ) : null}
+          {view?.status === 'ready' && !security ? <BriefButton onBrief={brief} /> : null}
           <Button
             size="sm"
-            variant="outline"
-            aria-pressed={security}
-            onClick={() => store().setSecurity()}
-            className={cn(security && 'bg-selection-inactive')}
+            variant="ghost"
+            aria-label="Refresh"
+            disabled={refreshing || view?.status === undefined}
+            onClick={() => void refreshWithAlerts()}
           >
-            Security
+            <RefreshCw aria-hidden />
           </Button>
-        </ButtonGroup>
-        {view?.status === 'ready' && !security ? <BriefButton onBrief={brief} /> : null}
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label="Refresh"
-          disabled={refreshing || view?.status === undefined}
-          onClick={() => void refreshWithAlerts()}
-        >
-          <RefreshCw aria-hidden />
-        </Button>
-        <label className="relative w-full @2xl:w-72">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden
-          />
-          <Input
-            type="search"
-            aria-label={security ? 'Find a Dependabot alert' : 'Find a pull request or issue'}
-            placeholder={
-              security ? 'Find a repo, package or advisory…' : 'Find a title, repo or #…'
-            }
-            value={security ? securityQuery : query}
-            onChange={(event) =>
-              security
-                ? store().setSecurityQuery(event.target.value)
-                : store().setQuery(event.target.value)
-            }
-            onKeyDown={(event) => {
-              // Escape empties this search alone; the rows, and the other search, stay as they are.
-              if (
-                event.key !== 'Escape' ||
-                event.nativeEvent.isComposing ||
-                (security ? securityQuery : query) === ''
-              )
-                return
-              event.preventDefault()
-              if (security) store().setSecurityQuery('')
-              else store().setQuery('')
-            }}
-            className="pl-8"
-          />
-        </label>
+        </div>
+        <div className="flex min-w-0 flex-auto flex-wrap items-center gap-2 @4xl:flex-none">
+          <ShowPicker />
+          <ButtonGroup aria-label="Show" className="hidden @lg:flex">
+            {FILTERS.map((each) => (
+              <Button
+                key={each.filter}
+                size="sm"
+                variant="outline"
+                aria-pressed={!security && filter === each.filter}
+                onClick={() => store().setFilter(each.filter)}
+                className={cn(!security && filter === each.filter && 'bg-selection-inactive')}
+              >
+                {each.label}
+              </Button>
+            ))}
+            <Button
+              size="sm"
+              variant="outline"
+              aria-pressed={security}
+              onClick={() => store().setSecurity()}
+              className={cn(security && 'bg-selection-inactive')}
+            >
+              Security
+            </Button>
+          </ButtonGroup>
+          <label className="relative w-40 min-w-0 grow @4xl:w-72 @4xl:grow-0">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
+            />
+            <Input
+              type="search"
+              aria-label={security ? 'Find a Dependabot alert' : 'Find a pull request or issue'}
+              placeholder={
+                security ? 'Find a repo, package or advisory…' : 'Find a title, repo or #…'
+              }
+              value={security ? securityQuery : query}
+              onChange={(event) =>
+                security
+                  ? store().setSecurityQuery(event.target.value)
+                  : store().setQuery(event.target.value)
+              }
+              onKeyDown={(event) => {
+                // Escape empties this search alone; the rows, and the other search, stay as they are.
+                if (
+                  event.key !== 'Escape' ||
+                  event.nativeEvent.isComposing ||
+                  (security ? securityQuery : query) === ''
+                )
+                  return
+                event.preventDefault()
+                if (security) store().setSecurityQuery('')
+                else store().setQuery('')
+              }}
+              className="pl-8"
+            />
+          </label>
+        </div>
       </header>
       <div
         ref={list}

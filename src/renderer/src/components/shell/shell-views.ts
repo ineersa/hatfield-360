@@ -31,6 +31,11 @@ export type ShellView = {
   /** Fills the main area whenever the view shows, with or without workspace folders. */
   Main?: ComponentType
   Panel: ComponentType
+  /**
+   * Below this main area width the open side panel shows over the main area instead of beside it,
+   * at its chosen width; without it the main area keeps only a sliver.
+   */
+  panelOverlayBelow?: number
 }
 
 export const SHELL_VIEWS: readonly ShellView[] = [
@@ -86,6 +91,8 @@ export const SHELL_VIEWS: readonly ShellView[] = [
     Icon: GitPullRequest,
     Panel: GitHubPanel,
     Main: GitHubMain,
+    // The queue's rows and filters need about this much room to be usable.
+    panelOverlayBelow: 360,
     mainPlaceholder: ''
   }
 ]

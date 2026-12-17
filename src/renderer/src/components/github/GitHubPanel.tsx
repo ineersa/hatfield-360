@@ -2,6 +2,7 @@ import { FolderGit2, Inbox, LayoutList, RefreshCw } from 'lucide-react'
 import { type ReactNode, useRef, useState } from 'react'
 import { HidePanelButton } from '@/components/shell/HidePanelButton'
 import { PanelHeaderButton } from '@/components/shell/PanelHeaderButton'
+import { usePanelOverlayDismiss } from '@/components/shell/panel-overlay'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
@@ -42,6 +43,7 @@ function ScopeRow({
 }): React.JSX.Element {
   const current = useGitHubAttentionStore((state) => state.scope)
   const setScope = useGitHubAttentionStore((state) => state.setScope)
+  const dismiss = usePanelOverlayDismiss()
   const active = sameScope(current, scope)
   return (
     <li>
@@ -49,7 +51,10 @@ function ScopeRow({
         type="button"
         aria-pressed={active}
         aria-description={count > 0 ? `${count} need you` : undefined}
-        onClick={() => setScope(scope)}
+        onClick={() => {
+          setScope(scope)
+          dismiss?.()
+        }}
         className={cn(
           'flex h-tree-row w-full min-w-0 items-center gap-2 rounded-component px-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
           active ? 'bg-selection-inactive text-foreground' : 'hover:bg-hover'
@@ -82,6 +87,7 @@ function DestinationRow({
 }): React.JSX.Element {
   const current = useGitHubAttentionStore((state) => state.destination)
   const setDestination = useGitHubAttentionStore((state) => state.setDestination)
+  const dismiss = usePanelOverlayDismiss()
   const active = current === destination
   return (
     <li>
@@ -89,7 +95,10 @@ function DestinationRow({
         type="button"
         aria-pressed={active}
         aria-description={count > 0 ? `${count} ${countLabel}` : undefined}
-        onClick={() => setDestination(destination)}
+        onClick={() => {
+          setDestination(destination)
+          dismiss?.()
+        }}
         className={cn(
           'flex h-tree-row w-full min-w-0 items-center gap-2 rounded-component px-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
           active ? 'bg-selection-inactive text-foreground' : 'hover:bg-hover'

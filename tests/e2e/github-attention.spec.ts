@@ -301,3 +301,141 @@ test('Brief me refuses, before reading GitHub, a selected agent that is off or c
     await cleanHome()
   }
 })
+
+test('in the smallest window the GitHub panel shows over the queue, hides with Escape, a click beside it or a choice in it, and every filter and action stays in reach', async () => {
+  const [home, cleanHome] = await makeTempDir('home')
+  // git, sh and the login shell, nothing else: no gh, so nothing is read.
+  const [bin, cleanBin] = await makeTempDir('bin')
+  for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  try {
+    await withApp(
+      async (app, page) => {
+        const resize = async (width: number, height: number): Promise<void> => {
+          // Settles once the window has its new size; nothing here waits on time.
+          const resized = page.evaluate<void>(
+            "new Promise((resolve) => addEventListener('resize', () => resolve(), { once: true }))"
+          )
+          await app.evaluate(
+            ({ BrowserWindow }, size) => {
+              const window = BrowserWindow.getAllWindows()[0]
+              if (!window) throw new Error('no window')
+              window.setContentSize(size.width, size.height)
+            },
+            { width, height }
+          )
+          await resized
+        }
+        // The page never scrolls sideways, and each control is inside the main area.
+        const inReach = async (controls: ReturnType<Page['getByRole']>[]): Promise<void> => {
+          const viewport = Number(await page.evaluate('window.innerWidth'))
+          expect(await page.evaluate('document.documentElement.scrollWidth')).toBe(viewport)
+          const area = await page.getByRole('main', { name: 'GitHub' }).boundingBox()
+          if (!area) throw new Error('main area is not rendered')
+          for (const control of controls) {
+            await expect(control).toBeVisible()
+            const box = await control.boundingBox()
+            if (!box) throw new Error('control is not rendered')
+            expect(box.x).toBeGreaterThanOrEqual(area.x)
+            expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width)
+          }
+        }
+        const github = viewButton(page, 'GitHub')
+        const panel = sidePanel(page, 'GitHub')
+        // Inert content is left out of the accessibility tree, so it is found by its label.
+        const covered = page.locator('main[aria-label="GitHub"]')
+        const main = page.getByRole('main', { name: 'GitHub' })
+        const destinations = panel.getByRole('list', { name: 'GitHub destinations' })
+
+        await github.click()
+        await expect(main.getByRole('heading', { name: 'Attention', level: 1 })).toBeVisible()
+        await expect(resizeHandle(page, 'GitHub')).toHaveAttribute('aria-valuenow', '300')
+        await expect(covered).not.toHaveAttribute('inert')
+
+        await resize(600, 400)
+        // Beside the panel the queue would keep a sliver; over it, the panel keeps its width.
+        await expect(covered).toHaveAttribute('inert')
+        await expect(resizeHandle(page, 'GitHub')).toHaveCount(0)
+        const over = await panel.boundingBox()
+        if (!over) throw new Error('panel is not rendered')
+        expect(over.width).toBe(300)
+        expect(await page.evaluate('document.documentElement.scrollWidth')).toBe(
+          Number(await page.evaluate('window.innerWidth'))
+        )
+        await saveScreenshot(page, 'github-narrow-panel-over')
+
+        // A scope chosen in it shows at once, the panel out of the way and focus back on its button.
+        await panel.getByRole('button', { name: 'Current workspace' }).click()
+        await expect(panel).toHaveCount(0)
+        await expect(covered).not.toHaveAttribute('inert')
+        await expect(github).toBeFocused()
+        await expect(main.getByText('Current workspace', { exact: true })).toBeVisible()
+
+        // Opened from its button, the panel takes focus and keeps Tab to itself, not the queue under it.
+        await page.keyboard.press('Enter')
+        await expect(panel).toBeFocused()
+        await page.keyboard.press('Tab')
+        await expect(panel.getByRole('button', { name: 'Refresh' })).toBeFocused()
+        // Escape closes what is open in the panel first, its button's tip here, then the panel.
+        await expect(page.getByRole('tooltip')).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('tooltip')).toHaveCount(0)
+        await expect(covered).toHaveAttribute('inert')
+        await page.keyboard.press('Escape')
+        await expect(panel).toHaveCount(0)
+        await expect(github).toBeFocused()
+
+        // A click on the covered queue hides the panel and does nothing else.
+        await github.click()
+        await expect(covered).toHaveAttribute('inert')
+        const queue = await covered.boundingBox()
+        if (!queue) throw new Error('main area is not rendered')
+        await page.mouse.click(queue.x + queue.width - 20, queue.y + queue.height / 2)
+        await expect(panel).toHaveCount(0)
+        await expect(github).toBeFocused()
+
+        // The filters fold into one labelled picker beside the search, the actions still there.
+        const show = main.getByRole('combobox', { name: 'Show' })
+        await expect(main.getByRole('group', { name: 'Show' })).toHaveCount(0)
+        const queueSearch = main.getByRole('searchbox', { name: 'Find a pull request or issue' })
+        await inReach([main.getByRole('button', { name: 'Refresh' }), show, queueSearch])
+        await queueSearch.fill('queue words')
+        await show.click()
+        await page.getByRole('option', { name: 'Security' }).click()
+        await expect(show).toHaveText('Security')
+        const securitySearch = main.getByRole('searchbox', { name: 'Find a Dependabot alert' })
+        await expect(securitySearch).toHaveValue('')
+        await inReach([main.getByRole('button', { name: 'Refresh' }), show, securitySearch])
+        await show.click()
+        await page.getByRole('option', { name: 'Issues' }).click()
+        await expect(show).toHaveText('Issues')
+        await expect(queueSearch).toHaveValue('queue words')
+        await saveScreenshot(page, 'github-narrow-queue')
+
+        // A destination chosen in the panel shows at once too.
+        await github.click()
+        await destinations.getByRole('button', { name: 'Repositories' }).click()
+        await expect(panel).toHaveCount(0)
+        await expect(main.getByRole('heading', { name: 'Repositories', level: 1 })).toBeVisible()
+        await inReach([main.getByRole('button', { name: 'Refresh' })])
+        await github.click()
+        await destinations.getByRole('button', { name: 'Attention' }).click()
+
+        // With room for both, the panel sits beside the queue again, at the width it had.
+        await github.click()
+        await expect(covered).toHaveAttribute('inert')
+        await resize(800, 600)
+        await expect(covered).not.toHaveAttribute('inert')
+        await expect(resizeHandle(page, 'GitHub')).toHaveAttribute('aria-valuenow', '300')
+        await inReach([main.getByRole('button', { name: 'Refresh' }), show, queueSearch])
+        await resize(1200, 800)
+        await expect(main.getByRole('group', { name: 'Show' })).toBeVisible()
+        await expect(show).toHaveCount(0)
+        await expect(resizeHandle(page, 'GitHub')).toHaveAttribute('aria-valuenow', '300')
+      },
+      { env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') } }
+    )
+  } finally {
+    await cleanBin()
+    await cleanHome()
+  }
+})
