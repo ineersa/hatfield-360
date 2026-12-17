@@ -226,6 +226,15 @@ export const showsAuthored = (
 ): boolean => state.filter === 'issues' && !state.security && state.issues === 'authored'
 
 /**
+ * Whether the ordinary queue shows, where Ignore, Hide, their Undo and Ignored and hidden belong:
+ * Attention, not Security, Created by me or Manage repositories over it.
+ */
+export const showsOrdinaryQueue = (
+  state: Pick<GitHubAttentionState, 'destination' | 'filter' | 'security' | 'issues' | 'managing'>
+): boolean =>
+  state.destination === 'attention' && !state.security && !state.managing && !showsAuthored(state)
+
+/**
  * What Attention's Refresh does now, said the same in the header and the side panel: Created by
  * me's is busy from asking gh for the accounts until every listing it starts has answered. Under
  * Manage repositories it reads what tracking is about, never the user's own issues.

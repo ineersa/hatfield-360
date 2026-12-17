@@ -35,6 +35,7 @@ import {
   attentionRefresh,
   type GitHubDestination,
   showsAuthored,
+  showsOrdinaryQueue,
   useAttentionView,
   useGitHubAttentionStore
 } from '@/state/github-attention-store'
@@ -300,7 +301,7 @@ export function GitHubPanel(): React.JSX.Element {
   const nav = useRef<HTMLElement>(null)
   const [refocus, setRefocus] = useState(0)
   useEffect(() => {
-    if (refocus === 0) return
+    if (refocus === 0 || !showsOrdinaryQueue(useGitHubAttentionStore.getState())) return
     const at = document.activeElement
     const lost = at === null || at === document.body || !at.isConnected
     if (!lost && nav.current?.contains(at) !== true) return
@@ -326,6 +327,7 @@ export function GitHubPanel(): React.JSX.Element {
   const scope = useGitHubAttentionStore((state) => state.scope)
   // Created by me reads every repository the account can see: none of them is listed here.
   const authoredShows = useGitHubAttentionStore(showsAuthored)
+  const ordinaryShows = useGitHubAttentionStore(showsOrdinaryQueue)
   // On Attention, Refresh is the header's own: Created by me's while it shows.
   const attentionBusy = useGitHubAttentionStore((state) => attentionRefresh(state).busy)
   const attentionTip = useGitHubAttentionStore((state) => attentionRefresh(state).tip)
@@ -351,8 +353,8 @@ export function GitHubPanel(): React.JSX.Element {
   const unit: CountUnit = repositoriesShown ? 'failing' : 'need you'
   /** Hides `host/owner/repo` from Attention for the account gh confirms on its host. */
   const repositoryMenu = (repository: string): RepositoryMenu | undefined => {
-    // Hidden from ordinary Attention only: Created by me and Repositories offer no Hide.
-    if (repositoriesShown || authoredShows) return undefined
+    // Only beside the ordinary queue, where its answer, Undo and Restore show.
+    if (!ordinaryShows) return undefined
     const host = repository.slice(0, repository.indexOf('/'))
     const name = repository.slice(host.length + 1)
     const source = sources.find((each) => each.account.host === host)
@@ -390,8 +392,10 @@ export function GitHubPanel(): React.JSX.Element {
                   }
                 )
                 .then((done) => {
-                  if (!done) return
                   const store = useGitHubAttentionStore.getState()
+                  // Gone elsewhere meanwhile (Security, Created by me, Repositories, Manage): its
+                  // scope and focus are left as they are.
+                  if (!done || !showsOrdinaryQueue(store)) return
                   // Hiding the scope still shown returns to every contribution; one picked since stays.
                   if (sameScope(store.scope, { kind: 'repository', repository }))
                     store.setScope({ kind: 'all' })
@@ -551,7 +555,7 @@ export function GitHubPanel(): React.JSX.Element {
           <Settings2 aria-hidden />
           Manage repositories
         </Button>
-        {destination === 'attention' && !authoredShows && !managing ? (
+        {ordinaryShows ? (
           <Button
             size="sm"
             variant="ghost"
