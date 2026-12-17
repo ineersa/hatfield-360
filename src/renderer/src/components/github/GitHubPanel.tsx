@@ -1,6 +1,8 @@
 import {
   ChevronDown,
   ChevronRight,
+  EllipsisVertical,
+  EyeOff,
   FolderGit2,
   Inbox,
   LayoutList,
@@ -12,6 +14,21 @@ import { HidePanelButton } from '@/components/shell/HidePanelButton'
 import { PanelHeaderButton } from '@/components/shell/PanelHeaderButton'
 import { usePanelOverlayDismiss } from '@/components/shell/panel-overlay'
 import { Button } from '@/components/ui/button'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger
+} from '@/components/ui/context-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
 import {
@@ -23,17 +40,21 @@ import {
 } from '@/state/github-attention-store'
 import { refreshAttention } from '@/state/dependabot-store'
 import { useRepositoryHealthStore } from '@/state/repository-health-store'
+import { openHiddenFromAttention } from './HiddenFromAttentionDialog'
 import {
   countOf,
+  hiddenRepositoryId,
   inWorkspace,
   listedRepositories,
   mergedCounts,
   needsYouByRepository,
   type QueueScope,
   repositoryIdentity,
+  repositoryIdOf,
   sameScope,
   scopeCount
 } from '../../../../shared/github-attention'
+import type { AttentionSource } from '../../../../shared/github-attention-api'
 import {
   failingByRepository,
   overviewAccounts,
@@ -44,13 +65,66 @@ import { issuesState, trackedIn } from '../../../../shared/tracked-repositories'
 /** What a destination's badges count. */
 type CountUnit = 'need you' | 'failing'
 
+/** A repository row's menu on Attention: why it is listed, Hide from Attention, Manage sources. */
+type RepositoryMenu = {
+  reasons: string[]
+  /** Null while it can't be hidden: read before ids were kept, or two repositories under its name. */
+  hide: (() => void) | null
+  manage: () => void
+}
+
+/** Why `owner/repo` is on the account's Attention, in words. */
+function listedBecause(
+  source: AttentionSource,
+  repository: string,
+  workspace: readonly string[]
+): string[] {
+  const named = (name: string): boolean =>
+    repositoryIdentity(name) === repositoryIdentity(repository)
+  const items = source.items.filter((item) => named(item.repository))
+  return [
+    source.incoming.owned.some((each) => named(each.repository)) ? 'You own it' : null,
+    source.incoming.repositories.some((each) => named(each.repository) && each.pinned)
+      ? 'Tracked for new issues'
+      : null,
+    items.some((item) => item.kind === 'pull-request') ? 'Your open pull requests' : null,
+    items.some((item) => item.kind === 'issue') ? 'Its incoming issues' : null,
+    inWorkspace(`${source.account.host}/${repository}`, workspace) ? 'In this workspace' : null
+  ].filter((reason) => reason !== null)
+}
+
+/** The same actions on ⋯ and a right-click. */
+function menuActions(
+  menu: RepositoryMenu,
+  pending: boolean
+): {
+  label: string
+  Icon: typeof EyeOff
+  run: () => void
+  disabled: boolean
+}[] {
+  return [
+    {
+      label: 'Hide from Attention',
+      Icon: EyeOff,
+      run: () => menu.hide?.(),
+      disabled: pending || menu.hide === null
+    },
+    { label: 'Manage sources…', Icon: Settings2, run: menu.manage, disabled: false }
+  ]
+}
+
+const HIDE_HINT =
+  'Hidden repositories stay out of Attention after new activity, until restored. They stay tracked; security warnings and Repositories are unchanged.'
+
 function ScopeRow({
   scope,
   label,
   count,
   unit,
   icon,
-  title
+  title,
+  menu
 }: {
   scope: QueueScope
   label: string
@@ -59,38 +133,85 @@ function ScopeRow({
   icon: ReactNode
   /** The full name, when the label may be cut short. */
   title?: string
+  menu?: RepositoryMenu | undefined
 }): React.JSX.Element {
+  const pending = useGitHubAttentionStore((state) => state.pending)
   const current = useGitHubAttentionStore((state) => state.scope)
   const setScope = useGitHubAttentionStore((state) => state.setScope)
   const dismiss = usePanelOverlayDismiss()
   const active = sameScope(current, scope)
+  const row = (
+    <button
+      type="button"
+      aria-pressed={active}
+      aria-description={count > 0 ? `${count} ${unit}` : undefined}
+      title={title}
+      onClick={() => {
+        setScope(scope)
+        dismiss?.()
+      }}
+      className={cn(
+        'flex h-tree-row w-full min-w-0 items-center gap-2 rounded-component px-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+        active ? 'bg-selection-inactive text-foreground' : 'hover:bg-hover'
+      )}
+    >
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {count > 0 ? (
+        <span
+          aria-hidden
+          className={cn('type-hint', unit === 'failing' ? 'text-error' : 'text-foreground')}
+        >
+          {count}
+        </span>
+      ) : null}
+    </button>
+  )
+  if (menu === undefined) return <li>{row}</li>
+  const actions = menuActions(menu, pending)
+  const why =
+    menu.reasons.length === 0
+      ? 'Listed for an item read before'
+      : `Listed: ${menu.reasons.join(', ')}`
   return (
-    <li>
-      <button
-        type="button"
-        aria-pressed={active}
-        aria-description={count > 0 ? `${count} ${unit}` : undefined}
-        title={title}
-        onClick={() => {
-          setScope(scope)
-          dismiss?.()
-        }}
-        className={cn(
-          'flex h-tree-row w-full min-w-0 items-center gap-2 rounded-component px-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-          active ? 'bg-selection-inactive text-foreground' : 'hover:bg-hover'
-        )}
-      >
-        {icon}
-        <span className="min-w-0 flex-1 truncate">{label}</span>
-        {count > 0 ? (
-          <span
-            aria-hidden
-            className={cn('type-hint', unit === 'failing' ? 'text-error' : 'text-foreground')}
+    <li className="flex items-center">
+      <ContextMenu>
+        <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+        <ContextMenuContent>
+          <p className="type-hint max-w-64 px-2 py-1.5">{why}</p>
+          <ContextMenuSeparator />
+          {actions.map(({ label: action, Icon, run, disabled }) => (
+            <ContextMenuItem key={action} disabled={disabled} onSelect={run}>
+              <Icon aria-hidden />
+              {action}
+            </ContextMenuItem>
+          ))}
+          <p className="type-hint max-w-64 px-2 py-1.5">{HIDE_HINT}</p>
+        </ContextMenuContent>
+      </ContextMenu>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={`More actions for ${title ?? label}`}
+            className="shrink-0"
           >
-            {count}
-          </span>
-        ) : null}
-      </button>
+            <EllipsisVertical aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuLabel className="type-hint max-w-64">{why}</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          {actions.map(({ label: action, Icon, run, disabled }) => (
+            <DropdownMenuItem key={action} disabled={disabled} onSelect={run}>
+              <Icon aria-hidden />
+              {action}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuLabel className="type-hint max-w-64">{HIDE_HINT}</DropdownMenuLabel>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </li>
   )
 }
@@ -161,6 +282,7 @@ export function GitHubPanel(): React.JSX.Element {
   const dismiss = usePanelOverlayDismiss()
   const destinations = useRef<HTMLUListElement>(null)
   const [browsing, setBrowsing] = useState(false)
+  const nav = useRef<HTMLElement>(null)
   useAttentionView()
   const healthSources = health?.status === 'ready' ? health.sources : []
   // On Repositories, only the accounts this opening's read confirms: none until it answers, so
@@ -204,6 +326,51 @@ export function GitHubPanel(): React.JSX.Element {
   const repositoriesShown = destination === 'repositories'
   const counts = repositoriesShown ? failingCounts : merged
   const unit: CountUnit = repositoriesShown ? 'failing' : 'need you'
+  /** Hides `host/owner/repo` from Attention for the account gh confirms on its host. */
+  const repositoryMenu = (repository: string): RepositoryMenu | undefined => {
+    if (repositoriesShown) return undefined
+    const host = repository.slice(0, repository.indexOf('/'))
+    const name = repository.slice(host.length + 1)
+    const source = sources.find((each) => each.account.host === host)
+    if (source === undefined) return undefined
+    const { account } = source
+    const listed = repositoryIdOf(source, name)
+    // Already hidden (picked as the scope): the queue offers Show in Attention.
+    const hidden = hiddenRepositoryId(source, name) !== null
+    return {
+      reasons: [
+        ...listedBecause(source, name, workspace),
+        ...(hidden ? ['Hidden from Attention'] : [])
+      ],
+      manage: () => setManaging(true),
+      hide:
+        listed === null || hidden
+          ? null
+          : () => {
+              const store = useGitHubAttentionStore.getState()
+              const picked = sameScope(store.scope, { kind: 'repository', repository })
+              void store
+                .changeVisibility(
+                  { account, change: 'hide', repository: listed.repository, id: listed.id },
+                  {
+                    title: listed.repository,
+                    done: 'Hidden from Attention',
+                    undo: { account, change: 'show', id: listed.id },
+                    focusAfter: null
+                  }
+                )
+                .then((done) => {
+                  if (!done) return
+                  // Hiding the scope shown returns to every contribution.
+                  if (picked) useGitHubAttentionStore.getState().setScope({ kind: 'all' })
+                  // The row is gone: focus goes to the scope shown.
+                  nav.current
+                    ?.querySelector<HTMLElement>('ul[data-scopes] [aria-pressed="true"]')
+                    ?.focus()
+                })
+            }
+    }
+  }
   const label = (repository: string): string =>
     // The host only tells repositories apart when there is more than one.
     multipleHosts ? repository : repository.slice(repository.indexOf('/') + 1)
@@ -252,7 +419,11 @@ export function GitHubPanel(): React.JSX.Element {
         </PanelHeaderButton>
         <HidePanelButton view="github" />
       </div>
-      <nav aria-label="Attention scope" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <nav
+        ref={nav}
+        aria-label="Attention scope"
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-2"
+      >
         <ul ref={destinations} aria-label="GitHub destinations" className="pt-1">
           <DestinationRow
             destination="attention"
@@ -272,7 +443,7 @@ export function GitHubPanel(): React.JSX.Element {
         <h3 className="type-group-label px-2 pt-3 pb-1">
           {repositoriesShown ? 'Scope · failing checks' : 'Scope · needs attention'}
         </h3>
-        <ul>
+        <ul data-scopes>
           <ScopeRow
             scope={{ kind: 'all' }}
             label={authoredShows ? 'All repositories' : 'All tracked'}
@@ -309,13 +480,14 @@ export function GitHubPanel(): React.JSX.Element {
           repositories.length === 0 ? null : (
             <div key={title}>
               <h3 className="type-group-label px-2 pt-3 pb-1">{title}</h3>
-              <ul>
+              <ul data-scopes>
                 {repositories.map((repository) => (
                   <ScopeRow
                     key={repositoryIdentity(repository)}
                     scope={{ kind: 'repository', repository }}
                     label={label(repository)}
                     title={repository}
+                    menu={repositoryMenu(repository)}
                     count={countOf(counts, repository)}
                     unit={unit}
                     icon={

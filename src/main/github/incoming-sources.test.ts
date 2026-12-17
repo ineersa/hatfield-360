@@ -20,6 +20,7 @@ const EARLIER = '2026-12-10T12:00:00Z'
 
 const owned = (repository: string, changes: Partial<OwnedRepository> = {}): OwnedRepository => ({
   repository,
+  id: null,
   fork: false,
   archived: false,
   issuesEnabled: true,

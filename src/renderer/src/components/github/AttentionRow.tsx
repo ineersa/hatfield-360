@@ -7,21 +7,34 @@ import {
   CircleDashed,
   CircleX,
   Clock,
+  Check,
+  EllipsisVertical,
   ExternalLink,
+  EyeOff,
   FileDiff,
   GitMerge,
   GitPullRequest,
   GitPullRequestDraft,
   MessageSquareReply,
+  Undo2,
   type LucideIcon
 } from 'lucide-react'
-import { forwardRef, useEffect } from 'react'
+import { forwardRef, Fragment, useEffect } from 'react'
 import { NotificationMarkdown } from '@/components/notifications/NotificationMarkdown'
 import { Button } from '@/components/ui/button'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger
+} from '@/components/ui/context-menu'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/class-names'
@@ -148,13 +161,95 @@ type RowProps = {
   onSelect: () => void
   onToggle: () => void
   onTriage: (action: TriageAction) => void
+  /** Leaves the item out of Attention, whatever activity it has, until restored. */
+  onIgnore: () => void
+  /** A change is waiting for main: no other can start. */
+  pending: boolean
+}
+
+type RowAction = {
+  label: string
+  Icon: LucideIcon
+  run: () => void
+  disabled: boolean
+  /** Separated from the actions before it. */
+  apart?: boolean
+}
+
+/** What the row's menus offer: the same with a click on ⋯ or a right-click. */
+function rowActions(
+  item: AttentionItem,
+  setAside: boolean,
+  pending: boolean,
+  onTriage: (action: TriageAction) => void,
+  onIgnore: () => void
+): RowAction[] {
+  const kind = item.kind === 'issue' ? 'issue' : 'pull request'
+  return [
+    ...(setAside
+      ? [{ label: 'Return to queue', Icon: Undo2, run: () => onTriage('clear'), disabled: pending }]
+      : [
+          { label: 'Reviewed', Icon: Check, run: () => onTriage('reviewed'), disabled: pending },
+          {
+            label: 'Snooze until tomorrow',
+            Icon: Clock,
+            run: () => onTriage('snooze-tomorrow'),
+            disabled: pending
+          },
+          {
+            label: 'Snooze for a week',
+            Icon: Clock,
+            run: () => onTriage('snooze-week'),
+            disabled: pending
+          }
+        ]),
+    {
+      label: `Ignore this ${kind}`,
+      Icon: EyeOff,
+      run: onIgnore,
+      // Read before ids were kept: a refresh tells which item it is.
+      disabled: pending || item.id === null,
+      apart: true
+    },
+    {
+      label: 'Open on GitHub',
+      Icon: ExternalLink,
+      run: () =>
+        void window.desktop
+          .openWebLink(item.url)
+          .catch(() => console.error('Opening the link failed.')),
+      disabled: false,
+      apart: true
+    }
+  ]
+}
+
+/** Why Ignore differs from Reviewed and Snooze, as the menus say it. */
+function ignoreHint(item: AttentionItem): string {
+  return item.id === null
+    ? 'Refresh to ignore it: it was read by an earlier version of the app.'
+    : 'Ignored stays out of Attention after new activity, until restored. Reviewed and Snooze come back when something changes.'
 }
 
 /** One pull request or issue of the queue, and its details below it when expanded. */
 export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function AttentionRow(
-  { account, item, quiet, setAside, selected, expanded, now, onSelect, onToggle, onTriage },
+  {
+    account,
+    item,
+    quiet,
+    setAside,
+    selected,
+    expanded,
+    now,
+    onSelect,
+    onToggle,
+    onTriage,
+    onIgnore,
+    pending
+  },
   ref
 ) {
+  const actions = rowActions(item, setAside, pending, onTriage, onIgnore)
   const days = Math.floor((now - Date.parse(item.activityAt)) / DAY)
   const { label, Icon, tone } =
     item.kind === 'issue' && item.workflow === 'uncertain'
@@ -169,49 +264,91 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
   const Chevron = expanded ? ChevronDown : ChevronRight
   return (
     <li className="border-b border-separator last:border-b-0" onFocus={onSelect}>
-      <button
-        ref={ref}
-        type="button"
-        data-key={item.key}
-        aria-expanded={expanded}
-        aria-controls={expanded ? detailsId : undefined}
-        aria-current={selected || undefined}
-        onClick={onToggle}
-        className={cn(
-          'grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-component px-3 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @3xl:grid-cols-[13rem_minmax(0,1fr)_14rem_3rem_auto]',
-          selected ? 'bg-selection-inactive' : 'hover:bg-row-hover'
-        )}
-      >
-        <span className={cn('flex min-w-0 items-center gap-2', tone)}>
-          <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
-          <span className="truncate @max-3xl:hidden">{label}</span>
-        </span>
-        <span className="min-w-0">
-          <span className="type-section-title line-clamp-2 @3xl:block @3xl:truncate">
-            {item.title}
-          </span>
-          <span className="type-description flex min-w-0 flex-wrap gap-x-1 whitespace-nowrap @3xl:hidden">
-            <span className="max-w-full truncate">{item.repository}</span>
-            <span>
-              #{item.number} · <span className={tone}>{label}</span>
-            </span>
-          </span>
-          <span className="type-description block truncate">{summaryLine(item)}</span>
-        </span>
-        <span className="type-description hidden min-w-0 gap-1 whitespace-nowrap @3xl:flex">
-          <span className="truncate">{item.repository}</span>
-          <span className="shrink-0">#{item.number}</span>
-        </span>
-        <span className="type-description text-right @max-3xl:hidden">
-          {elapsedSince(Date.parse(item.activityAt), now)}
-        </span>
-        <span className="flex items-center gap-2">
-          <span className="type-hint @3xl:hidden">
-            {elapsedSince(Date.parse(item.activityAt), now)}
-          </span>
-          <Chevron className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
-        </span>
-      </button>
+      <div className="flex items-center">
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <button
+              ref={ref}
+              type="button"
+              data-key={item.key}
+              aria-expanded={expanded}
+              aria-controls={expanded ? detailsId : undefined}
+              aria-current={selected || undefined}
+              onClick={onToggle}
+              className={cn(
+                'grid w-full min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-component px-3 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @3xl:grid-cols-[13rem_minmax(0,1fr)_14rem_3rem_auto]',
+                selected ? 'bg-selection-inactive' : 'hover:bg-row-hover'
+              )}
+            >
+              <span className={cn('flex min-w-0 items-center gap-2', tone)}>
+                <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+                <span className="truncate @max-3xl:hidden">{label}</span>
+              </span>
+              <span className="min-w-0">
+                <span className="type-section-title line-clamp-2 @3xl:block @3xl:truncate">
+                  {item.title}
+                </span>
+                <span className="type-description flex min-w-0 flex-wrap gap-x-1 whitespace-nowrap @3xl:hidden">
+                  <span className="max-w-full truncate">{item.repository}</span>
+                  <span>
+                    #{item.number} · <span className={tone}>{label}</span>
+                  </span>
+                </span>
+                <span className="type-description block truncate">{summaryLine(item)}</span>
+              </span>
+              <span className="type-description hidden min-w-0 gap-1 whitespace-nowrap @3xl:flex">
+                <span className="truncate">{item.repository}</span>
+                <span className="shrink-0">#{item.number}</span>
+              </span>
+              <span className="type-description text-right @max-3xl:hidden">
+                {elapsedSince(Date.parse(item.activityAt), now)}
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="type-hint @3xl:hidden">
+                  {elapsedSince(Date.parse(item.activityAt), now)}
+                </span>
+                <Chevron className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+              </span>
+            </button>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            {actions.map(({ label: action, Icon: ActionIcon, run, disabled, apart }) => (
+              <Fragment key={action}>
+                {apart ? <ContextMenuSeparator /> : null}
+                <ContextMenuItem disabled={disabled} onSelect={run}>
+                  <ActionIcon aria-hidden />
+                  {action}
+                </ContextMenuItem>
+              </Fragment>
+            ))}
+            <p className="type-hint max-w-64 px-2 py-1.5">{ignoreHint(item)}</p>
+          </ContextMenuContent>
+        </ContextMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`More actions for ${item.title}`}
+              className="shrink-0"
+            >
+              <EllipsisVertical aria-hidden />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {actions.map(({ label: action, Icon: ActionIcon, run, disabled, apart }) => (
+              <Fragment key={action}>
+                {apart ? <DropdownMenuSeparator /> : null}
+                <DropdownMenuItem disabled={disabled} onSelect={run}>
+                  <ActionIcon aria-hidden />
+                  {action}
+                </DropdownMenuItem>
+              </Fragment>
+            ))}
+            <DropdownMenuLabel className="type-hint max-w-64">{ignoreHint(item)}</DropdownMenuLabel>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
       {expanded ? (
         item.kind === 'issue' ? (
           <IssueDetailsView
@@ -341,6 +478,7 @@ function DetailActions({
   setAside: boolean
   onTriage: (action: TriageAction) => void
 }): React.JSX.Element {
+  const pending = useGitHubAttentionStore((state) => state.pending)
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       <Button
@@ -355,17 +493,22 @@ function DetailActions({
         <ExternalLink aria-hidden />
       </Button>
       {setAside ? (
-        <Button size="sm" variant="outline" onClick={() => onTriage('clear')}>
+        <Button size="sm" variant="outline" disabled={pending} onClick={() => onTriage('clear')}>
           Return to queue
         </Button>
       ) : (
         <>
-          <Button size="sm" variant="outline" onClick={() => onTriage('reviewed')}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={pending}
+            onClick={() => onTriage('reviewed')}
+          >
             Reviewed
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="outline">
+              <Button size="sm" variant="outline" disabled={pending}>
                 Snooze
                 <ChevronDown aria-hidden />
               </Button>

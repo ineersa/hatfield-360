@@ -8,6 +8,7 @@ import {
   mergedCounts,
   needsYouByRepository,
   queueGroups,
+  repositoryIdOf,
   sameScope,
   setAside,
   snoozeUntil
@@ -35,6 +36,8 @@ const marks = (changes: Partial<AttentionMarks> = {}): AttentionMarks => ({
 
 const item = (number: number, changes: Partial<PullRequestItem> = {}): PullRequestItem => ({
   key: `github.com/acme/widgets#${number}`,
+  id: null,
+  repositoryId: null,
   kind: 'pull-request',
   host: 'github.com',
   repository: 'acme/widgets',
@@ -118,7 +121,8 @@ const source = (
     ownedTotal: 0,
     stopped: [],
     repositories: []
-  }
+  },
+  visibility: { status: 'ready', ignored: [], hidden: [] }
 })
 const numbers = (entries: { item: AttentionItem }[]) => entries.map((entry) => entry.item.number)
 
@@ -183,6 +187,8 @@ describe('queueGroups', () => {
 
 const issue = (number: number, changes: Partial<IssueItem> = {}): IssueItem => ({
   key: `github.com/acme/widgets#${number}`,
+  id: null,
+  repositoryId: null,
   kind: 'issue',
   host: 'github.com',
   repository: 'acme/widgets',
@@ -425,5 +431,75 @@ describe('authoredPrivacy', () => {
     expect(authoredPrivacy(ordinary, viewing('ada'), ORDINARY, [], false).scope).toEqual(
       ordinary.scope
     )
+  })
+})
+
+const ignoring = (
+  items: AttentionItem[],
+  ignored: string[],
+  hidden: string[] = []
+): AttentionSource => ({
+  ...source(items),
+  visibility: {
+    status: 'ready',
+    ignored: ignored.map((id) => ({ id, name: 'acme/widgets#1' })),
+    hidden: hidden.map((id) => ({ id, name: 'acme/widgets' }))
+  }
+})
+const keyed = (number: number, repository: string, repositoryId: string | null) =>
+  item(number, {
+    key: `github.com/${repository}#${number}`,
+    repository,
+    id: `PR_n${number}`,
+    repositoryId
+  })
+
+describe('what Attention leaves out', () => {
+  it('keeps an ignored item out of lists, counts and search, whatever activity it has', () => {
+    const stale = keyed(7, 'acme/widgets', 'R_widgets')
+    // New activity: it would resurface after Reviewed or Snooze, not after Ignore.
+    const active = { ...stale, marks: marks({ responseAt: '2026-12-13T11:00:00Z' }) }
+    const sources = [ignoring([active, keyed(8, 'acme/widgets', 'R_widgets')], ['PR_n7'])]
+    const groups = queueGroups(sources, { kind: 'all' }, 'all', '', [], NOW)
+    expect(
+      Object.values(groups)
+        .flat()
+        .map((entry) => entry.item.number)
+    ).toEqual([8])
+    expect(queueGroups(sources, { kind: 'all' }, 'all', '#7', [], NOW)['needs-you']).toEqual([])
+    expect(countOf(needsYouByRepository(sources, NOW), 'github.com/acme/widgets')).toBe(1)
+  })
+
+  it('hides a repository by its id: still after a rename, not for another one that took its name', () => {
+    const renamed = keyed(1, 'acme/cogs', 'R_gears')
+    const reused = keyed(2, 'acme/gears', 'R_new')
+    const sources = [ignoring([renamed, reused], [], ['R_gears'])]
+    const shown = Object.values(queueGroups(sources, { kind: 'all' }, 'all', '', [], NOW)).flat()
+    expect(shown.map((entry) => entry.item.repository)).toEqual(['acme/gears'])
+    // Hidden adds no repository to the side panel, not even one counted 0.
+    const counts = needsYouByRepository(sources, NOW)
+    expect([...counts.values()].map((each) => each.repository)).toEqual(['github.com/acme/gears'])
+  })
+
+  it('leaves items read before ids were kept, and every item when the rules can’t be read, shown', () => {
+    const legacy = item(7)
+    expect(legacy.id).toBeNull()
+    const sources = [ignoring([legacy], ['PR_n7'], ['R_widgets'])]
+    expect(queueGroups(sources, { kind: 'all' }, 'all', '', [], NOW)['needs-you']).toHaveLength(1)
+    const unreadable: AttentionSource = {
+      ...source([keyed(7, 'acme/widgets', 'R_widgets')]),
+      visibility: { status: 'unreadable' }
+    }
+    expect(
+      queueGroups([unreadable], { kind: 'all' }, 'all', '', [], NOW)['needs-you']
+    ).toHaveLength(1)
+  })
+
+  it('names a repository by one id only: none for two under one name, or one read without an id', () => {
+    const one = source([keyed(1, 'acme/gears', 'R_gears')])
+    expect(repositoryIdOf(one, 'ACME/gears')).toEqual({ id: 'R_gears', repository: 'acme/gears' })
+    const two = source([keyed(1, 'acme/gears', 'R_gears'), keyed(2, 'acme/gears', 'R_new')])
+    expect(repositoryIdOf(two, 'acme/gears')).toBeNull()
+    expect(repositoryIdOf(source([item(1)]), 'acme/widgets')).toBeNull()
   })
 })

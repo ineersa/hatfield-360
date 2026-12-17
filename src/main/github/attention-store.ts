@@ -16,7 +16,8 @@ import {
   type PullRequestItem,
   type TrackingResult,
   type TriageAction,
-  type TriageResult
+  type TriageResult,
+  type VisibilityResult
 } from '../../shared/github-attention-api'
 import { mapWithConcurrency } from '../../shared/limited-concurrency'
 import { isPlainObject } from '../../shared/plain-object'
@@ -50,6 +51,15 @@ import {
   STATE_UNAVAILABLE,
   stateFor
 } from './attention-file'
+import {
+  changedRules,
+  NO_RULES,
+  type VisibilityFile,
+  visibilityAccountKey,
+  visibilityChangeOf,
+  visibilityOf
+} from './attention-visibility'
+import { changeVisibilityFile, readVisibility } from './attention-visibility-store'
 import { credentialFreeText, safeRepository } from './github-text'
 import { ISSUE_DETAILS_QUERY, issueDetails } from './incoming-issues'
 import {
@@ -233,7 +243,11 @@ function itemsOf(state: AccountState): {
   }
 }
 
-function sourceOf(account: GitHubAccount, state: AccountState): AttentionSource {
+function sourceOf(
+  account: GitHubAccount,
+  state: AccountState,
+  visibility: VisibilityFile | null
+): AttentionSource {
   const { pullRequests, incoming } = itemsOf(state)
   return {
     account,
@@ -242,7 +256,8 @@ function sourceOf(account: GitHubAccount, state: AccountState): AttentionSource 
     total: pullRequests?.total ?? 0,
     items: [...(pullRequests?.items ?? []), ...incoming.items],
     triage: state.triage,
-    incoming: incoming.overview
+    incoming: incoming.overview,
+    visibility: visibilityOf(visibility, account)
   }
 }
 
@@ -445,16 +460,17 @@ export async function readAttention(): Promise<AttentionView> {
   for (const key of new Set([...authored.keys(), ...authoredLatest.keys()]))
     if (!signedIn.some((account) => accountKey(account) === key)) forgetAuthored(key)
   if (signedIn.length === 0) return { status: 'signed-out' }
-  const [states, repositories] = await Promise.all([
+  const [states, repositories, visibility] = await Promise.all([
     load().catch(() => null),
-    workspaceRepositories()
+    workspaceRepositories(),
+    readVisibility()
   ])
   // Without the saved choices nothing shows: what was stopped could show again.
   if (states === null) return { status: 'failed', message: STATE_UNAVAILABLE }
   return {
     status: 'ready',
     // Only accounts gh reports now: a cached queue never shows for another login.
-    sources: signedIn.map((account) => sourceOf(account, stateFor(states, account))),
+    sources: signedIn.map((account) => sourceOf(account, stateFor(states, account), visibility)),
     workspaceRepositories: repositories
   }
 }
@@ -544,6 +560,47 @@ export async function triageAttention(request: unknown): Promise<TriageResult> {
   state.triage = triage
   await save()
   return { status: 'done', triage }
+}
+
+const VISIBILITY_UNREADABLE =
+  'The saved list of ignored items and hidden repositories can’t be read, so nothing was changed. It is github-attention-visibility.json in the app’s data folder.'
+
+/**
+ * Ignores an item or hides a repository from the account's Attention, or brings one back; on this
+ * machine only. The account must be the one gh confirms now. An item or repository is left out
+ * only as main read it now, under the name and id the window was shown; a rule comes back by its
+ * id, whether or not it is still read.
+ */
+export async function changeVisibility(request: unknown): Promise<VisibilityResult> {
+  const account = requestAccount(request)
+  const change = visibilityChangeOf(request)
+  if (account === null || change === null) throw new Error('Invalid visibility request.')
+  if ((await confirmedGh(account)) === null) return { status: 'unavailable' }
+  featureBoundary()
+  return changeVisibilityFile<VisibilityResult>(async (saved) => {
+    featureBoundary()
+    if (saved === null)
+      return { write: null, answer: { status: 'invalid', message: VISIBILITY_UNREADABLE } }
+    // Without the saved choices nothing is changed: what was stopped could be listed again.
+    const states = await load().catch(() => null)
+    featureBoundary()
+    if (states === null)
+      return { write: null, answer: { status: 'invalid', message: STATE_UNAVAILABLE } }
+    const { pullRequests, incoming } = itemsOf(stateFor(states, account))
+    const listing = {
+      items: [...(pullRequests?.items ?? []), ...incoming.items],
+      incoming: incoming.overview
+    }
+    const key = visibilityAccountKey(account)
+    const changed = changedRules(saved.get(key) ?? NO_RULES, change, account, listing)
+    if (changed.status !== 'done') return { write: null, answer: changed }
+    const write = new Map(saved)
+    write.set(key, changed.rules)
+    return {
+      write,
+      answer: { status: 'done', visibility: { status: 'ready', ...changed.rules } }
+    }
+  })
 }
 
 /** Said for a name this app doesn't track: never one shaped like a credential, or with a dot segment. */

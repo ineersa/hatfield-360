@@ -125,11 +125,18 @@ const queue = (login: string, pins: string[], owned: { repository: string; archi
     incoming: {
       syncedAt: null,
       problem: null,
-      owned: owned.map((each) => ({ ...each, fork: false, issuesEnabled: true, openIssues: 0 })),
+      owned: owned.map((each) => ({
+        ...each,
+        id: null,
+        fork: false,
+        issuesEnabled: true,
+        openIssues: 0
+      })),
       ownedTotal: owned.length,
       stopped: [],
       repositories: pins.map((repository) => ({
         repository,
+        id: null,
         owned: false,
         tracked: true,
         readAt: null,
@@ -139,7 +146,8 @@ const queue = (login: string, pins: string[], owned: { repository: string; archi
         problem: null,
         excluded: null
       }))
-    }
+    },
+    visibility: { status: 'ready', ignored: [], hidden: [] }
   }) satisfies AttentionSource
 
 describe('dependabotGroups', () => {

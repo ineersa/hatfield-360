@@ -12,7 +12,7 @@ import {
 import { isPlainObject } from '../../shared/plain-object'
 import { findGh, runGh } from '../git/review'
 import { type CheckState, checksVerdict, runState, statusState } from './check-evidence'
-import { credentialFreeText, safeRepository } from './github-text'
+import { credentialFreeText, safeNodeId, safeRepository } from './github-text'
 
 /** github.com and `<tenant>.ghe.com`, the hosts the Git view's pull request actions know too. */
 export const knownHost = (host: string): boolean =>
@@ -132,8 +132,8 @@ export const ATTENTION_QUERY = `query($q: String!, $after: String) {
     pageInfo { hasNextPage endCursor }
     nodes {
       ... on PullRequest {
-        number title url isDraft createdAt
-        repository { nameWithOwner }
+        id number title url isDraft createdAt
+        repository { id nameWithOwner }
         reviewDecision mergeable
         commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state contexts(first: 50) { totalCount nodes {
           __typename
@@ -182,12 +182,13 @@ export const COMMENT: Shape = {
   createdAt: 'value'
 }
 const PULL_REQUEST: Shape = {
+  id: 'value',
   number: 'value',
   title: 'text',
   url: 'value',
   isDraft: 'value',
   createdAt: 'value',
-  repository: { nameWithOwner: 'value' },
+  repository: { id: 'value', nameWithOwner: 'value' },
   reviewDecision: 'value',
   mergeable: 'value',
   commits: {
@@ -561,6 +562,10 @@ function pullRequestItem(node: unknown, account: GitHubAccount): PullRequestItem
   const { ids: failingChecks, ...shownChecks } = checks
   return {
     key: `${account.host}/${name}#${number}`,
+    // A page kept before ids were read has none: the item stays shown, nothing is matched by name.
+    id: safeNodeId(node['id']) ? node['id'] : null,
+    repositoryId:
+      isPlainObject(repository) && safeNodeId(repository['id']) ? repository['id'] : null,
     kind: 'pull-request',
     host: account.host,
     repository: name,

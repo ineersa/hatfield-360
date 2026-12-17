@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { accessSync, constants } from 'node:fs'
-import { readFile, symlink, writeFile } from 'node:fs/promises'
+import { access, readFile, symlink, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 import { settingsWritten } from './settings-file'
@@ -133,6 +133,19 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
             "window.desktop.snoozeDependabot({ account: { host: 'example.com', login: 'ada' }, repository: 'ada/tool', action: 'snooze', alerts: [] })"
           )
         ).rejects.toThrow('The alerts couldn’t be snoozed.')
+        // Nothing is ignored, hidden or restored for an account gh doesn't confirm, nor for a
+        // request shaped like a credential; and nothing is written.
+        expect(
+          await page.evaluate<unknown>(
+            "window.desktop.changeVisibility({ account: { host: 'github.com', login: 'ada' }, change: 'restore', id: 'PR_kwDOAAbc' })"
+          )
+        ).toEqual({ status: 'unavailable' })
+        await expect(
+          page.evaluate<unknown>(
+            "window.desktop.changeVisibility({ account: { host: 'github.com', login: 'ada' }, change: 'hide', repository: 'ada/tool', id: 'ghp_' + 'a'.repeat(36) })"
+          )
+        ).rejects.toThrow('Attention couldn’t be changed.')
+        await expect(access(join(userData, 'github-attention-visibility.json'))).rejects.toThrow()
         await saveScreenshot(page, 'github-attention-security-no-gh')
         await show.getByRole('button', { name: 'Issues', exact: true }).click()
         await expect(security).toHaveAttribute('aria-pressed', 'false')

@@ -8,7 +8,8 @@ import {
   type AttentionTriage,
   type AttentionView,
   type AuthoredIssue,
-  type GitHubAccount
+  type GitHubAccount,
+  type IncomingOverview
 } from './github-attention-api'
 
 /**
@@ -138,6 +139,98 @@ function matchesQuery(item: Listed, query: string): boolean {
   return words.every((word) => text.includes(word))
 }
 
+/** What an account's Attention leaves out, by GitHub's ids: none when its rules can't be read. */
+type LeftOut = { items: ReadonlySet<string>; repositories: ReadonlySet<string> }
+
+function leftOut(source: Pick<AttentionSource, 'visibility'>): LeftOut {
+  const { visibility } = source
+  return visibility.status === 'ready'
+    ? {
+        items: new Set(visibility.ignored.map((rule) => rule.id)),
+        repositories: new Set(visibility.hidden.map((rule) => rule.id))
+      }
+    : { items: new Set(), repositories: new Set() }
+}
+
+/**
+ * The account's items Attention shows: not ignored, and not of a hidden repository, matched by
+ * GitHub's ids. An item read before ids were kept matches no rule: nothing is hidden by name.
+ */
+export function shownItems(source: Pick<AttentionSource, 'items' | 'visibility'>): AttentionItem[] {
+  const out = leftOut(source)
+  return source.items.filter(
+    (item) =>
+      !(item.id !== null && out.items.has(item.id)) &&
+      !(item.repositoryId !== null && out.repositories.has(item.repositoryId))
+  )
+}
+
+/** What was read for an account that names repositories: its items, and those it owns or tracks. */
+export type RepositoryListing = {
+  items: readonly AttentionItem[]
+  incoming: Pick<IncomingOverview, 'owned' | 'repositories'>
+}
+
+/** Each repository the account's listing names, by {@link repositoryIdentity}: as first spelled, with every id read for it. */
+function listedRepositoryIds(
+  listing: RepositoryListing
+): Map<string, { repository: string; ids: Set<string | null> }> {
+  const listed = new Map<string, { repository: string; ids: Set<string | null> }>()
+  const add = (repository: string, id: string | null): void => {
+    const key = repositoryIdentity(repository)
+    const known = listed.get(key) ?? { repository, ids: new Set<string | null>() }
+    known.ids.add(id)
+    listed.set(key, known)
+  }
+  for (const item of listing.items) add(item.repository, item.repositoryId)
+  for (const each of listing.incoming.repositories) add(each.repository, each.id)
+  for (const each of listing.incoming.owned) add(each.repository, each.id)
+  return listed
+}
+
+/**
+ * The one id `owner/repo` is listed under now, with its name as listed. Null when it isn't
+ * listed, or is listed without an id (read before ids were kept) or with two (one renamed and
+ * another made in its place): nothing is guessed by name; a read tells them apart.
+ */
+export function repositoryIdOf(
+  listing: RepositoryListing,
+  repository: string
+): { id: string; repository: string } | null {
+  const listed = listedRepositoryIds(listing).get(repositoryIdentity(repository))
+  const [id] = listed?.ids ?? []
+  return listed === undefined || listed.ids.size !== 1 || typeof id !== 'string'
+    ? null
+    : { id, repository: listed.repository }
+}
+
+/** The id `owner/repo` is hidden from the account's Attention by, when an id listed for it is; else null. */
+export function hiddenRepositoryId(
+  source: Pick<AttentionSource, 'items' | 'incoming' | 'visibility'>,
+  repository: string
+): string | null {
+  const ids = listedRepositoryIds(source).get(repositoryIdentity(repository))?.ids ?? []
+  const { repositories } = leftOut(source)
+  return [...ids].find((id) => id !== null && repositories.has(id)) ?? null
+}
+
+/**
+ * The name each id of the account's listing has now: `owner/repo#number` for an item (with its
+ * title), `owner/repo` for a repository. What a rule shows when its id is listed.
+ */
+export function currentNames(
+  source: Pick<AttentionSource, 'items' | 'incoming'>
+): Map<string, { name: string; title: string | null }> {
+  const names = new Map<string, { name: string; title: string | null }>()
+  for (const item of source.items)
+    if (item.id !== null)
+      names.set(item.id, { name: `${item.repository}#${item.number}`, title: item.title })
+  for (const [, { repository, ids }] of listedRepositoryIds(source))
+    for (const id of ids)
+      if (id !== null && !names.has(id)) names.set(id, { name: repository, title: null })
+  return names
+}
+
 export type QueueEntry = { item: AttentionItem; account: AttentionSource['account'] }
 
 export type QueueGroups = Record<AttentionGroup | 'set-aside', QueueEntry[]>
@@ -162,7 +255,7 @@ export function queueGroups(
     'set-aside': []
   }
   for (const source of sources)
-    for (const item of source.items) {
+    for (const item of shownItems(source)) {
       if (!KINDS[filter].includes(item.kind)) continue
       if (!inScope(item, scope, workspaceRepositories) || !matchesQuery(item, query)) continue
       const group = setAside(source.triage[item.key], item, now)
@@ -210,14 +303,17 @@ function addCount(counts: RepositoryCounts, repository: string, count: number): 
   else known.count += count
 }
 
-/** How many items need the user, by repository: what the side panel counts. */
+/**
+ * How many items need the user, by repository: what the side panel counts. Ignored items and
+ * hidden repositories add nothing, not even a repository to list.
+ */
 export function needsYouByRepository(
   sources: readonly AttentionSource[],
   now: number
 ): RepositoryCounts {
   const counts: RepositoryCounts = new Map()
   for (const source of sources)
-    for (const item of source.items) {
+    for (const item of shownItems(source)) {
       const needed =
         attentionGroup(item, now) === 'needs-you' &&
         counted(item) &&

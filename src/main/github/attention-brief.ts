@@ -226,6 +226,7 @@ export function briefPoints(reply: string, items: readonly BriefItem[]): BriefPo
  * What a brief of `request` would send from the queue main read, or `changed` when that queue isn't
  * the one the window showed (`request.basis`): another account, another read, other items or
  * another scope, filter or search. The window's basis is only compared, never used to pick items.
+ * When which items the user left out of Attention can't be told, nothing is briefed.
  */
 export function briefSnapshot(
   sources: readonly AttentionSource[],
@@ -235,6 +236,7 @@ export function briefSnapshot(
 ):
   | { status: 'changed' }
   | { status: 'empty' }
+  | { status: 'unavailable'; message: string }
   | {
       status: 'ready'
       items: BriefItem[]
@@ -243,6 +245,12 @@ export function briefSnapshot(
       readAt: string
       basis: string
     } {
+  if (sources.some((source) => source.visibility.status !== 'ready'))
+    return {
+      status: 'unavailable',
+      message:
+        'The saved list of ignored items and hidden repositories can’t be read, so nothing was sent.'
+    }
   const { entries, omitted, unconfirmed } = briefEntries(
     sources,
     request,

@@ -1,6 +1,7 @@
 import { GITHUB_ATTENTION_CHANNELS } from '../../shared/github-attention-api'
 import {
   changeTracking,
+  changeVisibility,
   forgetAuthoredIssues,
   readAttention,
   readAuthoredIssues,
@@ -40,6 +41,9 @@ export function registerGitHubAttentionIpc(): void {
   )
   handleTrusted(GITHUB_ATTENTION_CHANNELS.tracking, (_event, request) =>
     fixedFailure(() => changeTracking(request), 'Tracking couldn’t be changed.')()
+  )
+  handleTrusted(GITHUB_ATTENTION_CHANNELS.visibility, (_event, request) =>
+    fixedFailure(() => changeVisibility(request), 'Attention couldn’t be changed.')()
   )
   handleTrusted(GITHUB_ATTENTION_CHANNELS.issueDetails, (_event, request) =>
     fixedFailure(() => readIssueDetails(request), 'The issue couldn’t be read.')()

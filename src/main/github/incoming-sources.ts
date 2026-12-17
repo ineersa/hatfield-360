@@ -9,7 +9,7 @@ import type {
 import { isPlainObject } from '../../shared/plain-object'
 import { type GhRun, runGh, SIGNED_OUT_EXIT } from '../git/review'
 import { instant } from './authored-issues'
-import { credentialFreeText, safeRepository } from './github-text'
+import { credentialFreeText, safeNodeId, safeRepository } from './github-text'
 import { isStopped, trackedRepositories, type Tracking } from './repository-tracking'
 import {
   carriedOver,
@@ -72,11 +72,12 @@ const time = (value: unknown): value is string => instant(value) !== null
 
 function ownedOf(value: unknown): OwnedRepository | null {
   if (!isPlainObject(value)) return null
-  const { repository, fork, archived, issuesEnabled, openIssues } = value
+  const { repository, id, fork, archived, issuesEnabled, openIssues } = value
   if (!safeRepository(repository)) return null
   if (typeof fork !== 'boolean' || typeof archived !== 'boolean') return null
   if (typeof issuesEnabled !== 'boolean' || typeof openIssues !== 'number') return null
-  return { repository, fork, archived, issuesEnabled, openIssues }
+  // Discovered before ids were kept: none is guessed.
+  return { repository, id: safeNodeId(id) ? id : null, fork, archived, issuesEnabled, openIssues }
 }
 
 /** Carried issue nodes read back through the kept fields. */
@@ -544,8 +545,10 @@ export function incomingView(
             confirmed: each.problem === null && problem === null
           })
     if (read !== null) items.push(...read.items)
+    const id = each.read?.['id']
     repositories.push({
       repository: each.repository,
+      id: safeNodeId(id) ? id : null,
       owned: each.owned,
       tracked: explicit.has(key),
       readAt: each.readAt,
@@ -568,6 +571,7 @@ export function incomingView(
     )
       repositories.push({
         repository,
+        id: null,
         owned: false,
         tracked: true,
         readAt: null,

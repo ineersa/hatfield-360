@@ -14,7 +14,7 @@ import {
   workflowField,
   workflowStageOf
 } from '../tasks/task-workflow'
-import { githubText, REPOSITORY_NAME, safeRepository } from './github-text'
+import { githubText, REPOSITORY_NAME, safeNodeId, safeRepository } from './github-text'
 import {
   actorOf,
   AUTHOR,
@@ -34,7 +34,7 @@ export const OWNED_MAX_PAGES = 2
  * The account's own repositories, most recently updated first, with what decides whether their
  * issues are read: forks and archived ones are listed too.
  */
-export const OWNED_QUERY = `query($after:String){viewer{login repositories(first:100,after:$after,ownerAffiliations:[OWNER],orderBy:{field:UPDATED_AT,direction:DESC}){totalCount pageInfo{hasNextPage endCursor}nodes{nameWithOwner isFork isArchived hasIssuesEnabled issues(states:OPEN){totalCount}}}}}`
+export const OWNED_QUERY = `query($after:String){viewer{login repositories(first:100,after:$after,ownerAffiliations:[OWNER],orderBy:{field:UPDATED_AT,direction:DESC}){totalCount pageInfo{hasNextPage endCursor}nodes{id nameWithOwner isFork isArchived hasIssuesEnabled issues(states:OPEN){totalCount}}}}}`
 
 const text = (value: unknown): value is string => typeof value === 'string'
 /** An answer's viewer: one shaped like a credential makes it no answer at all. */
@@ -71,7 +71,7 @@ export function ownedPage(json: string): {
   let refused = 0
   for (const node of nodes) {
     if (!isPlainObject(node)) return null
-    const { nameWithOwner, isFork, isArchived, hasIssuesEnabled, issues } = node
+    const { id, nameWithOwner, isFork, isArchived, hasIssuesEnabled, issues } = node
     const open = isPlainObject(issues) ? issues['totalCount'] : null
     if (
       text(nameWithOwner) &&
@@ -91,6 +91,7 @@ export function ownedPage(json: string): {
       return null
     repositories.push({
       repository: nameWithOwner,
+      id: safeNodeId(id) ? id : null,
       fork: isFork,
       archived: isArchived,
       issuesEnabled: hasIssuesEnabled,
@@ -118,7 +119,7 @@ export function issuesQuery(repositories: number): string {
   const aliases = indexes
     .map((index) => `r${index}:repository(owner:$o${index},name:$n${index}){...incoming}`)
     .join('')
-  return `query(${variables}){viewer{login}${aliases}}fragment incoming on Repository{nameWithOwner isArchived hasIssuesEnabled ${REPOSITORY_FIELDS} issues(states:OPEN,first:${ISSUES_READ},orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number title body createdAt author{__typename login}issueFieldValues(first:20){${ISSUE_VALUES}}comments(last:3){totalCount nodes{author{__typename login}createdAt}}}}}`
+  return `query(${variables}){viewer{login}${aliases}}fragment incoming on Repository{id nameWithOwner isArchived hasIssuesEnabled ${REPOSITORY_FIELDS} issues(states:OPEN,first:${ISSUES_READ},orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{id number title body createdAt author{__typename login}issueFieldValues(first:20){${ISSUE_VALUES}}comments(last:3){totalCount nodes{author{__typename login}createdAt}}}}}`
 }
 
 const FIELDS: Shape = {
@@ -144,6 +145,7 @@ export const ISSUE_VALUES = `pageInfo{hasNextPage}nodes{...on IssueFieldSingleSe
 export const REPOSITORY_FIELDS = `viewerCanSeeIssueFields issueFields(first:100){pageInfo{hasNextPage}nodes{${ISSUE_FIELD_NODE}}}`
 
 const issueShape = (content: 'body' | 'excerpt'): Shape => ({
+  id: 'value',
   number: 'value',
   title: 'text',
   [content]: 'text',
@@ -156,6 +158,7 @@ const issueShape = (content: 'body' | 'excerpt'): Shape => ({
 /** A repository of {@link issuesQuery}'s answer as kept: its issues' bodies cut to an excerpt. */
 const STORED_ISSUE = issueShape('excerpt')
 const STORED_REPOSITORY: Shape = {
+  id: 'value',
   nameWithOwner: 'value',
   isArchived: 'value',
   hasIssuesEnabled: 'value',
@@ -394,6 +397,9 @@ export function incomingIssues(input: {
     const responseAt = replies.toSorted().at(-1) ?? null
     items.push({
       key: `${account.host}/${repository}#${number}`,
+      // Read before ids were kept: shown, never matched by name.
+      id: safeNodeId(node['id']) ? node['id'] : null,
+      repositoryId: safeNodeId(read['id']) ? read['id'] : null,
       kind: 'issue',
       host: account.host,
       repository,
