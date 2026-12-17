@@ -35,8 +35,34 @@ The 2025.10.17.0 floor is the first release that asks before loading a project's
   - Phpactor's trust prompt off (`language_server.enable_trust_check: false`).
 - Without your trust, Phpactor doesn't load a project's `.phpactor.json`. To trust one, run `phpactor config:trust` yourself.
 - No PHP option from `language-servers.json` or a workspace file reaches Phpactor. Those options are Intelephense's, including its licence key, storage, exclusions and telemetry setting. Settings doesn't show the Intelephense licence while Phpactor is chosen. Phpactor reads its own configuration, such as `~/.config/phpactor/phpactor.json`.
-- Phpactor keeps its index in its own cache folder (`~/.cache/phpactor`), not in the project.
+
+## What Phpactor indexes
+
+Phpactor leaves out of its index the project files Intelephense leaves out, so Search Everywhere's classes and symbols, references and completion skip what the project ignores:
+
+- **Git's ignore rules.** These come from every `.gitignore` git reads in the project, including those in folders above it, plus `info/exclude` and your own excludes file. Negated rules (`!keep.php`) can't be expressed, so what they re-include stays left out, as with Intelephense.
+- **Folders you excluded** in the app, dependency folders included.
+- **Phpactor's own defaults**: test folders inside `vendor`, `vendor/composer` and Rector's stubs.
+
+Dependency folders (`vendor`, `node_modules`, …) stay indexed even when git ignores them, so Go to Definition and references still reach packages, unless you excluded them yourself.
+
+How the rules reach Phpactor:
+
+- Main turns them into Phpactor's `indexer.exclude_patterns`, relative to the project's root.
+- Wildcards keep git's meaning; `?` never matches across folders. Phpactor joins patterns to the root with Symfony's `Path::join`, which turns backslashes into slashes, so nothing can be escaped. A literal `[` is written `[[]` and a `]` stays as it is. A literal `*`, `?`, `{`, `}` or `\` has no literal form in Phpactor's globs (webmozart/glob), even inside a class, so it matches any one character; a file differing only in that character is left out too.
+- The patterns and the index folder go in the language server's `initialize` request, which Phpactor applies after every other configuration. They never appear on its command line.
+
+The index is the app's own. It lives in `language-servers/phpactor/<hash>` in the app's data folder, with one folder per project root and set of exclusions. Phpactor never removes what an index already holds, so when the rules or your excluded folders change, the next start builds a fresh index instead of reusing one that still lists files now left out. Phpactor's own index in `~/.cache/phpactor` and any other editor's index are left untouched. Index folders for rule sets no longer in use stay until you delete them.
+
+Phpactor itself still indexes a file you save, even in an excluded folder; that file stays in the index until its rules change.
 
 ## Limits of what is tested
 
-The automated tests never run a real Phpactor: none is installed where they run, and they use no stand-in. They cover the lookup, the command, the environment, the version rules and the Settings and editor behaviour while Phpactor is missing. Neither a live Phpactor session nor macOS (including a managed Mac) has been checked.
+The automated tests never run a real Phpactor: none is installed where they run, and they use no stand-in. They cover:
+
+- the lookup, the command and the environment;
+- the version rules;
+- the exclusion patterns and index folder that main hands to the server, from real `.gitignore` files;
+- Settings and editor behaviour while Phpactor is missing.
+
+The glob conversion follows webmozart/glob's and Symfony `Path::join`'s source; only a real Phpactor confirms them. Live Phpactor sessions and indexing performance are checked by hand on Linux. macOS hasn't been checked, a managed Mac included.

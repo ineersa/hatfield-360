@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { unpackedPath } from '../asar-unpacked-path'
 import { constants } from 'node:fs'
-import { access, mkdir, stat } from 'node:fs/promises'
+import { access, mkdir, realpath, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, parse } from 'node:path'
@@ -23,6 +23,7 @@ import {
   phpactorEnvironment,
   phpactorVersionRefusal
 } from './phpactor'
+import { phpactorExclude, phpactorIndexPath } from './phpactor-index'
 
 type JsonObject = Record<string, unknown>
 
@@ -569,6 +570,29 @@ async function phpactorRefusal(command: ServerCommand): Promise<string | null> {
 }
 
 /**
+ * Phpactor indexes what git ignores and what the user excluded only when told, in an index of the
+ * app's own for that root and those exclusions (it never drops what an index holds). Both go in
+ * `initialize`, which Phpactor applies over every other configuration, not on its command line.
+ */
+async function phpactorConfiguration(
+  root: string,
+  storage: string,
+  excluded: readonly string[]
+): Promise<ServerConfiguration> {
+  const real = await realpath(root).catch(() => root)
+  const exclude = phpactorExclude(root, real, await gitIgnoreRules(root), excluded)
+  const indexPath = phpactorIndexPath(storage, root, exclude)
+  await mkdir(indexPath, { recursive: true })
+  return {
+    initializationOptions: {
+      'indexer.exclude_patterns': exclude,
+      'indexer.index_path': indexPath
+    },
+    environment: phpactorEnvironment(process.env['PATH'])
+  }
+}
+
+/**
  * The user's own Phpactor, chosen in Settings instead of Intelephense. It takes none of PHP's
  * options from language-servers.json (Intelephense's, licence included), as it isn't named there.
  */
@@ -582,7 +606,7 @@ export const PHPACTOR: LanguageServerDefinition = {
       : { file, args: PHPACTOR_ARGS, node: false }
   },
   startRefusal: phpactorRefusal,
-  configure: () => Promise.resolve({ environment: phpactorEnvironment(process.env['PATH']) })
+  configure: phpactorConfiguration
 }
 
 const sources = new WeakMap<LanguageServerDefinition, Promise<string[]>>()
