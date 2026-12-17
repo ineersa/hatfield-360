@@ -116,6 +116,11 @@ function matches(repository: string, alert: DependabotAlert, words: readonly str
   return words.every((word) => text.includes(word))
 }
 
+/** Whether `host/owner/repo` is in the queue's scope. */
+const inScope = (key: string, scope: QueueScope, workspaceRepositories: readonly string[]) =>
+  scope.kind === 'all' ||
+  inWorkspace(key, scope.kind === 'workspace' ? workspaceRepositories : [scope.repository])
+
 /**
  * Every account's repositories in the scope, each with its alerts grouped by ecosystem and package,
  * snoozed ones apart. A search keeps only the packages it matches (by repository, ecosystem,
@@ -133,8 +138,7 @@ export function dependabotGroups(
   const groups = sources.flatMap((source) =>
     source.repositories.flatMap((each): RepositoryGroup[] => {
       const key = `${source.account.host}/${each.repository}`
-      if (scope.kind === 'workspace' && !inWorkspace(key, workspaceRepositories)) return []
-      if (scope.kind === 'repository' && !inWorkspace(key, [scope.repository])) return []
+      if (!inScope(key, scope, workspaceRepositories)) return []
       const byPackage = new Map<string, { shown: DependabotAlert[]; hidden: DependabotAlert[] }>()
       for (const alert of each.alerts) {
         if (words.length > 0 && !matches(each.repository, alert, words)) continue
@@ -243,26 +247,45 @@ export const coverageTally = (
 
 /**
  * What the scope's alerts can say now:
- * - `discovering`: none in scope yet while the queue still lists an account's repositories for the
- *   first time, so no answer, not none tracked;
+ * - `discovering`: the queue tracks none in scope yet while it still lists an account's
+ *   repositories for the first time, so no answer, not none tracked;
  * - `untracked`: no repository in scope is owned or pinned;
- * - `reading`: one in scope isn't read yet and a read runs: an earlier read, of other repositories,
- *   isn't its answer;
+ * - `reading`: one the queue tracks in scope isn't read yet, or isn't in main's answer yet, and a
+ *   read or refresh runs: an earlier read, of other repositories, isn't its answer;
  * - `read`: every one has an answer, or waits for Refresh.
+ *
+ * `unanswered` counts repositories the queue tracks in scope that main's answer doesn't name yet:
+ * not read, never a zero.
  */
-export type DependabotPhase = 'discovering' | 'untracked' | 'reading' | 'read'
+export type DependabotPhase = {
+  phase: 'discovering' | 'untracked' | 'reading' | 'read'
+  unanswered: number
+}
 
 export function dependabotPhase(
-  inScope: readonly RepositoryGroup[],
+  groups: readonly RepositoryGroup[],
   attention: readonly AttentionSource[],
+  scope: QueueScope,
+  workspaceRepositories: readonly string[],
   queueRefreshing: boolean,
-  refreshing: boolean
+  busy: boolean
 ): DependabotPhase {
-  if (inScope.length === 0)
-    return queueRefreshing && attention.some((source) => source.incoming.syncedAt === null)
-      ? 'discovering'
-      : 'untracked'
-  return refreshing && inScope.some((each) => each.coverage === 'unread') ? 'reading' : 'read'
+  const answered = new Set(groups.map((each) => each.key.toLowerCase()))
+  const targets = attention.flatMap((source) =>
+    [...alertTargets(source)]
+      .map((repository) => `${source.account.host}/${repository}`)
+      .filter((key) => inScope(key, scope, workspaceRepositories))
+  )
+  const unanswered = new Set(targets.filter((key) => !answered.has(key))).size
+  const phase =
+    busy && (unanswered > 0 || groups.some((each) => each.coverage === 'unread'))
+      ? 'reading'
+      : groups.length > 0 || targets.length > 0
+        ? 'read'
+        : queueRefreshing && attention.some((source) => source.incoming.syncedAt === null)
+          ? 'discovering'
+          : 'untracked'
+  return { phase, unanswered }
 }
 
 /**

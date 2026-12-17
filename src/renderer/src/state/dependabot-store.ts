@@ -31,6 +31,8 @@ type DependabotState = {
   /** What main read this opening, for the accounts gh confirms; null until it answers. */
   view: DependabotView | null
   refreshing: boolean
+  /** A read or refresh asked of main hasn't answered yet. */
+  asking: boolean
   /** A call to main that failed, in the app's words. */
   error: string | null
   /** Why the last snooze or restore didn't happen. */
@@ -109,6 +111,8 @@ let stale = false
 
 /** Counts changes of the queue's accounts: an answer asked for before one is dropped. */
 let epoch = 0
+/** Reads and refreshes asked of main that haven't answered, of any opening. */
+let inFlight = 0
 
 const FAILED = 'Dependabot alerts couldn’t be read.'
 
@@ -184,6 +188,8 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
     const opened = session
     const accounts = epoch
     const before = snoozed
+    inFlight++
+    set({ asking: true })
     try {
       const view = await call()
       if (opened !== session || accounts !== epoch || id < applied) return
@@ -199,11 +205,15 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
       applied = id
       set({ error: FAILED, view: null })
       settle()
+    } finally {
+      inFlight--
+      if (inFlight === 0) set({ asking: false })
     }
   }
 
   return {
     ...CLOSED,
+    asking: false,
     collapsed: false,
     open: () => {
       session++

@@ -429,20 +429,40 @@ const inScope = (
   scope: QueueScope = ALL
 ) => dependabotGroups(visibleDependabot(sources, attention), scope, '', [], NOW)
 
+const phase = (
+  groups: ReturnType<typeof inScope>,
+  attention: AttentionSource[],
+  queueRefreshing: boolean,
+  busy: boolean,
+  scope: QueueScope = ALL
+) => dependabotPhase(groups, attention, scope, [], queueRefreshing, busy)
+
 describe('what the scope’s coverage can say', () => {
   it('tells first discovery, reading newly found repositories and a finished read apart', () => {
     // A cold open: the first read found no targets yet, but it has a time.
     const empty = read([])
     const finding = [queue('ada', [], [])]
-    expect(dependabotPhase(inScope([empty], finding), finding, true, false)).toBe('discovering')
-    // Discovery listed two: the earlier empty read is no answer for them.
+    expect(phase(inScope([empty], finding), finding, true, false)).toEqual({
+      phase: 'discovering',
+      unanswered: 0
+    })
+    // Discovery listed two: the earlier empty read is no answer for them, while main is asked again.
     const found = [discovered('ada', ['ada/tool', 'ada/lib'])]
+    expect(phase(inScope([empty], found), found, false, true)).toEqual({
+      phase: 'reading',
+      unanswered: 2
+    })
+    // Nothing asked of main any more: still not read, never none tracked.
+    expect(phase(inScope([empty], found), found, false, false)).toEqual({
+      phase: 'read',
+      unanswered: 2
+    })
     const unread = read([
       { repository: 'ada/tool', coverage: 'unread' },
       { repository: 'ada/lib', coverage: 'unread' }
     ])
     const pending = inScope([unread], found)
-    expect(dependabotPhase(pending, found, false, true)).toBe('reading')
+    expect(phase(pending, found, false, true)).toEqual({ phase: 'reading', unanswered: 0 })
     expect(coverageTally(pending)).toEqual([{ coverage: 'unread', count: 2 }])
     expect(confirmedZero(pending)).toBe(false)
     // GitHub answered: one checked with none open, one with alerts off; neither failed, not zero.
@@ -455,27 +475,28 @@ describe('what the scope’s coverage can say', () => {
       ],
       found
     )
-    expect(dependabotPhase(answered, found, false, false)).toBe('read')
+    expect(phase(answered, found, false, false)).toEqual({ phase: 'read', unanswered: 0 })
     expect(coverageTally(answered)).toEqual([
       { coverage: 'checked', count: 1 },
       { coverage: 'not-enabled', count: 1 }
     ])
     expect(confirmedZero(answered)).toBe(false)
     // Still unread once no read runs: it waits for Refresh, not shown as being read.
-    expect(dependabotPhase(pending, found, false, false)).toBe('read')
+    expect(phase(pending, found, false, false).phase).toBe('read')
   })
 
   it('says none tracked only once discovery finished, and a contribution is never a zero', () => {
     const none = [discovered('ada', [])]
-    expect(dependabotPhase(inScope([read([])], none), none, true, false)).toBe('untracked')
+    expect(phase(inScope([read([])], none), none, true, false).phase).toBe('untracked')
     const owned = [discovered('ada', ['ada/tool'])]
     const checked = [read([{ repository: 'ada/tool', coverage: 'checked' }])]
-    const contribution = inScope(checked, owned, {
-      kind: 'repository',
-      repository: 'github.com/acme/upstream'
-    })
+    const upstream: QueueScope = { kind: 'repository', repository: 'github.com/acme/upstream' }
+    const contribution = inScope(checked, owned, upstream)
     expect(contribution).toEqual([])
-    expect(dependabotPhase(contribution, owned, false, false)).toBe('untracked')
+    expect(phase(contribution, owned, false, true, upstream)).toEqual({
+      phase: 'untracked',
+      unanswered: 0
+    })
     expect(confirmedZero(contribution)).toBe(false)
     expect(confirmedZero(inScope(checked, owned))).toBe(true)
   })

@@ -112,10 +112,20 @@ const COVERAGE_NEXT: Record<Gap, (reading: boolean) => string> = {
   unread: (reading) => (reading ? 'reading…' : 'Refresh to read')
 }
 
-const gapsOf = (groups: readonly RepositoryGroup[]): { coverage: Gap; count: number }[] =>
-  coverageTally(groups).flatMap(({ coverage, count }) =>
+/** The scope's gaps; repositories main hasn't answered for yet count as not read. */
+function gapsOf(
+  groups: readonly RepositoryGroup[],
+  unanswered: number
+): { coverage: Gap; count: number }[] {
+  const gaps = coverageTally(groups).flatMap(({ coverage, count }) =>
     coverage === 'checked' ? [] : [{ coverage, count }]
   )
+  if (unanswered === 0) return gaps
+  const unread = gaps.find((each) => each.coverage === 'unread')
+  return unread === undefined
+    ? [...gaps, { coverage: 'unread', count: unanswered }]
+    : gaps.map((each) => (each === unread ? { ...each, count: each.count + unanswered } : each))
+}
 
 /** The Dependabot sources this opening shows: only of the accounts the queue confirms now. */
 export function useDependabotSources(): DependabotSource[] {
@@ -613,6 +623,7 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
   const queueRefreshing = useGitHubAttentionStore((state) => state.refreshing)
   const view = useDependabotStore((state) => state.view)
   const refreshing = useDependabotStore((state) => state.refreshing)
+  const asking = useDependabotStore((state) => state.asking)
   const error = useDependabotStore((state) => state.error)
   const notice = useDependabotStore((state) => state.notice)
   const undo = useDependabotStore((state) => state.undo)
@@ -633,9 +644,18 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
   )
   const packages = listed.reduce((sum, each) => sum + each.packages.length, 0)
   const alerts = listed.reduce((sum, each) => sum + alertsOf(each.packages), 0)
-  const phase = dependabotPhase(inScope, attention.sources, queueRefreshing, refreshing)
+  const { phase, unanswered } = dependabotPhase(
+    inScope,
+    attention.sources,
+    scope,
+    workspace,
+    queueRefreshing,
+    refreshing || asking
+  )
   const reading = phase === 'reading'
-  const gaps = gapsOf(inScope)
+  const gaps = gapsOf(inScope, unanswered)
+  // No open alerts only from a complete answer for every repository tracked in scope.
+  const zero = phase === 'read' && unanswered === 0 && confirmedZero(inScope)
   const checked = inScope.filter((each) => each.coverage === 'checked').length
   // Counts mean something only once a repository in scope was read, wholly or in part.
   const read = checked > 0 || inScope.some((each) => each.coverage === 'partial')
@@ -682,7 +702,7 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
                 : 'No repositories you own or pin in this scope.'
               : searching
                 ? `No alerts match “${query.trim()}”.`
-                : confirmedZero(inScope)
+                : zero
                   ? `No open alerts in the ${repositoryCount(inScope.length)} checked.`
                   : [
                       snoozedAlerts > 0
@@ -710,7 +730,7 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
             : [
                 !read
                   ? null
-                  : confirmedZero(inScope)
+                  : zero
                     ? 'no open alerts'
                     : packages === 0 && alerts === 0
                       ? searching
