@@ -50,7 +50,7 @@ import {
   STATE_UNAVAILABLE,
   stateFor
 } from './attention-file'
-import { credentialFreeText, githubText, safeRepository } from './github-text'
+import { credentialFreeText, safeRepository } from './github-text'
 import { ISSUE_DETAILS_QUERY, issueDetails } from './incoming-issues'
 import {
   classification,
@@ -151,13 +151,25 @@ function load(): Promise<Map<string, AccountState>> {
  * another, so the newest lands last. A `staged` tracking change is written with it and set only once
  * written, so no other write, and no read, takes it before it lasts.
  */
-function save(staged?: { key: string; tracking: Tracking }): Promise<void> {
+function save(staged?: {
+  key: string
+  tracking: Tracking
+  /** Whether the change may still be made once its write's turn comes (the account confirmed). */
+  still: () => Promise<boolean>
+}): Promise<void> {
   writing = writing
     .catch(() => undefined)
     .then(async () => {
       // Its pins become Tasks projects first, once, from the file as it was: until they have,
       // nothing here is written over it.
       await taskProjectsMigrated()
+      if (staged !== undefined) {
+        // Queued behind other writes: GitHub turned off (and on again), or the account gone since,
+        // and the change asked for then isn't made.
+        featureBoundary()
+        if (!(await staged.still())) throw new GitHubStateUnavailable()
+        featureBoundary()
+      }
       const states = accounts
       // A change is never taken as made without being written.
       if (states === null) {
@@ -600,7 +612,11 @@ async function changedNow(
     states.set(key, { ...state, incoming: withoutRepository(state.incoming, repository) })
     await trackingChanged(account, repository)
     featureBoundary()
-    await save({ key, tracking: next })
+    await save({
+      key,
+      tracking: next,
+      still: async () => (await confirmedGh(account)) !== null
+    })
   } catch {
     return refused('Tracking couldn’t be saved on this machine, so nothing changed.')
   } finally {

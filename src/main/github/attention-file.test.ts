@@ -56,4 +56,86 @@ describe('the GitHub view’s saved choices', () => {
     expect(written).not.toContain('pins')
     expect(loaded(written).tracking).toEqual(mixed.tracking)
   })
+
+  it('keeps no credential a saved mark, time or excluded read holds, and keeps the valid entries and choices beside it', () => {
+    const marker = 'GH_TOKEN=MARKER0123456789abcdef'
+    const at = '2026-12-12T08:00:00Z'
+    const marks = {
+      responseAt: at,
+      changeRequests: ['lin'],
+      failingChecks: ['lint'],
+      conflicting: false
+    }
+    const triage = (changes: Record<string, unknown>) => ({
+      action: 'snoozed',
+      until: at,
+      marks: { ...marks, ...changes }
+    })
+    const repository = (name: string, changes: Record<string, unknown> = {}) => ({
+      repository: name,
+      owned: true,
+      baselineAt: at,
+      readAt: at,
+      read: null,
+      carried: [],
+      fields: [],
+      fieldsProblem: null,
+      problem: null,
+      excluded: 'archived',
+      ...changes
+    })
+    const incoming = (changes: Record<string, unknown>) => ({
+      syncedAt: at,
+      problem: null,
+      owned: [],
+      ownedTotal: 0,
+      repositories: { 'acme/ok': repository('acme/ok') },
+      ...changes
+    })
+    const choices = { tracked: ['acme/widgets'], stopped: ['ada/old'] }
+    const valid = { 'github.com/acme/widgets#2': triage({}) }
+    for (const changes of [
+      { triage: { ...valid, 'github.com/acme/widgets#1': triage({ failingChecks: [marker] }) } },
+      { triage: { ...valid, 'github.com/acme/widgets#1': triage({ changeRequests: [marker] }) } },
+      { triage: { ...valid, 'github.com/acme/widgets#1': triage({ responseAt: marker }) } },
+      { triage: { ...valid, 'github.com/acme/widgets#1': { ...triage({}), until: marker } } },
+      { syncedAt: marker },
+      { incoming: incoming({ syncedAt: marker }) },
+      {
+        incoming: incoming({
+          repositories: {
+            'acme/ok': repository('acme/ok'),
+            'acme/old': repository('acme/old', { readAt: marker })
+          }
+        })
+      },
+      {
+        incoming: incoming({
+          repositories: {
+            'acme/ok': repository('acme/ok'),
+            'acme/old': repository('acme/old', { baselineAt: marker })
+          }
+        })
+      }
+    ]) {
+      const read = loaded(
+        file(
+          entry({
+            ...choices,
+            incoming: incoming({}),
+            triage: valid,
+            ...changes
+          })
+        )
+      )
+      const written = fileContents(read.states, read.tracking)
+      expect(JSON.stringify([...read.states.values()])).not.toContain('MARKER')
+      expect(written).not.toContain('MARKER')
+      // The opt-outs stay, and so do valid siblings.
+      expect(read.tracking.get('github.com ada')).toEqual(choices)
+      expect(written).toContain('acme/ok')
+      // The valid triage entry stays, beside a damaged one dropped.
+      expect(written).toContain('github.com/acme/widgets#2')
+    }
+  })
 })

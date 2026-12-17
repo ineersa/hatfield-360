@@ -8,6 +8,7 @@ import type {
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { type GhRun, runGh, SIGNED_OUT_EXIT } from '../git/review'
+import { instant } from './authored-issues'
 import { credentialFreeText, safeRepository } from './github-text'
 import { isStopped, trackedRepositories, type Tracking } from './repository-tracking'
 import {
@@ -66,6 +67,8 @@ export const NO_INCOMING: IncomingState = {
 
 const text = (value: unknown): value is string => typeof value === 'string'
 const names = (value: unknown): value is string[] => Array.isArray(value) && value.every(text)
+/** A time as kept: only an instant as GitHub and this app write them. */
+const time = (value: unknown): value is string => instant(value) !== null
 
 function ownedOf(value: unknown): OwnedRepository | null {
   if (!isPlainObject(value)) return null
@@ -96,8 +99,9 @@ function repositoryStateOf(value: unknown): RepositoryState | null {
   if (!isPlainObject(value)) return null
   const { repository, owned, baselineAt, readAt, read, carried, fields, problem } = value
   if (!safeRepository(repository) || typeof owned !== 'boolean') return null
-  if (!text(baselineAt) || Number.isNaN(Date.parse(baselineAt))) return null
-  if ((readAt !== null && !text(readAt)) || (problem !== null && !text(problem))) return null
+  // Times only as written: anything else is damage, and the entry goes.
+  if (!time(baselineAt) || (readAt !== null && !time(readAt))) return null
+  if (problem !== null && !text(problem)) return null
   if (!Array.isArray(carried) || !names(fields)) return null
   const excluded = EXCLUSIONS.find((each) => each === value['excluded']) ?? null
   // Only the app's own reasons are kept; a field name holding a credential is never reused.
@@ -135,11 +139,12 @@ export function problemValue(value: unknown): AttentionProblem | null {
 export function incomingStateOf(value: unknown): IncomingState {
   if (!isPlainObject(value)) return NO_INCOMING
   const { syncedAt, owned, ownedTotal, repositories } = value
-  if ((syncedAt !== null && !text(syncedAt)) || !Array.isArray(owned)) return NO_INCOMING
+  if (!Array.isArray(owned)) return NO_INCOMING
   if (typeof ownedTotal !== 'number' || !isPlainObject(repositories)) return NO_INCOMING
   const kept = owned.map(ownedOf)
   return {
-    syncedAt,
+    // A sync time not written as one says it wasn't read: what was read of each repository stays.
+    syncedAt: time(syncedAt) ? syncedAt : null,
     problem: problemValue(value['problem']),
     owned: kept.filter((each) => each !== null),
     // A repository dropped as damaged was still counted: discovery reads as incomplete.

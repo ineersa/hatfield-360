@@ -36,7 +36,7 @@ const BODY_LIMIT = 65_536
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
 
 /** `value` as a canonical ISO instant, when it is one as GitHub writes them; null otherwise. */
-function instant(value: unknown): string | null {
+export function instant(value: unknown): string | null {
   if (!text(value) || !INSTANT.test(value)) return null
   const time = Date.parse(value)
   return Number.isNaN(time) ? null : new Date(time).toISOString()

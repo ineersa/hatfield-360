@@ -4,7 +4,8 @@ import type {
   TrackingResult
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
-import { safeRepository } from './github-text'
+import { instant } from './authored-issues'
+import { credentialFreeText, safeRepository } from './github-text'
 import { type IncomingState, incomingStateOf, NO_INCOMING } from './incoming-sources'
 import { NO_TRACKING, type Tracking, trackingOf } from './repository-tracking'
 import { keptPage, knownHost, knownLogin, savedAccountOf } from './pull-request-attention'
@@ -27,14 +28,20 @@ export type AccountState = {
 
 export const accountKey = (account: GitHubAccount): string => `${account.host} ${account.login}`
 
+/** Names kept in marks (reviewers, checks): none holding anything shaped like a credential. */
 const ids = (list: unknown): list is string[] =>
-  Array.isArray(list) && list.every((each) => typeof each === 'string')
+  Array.isArray(list) &&
+  list.every((each) => typeof each === 'string' && credentialFreeText(each) === each)
 
+/** A time as kept: only an instant as GitHub and this app write them, else none. */
+const time = (value: unknown): value is string => instant(value) !== null
+
+/** Marks as kept, or as sent: null when any part isn't one this app writes, and the entry goes. */
 export function marksOf(value: unknown): AttentionTriage['marks'] | null {
   if (!isPlainObject(value)) return null
   const { responseAt, changeRequests, failingChecks, conflicting } = value
   if (
-    (responseAt !== null && typeof responseAt !== 'string') ||
+    (responseAt !== null && !time(responseAt)) ||
     !ids(changeRequests) ||
     !ids(failingChecks) ||
     typeof conflicting !== 'boolean'
@@ -57,8 +64,7 @@ function triageOf(value: unknown): AttentionTriage | null {
   const marks = marksOf(value['marks'])
   if (marks === null) return null
   if (action === 'reviewed' && until === null) return { action, until, marks }
-  if (action === 'snoozed' && typeof until === 'string' && !Number.isNaN(Date.parse(until)))
-    return { action, until, marks }
+  if (action === 'snoozed' && time(until)) return { action, until, marks }
   return null
 }
 
@@ -77,7 +83,8 @@ function accountStateOf(value: unknown): AccountState | null {
   const safe = kept.every((page) => page !== null) ? kept.filter((page) => page !== null) : null
   return {
     account: { host, login },
-    syncedAt: safe === null ? null : syncedAt,
+    // A sync time not written as one says nothing was read.
+    syncedAt: safe === null || !time(syncedAt) ? null : syncedAt,
     pages: safe ?? [],
     triage: Object.fromEntries(entries),
     incoming: incomingStateOf(incoming)

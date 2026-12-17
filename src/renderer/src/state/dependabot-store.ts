@@ -449,10 +449,15 @@ async function refreshWithAlerts(): Promise<void> {
   if (opened === session) await useDependabotStore.getState().refresh()
 }
 
-/** Attention's Refresh, in its header and the side panel alike: Created by me's own while it shows. */
+/**
+ * Attention's Refresh, in its header and the side panel alike: Created by me's own while it shows,
+ * never under Manage repositories.
+ */
 export function refreshAttention(): Promise<void> {
   const attention = useGitHubAttentionStore.getState()
-  return showsAuthored(attention) ? attention.refreshAuthored() : refreshWithAlerts()
+  return showsAuthored(attention) && !attention.managing
+    ? attention.refreshAuthored()
+    : refreshWithAlerts()
 }
 
 /**

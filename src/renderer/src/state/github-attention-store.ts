@@ -66,6 +66,11 @@ type GitHubAttentionState = {
    * was: not a destination of its own. Ends with the view.
    */
   managing: boolean
+  /**
+   * The repository Manage repositories was opened for, from its row: its account is chosen and its
+   * name searched, when gh still confirms that account. Nothing is changed for it unasked.
+   */
+  manageTarget: { account: GitHubAccount; repository: string } | null
   /** Shared by both destinations; the filter, search and selection are Attention's own. */
   scope: QueueScope
   filter: ItemFilter
@@ -140,7 +145,8 @@ type GitHubAttentionState = {
     repository: string,
     change: TrackingRequest['change']
   ) => Promise<TrackingResult | null>
-  setManaging: (managing: boolean) => void
+  /** Opens Manage repositories, or leaves it; `target` names the repository it is opened for. */
+  setManaging: (managing: boolean, target?: { account: GitHubAccount; repository: string }) => void
   tick: (now: number) => void
   setDestination: (destination: GitHubDestination) => void
   setScope: (scope: QueueScope) => void
@@ -180,15 +186,16 @@ export const showsAuthored = (
 
 /**
  * What Attention's Refresh does now, said the same in the header and the side panel: Created by
- * me's is busy from asking gh for the accounts until every listing it starts has answered.
+ * me's is busy from asking gh for the accounts until every listing it starts has answered. Under
+ * Manage repositories it reads what tracking is about, never the user's own issues.
  */
 export function attentionRefresh(
   state: Pick<
     GitHubAttentionState,
-    'filter' | 'security' | 'issues' | 'refreshing' | 'authoredChecking' | 'authored'
+    'filter' | 'security' | 'issues' | 'refreshing' | 'authoredChecking' | 'authored' | 'managing'
   >
 ): { busy: boolean; status: string; tip: string } {
-  if (!showsAuthored(state))
+  if (!showsAuthored(state) || state.managing)
     return {
       busy: state.refreshing,
       status: 'Reading GitHub…',
@@ -454,7 +461,8 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       generation: get().generation + 1,
       authored: Object.fromEntries(kept)
     })
-    if (authoredShows())
+    // Not under Manage repositories: Back lists them (see setManaging).
+    if (authoredShows() && !get().managing)
       for (const { account } of sources)
         if (get().authored[accountId(account)] === undefined) void readAuthored(account, false)
   }
@@ -490,6 +498,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     notice: null,
     destination: 'attention',
     managing: false,
+    manageTarget: null,
     scope: { kind: 'all' },
     filter: 'all',
     security: false,
@@ -543,6 +552,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
         focus: null,
         details: {},
         managing: false,
+        manageTarget: null,
         generation: get().generation + 1
       })
     },
@@ -680,11 +690,24 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       if (result.status === 'done' && change !== 'stop') void get().refresh()
       return result
     },
-    setManaging: (managing) => set({ managing }),
+    setManaging: (managing, target) => {
+      set({ managing, manageTarget: managing ? (target ?? null) : null })
+      // Back to Created by me: an account confirmed meanwhile is listed, nothing else read again.
+      const { view } = get()
+      if (!managing && authoredShows() && view?.status === 'ready')
+        for (const { account } of view.sources)
+          if (get().authored[accountId(account)] === undefined) void readAuthored(account, false)
+    },
     tick: (now) => set({ now }),
     setDestination: (destination) =>
-      set({ ...leftAuthored(), destination, managing: false, securityQuery: '' }),
-    setScope: (scope) => set({ scope, managing: false }),
+      set({
+        ...leftAuthored(),
+        destination,
+        managing: false,
+        manageTarget: null,
+        securityQuery: ''
+      }),
+    setScope: (scope) => set({ scope, managing: false, manageTarget: null }),
     setFilter: (filter) =>
       set({
         ...(filter === 'issues' && get().filter === 'issues' ? {} : leftAuthored()),

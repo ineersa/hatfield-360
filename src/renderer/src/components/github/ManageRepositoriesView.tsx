@@ -58,12 +58,41 @@ const resultMessage = (result: TrackingResult): string | null =>
       ? result.message
       : 'gh doesn’t confirm this account now; refresh, then try again.'
 
-/** Back to what opened Manage repositories: its button in the side panel, else the GitHub view's. */
-function focusOpener(): void {
-  const opener =
-    document.querySelector<HTMLElement>('[data-manage-repositories]') ??
+type ManageTarget = { account: GitHubAccount; repository: string }
+
+/** Whether focus can go to the element: on the page and shown. */
+const shown = (element: HTMLElement | null | undefined): element is HTMLElement =>
+  element !== null &&
+  element !== undefined &&
+  element.isConnected &&
+  element.getClientRects().length > 0
+
+/**
+ * Back to what opened Manage repositories, once the destination shows again: the control it was
+ * opened from, else the row (or the repository's page) it was opened for, else its button in the
+ * side panel, else the GitHub view's. Nothing is focused when focus went elsewhere meanwhile.
+ */
+function focusOpener(opener: HTMLElement | null, target: ManageTarget | null): void {
+  const at = document.activeElement
+  if (at !== null && at !== document.body && at.isConnected) return
+  const key = target === null ? null : `${target.account.host}/${target.repository}`.toLowerCase()
+  const row = [...document.querySelectorAll<HTMLElement>('[data-row-header]')].find(
+    (each) => each.dataset['key']?.toLowerCase() === key
+  )
+  const actions =
+    target === null
+      ? null
+      : document.querySelector<HTMLElement>(
+          `[aria-label="Actions for ${CSS.escape(target.repository)}"]`
+        )
+  const next = [
+    opener,
+    row,
+    actions,
+    document.querySelector<HTMLElement>('[data-manage-repositories]'),
     document.querySelector<HTMLElement>('[data-view="github"]')
-  opener?.focus()
+  ].find(shown)
+  next?.focus()
 }
 
 /** What tracking reads, said plainly, by what is known of the repository. */
@@ -167,14 +196,17 @@ function Section({
 function AccountRepositories({
   source,
   workspace,
-  accounts
+  accounts,
+  searched
 }: {
   source: AttentionSource
   workspace: readonly string[]
   accounts: React.ReactNode
+  /** The repository Manage was opened for, searched from the start. */
+  searched: string
 }): React.JSX.Element {
   const changeTracking = useGitHubAttentionStore((state) => state.changeTracking)
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(searched)
   const [status, setStatus] = useState<Status>('all')
   const [adding, setAdding] = useState(false)
   const [typed, setTyped] = useState('')
@@ -539,7 +571,17 @@ function AccountRepositories({
 export function ManageRepositoriesView(): React.JSX.Element {
   const view = useGitHubAttentionStore((state) => state.view)
   const setManaging = useGitHubAttentionStore((state) => state.setManaging)
-  const [chosen, setChosen] = useState<string | null>(null)
+  const target = useGitHubAttentionStore((state) => state.manageTarget)
+  // Opened for a row: its account, one the listing verified, is the one chosen.
+  const [chosen, setChosen] = useState<string | null>(() =>
+    target === null ? null : keyOf(target.account)
+  )
+  // What had focus as it opened: Back returns there.
+  const [opener] = useState(() =>
+    document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+      ? document.activeElement
+      : null
+  )
   const sources = view?.status === 'ready' ? view.sources : []
   const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
   // With several accounts one is chosen, never assumed; a choice gone isn't reused if it returns.
@@ -549,7 +591,8 @@ export function ManageRepositoriesView(): React.JSX.Element {
   if (chosen !== null && !sources.some((each) => keyOf(each.account) === chosen)) setChosen(null)
   const back = (): void => {
     setManaging(false)
-    focusOpener()
+    // Once the destination shows again: until then nothing of it can take focus.
+    requestAnimationFrame(() => focusOpener(opener, target))
   }
   const accounts =
     sources.length > 1 ? (
@@ -621,6 +664,11 @@ export function ManageRepositoriesView(): React.JSX.Element {
           source={source}
           workspace={workspace}
           accounts={accounts}
+          searched={
+            target !== null && keyOf(target.account) === keyOf(source.account)
+              ? target.repository
+              : ''
+          }
         />
       )}
     </div>
