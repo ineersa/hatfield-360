@@ -39,7 +39,10 @@ export type AuthoredRead = {
   account: GitHubAccount
   listing: AuthoredListing | null
   reading: boolean
-  /** Why the latest read didn't list them, in the app's words; rows read before stay. */
+  /**
+   * Why the latest read didn't list them, in the app's words. A failed Load more keeps the pages
+   * read before; a failed listing from the start (a refresh, another state) shows none.
+   */
   problem: string | null
 }
 
@@ -136,6 +139,8 @@ type GitHubAttentionState = {
   setAuthoredQuery: (query: string) => void
   /** Lists every account's own issues again from the start. */
   listAuthored: () => void
+  /** Asks gh which accounts are signed in again, then lists their own issues from the start. */
+  refreshAuthored: () => Promise<void>
   /** Reads the next page of the account's latest listing. */
   moreAuthored: (account: GitHubAccount) => Promise<void>
   setSecurityQuery: (query: string) => void
@@ -187,6 +192,23 @@ const sameAccount = (a: GitHubAccount, b: GitHubAccount): boolean =>
 const stale = (view: AttentionView, now: number): boolean =>
   view.status === 'ready' && attentionStale(view.sources, now)
 
+/** `host/owner/repo` of every repository the ordinary views know: never one only Created by me lists. */
+const ordinaryRepositories = (view: AttentionView | null): string[] =>
+  view?.status !== 'ready'
+    ? []
+    : view.sources.flatMap((source) => [
+        ...source.items.map(repositoryOf),
+        ...source.incoming.repositories.map((each) => `${source.account.host}/${each.repository}`),
+        // Repositories lists every owned repository, also those Attention has nothing from.
+        ...source.incoming.owned.map((each) => `${source.account.host}/${each.repository}`)
+      ])
+
+/** `scope`, unless it names a repository none of `repositories` is: then every repository. */
+const keptScope = (scope: QueueScope, repositories: readonly string[]): QueueScope =>
+  scope.kind === 'repository' && !inWorkspace(scope.repository, repositories)
+    ? { kind: 'all' }
+    : scope
+
 export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) => {
   const authoredShows = (): boolean => {
     const { filter, security, issues } = get()
@@ -198,7 +220,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
    * and the scope it widened given back.
    */
   const leftAuthored = (): Partial<GitHubAttentionState> => {
-    const { issues, scopeBefore, scope, authored } = get()
+    const { issues, scopeBefore, scope, authored, view } = get()
     if (issues === 'incoming' && Object.keys(authored).length === 0) return {}
     authoredRun++
     authoredLatest.clear()
@@ -209,7 +231,14 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       authoredQuery: '',
       hideTasks: false,
       scopeBefore: null,
-      scope: issues === 'authored' && scopeBefore !== null ? scopeBefore : scope,
+      // A repository only Created by me listed never narrows the other views.
+      scope: keptScope(
+        issues === 'authored' && scopeBefore !== null ? scopeBefore : scope,
+        ordinaryRepositories(view)
+      ),
+      // Its rows' keys and details go with it.
+      selected: null,
+      expanded: null,
       details: {},
       generation: get().generation + 1
     }
@@ -226,6 +255,15 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     const mine = ++authoredCalls
     authoredLatest.set(id, mine)
     set((state) => ({
+      // Listed again from the start: what was selected, expanded or read of the earlier listing goes.
+      ...(more
+        ? {}
+        : {
+            selected: null,
+            expanded: null,
+            details: {},
+            generation: state.generation + 1
+          }),
       authored: {
         ...state.authored,
         [id]: {
@@ -264,7 +302,13 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
           : result.status === 'stale'
             ? { ...current, reading: false }
             : { ...current, reading: false, problem: result.message }
-    set((state) => ({ authored: { ...state.authored, [id]: next } }))
+    set((state) => ({
+      authored: { ...state.authored, [id]: next },
+      // Unconfirmed, or nothing listed after a failure: the search for it goes too.
+      ...(result.status === 'unavailable' || (result.status === 'failed' && !more)
+        ? { authoredQuery: '' }
+        : {})
+    }))
     if (result.status === 'unavailable') void request(() => window.desktop.readAttention())
     // Main no longer holds the listing being continued: it is listed again from the start.
     if (result.status === 'stale' && more) void readAuthored(account, false)
@@ -282,20 +326,18 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       key !== null &&
       (sources.some((source) => source.items.some((item) => item.key === key)) ||
         kept.some(([, each]) => each.listing?.items.some((item) => item.key === key) === true))
-    const repositories = sources.flatMap((source) => [
-      ...source.items.map(repositoryOf),
-      ...source.incoming.repositories.map((each) => `${source.account.host}/${each.repository}`),
-      // Repositories lists every owned repository, also those Attention has nothing from.
-      ...source.incoming.owned.map((each) => `${source.account.host}/${each.repository}`)
-    ])
+    const repositories = ordinaryRepositories(view)
+    // While Created by me shows, a repository only it lists may narrow it.
+    const own = authoredShows()
+      ? kept.flatMap(([, each]) => (each.listing?.items ?? []).map(repositoryOf))
+      : []
+    const { scopeBefore } = get()
     set({
       view,
       error: null,
       now: Date.now(),
-      scope:
-        scope.kind === 'repository' && !inWorkspace(scope.repository, repositories)
-          ? { kind: 'all' }
-          : scope,
+      scope: keptScope(scope, [...repositories, ...own]),
+      scopeBefore: scopeBefore === null ? null : keptScope(scopeBefore, repositories),
       selected: has(selected) ? selected : null,
       expanded: has(expanded) ? expanded : null,
       undo:
@@ -502,7 +544,16 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
         result = { status: 'failed', message: 'The issue couldn’t be read.' }
       }
       // A view applied meanwhile (a refresh, another account, the view closing) drops it.
-      if (get().generation === generation) set({ details: { ...get().details, [id]: result } })
+      if (get().generation !== generation) return
+      set({ details: { ...get().details, [id]: result } })
+      // Main couldn't confirm the account for one of its own issues: its listing is read again,
+      // which clears what it no longer may show.
+      const own = get().authored[accountId(account)]
+      if (
+        result.status === 'unavailable' &&
+        own?.listing?.items.some((item) => item.key === key) === true
+      )
+        void readAuthored(account, false)
     },
     pin: async (account, repository, field, pinned) => {
       const opened = session
@@ -559,7 +610,16 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     },
     setAuthoredState: (authoredState) => {
       if (authoredState === get().authoredState) return
-      set({ authoredState, authored: {}, selected: null, expanded: null })
+      // A repository only the earlier listing had doesn't narrow this one.
+      set({
+        authoredState,
+        authored: {},
+        selected: null,
+        expanded: null,
+        details: {},
+        generation: get().generation + 1,
+        scope: keptScope(get().scope, ordinaryRepositories(get().view))
+      })
       get().listAuthored()
     },
     setHideTasks: (hideTasks) => set({ hideTasks }),
@@ -570,6 +630,23 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       for (const { account } of view.sources) void readAuthored(account, false)
     },
     moreAuthored: (account) => readAuthored(account, true),
+    refreshAuthored: async () => {
+      authoredRun++
+      authoredLatest.clear()
+      set({
+        authored: {},
+        selected: null,
+        expanded: null,
+        details: {},
+        generation: get().generation + 1
+      })
+      // Without gh, or signed out, before: the view is read again, so Refresh can recover.
+      await request(() => window.desktop.readAttention())
+      const { view } = get()
+      if (!authoredShows() || view?.status !== 'ready') return
+      for (const { account } of view.sources)
+        if (get().authored[accountId(account)] === undefined) void readAuthored(account, false)
+    },
     setQuery: (query) => set({ query }),
     setSecurityQuery: (securityQuery) => set({ securityQuery }),
     select: (key) => set({ selected: key }),

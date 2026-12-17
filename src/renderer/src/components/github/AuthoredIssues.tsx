@@ -59,6 +59,16 @@ function ListingNotices({
           </p>
         </Notice>
       )}
+      {listing?.incomplete ? (
+        <Notice tone="warning">
+          <p>
+            {listing.skipped > 0
+              ? `${listing.skipped} ${listing.skipped === 1 ? 'result' : 'results'} of GitHub’s search${who} couldn’t be shown here (in an organization this account can’t read here, changed while read, or in a form this app doesn’t know).`
+              : `GitHub counts ${listing.total} ${things}${who}, which doesn’t match what could be read.`}{' '}
+            The list may be missing some of your issues.
+          </p>
+        </Notice>
+      ) : null}
       {listing?.capped ? (
         <Notice tone="info">
           <p>
@@ -130,7 +140,9 @@ export function AuthoredIssues({
         read.problem === null &&
         read.listing !== null &&
         !read.listing.more &&
-        !read.listing.capped
+        !read.listing.capped &&
+        !read.listing.incomplete &&
+        read.listing.total === 0
     )
   const listed = reads.reduce((sum, read) => sum + (read.listing?.items.length ?? 0), 0)
   const things = listedState === 'closed' ? 'closed issues' : 'open issues'
@@ -141,7 +153,10 @@ export function AuthoredIssues({
     rows.current.get(key)?.focus()
   }
   const onKeyDown = (event: React.KeyboardEvent): void => {
-    if (event.defaultPrevented) return
+    // Arrow keys move between rows only from a row: in its details they stay with what has focus.
+    const onRow =
+      event.target instanceof HTMLElement && event.target.closest('[data-key]') === event.target
+    if (event.defaultPrevented || (event.key !== 'Escape' && !onRow)) return
     const index = shown.findIndex((entry) => entry.item.key === selected)
     if (event.key === 'Escape' && expanded !== null) {
       const key = expanded

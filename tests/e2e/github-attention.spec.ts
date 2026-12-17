@@ -222,10 +222,17 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await panel.getByRole('button', { name: 'Current workspace' }).press('Enter')
         // Created by me starts across every repository, and gives the narrower scope back.
         await createdByMe.click()
-        await expect(panel.getByRole('button', { name: 'All tracked' })).toHaveAttribute(
+        await expect(panel.getByRole('button', { name: 'All repositories' })).toHaveAttribute(
           'aria-pressed',
           'true'
         )
+        await expect(main.getByRole('combobox', { name: 'Repository' })).toHaveText(
+          'All repositories'
+        )
+        // Refresh asks gh again first: still without it, it says so, and Created by me stays.
+        await main.getByRole('button', { name: 'Refresh' }).click()
+        await expect(main).toContainText('gh auth login')
+        await expect(createdByMe).toHaveAttribute('aria-pressed', 'true')
         await incoming.click()
         await expect(panel.getByRole('button', { name: 'Current workspace' })).toHaveAttribute(
           'aria-pressed',

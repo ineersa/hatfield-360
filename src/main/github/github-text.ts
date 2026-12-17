@@ -109,4 +109,6 @@ export const safeRepository = (name: unknown): name is string =>
   typeof name === 'string' &&
   name.length <= 200 &&
   REPOSITORY_NAME.test(name) &&
+  // `.` and `..` are no names: in a link they would point at another page.
+  name.split('/').every((part) => part !== '.' && part !== '..') &&
   githubText(name) === name

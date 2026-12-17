@@ -167,9 +167,16 @@ export function GitHubPanel(): React.JSX.Element {
   const merged = mergedCounts([...accountCounts.values()])
   const total = scopeCount(merged, { kind: 'all' }, workspace)
   const scope = useGitHubAttentionStore((state) => state.scope)
-  // A repository picked on Repositories stays the scope on Attention, listed even with nothing to count.
+  // Created by me reads every repository the account can see: none of them is listed here.
+  const authoredShows = useGitHubAttentionStore(
+    (state) => state.filter === 'issues' && !state.security && state.issues === 'authored'
+  )
+  // A repository picked on Repositories stays the scope on Attention, listed even with nothing to
+  // count; one picked under Created by me isn't, as it may be one only that lists.
   const scoped =
-    scope.kind === 'repository' && !merged.has(repositoryIdentity(scope.repository))
+    scope.kind === 'repository' &&
+    !authoredShows &&
+    !merged.has(repositoryIdentity(scope.repository))
       ? [{ repository: scope.repository, count: 0 }]
       : []
   const queued = [...merged.values(), ...scoped]
@@ -247,7 +254,7 @@ export function GitHubPanel(): React.JSX.Element {
         <ul>
           <ScopeRow
             scope={{ kind: 'all' }}
-            label="All tracked"
+            label={authoredShows ? 'All repositories' : 'All tracked'}
             count={scopeCount(counts, { kind: 'all' }, workspace)}
             unit={unit}
             icon={<Inbox className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />}

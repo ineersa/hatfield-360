@@ -315,8 +315,15 @@ export type AuthoredListing = {
   total: number
   /** More can be read: Load more continues it. */
   more: boolean
-  /** {@link AUTHORED_LIMIT} were read and GitHub has more: the rest are only on GitHub. */
+  /** This app's limits stop the listing while GitHub has more: the rest are only on GitHub. */
   capped: boolean
+  /**
+   * Something was left out or can't be told (skipped results, a cursor given again, a count that
+   * doesn't add up): the list may miss issues, and an empty one isn't a confirmed zero.
+   */
+  incomplete: boolean
+  /** Results left out: pull requests, ones GitHub wouldn't show here, repeats, unknown forms. */
+  skipped: number
   readAt: string
 }
 

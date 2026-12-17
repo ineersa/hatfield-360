@@ -1,12 +1,18 @@
-import type { AuthoredIssue, AuthoredState, GitHubAccount } from '../../shared/github-attention-api'
+import {
+  AUTHORED_LIMIT,
+  type AuthoredIssue,
+  type AuthoredListing,
+  type AuthoredState,
+  type GitHubAccount
+} from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { taskExcerpt } from '../tasks/task-board'
-import { credentialFreeText, REPOSITORY_NAME, safeRepository } from './github-text'
+import { credentialFreeText, safeRepository } from './github-text'
 import { ISSUE_VALUES, issueWorkflow, REPOSITORY_FIELDS } from './incoming-issues'
 import { redactedText } from './pull-request-attention'
 
 /** Issues read per page of Created by me. */
-const AUTHORED_PAGE = 25
+export const AUTHORED_PAGE = 25
 
 /**
  * One page of the issues the signed-in account opened, anywhere: the search names the viewer as
@@ -25,18 +31,63 @@ const count = (value: unknown): value is number =>
 /** GitHub keeps issue bodies up to this length: nothing longer is read for an excerpt. */
 const BODY_LIMIT = 65_536
 
+/** An instant as GitHub writes them, in UTC; anything else is no time at all. */
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
+
+/** `value` as a canonical ISO instant, when it is one as GitHub writes them; null otherwise. */
+function instant(value: unknown): string | null {
+  if (!text(value) || !INSTANT.test(value)) return null
+  const time = Date.parse(value)
+  return Number.isNaN(time) ? null : new Date(time).toISOString()
+}
+
+/** GitHub's page cursors: short, opaque, base64-like; one shaped like a credential is none. */
+const CURSOR = /^[A-Za-z0-9+/=_-]{1,200}$/
+
+/** A cursor fit to keep and pass back to `gh`: nothing else is ever sent on. */
+const safeCursor = (value: unknown): value is string =>
+  text(value) && CURSOR.test(value) && credentialFreeText(value) === value
+
+/** One page of the user's own issues, as {@link authoredPage} reads it. */
+export type AuthoredPage = {
+  /** How many GitHub's search counts, as it says: never adjusted for what was left out. */
+  total: number
+  next: string | null
+  items: AuthoredIssue[]
+  /**
+   * Results left out of this page: pull requests, issues GitHub wouldn't show here (null), by
+   * another author or in the other state (its index lags), in a repository named like a credential
+   * or in a form this app doesn't know, and repeats. Any makes the listing incomplete.
+   */
+  skipped: number
+}
+
+/** The login an answer was given for, when it names one. */
+export function answeredLogin(json: string): string | null {
+  try {
+    const value: unknown = JSON.parse(json)
+    const data = isPlainObject(value) ? value['data'] : null
+    const viewer = isPlainObject(data) ? data['viewer'] : null
+    const login = isPlainObject(viewer) ? viewer['login'] : null
+    return text(login) ? login : null
+  } catch {
+    return null
+  }
+}
+
 /**
- * One page of {@link AUTHORED_QUERY}'s answer for `account`: only issues the account opened, named
- * and made safe before anything is cut. Pull requests and repositories named like a credential are
- * left out, and not counted in `total`. Null when it isn't an answer, or is another login's.
+ * One page of {@link AUTHORED_QUERY}'s answer for `account`: only issues the account opened,
+ * made safe before anything is cut, each once (names ignore case), with a link built from what was
+ * verified. `other-viewer` when another login answered; null when it isn't an answer, its count or
+ * paging can't be trusted, or a cursor isn't one this app passes on.
  */
 export function authoredPage(
   json: string,
   account: GitHubAccount,
   state: AuthoredState,
-  /** The workflow fields named for `owner/repo`, as Incoming names them. */
-  fieldsFor: (repository: string) => readonly string[]
-): { total: number; next: string | null; items: AuthoredIssue[] } | null {
+  /** The workflow fields named for `owner/repo` in lower case, as Incoming names them. */
+  fields: ReadonlyMap<string, readonly string[]>
+): AuthoredPage | 'other-viewer' | null {
   let value: unknown
   try {
     value = JSON.parse(json)
@@ -46,65 +97,156 @@ export function authoredPage(
   const data = isPlainObject(value) ? value['data'] : null
   const viewer = isPlainObject(data) ? data['viewer'] : null
   const search = isPlainObject(data) ? data['search'] : null
-  if (!isPlainObject(viewer) || viewer['login'] !== account.login || !isPlainObject(search))
-    return null
+  if (!isPlainObject(viewer) || !text(viewer['login'])) return null
+  if (viewer['login'] !== account.login) return 'other-viewer'
+  if (!isPlainObject(search)) return null
   const { issueCount, pageInfo, nodes } = search
   if (!count(issueCount) || !isPlainObject(pageInfo) || !Array.isArray(nodes)) return null
+  const { hasNextPage, endCursor } = pageInfo
+  if (typeof hasNextPage !== 'boolean' || (hasNextPage && !safeCursor(endCursor))) return null
   const items: AuthoredIssue[] = []
-  let refused = 0
+  const seen = new Set<string>()
+  let skipped = 0
+  const wanted = state === 'open' ? 'OPEN' : 'CLOSED'
   for (const node of nodes) {
-    // Null for an issue the account can't read here (an SSO-protected organization): left out.
-    if (node === null) {
-      refused++
-      continue
-    }
-    if (!isPlainObject(node)) return null
-    if (node['__typename'] !== 'Issue') {
-      refused++
-      continue
-    }
-    const { number, title, body, updatedAt, author, comments, repository } = node
+    const repository = isPlainObject(node) ? node['repository'] : null
     const name = isPlainObject(repository) ? repository['nameWithOwner'] : null
-    const opener = isPlainObject(author) ? author['login'] : null
-    if (text(name) && REPOSITORY_NAME.test(name) && !safeRepository(name)) {
-      refused++
-      continue
-    }
+    const author = isPlainObject(node) ? node['author'] : null
+    const comments = isPlainObject(node) ? node['comments'] : null
     const total = isPlainObject(comments) ? comments['totalCount'] : null
+    const updatedAt = isPlainObject(node) ? instant(node['updatedAt']) : null
+    const number = isPlainObject(node) ? node['number'] : null
+    const key = `${account.host}/${String(name)}#${String(number)}`
+    // Each issue stands alone: one left out leaves its neighbours readable.
     if (
+      !isPlainObject(node) ||
+      node['__typename'] !== 'Issue' ||
+      !safeRepository(name) ||
       !count(number) ||
       number < 1 ||
-      !text(title) ||
-      !text(body) ||
-      !text(updatedAt) ||
-      Number.isNaN(Date.parse(updatedAt)) ||
+      !text(node['title']) ||
+      !text(node['body']) ||
+      updatedAt === null ||
       !count(total) ||
-      !safeRepository(name) ||
-      (node['state'] !== 'OPEN' && node['state'] !== 'CLOSED')
-    )
-      return null
-    // The search names the author; one answered as someone else's is never shown as the user's.
-    // Its index lags the issue: one closed or reopened since is left out of the other state's list.
-    if (opener !== account.login || node['state'] !== (state === 'open' ? 'OPEN' : 'CLOSED')) {
-      refused++
+      // The search names the author; one answered as someone else's is never shown as the user's.
+      !isPlainObject(author) ||
+      author['login'] !== account.login ||
+      // Its index lags the issue: one closed or reopened since belongs to the other list.
+      node['state'] !== wanted ||
+      seen.has(key.toLowerCase())
+    ) {
+      skipped++
       continue
     }
+    seen.add(key.toLowerCase())
     items.push({
-      key: `${account.host}/${name}#${number}`,
+      key,
       host: account.host,
       repository: name,
       number,
-      title: credentialFreeText(title),
+      title: redactedText(node['title']),
       url: `https://${account.host}/${name}/issues/${number}`,
-      state: node['state'] === 'OPEN' ? 'open' : 'closed',
+      state,
       updatedAt,
-      // Signed links lose their query, then credentials go, before the excerpt cuts anything.
-      excerpt: taskExcerpt(credentialFreeText(redactedText(body, BODY_LIMIT))),
+      // Made safe whole, then cut to its first paragraph.
+      excerpt: taskExcerpt(redactedText(node['body'], BODY_LIMIT)),
       comments: total,
-      workflow: issueWorkflow(repository, node['issueFieldValues'], fieldsFor(name))
+      workflow: issueWorkflow(
+        repository,
+        node['issueFieldValues'],
+        fields.get(name.toLowerCase()) ?? []
+      )
     })
   }
-  const cursor = pageInfo['endCursor']
-  const next = pageInfo['hasNextPage'] === true && text(cursor) ? cursor : null
-  return { total: Math.max(0, issueCount - refused), next, items }
+  return {
+    total: issueCount,
+    next: hasNextPage && safeCursor(endCursor) ? endCursor : null,
+    items,
+    skipped
+  }
+}
+
+/** Pages read at most per listing, whatever they hold: Load more always ends. */
+export const AUTHORED_MAX_PAGES = Math.ceil(AUTHORED_LIMIT / AUTHORED_PAGE)
+
+/** An account's latest listing of its own issues, as main keeps it in memory. */
+export type AuthoredSession = {
+  listing: number
+  state: AuthoredState
+  items: AuthoredIssue[]
+  total: number
+  /** The cursor to continue from; null when GitHub has no more, or gave one already used. */
+  next: string | null
+  /** Every cursor given so far: one given again would read the same issues again. */
+  cursors: string[]
+  pages: number
+  /** Results left out over every page read, repeats included. */
+  skipped: number
+  /** GitHub gave a cursor already used: what follows it can't be told. */
+  repeated: boolean
+  /** More issues were read than {@link AUTHORED_LIMIT}: those past it aren't kept. */
+  overflow: boolean
+  readAt: string
+}
+
+/**
+ * The listing after reading `page`: the first page of a new listing (`before` null), or the next of
+ * `before`. Issues already listed are repeats (names ignore case), never listed twice.
+ */
+export function continuedListing(
+  before: AuthoredSession | null,
+  page: AuthoredPage,
+  listing: number,
+  state: AuthoredState,
+  readAt: string
+): AuthoredSession {
+  const earlier = before?.items ?? []
+  const keys = new Set(earlier.map((each) => each.key.toLowerCase()))
+  const fresh = page.items.filter((each) => !keys.has(each.key.toLowerCase()))
+  const all = [...earlier, ...fresh]
+  const cursors = before?.cursors ?? []
+  const repeated = page.next !== null && cursors.includes(page.next)
+  return {
+    listing,
+    state,
+    items: all.slice(0, AUTHORED_LIMIT),
+    total: page.total,
+    next: repeated ? null : page.next,
+    cursors: page.next === null || repeated ? cursors : [...cursors, page.next],
+    pages: (before?.pages ?? 0) + 1,
+    skipped: (before?.skipped ?? 0) + page.skipped + (page.items.length - fresh.length),
+    repeated: (before?.repeated ?? false) || repeated,
+    overflow: (before?.overflow ?? false) || all.length > AUTHORED_LIMIT,
+    readAt
+  }
+}
+
+/** Whether the listing can be continued: GitHub has more, and neither limit is reached. */
+export const continuable = (session: AuthoredSession): boolean =>
+  session.next !== null &&
+  session.items.length < AUTHORED_LIMIT &&
+  session.pages < AUTHORED_MAX_PAGES
+
+/**
+ * What the renderer is told of a listing. Capped when this app's limits stop it while GitHub has
+ * more; incomplete when anything was left out, a cursor came back, or what was read in full doesn't
+ * add up to GitHub's count: then a zero is never a clean one.
+ */
+export function listingView(session: AuthoredSession): AuthoredListing {
+  const more = continuable(session)
+  const capped = session.overflow || (session.next !== null && !more)
+  return {
+    listing: session.listing,
+    state: session.state,
+    items: session.items,
+    total: session.total,
+    more,
+    capped,
+    incomplete:
+      session.skipped > 0 ||
+      session.repeated ||
+      (session.next === null && !capped && session.items.length !== session.total),
+    skipped: session.skipped,
+    readAt: session.readAt
+  }
 }

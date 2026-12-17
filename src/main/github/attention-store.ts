@@ -4,7 +4,6 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { snoozeUntil } from '../../shared/github-attention'
 import {
-  AUTHORED_LIMIT,
   type AttentionItem,
   type AttentionMarks,
   type AttentionProblem,
@@ -13,7 +12,6 @@ import {
   type AttentionView,
   type AuthoredIssue,
   type AuthoredResult,
-  type AuthoredState,
   type GitHubAccount,
   type IssueDetailsResult,
   type PinResult,
@@ -31,8 +29,17 @@ import { worktreeStore } from '../git/worktree-store'
 import { PROJECTS_UNAVAILABLE } from '../tasks/task-project-store'
 import { taskProjectsMigrated } from '../tasks/task-projects'
 import { taskWorkflowSource } from '../tasks/task-workflow'
-import { AUTHORED_QUERY, authoredPage, authoredSearch } from './authored-issues'
-import { credentialFreeText, githubText, safeRepository } from './github-text'
+import {
+  answeredLogin,
+  AUTHORED_QUERY,
+  authoredPage,
+  authoredSearch,
+  type AuthoredSession,
+  continuable,
+  continuedListing,
+  listingView
+} from './authored-issues'
+import { githubText, safeRepository } from './github-text'
 import { ISSUE_DETAILS_QUERY, issueDetails } from './incoming-issues'
 import {
   incomingComplete,
@@ -91,15 +98,6 @@ const problems = new Map<string, AttentionProblem>()
  * Created by me's latest listing per account: in memory only, never saved or put in a brief. Gone
  * when Created by me closes, GitHub is turned off, or gh no longer confirms the account.
  */
-type AuthoredSession = {
-  listing: number
-  state: AuthoredState
-  items: AuthoredIssue[]
-  total: number
-  next: string | null
-  pages: number
-  readAt: string
-}
 const authored = new Map<string, AuthoredSession>()
 /** The latest listing request per account: an answer to an earlier one is dropped. */
 const authoredLatest = new Map<string, number>()
@@ -427,14 +425,17 @@ export async function readAttention(): Promise<AttentionView> {
   // Only this run's refreshes: one begun before GitHub was turned off is never waited on.
   await Promise.allSettled(ofThisRun(refreshing))
   const gh = await findGh(homedir())
-  if (gh === null) return { status: 'no-gh' }
+  if (gh === null) {
+    forgetAuthoredIssues()
+    return { status: 'no-gh' }
+  }
   const signedIn = await signedInAccounts(gh)
   if ('failed' in signedIn) {
     forgetAuthoredIssues()
     return { status: 'failed', message: signedIn.failed }
   }
-  // An account gh no longer confirms takes its own issues with it.
-  for (const key of authored.keys())
+  // An account gh no longer confirms takes its own issues with it, a first listing under way too.
+  for (const key of new Set([...authored.keys(), ...authoredLatest.keys()]))
     if (!signedIn.some((account) => accountKey(account) === key)) forgetAuthored(key)
   if (signedIn.length === 0) return { status: 'signed-out' }
   const [states, repositories] = await Promise.all([load(), workspaceRepositories()])
@@ -641,9 +642,10 @@ const authoredItem = (account: GitHubAccount, key: string): AuthoredIssue | unde
 
 /**
  * Lists the issues the account opened, most recently updated first, a page at a time up to
- * {@link AUTHORED_LIMIT}: from the start, or continuing the account's latest listing (`more`). The
- * account must be the one gh confirms now; an answer overtaken by a later request, or arriving
- * after Created by me closed or GitHub was turned off, is dropped.
+ * the listing's limit: from the start, or continuing the account's latest listing (`more`). The
+ * account must be the one gh confirms now and the one GitHub answers for, or its listing goes; an
+ * answer overtaken by a later request, or arriving after Created by me closed or GitHub was turned
+ * off, is dropped and changes nothing.
  */
 export async function readAuthoredIssues(request: unknown): Promise<AuthoredResult> {
   const account = requestAccount(request)
@@ -656,15 +658,11 @@ export async function readAuthoredIssues(request: unknown): Promise<AuthoredResu
   )
     throw new Error('Invalid issues request.')
   const key = accountKey(account)
-  const before = authored.get(key)
+  const before = more === null ? null : (authored.get(key) ?? null)
   // A continuation of no current listing overtakes nothing: a listing under way still answers.
   if (
     more !== null &&
-    (before === undefined ||
-      before.listing !== more ||
-      before.state !== state ||
-      before.next === null ||
-      before.items.length >= AUTHORED_LIMIT)
+    (before === null || before.listing !== more || before.state !== state || !continuable(before))
   )
     return { status: 'stale' }
   const id = ++authoredRequests
@@ -672,23 +670,25 @@ export async function readAuthoredIssues(request: unknown): Promise<AuthoredResu
   const current = (): boolean => authoredLatest.get(key) === id
   const gh = await confirmedGh(account)
   featureBoundary()
+  if (!current()) return { status: 'stale' }
   if (gh === null) {
     forgetAuthored(key)
     return { status: 'unavailable' }
   }
-  const [states, fields] = await Promise.all([load(), workspaceWorkflowFields()])
-  const pinned = new Map(
-    stateFor(states, account).pins.flatMap((pin) =>
-      pin.field === null ? [] : [[pin.repository.toLowerCase(), pin.field] as const]
-    )
-  )
+  const [states, workspaceFields] = await Promise.all([load(), workspaceWorkflowFields()])
   featureBoundary()
   if (!current()) return { status: 'stale' }
-  const fieldsFor = (repository: string): string[] => {
-    const name = repository.toLowerCase()
-    const named = [pinned.get(name), fields.get(`${account.host}/${name}`)]
-    return [...new Set(named.filter((each) => each !== undefined))]
+  // The workflow fields named for each repository on this host: its pin's, the workspace's.
+  const fields = new Map<string, string[]>()
+  const name = (repository: string, field: string): void => {
+    const each = repository.toLowerCase()
+    fields.set(each, [...new Set([...(fields.get(each) ?? []), field])])
   }
+  for (const pin of stateFor(states, account).pins)
+    if (pin.field !== null) name(pin.repository, pin.field)
+  const prefix = `${account.host}/`
+  for (const [repository, field] of workspaceFields)
+    if (repository.startsWith(prefix)) name(repository.slice(prefix.length), field)
   const run = await runGh(gh, homedir(), [
     'api',
     'graphql',
@@ -698,50 +698,35 @@ export async function readAuthoredIssues(request: unknown): Promise<AuthoredResu
     `query=${AUTHORED_QUERY}`,
     '-f',
     `q=${authoredSearch(state)}`,
-    ...(more !== null && typeof before?.next === 'string' ? ['-f', `after=${before.next}`] : [])
+    ...(before?.next ? ['-f', `after=${before.next}`] : [])
   ])
   featureBoundary()
   if (!current()) return { status: 'stale' }
-  const page =
-    run.exitCode === 0 && !run.timedOut ? authoredPage(run.stdout, account, state, fieldsFor) : null
+  const answered = run.exitCode === 0 && !run.timedOut
+  const page = answered ? authoredPage(run.stdout, account, state, fields) : null
+  if (page === 'other-viewer') {
+    // GitHub answered for someone else: nothing read for this account stays.
+    forgetAuthored(key)
+    return { status: 'unavailable' }
+  }
   if (page === null) {
-    // A failed first page leaves no listing to continue; a failed continuation keeps what was read.
+    // A failed listing from the start leaves nothing (its rows were already gone); a failed
+    // continuation keeps the pages read before, and Load more tries it again.
     if (more === null) authored.delete(key)
     return {
       status: 'failed',
-      message: run.exitCode === 0 && !run.timedOut ? UNKNOWN_ANSWER : problemText(problemOf(run))
+      message: answered ? UNKNOWN_ANSWER : problemText(problemOf(run))
     }
   }
-  const earlier = more === null || before === undefined ? [] : before.items
-  const keys = new Set(earlier.map((each) => each.key))
-  // Updated issues move between pages while they are read: each is listed once.
-  const items = [...earlier, ...page.items.filter((each) => !keys.has(each.key))].slice(
-    0,
-    AUTHORED_LIMIT
-  )
-  const session: AuthoredSession = {
-    listing: more === null || before === undefined ? id : before.listing,
+  const session: AuthoredSession = continuedListing(
+    before,
+    page,
+    before?.listing ?? id,
     state,
-    items,
-    total: page.total,
-    next: page.next,
-    pages: (more === null || before === undefined ? 0 : before.pages) + 1,
-    readAt: new Date().toISOString()
-  }
+    new Date().toISOString()
+  )
   authored.set(key, session)
-  const capped = items.length >= AUTHORED_LIMIT && (page.next !== null || page.total > items.length)
-  return {
-    status: 'read',
-    listing: {
-      listing: session.listing,
-      state,
-      items,
-      total: page.total,
-      more: page.next !== null && !capped,
-      capped,
-      readAt: session.readAt
-    }
-  }
+  return { status: 'read', listing: listingView(session) }
 }
 
 /**
@@ -752,15 +737,22 @@ export async function readIssueDetails(request: unknown): Promise<IssueDetailsRe
   const account = requestAccount(request)
   const key = isPlainObject(request) ? request['key'] : null
   if (account === null || typeof key !== 'string') throw new Error('Invalid issue request.')
+  const own = authoredItem(account, key)
+  // The listing it is one of: an answer arriving for an earlier listing of the same key is dropped.
+  const listing = authored.get(accountKey(account))?.listing
   const gh = await confirmedGh(account)
+  featureBoundary()
   if (gh === null) {
     forgetAuthored(accountKey(account))
     return { status: 'unavailable' }
   }
   const state = (await load()).get(accountKey(account))
   const listed = state === undefined ? undefined : listedItem(state, key)
-  const own = listed === undefined ? authoredItem(account, key) : undefined
-  const item = listed?.kind === 'issue' ? listed : own
+  const ownNow = (): boolean =>
+    own !== undefined &&
+    authored.get(accountKey(account))?.listing === listing &&
+    authoredItem(account, key) !== undefined
+  const item = listed?.kind === 'issue' ? listed : ownNow() ? own : undefined
   if (item === undefined) return { status: 'unavailable' }
   const [owner = '', name = ''] = item.repository.split('/')
   const run = await runGh(gh, homedir(), [
@@ -777,6 +769,9 @@ export async function readIssueDetails(request: unknown): Promise<IssueDetailsRe
     '-F',
     `number=${item.number}`
   ])
+  featureBoundary()
+  // Created by me closed or listed again meanwhile: the answer belongs to no listing shown.
+  if (item === own && !ownNow()) return { status: 'unavailable' }
   if (run.exitCode !== 0 || run.timedOut) {
     const problem = problemOf(run)
     return {
@@ -789,24 +784,13 @@ export async function readIssueDetails(request: unknown): Promise<IssueDetailsRe
             : 'GitHub’s rate limit is used up.'
     }
   }
-  featureBoundary()
-  // Created by me closed, or listed again without it, meanwhile: its details aren't passed on.
-  if (own !== undefined && authoredItem(account, key) === undefined)
+  if (item === own && answeredLogin(run.stdout) !== account.login) {
+    // GitHub answered for someone else: the account's own listing goes with it.
+    forgetAuthored(accountKey(account))
     return { status: 'unavailable' }
+  }
   const details = issueDetails(run.stdout, account)
-  if (details === null) return { status: 'failed', message: UNKNOWN_ANSWER }
-  // The user's own issues are made as safe whole as their rows: credentials written as settings go too.
-  return own === undefined
-    ? { status: 'read', details }
-    : {
-        status: 'read',
-        details: {
-          ...details,
-          body: credentialFreeText(details.body),
-          responses: details.responses.map((response) => ({
-            ...response,
-            body: credentialFreeText(response.body)
-          }))
-        }
-      }
+  return details === null
+    ? { status: 'failed', message: UNKNOWN_ANSWER }
+    : { status: 'read', details }
 }

@@ -26,7 +26,9 @@ import {
   type ItemFilter,
   queueGroups,
   type QueueEntry,
-  type QueueGroups
+  type QueueGroups,
+  repositoryIdentity,
+  repositoryOf
 } from '../../../../shared/github-attention'
 import { AUTHORED_LIMIT, type AttentionSource } from '../../../../shared/github-attention-api'
 import { briefBasis, briefEntries } from '../../../../shared/github-brief'
@@ -243,6 +245,50 @@ const brief = (): void => void useGitHubBriefStore.getState().prepare()
 const pressed = (on: boolean): string | false => on && 'bg-selection-inactive'
 
 /**
+ * Created by me's own narrowing: every repository, the workspace's, or one of the repositories its
+ * listing holds, some of which no other view knows. Those are offered here only, never in the side
+ * panel, and the choice goes when Created by me does.
+ */
+function AuthoredScope({ scopeLabel }: { scopeLabel: string }): React.JSX.Element {
+  const authored = useGitHubAttentionStore((state) => state.authored)
+  const scope = useGitHubAttentionStore((state) => state.scope)
+  const store = useGitHubAttentionStore.getState
+  const named = new Map<string, string>()
+  for (const read of Object.values(authored))
+    for (const item of read.listing?.items ?? [])
+      named.set(repositoryIdentity(repositoryOf(item)), repositoryOf(item))
+  if (scope.kind === 'repository') named.set(repositoryIdentity(scope.repository), scope.repository)
+  const value = scope.kind === 'repository' ? repositoryIdentity(scope.repository) : scope.kind
+  return (
+    <Select
+      value={value}
+      onValueChange={(choice) =>
+        store().setScope(
+          choice === 'all' || choice === 'workspace'
+            ? { kind: choice }
+            : { kind: 'repository', repository: named.get(choice) ?? choice }
+        )
+      }
+    >
+      <SelectTrigger size="sm" aria-label="Repository" className="max-w-64">
+        <SelectValue>{scopeLabel}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="all">All repositories</SelectItem>
+        <SelectItem value="workspace">Current workspace</SelectItem>
+        {[...named]
+          .toSorted(([a], [b]) => a.localeCompare(b))
+          .map(([key, repository]) => (
+            <SelectItem key={key} value={key}>
+              {repository.slice(repository.indexOf('/') + 1)}
+            </SelectItem>
+          ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+/**
  * Issues' two views side by side, with what each lists and how far, and Created by me's state and
  * task filter. Each count is its own view's: neither includes the other's issues.
  */
@@ -316,6 +362,7 @@ function IssuesBar({
           >
             Hide workflow tasks
           </Button>
+          <AuthoredScope scopeLabel={scopeLabel} />
         </>
       ) : null}
       <p id="issues-scope" className="type-description basis-full">
@@ -497,7 +544,7 @@ export function AttentionQueue(): React.JSX.Element {
               variant="ghost"
               aria-label="Refresh"
               disabled={refreshing || view?.status === undefined}
-              onClick={() => (authored ? store().listAuthored() : void refreshWithAlerts())}
+              onClick={() => void (authored ? store().refreshAuthored() : refreshWithAlerts())}
             >
               <RefreshCw aria-hidden />
             </Button>
