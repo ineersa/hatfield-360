@@ -21,6 +21,7 @@ import {
   COMMENT,
   connection,
   kept,
+  knownLogin,
   redactedText,
   responsesOf,
   type Shape
@@ -36,6 +37,8 @@ export const OWNED_MAX_PAGES = 2
 export const OWNED_QUERY = `query($after:String){viewer{login repositories(first:100,after:$after,ownerAffiliations:[OWNER],orderBy:{field:UPDATED_AT,direction:DESC}){totalCount pageInfo{hasNextPage endCursor}nodes{nameWithOwner isFork isArchived hasIssuesEnabled issues(states:OPEN){totalCount}}}}}`
 
 const text = (value: unknown): value is string => typeof value === 'string'
+/** An answer's viewer: one shaped like a credential makes it no answer at all. */
+const login = (value: unknown): value is string => text(value) && knownLogin(value)
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
@@ -61,7 +64,7 @@ export function ownedPage(json: string): {
   const data = isPlainObject(value) ? value['data'] : null
   const viewer = isPlainObject(data) ? data['viewer'] : null
   const list = isPlainObject(viewer) ? viewer['repositories'] : null
-  if (!isPlainObject(viewer) || !text(viewer['login']) || !isPlainObject(list)) return null
+  if (!isPlainObject(viewer) || !login(viewer['login']) || !isPlainObject(list)) return null
   const { totalCount, pageInfo, nodes } = list
   if (!count(totalCount) || !isPlainObject(pageInfo) || !Array.isArray(nodes)) return null
   const repositories: OwnedRepository[] = []
@@ -175,7 +178,7 @@ export function issuesAnswer(
   const value = parse(json)
   const data = isPlainObject(value) ? value['data'] : null
   const viewer = isPlainObject(data) ? data['viewer'] : null
-  if (!isPlainObject(data) || !isPlainObject(viewer) || !text(viewer['login'])) return null
+  if (!isPlainObject(data) || !isPlainObject(viewer) || !login(viewer['login'])) return null
   const read: (Record<string, unknown> | null)[] = []
   for (let index = 0; index < repositories; index++) {
     const answered = data[`r${index}`]

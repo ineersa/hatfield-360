@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { healthAnswer, healthQuery, repositoryHealth } from './default-branch-health'
+import { healthAnswer, healthQuery, repositoryHealth, storedAnswer } from './default-branch-health'
 
 const OID = 'a'.repeat(40)
 
@@ -168,5 +168,41 @@ describe('repositoryHealth', () => {
     expect(healthQuery(2)).toMatch(
       /^query\(\$o0:String!,\$n0:String!,\$o1:String!,\$n1:String!\)\{viewer\{login\} r0:repository\(owner:\$o0,name:\$n0\)/
     )
+  })
+})
+
+describe('credentials written in a release name', () => {
+  const MARKER = 'H360FICTIONALMARKER'
+
+  it('are redacted as read and when a stored answer is read back', () => {
+    for (const text of [
+      `Authorization: Basic ${MARKER}`,
+      `GH_TOKEN=${MARKER}`,
+      `password="left ${MARKER}"`
+    ]) {
+      expect(release({ name: `Rotate ${text}` })?.name).not.toContain(MARKER)
+      const stored = answered(null, {
+        latestRelease: {
+          tagName: 'v1.2.0',
+          name: text,
+          url: 'https://github.com/ada/tool/releases/tag/v1.2.0',
+          publishedAt: '2026-12-01T10:00:00Z',
+          isDraft: false,
+          isPrerelease: false
+        }
+      })
+      expect(JSON.stringify(storedAnswer(stored, 'ada/tool', 'github.com'))).not.toContain(MARKER)
+    }
+    expect(release({ name: `Rotate GH_TOKEN=${MARKER}` })?.name).toBe('Rotate GH_TOKEN=[redacted]')
+  })
+})
+
+const answeredFor = (login: string) =>
+  healthAnswer(JSON.stringify({ data: { viewer: { login }, r0: null } }), 1)
+
+describe('a viewer shaped like a credential', () => {
+  it('makes no answer, while an ordinary one does', () => {
+    expect(answeredFor(['xoxp', 'H360FICTIONALMARKER'].join('-'))).toBeNull()
+    expect(answeredFor('ada')?.viewer).toBe('ada')
   })
 })

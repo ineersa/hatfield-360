@@ -26,7 +26,7 @@ import {
 } from './dependabot-alerts'
 import { safeRepository } from './github-text'
 import { problemOf } from './incoming-sources'
-import { knownHost } from './pull-request-attention'
+import { knownHost, knownLogin } from './pull-request-attention'
 
 /**
  * Open Dependabot alerts per account (host and login), in memory only: nothing of them is written
@@ -216,6 +216,7 @@ export async function snoozeDependabot(request: unknown): Promise<DependabotSnoo
     typeof host !== 'string' ||
     !knownHost(host) ||
     typeof login !== 'string' ||
+    !knownLogin(login) ||
     !safeRepository(repository) ||
     (action !== 'snooze' && action !== 'restore') ||
     alerts === null

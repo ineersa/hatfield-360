@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { attentionGroup } from '../../shared/github-attention'
-import { attentionItems, confirmedAccounts, keptPage, redactedText } from './pull-request-attention'
+import {
+  attentionItems,
+  confirmedAccounts,
+  keptPage,
+  knownHost,
+  knownLogin,
+  redactedText
+} from './pull-request-attention'
 
 const account = { host: 'github.com', login: 'ada' }
 const NOW = Date.parse('2026-12-13T12:00:00Z')
@@ -388,6 +395,118 @@ describe('keptPage', () => {
       checks: { failing: ['deploy [redacted]', 'ci https://ci.example.com/x'] },
       responses: [{ id: 'inline:90', body: 'Use [redacted] from https://files.example.com/a.log' }]
     })
+  })
+})
+
+/** Not a secret: stands where a credential's value would be. */
+const MARKER = 'H360FICTIONALMARKER'
+/** Credentials written as a header, a variable and a quoted setting, around {@link MARKER}. */
+const WRITTEN = [
+  `Authorization: Basic ${MARKER}`,
+  `GH_TOKEN=${MARKER}`,
+  `password="left ${MARKER}"`
+]
+
+describe('credentials written as settings, variables or headers', () => {
+  it('are redacted with their whole value before a text is cut, so no part of one is kept', () => {
+    for (const text of WRITTEN) expect(redactedText(text)).not.toContain(MARKER)
+    expect(redactedText(`GH_TOKEN=${MARKER}`, 12)).toBe('GH_TOKEN=[re')
+  })
+
+  it('never reach a kept page, written or read back: titles and responses are made safe', () => {
+    const raw = page(
+      WRITTEN.map((text, index) => ({
+        ...pullRequest({
+          number: index + 1,
+          reviews: [review(30, person('lin'), 'COMMENTED', '2026-12-12T08:00:00Z', text)]
+        }),
+        title: `Deploy ${text}`
+      }))
+    )
+    const kept = keptPage(raw)
+    expect(kept).not.toBe(null)
+    expect(kept).not.toContain(MARKER)
+    // A page an earlier version stored is kept again on reading, to the same result.
+    expect(keptPage(kept ?? '')).toBe(kept)
+    expect(attentionItems([kept ?? ''], account)?.items.map((item) => item.title)).toEqual([
+      'Deploy Authorization: [redacted]',
+      'Deploy GH_TOKEN=[redacted]',
+      'Deploy password=[redacted]'
+    ])
+  })
+
+  it('drop, never rewrite, a link that holds one: the page reads as unknown, not as another link', () => {
+    const kept = keptPage(
+      page([
+        pullRequest({ number: 1, url: `https://github.com/acme/widgets/pull/1?token=${MARKER}` }),
+        pullRequest({ number: 2 })
+      ])
+    )
+    expect(kept).not.toBe(null)
+    expect(kept).not.toContain(MARKER)
+    const parsed: unknown = JSON.parse(kept ?? 'null')
+    expect(parsed).toMatchObject({
+      data: {
+        search: {
+          nodes: [
+            { number: 1, url: null },
+            { number: 2, url: 'https://github.com/acme/widgets/pull/2' }
+          ]
+        }
+      }
+    })
+    expect(attentionItems([kept ?? ''], account)).toBe(null)
+  })
+})
+
+const commented = (author: string, typename = 'User') =>
+  keptPage(
+    page([
+      pullRequest({
+        comments: [
+          comment(80, { __typename: typename, login: author }, '2026-12-12T08:00:00Z', 'Hi')
+        ]
+      })
+    ])
+  )
+const actors = (kept: string | null) =>
+  attentionItems([kept ?? ''], account)?.items[0]?.responses.map((each) => each.actor)
+
+describe('an identity shaped like a credential', () => {
+  // Built from fragments, so none sits in the repository as written.
+  const login = ['xoxp', MARKER].join('-')
+
+  it('is never a known login or host, nor an account gh confirms', () => {
+    expect(knownLogin(login)).toBe(false)
+    expect(knownHost(`${login}.ghe.com`)).toBe(false)
+    expect(
+      confirmedAccounts(
+        status({
+          'github.com': [entry(login, 'success')],
+          'acme.ghe.com': [entry('ada', 'success')]
+        })
+      )
+    ).toEqual([{ host: 'acme.ghe.com', login: 'ada' }])
+    // Ordinary people, managed users and tenants stay known.
+    expect(['lin', 'ada-b', 'ada_acme'].map(knownLogin)).toEqual([true, true, true])
+    expect(['github.com', 'acme.ghe.com'].map(knownHost)).toEqual([true, true])
+  })
+
+  it('is dropped from an answer, never kept: an author or viewer without a login reads as unknown, not as someone', () => {
+    const kept = commented(login)
+    expect(kept).not.toBe(null)
+    expect(kept).not.toContain(MARKER)
+    expect(attentionItems([kept ?? ''], account)).toBe(null)
+    const own = keptPage(page([pullRequest({})], { viewer: login }))
+    expect(own).not.toContain(MARKER)
+    expect(attentionItems([own ?? ''], { host: 'github.com', login })).toBe(null)
+  })
+
+  it('leaves ordinary people and bots as they are', () => {
+    expect(actors(commented('lin'))).toEqual([{ login: 'lin', kind: 'human' }])
+    expect(actors(commented('dependabot[bot]', 'Bot'))).toEqual([
+      { login: 'dependabot[bot]', kind: 'bot' }
+    ])
   })
 })
 

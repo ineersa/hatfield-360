@@ -6,7 +6,7 @@ import {
   type RepositoryHealthSource
 } from '../../shared/repository-health-api'
 import { repositoryHealth, storedAnswer } from './default-branch-health'
-import { githubText, safeRepository } from './github-text'
+import { safeRepository } from './github-text'
 import { problemText, problemValue } from './incoming-sources'
 import { knownHost, knownLogin } from './pull-request-attention'
 
@@ -204,7 +204,7 @@ export function healthStatesOf(contents: string): Map<string, HealthState> {
       const { host, login } = each
       if (typeof host !== 'string' || !knownHost(host) || typeof login !== 'string') return []
       // A login as gh confirms them (managed users' have an underscore), nothing shaped like a credential.
-      if (!knownLogin(login) || login.length > 100 || githubText(login) !== login) return []
+      if (!knownLogin(login) || login.length > 100) return []
       return [[accountKey({ host, login }), healthStateOf(each, host)] as const]
     })
   )

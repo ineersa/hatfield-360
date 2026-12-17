@@ -10,17 +10,22 @@ import {
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { type CheckState, checksVerdict, runState, statusState } from './check-evidence'
-import { githubText, safeRepository } from './github-text'
+import { credentialFreeText, safeRepository } from './github-text'
 
 /** github.com and `<tenant>.ghe.com`, the hosts the Git view's pull request actions know too. */
 export const knownHost = (host: string): boolean =>
-  host === 'github.com' || /^[a-z0-9-]+\.ghe\.com$/.test(host)
+  (host === 'github.com' || /^[a-z0-9-]+\.ghe\.com$/.test(host)) &&
+  credentialFreeText(host) === host
 
 /** GitHub logins, with the underscore of managed users' ones. */
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 
-/** A login as gh confirms them; one read back from a file must be one too. */
-export const knownLogin = (login: string): boolean => LOGIN.test(login)
+/**
+ * A login as gh confirms them; one read back from a file or answered by GitHub must be one too.
+ * Nothing shaped like a credential is one, whatever GitHub allows: it is dropped, never kept.
+ */
+export const knownLogin = (login: string): boolean =>
+  LOGIN.test(login) && credentialFreeText(login) === login
 
 const UNREADABLE_ACCOUNTS = 'gh reported its accounts in a form this app does not know.'
 
@@ -102,13 +107,13 @@ const ROLLUP_STATES: Record<string, AttentionChecks['state']> = {
 
 /**
  * Text as the queue keeps and shows it: links without their query strings and fragments (signed
- * URLs carry tokens there), made safe by {@link githubText}, then cut at {@link RESPONSE_BODY_LIMIT}.
+ * URLs carry tokens there), made safe by {@link credentialFreeText}, then cut at
+ * {@link RESPONSE_BODY_LIMIT}: cut first, a credential's name could be left without its value.
  */
 export function redactedText(text: string, limit = RESPONSE_BODY_LIMIT): string {
-  return githubText(text.replace(/\b([a-z][\w+.-]*:\/\/[^\s?#)>\]]+)[?#][^\s)>\]]*/gi, '$1')).slice(
-    0,
-    limit
-  )
+  return credentialFreeText(
+    text.replace(/\b([a-z][\w+.-]*:\/\/[^\s?#)>\]]+)[?#][^\s)>\]]*/gi, '$1')
+  ).slice(0, limit)
 }
 
 /** Which fields of an answer are kept: a plain value, a text made safe, or an object's fields. */
@@ -185,12 +190,22 @@ const PAGE: Shape = {
   }
 }
 
-/** Only the fields `shape` names, texts made safe; lists keep their items' shape. */
+/**
+ * Only the fields `shape` names, texts made safe; lists keep their items' shape. A plain value
+ * holding anything credential-shaped is dropped, not rewritten: a name, login or link made safe
+ * could name another repository or person, and an author without a login is no one's.
+ */
 export function kept(value: unknown, shape: Shape): unknown {
   if (Array.isArray(value)) return value.map((each) => kept(each, shape))
   if (shape === 'text') return typeof value === 'string' ? redactedText(value) : null
   if (shape === 'value')
-    return ['string', 'number', 'boolean'].includes(typeof value) ? value : null
+    return typeof value === 'string'
+      ? credentialFreeText(value) === value
+        ? value
+        : null
+      : ['number', 'boolean'].includes(typeof value)
+        ? value
+        : null
   if (!isPlainObject(value)) return null
   return Object.fromEntries(
     Object.entries(shape).flatMap(([field, each]) =>
@@ -205,7 +220,7 @@ export function kept(value: unknown, shape: Shape): unknown {
  */
 export function keptPage(json: string): string | null {
   try {
-    return JSON.stringify(withoutUnsafeRepositories(kept(JSON.parse(json), PAGE)))
+    return JSON.stringify(kept(withoutUnsafeRepositories(JSON.parse(json)), PAGE))
   } catch {
     return null
   }

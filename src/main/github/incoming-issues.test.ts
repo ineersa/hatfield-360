@@ -5,7 +5,8 @@ import {
   issueDetails,
   issuesAnswer,
   NO_ISSUES,
-  ownedPage
+  ownedPage,
+  storedRepository
 } from './incoming-issues'
 import { pinProblem } from './incoming-sources'
 
@@ -269,6 +270,77 @@ describe('issuesAnswer', () => {
     expect(answer?.repositories[0]).toBeNull()
     expect(JSON.stringify(answer?.repositories[1])).not.toMatch(/Second paragraph|secret/)
     expect(issuesAnswer('{"errors":[{"message":"Bad credentials"}]}', 2)).toBeNull()
+  })
+})
+
+const answeredFor = (viewer: string) =>
+  issuesAnswer(JSON.stringify({ data: { viewer: { login: viewer }, r0: null } }), 1)
+
+describe('credentials written in issues', () => {
+  const MARKER = 'H360FICTIONALMARKER'
+  const WRITTEN = [
+    `Authorization: Basic ${MARKER}`,
+    `GH_TOKEN=${MARKER}`,
+    `password="left ${MARKER}"`
+  ]
+
+  it('never reach a kept issue, in its title or excerpt, nor one read back from the cache', () => {
+    const answer = issuesAnswer(
+      JSON.stringify({
+        data: {
+          viewer: { login: 'ada' },
+          r0: {
+            nameWithOwner: 'acme/widgets',
+            issues: {
+              totalCount: WRITTEN.length,
+              nodes: WRITTEN.map((text, index) => ({
+                ...issueNode({ number: index + 1, createdAt: '2026-12-12T08:00:00Z' }),
+                title: `Login fails ${text}`,
+                body: `Set ${text} first.`
+              }))
+            }
+          }
+        }
+      }),
+      1
+    )
+    const repository = answer?.repositories[0]
+    expect(repository).toBeTruthy()
+    expect(JSON.stringify(repository)).not.toContain(MARKER)
+    expect(JSON.stringify(repository)).toContain('GH_TOKEN=[redacted]')
+    // A repository an earlier version cached with the text as written is made safe on reading.
+    const cached = {
+      nameWithOwner: 'acme/widgets',
+      issues: {
+        totalCount: 1,
+        nodes: [{ number: 1, title: WRITTEN[1], excerpt: WRITTEN[2] }]
+      }
+    }
+    expect(JSON.stringify(storedRepository(cached))).not.toContain(MARKER)
+  })
+
+  it('drop a login shaped like a credential: an opener without one makes the issues unknown, a viewer the answer', () => {
+    const login = ['xoxp', MARKER].join('-')
+    const repository = read([{ number: 1, createdAt: '2026-12-12T08:00:00Z', author: login }])
+    expect(JSON.stringify(repository)).not.toContain(MARKER)
+    expect(shown(repository)).toBeNull()
+    // An ordinary opener is shown.
+    const ordinary = read([{ number: 1, createdAt: '2026-12-12T08:00:00Z', author: 'lin' }])
+    expect(shown(ordinary)?.items.map((item) => item.author)).toEqual(['lin'])
+    expect(answeredFor(login)).toBeNull()
+    expect(answeredFor('ada')?.viewer).toBe('ada')
+  })
+
+  it('never reach an issue’s details', () => {
+    const json = JSON.stringify({
+      data: {
+        viewer: { login: 'ada' },
+        repository: {
+          issue: { body: WRITTEN.join('\n'), comments: { totalCount: 0, nodes: [] } }
+        }
+      }
+    })
+    expect(issueDetails(json, ACCOUNT)?.body).not.toContain(MARKER)
   })
 })
 

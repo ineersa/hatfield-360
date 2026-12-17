@@ -50,7 +50,8 @@ import {
   attentionPage,
   confirmedAccounts,
   keptPage,
-  knownHost
+  knownHost,
+  knownLogin
 } from './pull-request-attention'
 
 /**
@@ -126,6 +127,7 @@ function accountStateOf(value: unknown): AccountState | null {
     typeof host !== 'string' ||
     !knownHost(host) ||
     typeof login !== 'string' ||
+    !knownLogin(login) ||
     (syncedAt !== null && typeof syncedAt !== 'string') ||
     !Array.isArray(pages) ||
     !pages.every((page) => typeof page === 'string') ||
@@ -222,7 +224,10 @@ function requestAccount(request: unknown): GitHubAccount | null {
   const account = isPlainObject(request) ? request['account'] : null
   if (!isPlainObject(account)) return null
   const { host, login } = account
-  return typeof host === 'string' && knownHost(host) && typeof login === 'string'
+  return typeof host === 'string' &&
+    knownHost(host) &&
+    typeof login === 'string' &&
+    knownLogin(login)
     ? { host, login }
     : null
 }
