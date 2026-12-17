@@ -452,6 +452,39 @@ describe('credentials written as settings, variables or headers', () => {
   })
 })
 
+describe('a login shaped like a token', () => {
+  // GitHub allows such names; built here, so none sits in the repository as written.
+  const login = ['xoxp', '1234567890'].join('-')
+
+  it('is kept as written, for a commenter and for the account itself, so the page still reads', () => {
+    const commented = keptPage(
+      page([
+        pullRequest({
+          comments: [comment(80, person(login), '2026-12-12T08:00:00Z', 'Looks good')]
+        })
+      ])
+    )
+    expect(
+      attentionItems([commented ?? ''], account)?.items[0]?.responses.map(
+        (each) => each.actor.login
+      )
+    ).toEqual([login])
+    const own = keptPage(page([pullRequest({})], { viewer: login }))
+    expect(attentionItems([own ?? ''], { host: 'github.com', login })?.items).toHaveLength(1)
+  })
+
+  it('is dropped when not in a login’s form, as a written credential would be', () => {
+    const kept = keptPage(
+      page([
+        pullRequest({
+          comments: [comment(80, person(`GH_TOKEN=${MARKER}`), '2026-12-12T08:00:00Z')]
+        })
+      ])
+    )
+    expect(kept).not.toContain(MARKER)
+  })
+})
+
 describe('a repository named like a credential', () => {
   const unsafe = `acme/${TOKEN}`
 

@@ -111,10 +111,19 @@ export function redactedText(text: string, limit = RESPONSE_BODY_LIMIT): string 
   ).slice(0, limit)
 }
 
-/** Which fields of an answer are kept: a plain value, a text made safe, or an object's fields. */
-export type Shape = 'value' | 'text' | { readonly [field: string]: Shape }
+/**
+ * Which fields of an answer are kept: a plain value, a login, a text made safe, or an object's
+ * fields.
+ */
+export type Shape = 'value' | 'login' | 'text' | { readonly [field: string]: Shape }
 
-export const AUTHOR: Shape = { __typename: 'value', login: 'value' }
+/**
+ * A login as GitHub answers it, a bot's with `[bot]`: kept as written even when shaped like a
+ * token (a login is public, and GitHub allows such names), but only in that form.
+ */
+const ANSWERED_LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}(?:\[bot\])?$/
+
+export const AUTHOR: Shape = { __typename: 'value', login: 'login' }
 export const COMMENT: Shape = {
   databaseId: 'value',
   author: AUTHOR,
@@ -176,7 +185,7 @@ const PULL_REQUEST: Shape = {
 }
 const PAGE: Shape = {
   data: {
-    viewer: { login: 'value' },
+    viewer: { login: 'login' },
     search: {
       issueCount: 'value',
       pageInfo: { hasNextPage: 'value', endCursor: 'value' },
@@ -187,12 +196,14 @@ const PAGE: Shape = {
 
 /**
  * Only the fields `shape` names, texts made safe; lists keep their items' shape. A plain value
- * holding anything credential-shaped is dropped, not rewritten: a name, login or link made safe
- * could name another repository or person.
+ * holding anything credential-shaped is dropped, not rewritten: a name or link made safe could
+ * name another repository or page.
  */
 export function kept(value: unknown, shape: Shape): unknown {
   if (Array.isArray(value)) return value.map((each) => kept(each, shape))
   if (shape === 'text') return typeof value === 'string' ? redactedText(value) : null
+  if (shape === 'login')
+    return typeof value === 'string' && ANSWERED_LOGIN.test(value) ? value : null
   if (shape === 'value')
     return typeof value === 'string'
       ? credentialFreeText(value) === value

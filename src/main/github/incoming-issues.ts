@@ -427,7 +427,7 @@ export function issueDetails(json: string, account: GitHubAccount): IssueDetails
   const raw = parse(json)
   const value = kept(raw, {
     data: {
-      viewer: { login: 'value' },
+      viewer: { login: 'login' },
       repository: { issue: { comments: { totalCount: 'value', nodes: COMMENT } } }
     }
   })
