@@ -104,11 +104,13 @@ export function AppShell(): React.JSX.Element {
     observer.observe(area)
     return () => observer.disconnect()
   }, [overlayBelow, layoutLoaded])
+  // Only when even its narrowest width leaves too little; otherwise the panel narrows beside it, its
+  // chosen width coming back when there is room.
   const overlay =
     overlayBelow !== undefined &&
     areaWidth !== null &&
     sidePanelShown &&
-    areaWidth - SIDE_PANEL_HANDLE_WIDTH - panel.width < overlayBelow
+    areaWidth - SIDE_PANEL_HANDLE_WIDTH - SIDE_PANEL_MIN_WIDTH < overlayBelow
 
   // Showing over the main area, the panel takes focus when its button opened it or focus was in what
   // it covers; hiding, focus goes back to the view's button when it was in the panel.
@@ -136,14 +138,21 @@ export function AppShell(): React.JSX.Element {
     } else if (panel.collapsed && lost) viewButton(view.id)?.focus()
   }, [overlay, view.id, panel.collapsed, settingsOpen])
 
-  // Escape hides it, once whatever is open in it (a menu, a dialog, a search) has had the key.
+  // Escape hides it, from the panel or the shell around it, once whatever is open (a menu, a dialog,
+  // a search being typed) has had the key; Chat and text typed elsewhere keep it.
   useEffect(() => {
     if (!overlay) return undefined
     const onKeyDown = (event: KeyboardEvent): void => {
       const { target } = event
-      if (event.key !== 'Escape' || event.defaultPrevented || !(target instanceof Node)) return
-      if (target !== document.body && !aside.current?.contains(target)) return
-      if (target instanceof HTMLInputElement && target.value !== '') return
+      if (event.key !== 'Escape' || event.defaultPrevented || !(target instanceof HTMLElement))
+        return
+      const inPanel = aside.current?.contains(target) === true
+      const typing =
+        target.isContentEditable ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLInputElement
+      if (typing && !(inPanel && target instanceof HTMLInputElement && target.value === '')) return
+      if (target.closest('[role="dialog"], [role="alertdialog"], [data-own-keys]') !== null) return
       event.preventDefault()
       hidePanel(view.id)
     }
@@ -237,13 +246,14 @@ export function AppShell(): React.JSX.Element {
                     style={{
                       width: panel.width,
                       minWidth: SIDE_PANEL_MIN_WIDTH,
-                      maxWidth: `calc(100% - ${SIDE_PANEL_HANDLE_WIDTH + MAIN_AREA_MIN_WIDTH}px)`
+                      // Beside it, a main area that would show under the panel keeps that room.
+                      maxWidth: `calc(100% - ${SIDE_PANEL_HANDLE_WIDTH + (overlay ? MAIN_AREA_MIN_WIDTH : (overlayBelow ?? MAIN_AREA_MIN_WIDTH))}px)`
                     }}
                     tabIndex={overlay ? -1 : undefined}
                     className={cn(
                       'flex shrink-0 flex-col overflow-hidden rounded-island bg-island',
                       overlay &&
-                        'absolute inset-y-0 left-0 z-20 shadow-lg focus-visible:outline-none'
+                        'absolute inset-y-0 left-0 z-20 shadow-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset'
                     )}
                   >
                     <PanelOverlayContext value={overlay ? () => hidePanel(view.id) : null}>

@@ -310,12 +310,9 @@ test('in the smallest window the GitHub panel shows over the queue, hides with E
   try {
     await withApp(
       async (app, page) => {
-        const resize = async (width: number, height: number): Promise<void> => {
-          // Settles once the window has its new size; nothing here waits on time.
-          const resized = page.evaluate<void>(
-            "new Promise((resolve) => addEventListener('resize', () => resolve(), { once: true }))"
-          )
-          await app.evaluate(
+        // Each resize is waited on through what it changes on screen, not through time.
+        const resize = (width: number, height: number): Promise<void> =>
+          app.evaluate(
             ({ BrowserWindow }, size) => {
               const window = BrowserWindow.getAllWindows()[0]
               if (!window) throw new Error('no window')
@@ -323,8 +320,6 @@ test('in the smallest window the GitHub panel shows over the queue, hides with E
             },
             { width, height }
           )
-          await resized
-        }
         // The page never scrolls sideways, and each control is inside the main area.
         const inReach = async (controls: ReturnType<Page['getByRole']>[]): Promise<void> => {
           const viewport = Number(await page.evaluate('window.innerWidth'))
@@ -431,6 +426,13 @@ test('in the smallest window the GitHub panel shows over the queue, hides with E
         await expect(main.getByRole('group', { name: 'Show' })).toBeVisible()
         await expect(show).toHaveCount(0)
         await expect(resizeHandle(page, 'GitHub')).toHaveAttribute('aria-valuenow', '300')
+        // However wide the panel is made, the queue keeps its room beside it instead of being covered.
+        await resizeHandle(page, 'GitHub').focus()
+        await page.keyboard.press('End')
+        await expect(covered).not.toHaveAttribute('inert')
+        const beside = await main.boundingBox()
+        if (!beside) throw new Error('main area is not rendered')
+        expect(beside.width).toBeGreaterThanOrEqual(360)
       },
       { env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') } }
     )
