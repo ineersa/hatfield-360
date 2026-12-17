@@ -1,4 +1,4 @@
-import { FolderGit2, Inbox, LayoutList, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronRight, FolderGit2, Inbox, LayoutList, RefreshCw } from 'lucide-react'
 import { type ReactNode, useRef, useState } from 'react'
 import { HidePanelButton } from '@/components/shell/HidePanelButton'
 import { PanelHeaderButton } from '@/components/shell/PanelHeaderButton'
@@ -17,29 +17,38 @@ import { ManageSourcesDialog } from './ManageSourcesDialog'
 import {
   countOf,
   inWorkspace,
+  listedRepositories,
   mergedCounts,
   needsYouByRepository,
   type QueueScope,
   repositoryIdentity,
-  sameScope
+  sameScope,
+  scopeCount
 } from '../../../../shared/github-attention'
 import {
-  failingRows,
-  inOverviewScope,
+  failingByRepository,
   overviewAccounts,
   overviewRows
 } from '../../../../shared/repository-overview'
+
+/** What a destination's badges count. */
+type CountUnit = 'need you' | 'failing'
 
 function ScopeRow({
   scope,
   label,
   count,
-  icon
+  unit,
+  icon,
+  title
 }: {
   scope: QueueScope
   label: string
   count: number
+  unit: CountUnit
   icon: ReactNode
+  /** The full name, when the label may be cut short. */
+  title?: string
 }): React.JSX.Element {
   const current = useGitHubAttentionStore((state) => state.scope)
   const setScope = useGitHubAttentionStore((state) => state.setScope)
@@ -50,7 +59,8 @@ function ScopeRow({
       <button
         type="button"
         aria-pressed={active}
-        aria-description={count > 0 ? `${count} need you` : undefined}
+        aria-description={count > 0 ? `${count} ${unit}` : undefined}
+        title={title}
         onClick={() => {
           setScope(scope)
           dismiss?.()
@@ -63,7 +73,10 @@ function ScopeRow({
         {icon}
         <span className="min-w-0 flex-1 truncate">{label}</span>
         {count > 0 ? (
-          <span aria-hidden className="type-hint text-foreground">
+          <span
+            aria-hidden
+            className={cn('type-hint', unit === 'failing' ? 'text-error' : 'text-foreground')}
+          >
             {count}
           </span>
         ) : null}
@@ -82,7 +95,7 @@ function DestinationRow({
   destination: GitHubDestination
   label: string
   count: number
-  countLabel: string
+  countLabel: CountUnit
   icon: ReactNode
 }): React.JSX.Element {
   const current = useGitHubAttentionStore((state) => state.destination)
@@ -107,7 +120,10 @@ function DestinationRow({
         {icon}
         <span className="min-w-0 flex-1 truncate">{label}</span>
         {count > 0 ? (
-          <span aria-hidden className="type-hint text-foreground">
+          <span
+            aria-hidden
+            className={cn('type-hint', countLabel === 'failing' ? 'text-error' : 'text-foreground')}
+          >
             {count}
           </span>
         ) : null}
@@ -117,8 +133,9 @@ function DestinationRow({
 }
 
 /**
- * The GitHub side panel: which part of the Attention queue shows (every contribution, the
- * workspace's repositories, or one repository), counting only what needs the user.
+ * The GitHub side panel: which part of the destination shows (every contribution, the workspace's
+ * repositories, or one repository), counting what needs the user on Attention and failing
+ * repositories on Repositories. Repositories with nothing counted list only when browsing.
  */
 export function GitHubPanel(): React.JSX.Element {
   const view = useGitHubAttentionStore((state) => state.view)
@@ -131,6 +148,7 @@ export function GitHubPanel(): React.JSX.Element {
   const [managing, setManaging] = useState(false)
   const manageButton = useRef<HTMLButtonElement>(null)
   const destinations = useRef<HTMLUListElement>(null)
+  const [browsing, setBrowsing] = useState(false)
   useAttentionView()
   const healthSources = health?.status === 'ready' ? health.sources : []
   // On Repositories, only the accounts this opening's read confirms: none until it answers, so
@@ -147,43 +165,50 @@ export function GitHubPanel(): React.JSX.Element {
     sources.map((source) => [source.account, needsYouByRepository([source], now)] as const)
   )
   const merged = mergedCounts([...accountCounts.values()])
-  const counts = [...merged.values()]
-  const total = counts.reduce((sum, { count }) => sum + count, 0)
-  const workspaceCount = counts
-    .filter(({ repository }) => inWorkspace(repository, workspace))
-    .reduce((sum, { count }) => sum + count, 0)
+  const total = scopeCount(merged, { kind: 'all' }, workspace)
   const scope = useGitHubAttentionStore((state) => state.scope)
   // A repository picked on Repositories stays the scope on Attention, listed even with nothing to count.
   const scoped =
     scope.kind === 'repository' && !merged.has(repositoryIdentity(scope.repository))
       ? [{ repository: scope.repository, count: 0 }]
       : []
-  const repositories = [...counts, ...scoped].toSorted(
-    (a, b) => b.count - a.count || a.repository.localeCompare(b.repository)
-  )
+  const queued = [...merged.values(), ...scoped]
+    .toSorted((a, b) => b.count - a.count || a.repository.localeCompare(b.repository))
+    .map(({ repository }) => repository)
   const multipleHosts = new Set(sources.map((source) => source.account.host)).size > 1
   // Health is counted only as read for this opening: never from another account or session.
   const overview = destination === 'repositories' ? overviewRows(sources, healthSources, now) : []
+  const failingCounts = failingByRepository(overview)
   // Counted as shown: in the scope picked.
-  const failing = failingRows(
-    overview.filter((row) => inOverviewScope(row, scope, workspace))
-  ).length
+  const failing = scopeCount(failingCounts, scope, workspace)
+  const repositoriesShown = destination === 'repositories'
+  const counts = repositoriesShown ? failingCounts : merged
+  const unit: CountUnit = repositoriesShown ? 'failing' : 'need you'
   const label = (repository: string): string =>
     // The host only tells repositories apart when there is more than one.
     multipleHosts ? repository : repository.slice(repository.indexOf('/') + 1)
-  const groups =
-    destination === 'repositories'
-      ? [
-          {
-            title: 'Your repositories',
-            rows: overview.filter((row) => row.role !== 'contribution')
-          },
-          {
-            title: 'Contributing to',
-            rows: overview.filter((row) => row.role === 'contribution')
-          }
-        ]
-      : []
+  const yours = overview.filter((row) => row.role !== 'contribution').map((row) => row.key)
+  // A repository the account owns or pins lists there, even where another account contributes.
+  const contributing = overview
+    .filter((row) => row.role === 'contribution' && !inWorkspace(row.key, yours))
+    .map((row) => row.key)
+  const candidates = repositoriesShown ? overview.map((row) => row.key) : queued
+  const every = (repositories: readonly string[]): string[] =>
+    listedRepositories(repositories, counts, scope, true).listed
+  const { listed, picked } = listedRepositories(candidates, counts, scope, browsing)
+  const browsable = every(candidates).length
+  const groups = [
+    // Picked with nothing counted: listed apart, not under a heading that would count it.
+    { title: 'Selected', repositories: picked === null ? [] : [picked] },
+    ...(!browsing
+      ? [{ title: repositoriesShown ? 'Failing checks' : 'Needs you', repositories: listed }]
+      : repositoriesShown
+        ? [
+            { title: 'Your repositories', repositories: every(yours) },
+            { title: 'Contributing to', repositories: every(contributing) }
+          ]
+        : [{ title: 'Repositories', repositories: listed }])
+  ]
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -216,38 +241,61 @@ export function GitHubPanel(): React.JSX.Element {
             icon={<LayoutList className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />}
           />
         </ul>
-        <h3 className="type-group-label px-2 pt-3 pb-1">Scope</h3>
+        <h3 className="type-group-label px-2 pt-3 pb-1">
+          {repositoriesShown ? 'Scope · failing checks' : 'Scope · needs attention'}
+        </h3>
         <ul>
           <ScopeRow
             scope={{ kind: 'all' }}
             label="All tracked"
-            count={total}
+            count={scopeCount(counts, { kind: 'all' }, workspace)}
+            unit={unit}
             icon={<Inbox className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />}
           />
           <ScopeRow
             scope={{ kind: 'workspace' }}
             label="Current workspace"
-            count={workspaceCount}
+            count={scopeCount(counts, { kind: 'workspace' }, workspace)}
+            unit={unit}
             icon={<FolderGit2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />}
           />
         </ul>
-        {groups.map(({ title, rows }) =>
-          rows.length === 0 ? null : (
+        {browsable > 0 ? (
+          <button
+            type="button"
+            aria-expanded={browsing}
+            onClick={() => setBrowsing(!browsing)}
+            className="mt-1 flex h-tree-row w-full min-w-0 items-center gap-2 rounded-component px-2 text-left type-hint hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            {browsing ? (
+              <ChevronDown className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+            ) : (
+              <ChevronRight className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+            )}
+            <span className="min-w-0 flex-1 truncate">
+              {`Browse all ${browsable} ${browsable === 1 ? 'repository' : 'repositories'}`}
+            </span>
+          </button>
+        ) : null}
+        {groups.map(({ title, repositories }) =>
+          repositories.length === 0 ? null : (
             <div key={title}>
               <h3 className="type-group-label px-2 pt-3 pb-1">{title}</h3>
               <ul>
-                {rows.map((row) => (
+                {repositories.map((repository) => (
                   <ScopeRow
-                    key={row.key}
-                    scope={{ kind: 'repository', repository: row.key }}
-                    label={label(row.key)}
-                    count={countOf(accountCounts.get(row.account) ?? new Map(), row.key)}
+                    key={repositoryIdentity(repository)}
+                    scope={{ kind: 'repository', repository }}
+                    label={label(repository)}
+                    title={repository}
+                    count={countOf(counts, repository)}
+                    unit={unit}
                     icon={
                       <span
                         aria-hidden
                         className={cn(
                           'size-2 shrink-0 rounded-full',
-                          inWorkspace(row.key, workspace) ? 'bg-link' : 'bg-separator'
+                          inWorkspace(repository, workspace) ? 'bg-link' : 'bg-separator'
                         )}
                       />
                     }
@@ -257,30 +305,6 @@ export function GitHubPanel(): React.JSX.Element {
             </div>
           )
         )}
-        {destination === 'attention' && repositories.length > 0 ? (
-          <>
-            <h3 className="type-group-label px-2 pt-3 pb-1">Repositories</h3>
-            <ul>
-              {repositories.map(({ repository, count }) => (
-                <ScopeRow
-                  key={repository}
-                  scope={{ kind: 'repository', repository }}
-                  label={label(repository)}
-                  count={count}
-                  icon={
-                    <span
-                      aria-hidden
-                      className={cn(
-                        'size-2 shrink-0 rounded-full',
-                        inWorkspace(repository, workspace) ? 'bg-link' : 'bg-separator'
-                      )}
-                    />
-                  }
-                />
-              ))}
-            </ul>
-          </>
-        ) : null}
       </nav>
       {sources.length > 0 ? (
         <div className="flex shrink-0 flex-col gap-1 border-t border-separator px-4 py-2">
@@ -296,7 +320,7 @@ export function GitHubPanel(): React.JSX.Element {
                   ? ' · issues not read yet'
                   : ` · issues synced ${agoText(Date.parse(source.incoming.syncedAt), now)}`}
                 {source.incoming.problem === null ? '' : ' (latest read failed)'}
-                {` · ${source.incoming.repositories.length} ${source.incoming.repositories.length === 1 ? 'repository' : 'repositories'} tracked`}
+                {` · issues tracked in ${source.incoming.repositories.length} ${source.incoming.repositories.length === 1 ? 'repository' : 'repositories'}`}
               </li>
             ))}
           </ul>

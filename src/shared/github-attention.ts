@@ -234,3 +234,40 @@ export function mergedCounts(each: readonly RepositoryCounts[]): RepositoryCount
 /** The count of `host/owner/repo`, however it spells its name. */
 export const countOf = (counts: ReadonlyMap<string, RepositoryCount>, repository: string): number =>
   counts.get(repositoryIdentity(repository))?.count ?? 0
+
+/** The sum of what a scope counts: everything, the workspace's repositories or one repository. */
+export function scopeCount(
+  counts: ReadonlyMap<string, RepositoryCount>,
+  scope: QueueScope,
+  workspaceRepositories: readonly string[]
+): number {
+  if (scope.kind === 'repository') return countOf(counts, scope.repository)
+  return [...counts.values()]
+    .filter(
+      ({ repository }) => scope.kind === 'all' || inWorkspace(repository, workspaceRepositories)
+    )
+    .reduce((sum, { count }) => sum + count, 0)
+}
+
+/**
+ * The repositories a side panel lists, each once however it is spelled, in the order given: those
+ * with something counted, or all of them when browsing; and the one picked when it isn't listed.
+ */
+export function listedRepositories(
+  repositories: readonly string[],
+  counts: ReadonlyMap<string, RepositoryCount>,
+  scope: QueueScope,
+  browsing: boolean
+): { listed: string[]; picked: string | null } {
+  const seen = new Set<string>()
+  const unique = repositories.filter((repository) => {
+    const identity = repositoryIdentity(repository)
+    if (seen.has(identity)) return false
+    seen.add(identity)
+    return true
+  })
+  const listed = unique.filter((repository) => browsing || countOf(counts, repository) > 0)
+  const picked =
+    unique.find((repository) => sameScope(scope, { kind: 'repository', repository })) ?? null
+  return { listed, picked: picked === null || listed.includes(picked) ? null : picked }
+}

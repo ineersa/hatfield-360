@@ -164,7 +164,10 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
 
         // Repositories is the view's other destination: same scope, Attention's filter kept.
         const panel = sidePanel(page, 'GitHub')
-        await panel.getByRole('button', { name: 'Current workspace' }).click()
+        // The scope counts what the destination does; with nothing read there is nothing to browse.
+        await expect(panel.getByRole('heading', { name: 'Scope · needs attention' })).toBeVisible()
+        await expect(panel.getByRole('button', { name: /^Browse all/ })).toHaveCount(0)
+        await panel.getByRole('button', { name: 'Current workspace' }).press('Enter')
         const destinations = panel.getByRole('list', { name: 'GitHub destinations' })
         await destinations.getByRole('button', { name: 'Repositories' }).click()
         await expect(destinations.getByRole('button', { name: 'Repositories' })).toHaveAttribute(
@@ -182,6 +185,10 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await expect(
           destinations.getByRole('button', { name: 'Repositories' })
         ).not.toHaveAttribute('aria-description')
+        await expect(panel.getByRole('heading', { name: 'Scope · failing checks' })).toBeVisible()
+        await expect(panel.getByRole('button', { name: 'Current workspace' })).not.toHaveAttribute(
+          'aria-description'
+        )
         await saveScreenshot(page, 'github-repositories-no-gh')
         await destinations.getByRole('button', { name: 'Attention' }).click()
         await expect(main.getByRole('heading', { name: 'Attention', level: 1 })).toBeVisible()
