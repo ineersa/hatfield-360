@@ -19,13 +19,6 @@ import { useCallback, useLayoutEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
@@ -36,6 +29,8 @@ import {
   useRepositoryHealth,
   useRepositoryHealthStore
 } from '@/state/repository-health-store'
+import { ActionsRunsSection } from './ActionsRunsSection'
+import { Choice } from './Choice'
 import { COVERAGE, SEVERITY, useDependabotSources } from './DependabotSection'
 import { Notice } from './Notice'
 import {
@@ -371,10 +366,13 @@ function Row({
   now: number
   pullRequestsMissing: number
   security: RepositoryGroup | undefined
-  /** Opens a repository in the main pane, by its key. */
-  onOpen: (key: string) => void
+  /** Opens a repository in the main pane, by its key, at one of its parts. */
+  onOpen: (key: string, section: RepositorySection) => void
 }): React.JSX.Element {
-  const actions = repositoryActions(row, security, () => onOpen(row.key))
+  const actions = repositoryActions(row, security, {
+    open: () => onOpen(row.key, 'overview'),
+    showRuns: () => onOpen(row.key, 'actions')
+  })
   const header = useRef<HTMLButtonElement>(null)
   const expanded = useRepositoryHealthStore((state) => state.expanded === row.key)
   const setExpanded = useRepositoryHealthStore((state) => state.setExpanded)
@@ -537,42 +535,10 @@ const SORTS: readonly { value: RepositorySort; label: string }[] = [
 /** A repository's parts in the main pane, in order; a future lane adds its own here. */
 const SECTIONS: readonly { section: RepositorySection; label: string }[] = [
   { section: 'overview', label: 'Overview' },
+  { section: 'actions', label: 'Actions' },
   { section: 'releases', label: 'Releases' },
   { section: 'security', label: 'Security' }
 ]
-
-function Choice<T extends string>({
-  label,
-  value,
-  options,
-  onChange
-}: {
-  label: string
-  value: T
-  options: readonly { value: T; label: string }[]
-  onChange: (value: T) => void
-}): React.JSX.Element {
-  return (
-    <Select
-      value={value}
-      onValueChange={(next) => {
-        const picked = options.find((each) => each.value === next)
-        if (picked !== undefined) onChange(picked.value)
-      }}
-    >
-      <SelectTrigger size="sm" aria-label={label}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((each) => (
-          <SelectItem key={each.value} value={each.value}>
-            {each.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
-}
 
 /** The latest stable release main read with the default branch; no history or notes are read. */
 function LatestReleasePart({ row, now }: { row: OverviewRow; now: number }): React.JSX.Element {
@@ -650,9 +616,12 @@ function RepositoryPage({
   /** Why what shows may not be current or complete, as the list says it. */
   notices: React.ReactNode
 }): React.JSX.Element {
-  const actions = repositoryActions(row, security, null)
-  const back = useRef<HTMLButtonElement>(null)
   const setSection = useRepositoryHealthStore((state) => state.setSection)
+  const actions = repositoryActions(row, security, {
+    open: null,
+    showRuns: () => setSection('actions')
+  })
+  const back = useRef<HTMLButtonElement>(null)
   const closeDetail = useRepositoryHealthStore((state) => state.closeDetail)
   useLayoutEffect(() => back.current?.focus(), [])
   const label = SECTIONS.find((each) => each.section === section)?.label ?? ''
@@ -670,8 +639,19 @@ function RepositoryPage({
           <ArrowLeft aria-hidden />
           Back
         </Button>
-        <h2 className="type-section-title min-w-0 flex-1 truncate">{row.repository}</h2>
-        <ButtonGroup aria-label="Repository sections">
+        {/* The name keeps room before the controls give way: they wrap below it, and a long name
+            wraps whole rather than being cut. */}
+        <h2 className="type-section-title min-w-0 shrink grow basis-48 wrap-anywhere">
+          {row.repository}
+        </h2>
+        <Choice
+          label="Repository section"
+          value={section}
+          options={SECTIONS.map((each) => ({ value: each.section, label: each.label }))}
+          onChange={setSection}
+          className="@lg:hidden"
+        />
+        <ButtonGroup aria-label="Repository sections" className="hidden @lg:flex">
           {SECTIONS.map((each) => (
             <Button
               key={each.section}
@@ -704,6 +684,8 @@ function RepositoryPage({
             </div>
             <RowDetails row={row} now={now} pullRequestsMissing={pullRequestsMissing} />
           </>
+        ) : section === 'actions' ? (
+          <ActionsRunsSection row={row} now={now} />
         ) : section === 'releases' ? (
           <LatestReleasePart row={row} now={now} />
         ) : (
@@ -805,8 +787,8 @@ export function RepositoriesView(): React.JSX.Element {
     </>
   )
   const openPage = useCallback(
-    (key: string) =>
-      useRepositoryHealthStore.getState().openDetail(key, list.current?.scrollTop ?? 0),
+    (key: string, section: RepositorySection) =>
+      useRepositoryHealthStore.getState().openDetail(key, list.current?.scrollTop ?? 0, section),
     []
   )
 

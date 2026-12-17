@@ -18,6 +18,7 @@ import type { SearchEverywhereApi } from './search-everywhere-api'
 import type { SettingsApi } from './settings-api'
 import type { ShellLayoutApi } from './shell-layout-api'
 import type { SourceControlApi } from './source-control-api'
+import type { RepositoryActionsApi } from './repository-actions-api'
 import type { RepositoryHealthApi } from './repository-health-api'
 import type { DependabotApi } from './dependabot-api'
 import type { ReviewApi } from './review-api'
@@ -63,6 +64,7 @@ export type DesktopApi = WorkspaceApi &
   GitHubAttentionApi &
   GitHubBriefApi &
   RepositoryHealthApi &
+  RepositoryActionsApi &
   DependabotApi &
   CommitMessageApi &
   FileTreeApi &

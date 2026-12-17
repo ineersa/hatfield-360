@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest'
+import { jobsPage, runsPage } from './actions-runs'
+
+const IDENTITY = { id: 1296269, repository: 'Ada/Tool' }
+const SHA = 'acb5820ced9479c074f688cc328bf03f341a511d'
+
+/** A workflow run as `GET /repos/{owner}/{repo}/actions/runs` lists it; every value is made up. */
+function run(fields: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 30433642,
+    name: 'Build',
+    node_id: 'MDEyOldvcmtmbG93IFJ1bjI2OTI4OQ==',
+    head_branch: 'main',
+    head_sha: SHA,
+    path: '.github/workflows/build.yml',
+    display_title: 'Update README.md',
+    run_number: 562,
+    event: 'push',
+    status: 'completed',
+    conclusion: 'failure',
+    workflow_id: 159038,
+    run_attempt: 1,
+    html_url: 'https://github.com/Ada/Tool/actions/runs/30433642',
+    created_at: '2026-12-10T09:00:00Z',
+    updated_at: '2026-12-10T09:05:00Z',
+    run_started_at: '2026-12-10T09:00:00Z',
+    repository: { id: 1296269, full_name: 'ada/tool', private: false },
+    head_repository: { id: 1296269, full_name: 'ada/tool' },
+    ...fields
+  }
+}
+
+const page = (runs: unknown[], total = runs.length): string =>
+  JSON.stringify({ total_count: total, workflow_runs: runs })
+
+describe('runsPage', () => {
+  it('lists scheduled, tag and rerun runs with their attempt link built from the ids read', () => {
+    const answer = runsPage(
+      page(
+        [
+          run({ event: 'schedule', status: 'in_progress', conclusion: null }),
+          run({ id: 30433643, event: 'push', head_branch: 'v1.2.0', conclusion: 'success' }),
+          run({
+            id: 30433644,
+            run_attempt: 2,
+            event: 'pull_request',
+            status: 'waiting',
+            conclusion: null,
+            html_url: 'https://evil.example/elsewhere'
+          })
+        ],
+        57
+      ),
+      'github.com',
+      IDENTITY
+    )
+    expect(answer).toEqual({
+      total: 57,
+      malformed: 0,
+      runs: [
+        {
+          id: 30433642,
+          number: 562,
+          attempt: 1,
+          workflow: 'Build',
+          title: 'Update README.md',
+          event: 'schedule',
+          ref: 'main',
+          sha: SHA,
+          state: 'running',
+          createdAt: '2026-12-10T09:00:00.000Z',
+          updatedAt: '2026-12-10T09:05:00.000Z',
+          url: 'https://github.com/Ada/Tool/actions/runs/30433642/attempts/1'
+        },
+        expect.objectContaining({ ref: 'v1.2.0', state: 'passed' }),
+        expect.objectContaining({
+          attempt: 2,
+          state: 'waiting',
+          url: 'https://github.com/Ada/Tool/actions/runs/30433644/attempts/2'
+        })
+      ]
+    })
+  })
+
+  it('takes nothing of a page with a run of another repository', () => {
+    expect(
+      runsPage(
+        page([run(), run({ repository: { id: 7, full_name: 'ada/tool' } })]),
+        'github.com',
+        IDENTITY
+      )
+    ).toBe('foreign')
+  })
+
+  it('leaves out and counts runs in a form it does not know', () => {
+    const answer = runsPage(
+      page([
+        run({ status: 'completed', conclusion: 'exploded' }),
+        run({ head_sha: 'not-a-sha' }),
+        run({ created_at: '10 Dec 2026' }),
+        run({ run_attempt: 0 }),
+        run({ conclusion: 'action_required' })
+      ]),
+      'github.com',
+      IDENTITY
+    )
+    expect(answer).toMatchObject({ malformed: 4, runs: [{ state: 'action-required' }] })
+  })
+
+  it('redacts credentials in titles before cutting them to one line', () => {
+    const token = `ghp_${'a'.repeat(36)}`
+    const answer = runsPage(
+      page([run({ display_title: `Deploy\nwith ${token} ${'x'.repeat(300)}` })]),
+      'github.com',
+      IDENTITY
+    )
+    const title = answer !== null && answer !== 'foreign' ? answer.runs[0]?.title : undefined
+    expect(title?.startsWith('Deploy with [redacted] xxx')).toBe(true)
+    expect(title).toHaveLength(200)
+  })
+})
+
+/** A job as `GET .../runs/{id}/attempts/{n}/jobs` lists it; made up. */
+const job = (fields: Record<string, unknown> = {}): Record<string, unknown> => ({
+  id: 399444496,
+  run_id: 30433642,
+  run_attempt: 2,
+  name: 'Test · Linux',
+  status: 'completed',
+  conclusion: 'failure',
+  html_url: 'https://github.com/Ada/Tool/actions/runs/30433642/job/399444496',
+  steps: [{ name: 'Run tests', status: 'completed', conclusion: 'failure', number: 3 }],
+  ...fields
+})
+
+describe('jobsPage', () => {
+  it('keeps the jobs of the attempt asked for', () => {
+    expect(
+      jobsPage(
+        JSON.stringify({
+          total_count: 3,
+          jobs: [job(), job({ id: 399444497, name: 'Lint', status: 'queued', conclusion: null })]
+        }),
+        30433642,
+        2
+      )
+    ).toEqual({
+      total: 3,
+      malformed: 0,
+      jobs: [
+        { id: 399444496, name: 'Test · Linux', state: 'failed' },
+        { id: 399444497, name: 'Lint', state: 'queued' }
+      ]
+    })
+  })
+
+  it('takes nothing of an answer with a job of another attempt', () => {
+    expect(
+      jobsPage(
+        JSON.stringify({ total_count: 2, jobs: [job(), job({ run_attempt: 1 })] }),
+        30433642,
+        2
+      )
+    ).toBeNull()
+  })
+})

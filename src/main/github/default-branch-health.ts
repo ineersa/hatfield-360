@@ -212,7 +212,8 @@ function headChecksOf(
               kind: read.kind,
               name: read.name,
               state: each,
-              url: read.run === null ? links.commit : links.run(read.run)
+              url: read.run === null ? links.commit : links.run(read.run),
+              run: read.run
             }
           ]
         : []

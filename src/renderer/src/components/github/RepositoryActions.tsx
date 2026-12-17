@@ -1,4 +1,12 @@
-import { ExternalLink, Inbox, MoreHorizontal, PanelTop, Settings2, ShieldAlert } from 'lucide-react'
+import {
+  CirclePlay,
+  ExternalLink,
+  Inbox,
+  MoreHorizontal,
+  PanelTop,
+  Settings2,
+  ShieldAlert
+} from 'lucide-react'
 import { type ReactNode, useRef } from 'react'
 import { useAfterMenu } from '@/components/tree/use-after-menu'
 import { Button } from '@/components/ui/button'
@@ -74,14 +82,14 @@ function manageTracking(row: OverviewRow): void {
 const ICON = 'size-4'
 
 /**
- * What can be done with a row: open it in the main pane (`open`, unless it already shows),
- * Attention scoped to it, its alerts when it has some, and its page on GitHub when the names
- * read are plain.
+ * What can be done with a row: open it in the main pane (`open`, unless it already shows), its
+ * Actions runs there when they are read for it, Attention scoped to it, its alerts when it has
+ * some, and its page on GitHub when the names read are plain.
  */
 export function repositoryActions(
   row: OverviewRow,
   security: RepositoryGroup | undefined,
-  open: (() => void) | null
+  { open, showRuns }: { open: (() => void) | null; showRuns: () => void }
 ): RepositoryAction[] {
   const url = repositoryUrl(row)
   const alerts =
@@ -98,6 +106,15 @@ export function repositoryActions(
           label: 'Open repository',
           icon: <PanelTop className={ICON} aria-hidden />,
           run: open,
+          movesFocus: true
+        },
+    // Runs are read only for repositories whose default branch is: owned or pinned, not archived.
+    row.role === 'contribution' || row.archived
+      ? null
+      : {
+          label: 'Show Actions runs',
+          icon: <CirclePlay className={ICON} aria-hidden />,
+          run: showRuns,
           movesFocus: true
         },
     {

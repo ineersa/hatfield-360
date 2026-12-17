@@ -293,6 +293,25 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await expect(main.getByRole('searchbox', { name: 'Find a repository' })).toHaveCount(0)
         await expect(main.getByRole('group', { name: 'Filters' })).toHaveCount(0)
         await expect(main.getByRole('button', { name: /^Actions for / })).toHaveCount(0)
+        // Actions runs are read only for a repository main confirms; without gh, none is, and a
+        // refused listing leaves nothing behind to page through or expand.
+        expect(
+          await page.evaluate<unknown>(
+            "window.desktop.openActionsRuns({ account: { host: 'github.com', login: 'ada' }, repository: 'ada/tool' })"
+          )
+        ).toEqual({ status: 'refused', reason: 'no-gh' })
+        expect(await page.evaluate<unknown>('window.desktop.moreActionsRuns(1)')).toEqual({
+          status: 'problem',
+          problem: 'changed'
+        })
+        expect(
+          await page.evaluate<unknown>('window.desktop.readActionsJobs(1, 30433642, 1)')
+        ).toEqual({ status: 'problem', problem: 'changed' })
+        await expect(
+          page.evaluate<unknown>(
+            "window.desktop.openActionsRuns({ account: { host: 'evil.example', login: 'ada' }, repository: 'ada/tool' })"
+          )
+        ).rejects.toThrow('The repository’s Actions runs couldn’t be read.')
         const lists = main.getByRole('group', { name: 'Repositories list' })
         await lists.getByRole('button', { name: 'Releases' }).click()
         await expect(main.getByRole('region', { name: 'Recent releases' })).toBeVisible()
