@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import type { AttentionSource } from '../../../shared/github-attention-api'
+import type { RepositoryHealthSource } from '../../../shared/repository-health-api'
 import { attentionRefresh, useGitHubAttentionStore } from './github-attention-store'
 
 const store = useGitHubAttentionStore.getState
@@ -73,5 +75,59 @@ describe('Refresh while Created by me shows', () => {
     store().setAuthoredState('closed')
     expect(attentionRefresh(store()).busy).toBe(false)
     store().setAuthoredState('open')
+  })
+})
+
+const source = (account: { host: string; login: string }): AttentionSource => ({
+  account,
+  syncedAt: null,
+  problem: null,
+  total: 0,
+  items: [],
+  incoming: {
+    syncedAt: null,
+    problem: null,
+    owned: [],
+    ownedTotal: 0,
+    stopped: [],
+    repositories: []
+  },
+  triage: {}
+})
+const health = (account: { host: string; login: string }): RepositoryHealthSource => ({
+  account,
+  syncedAt: null,
+  problem: null,
+  entries: [],
+  unread: 0
+})
+
+describe('the repository Manage repositories was opened for', () => {
+  const ada = { host: 'github.com', login: 'ada' }
+  const lin = { host: 'github.com', login: 'lin' }
+  const both = (): void => {
+    opened()
+    useGitHubAttentionStore.setState({
+      view: { status: 'ready', sources: [source(ada), source(lin)], workspaceRepositories: [] }
+    })
+    store().setManaging(true, { account: ada, repository: 'ada/private-tool' })
+  }
+
+  it('stays while its account is still confirmed, another account gone', () => {
+    both()
+    store().reconcile({ status: 'ready', sources: [health(ada)] })
+    expect(store().manageTarget).toEqual({ account: ada, repository: 'ada/private-tool' })
+    store().close()
+  })
+
+  it('is forgotten with its account, so a returning one isn’t searched for it', () => {
+    both()
+    store().reconcile({ status: 'ready', sources: [health(lin)] })
+    expect(store().managing).toBe(true)
+    expect(store().manageTarget).toBeNull()
+    both()
+    store().reconcile({ status: 'signed-out' })
+    expect(store().manageTarget).toBeNull()
+    store().close()
   })
 })

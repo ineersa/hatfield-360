@@ -576,6 +576,8 @@ export function ManageRepositoriesView(): React.JSX.Element {
   const [chosen, setChosen] = useState<string | null>(() =>
     target === null ? null : keyOf(target.account)
   )
+  // What it was opened for: once its account is gone that row is no longer named, even back.
+  const [openedFor] = useState(target)
   // What had focus as it opened: Back returns there.
   const [opener] = useState(() =>
     document.activeElement instanceof HTMLElement && document.activeElement !== document.body
@@ -592,7 +594,9 @@ export function ManageRepositoriesView(): React.JSX.Element {
   const back = (): void => {
     setManaging(false)
     // Once the destination shows again: until then nothing of it can take focus.
-    requestAnimationFrame(() => focusOpener(opener, target))
+    // Its account lost meanwhile: neither the row nor what opened it is sought out again.
+    const kept = openedFor === null || target === openedFor
+    requestAnimationFrame(() => focusOpener(kept ? opener : null, kept ? target : null))
   }
   const accounts =
     sources.length > 1 ? (

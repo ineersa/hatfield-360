@@ -415,7 +415,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
   /** Applies a view, dropping a repository filter, selection or undo it no longer has. */
   const apply = (view: AttentionView): void => {
     const sources = view.status === 'ready' ? view.sources : []
-    const { scope, selected, expanded, undo, authored } = get()
+    const { scope, selected, expanded, undo, authored, manageTarget } = get()
     // An account gh no longer confirms takes its own issues with it, and their search.
     const kept = Object.entries(authored).filter(([, each]) =>
       sources.some((source) => sameAccount(source.account, each.account))
@@ -451,6 +451,12 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       authoredQuery: privacy.query,
       selected: has(selected) ? selected : null,
       expanded: has(expanded) ? expanded : null,
+      // The repository Manage was opened for goes with its account: a returning one isn't told it.
+      manageTarget:
+        manageTarget !== null &&
+        sources.some((source) => sameAccount(source.account, manageTarget.account))
+          ? manageTarget
+          : null,
       undo:
         undo !== null && sources.some((source) => sameAccount(source.account, undo.account))
           ? undo
