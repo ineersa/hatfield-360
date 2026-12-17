@@ -166,9 +166,11 @@ function SandboxSettings({ provider }: { provider: AgentProvider }): React.JSX.E
             />
           </label>
           <p className="type-hint">
-            Replaces the {label} command for new sessions only. Project choices also appear in their
-            repositories and worktrees. Sandboxes report status but don’t support messaging or
-            resume.
+            Replaces the {label} command. Project choices also appear in their repositories and
+            worktrees. Sandboxes report status but don’t support messaging.{' '}
+            {provider === 'claude'
+              ? 'To restore conversations, the wrapper must forward --resume and the session ID to Claude.'
+              : 'Reopening the workspace restores a plain shell.'}
           </p>
           {error && (
             <p role="alert" className="type-hint text-error">

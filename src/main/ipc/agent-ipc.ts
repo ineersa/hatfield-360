@@ -6,6 +6,7 @@ import {
   type AgentNotification,
   type AgentProfile,
   type AgentProvider,
+  type SandboxKey,
   isAgentProvider
 } from '../../shared/agent-api'
 import { overridesConversation, workerLaunchArgs } from '../agent-mail/worker-launch-args'
@@ -15,7 +16,7 @@ import {
   workerConversationReopened
 } from '../agent-mail/worker-panes'
 import { isPlainObject } from '../../shared/plain-object'
-import type { PaneLayout } from '../../shared/terminal-workspace-api'
+import type { PaneLayout, SavedAgent } from '../../shared/terminal-workspace-api'
 import { agentSnapshot, trackAgentSessions } from '../agent-status/agent-sessions'
 import { worktreeStore } from '../git/worktree-store'
 import { sandboxRoots } from '../../shared/agent-sandboxes'
@@ -25,6 +26,7 @@ import { gridSize, isTerminalId } from '../terminal/terminal-request'
 import { terminalSessions } from '../terminal/terminal-sessions'
 import { workspaceStore } from '../workspace/workspace-store'
 import { existingDirectory } from './terminal-ipc'
+import { worktreesListed } from './worktree-ipc'
 import { handleTrusted } from './trusted-ipc'
 
 async function recentCatalog(
@@ -45,9 +47,34 @@ const isConversationId = (provider: AgentProvider, id: string): boolean =>
     ? /^\d+$/.test(id)
     : /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)
 
+/** Check both fresh and saved sandbox selections against the current workspace, never just a path prefix. */
+async function projectSandbox(
+  selection: unknown,
+  project: string | null,
+  cwd: string
+): Promise<SandboxKey> {
+  if (cwd !== project) await worktreesListed()
+  const trees = worktreeStore.view().find((entry) => entry.folder === project)
+  const { folders } = await workspaceStore.view()
+  if (
+    !isPlainObject(selection) ||
+    typeof selection.root !== 'string' ||
+    typeof selection.name !== 'string' ||
+    !project ||
+    !folders.some((folder) => !folder.missing && folder.path === project) ||
+    (cwd !== project && !agentFolders(trees).includes(cwd)) ||
+    !sandboxRoots(project, cwd, trees).includes(selection.root)
+  )
+    throw new Error('Choose a sandbox for this project or repository.')
+  return { root: selection.root, name: selection.name }
+}
+
 /** The provider's profile, for a launch that chooses the conversation, prompt and folder itself. */
-async function conversationProfile(provider: AgentProvider): Promise<AgentProfile> {
-  const profile = await settingsStore.agentProfile(provider)
+async function conversationProfile(
+  provider: AgentProvider,
+  sandbox?: SandboxKey
+): Promise<AgentProfile> {
+  const profile = await settingsStore.agentProfile(provider, sandbox)
   if (overridesConversation(provider, profile))
     throw new Error(
       'Remove conversation, prompt or folder overrides from the agent profile in Settings.'
@@ -80,7 +107,7 @@ export function registerAgentIpc(): void {
     if (!size) throw new Error('Invalid agent terminal size.')
     const { target, provider, sandbox } = value
     if (sandbox !== undefined && ('worker' in target || 'restore' in target || 'recent' in target))
-      throw new Error('Sandboxes only support new sessions.')
+      throw new Error('A sandbox can only be selected for a new session.')
     if (typeof target.worker === 'string') {
       const ticket = takeWorkerTicket(event.sender, target.worker, provider)
       if (!ticket) throw new Error('This worker is no longer wanted.')
@@ -116,12 +143,7 @@ export function registerAgentIpc(): void {
     let cwd: string
     let project: string | null
     if (isPlainObject(target.restore) || isPlainObject(target.recent)) {
-      let saved:
-        | {
-            cwd: string | null
-            agent: { provider: string; providerSessionId: string | null; project: string | null }
-          }
-        | undefined
+      let saved: { cwd: string | null; agent: SavedAgent } | undefined
       if (isPlainObject(target.restore)) {
         const { generation, paneId } = target.restore
         if (typeof generation !== 'number' || !isTerminalId(paneId))
@@ -160,8 +182,30 @@ export function registerAgentIpc(): void {
       if (saved?.agent.provider !== provider || !id || !isConversationId(provider, id))
         throw new Error('The saved conversation ID is unavailable.')
       if (!saved.cwd) throw new Error('The saved conversation folder is unavailable.')
-      const profile = await conversationProfile(provider)
+      const savedSandbox =
+        saved.agent.sandbox &&
+        (await projectSandbox(saved.agent.sandbox, saved.agent.project, saved.cwd))
+      const profile = await conversationProfile(provider, savedSandbox)
       const directory = await existingDirectory(saved.cwd)
+      const resumed = {
+        ...profile,
+        args: [...profile.args, ...workerLaunchArgs(provider, { resume: id }).options]
+      }
+      if (savedSandbox) {
+        if (
+          !isPlainObject(target.restore) ||
+          target.restore.generation !== (await workspaceStore.view()).terminalGeneration
+        )
+          throw new Error('The workspace has changed.')
+        return launch(
+          event.sender,
+          provider,
+          resumed,
+          saved.agent.project,
+          { ...size, cwd: directory, sandbox: savedSandbox },
+          id
+        )
+      }
       if (
         isPlainObject(target.recent) &&
         target.recent.generation !== (await workspaceStore.view()).terminalGeneration
@@ -184,10 +228,7 @@ export function registerAgentIpc(): void {
       return launch(
         event.sender,
         provider,
-        {
-          ...profile,
-          args: [...profile.args, ...workerLaunchArgs(provider, { resume: id }).options]
-        },
+        resumed,
         saved.agent.project,
         { ...size, cwd: directory },
         id,
@@ -223,29 +264,18 @@ export function registerAgentIpc(): void {
       if (cwd !== project && !agentFolders(linked).includes(cwd))
         throw new Error('Choose a worktree belonging to this project.')
     }
-    if (sandbox !== undefined) {
-      const trees = worktreeStore.view().find((entry) => entry.folder === project)
-      if (
-        !isPlainObject(sandbox) ||
-        typeof sandbox.root !== 'string' ||
-        typeof sandbox.name !== 'string' ||
-        !project ||
-        !folders.some((folder) => folder.path === project) ||
-        (cwd !== project && !agentFolders(trees).includes(cwd)) ||
-        !sandboxRoots(project, cwd, trees).includes(sandbox.root)
-      )
-        throw new Error('Choose a sandbox for this project or repository.')
-      const { root, name } = sandbox
-      const profile = await settingsStore.agentProfile(provider, { root, name })
-      return launch(event.sender, provider, profile, project, {
+    const selection =
+      sandbox === undefined ? undefined : await projectSandbox(sandbox, project, cwd)
+    return launch(
+      event.sender,
+      provider,
+      await settingsStore.agentProfile(provider, selection),
+      project,
+      {
         ...size,
         cwd: await existingDirectory(cwd),
-        sandbox: name
-      })
-    }
-    return launch(event.sender, provider, await settingsStore.agentProfile(provider), project, {
-      ...size,
-      cwd: await existingDirectory(cwd)
-    })
+        ...(selection && { sandbox: selection })
+      }
+    )
   })
 }

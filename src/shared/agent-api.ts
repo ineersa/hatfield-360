@@ -47,8 +47,9 @@ export type AgentSession = {
   terminalId: string
   /** A lead-started pane's one-time default, applied when its first conversation is published. */
   initiallyMuted?: boolean
-  /** Status only: this session cannot be resumed through the provider. */
+  /** Name and scope of the sandbox profile, never its command or credentials. */
   sandbox?: string
+  sandboxRoot?: string
   provider: AgentProvider
   providerSessionId: string | null
   title: string | null

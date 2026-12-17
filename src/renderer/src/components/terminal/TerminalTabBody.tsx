@@ -1,7 +1,7 @@
 import { checkpointTab, currentTerminalGeneration } from '@/state/terminal-workspace'
 import { closeUnlessPinned } from '@/state/pinned-close'
 import { conversationKey } from '../../../../shared/recent-conversation'
-import type { PaneLeaf } from '../../../../shared/terminal-workspace-api'
+import { savedAgent, type PaneLeaf } from '../../../../shared/terminal-workspace-api'
 import type { ManagedPane } from '@/lib/pane-manager/pane-manager-types'
 import type { AgentLaunch, AgentSession } from '../../../../shared/agent-api'
 import { useEffect, useRef, useState } from 'react'
@@ -150,7 +150,8 @@ export function TerminalTabBody({
             session.terminalId === pane.container.dataset.terminalId &&
             session.process === 'running'
         )
-        if (live?.providerSessionId && !live.sandbox) lastReported.set(pane.id, live)
+        if (live?.providerSessionId && (!live.sandbox || live.provider === 'claude'))
+          lastReported.set(pane.id, live)
       }
     }
     // Runs an ended pane's program again in place: an agent resumes the conversation it reported,
@@ -160,9 +161,8 @@ export function TerminalTabBody({
       let leaf = leaves.get(id) ?? { kind: 'pane', id, cwd: tab.cwd }
       const last = lastReported.get(pane.id)
       if (launched && last) {
-        const { provider, providerSessionId, title, project } = last
         // Saved with the pane, so a checkpoint before the new process reports keeps its pin and mute.
-        leaf = { ...leaf, cwd: last.cwd, agent: { provider, providerSessionId, title, project } }
+        leaf = { ...leaf, cwd: last.cwd, agent: savedAgent(last) }
         leaves.set(id, leaf)
       }
       // Main keeps an ended pane's saved agent, so the pane resumes like one restored at startup.

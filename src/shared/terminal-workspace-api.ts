@@ -1,6 +1,22 @@
-import type { AgentSession } from './agent-api'
+import type { AgentSession, SandboxKey } from './agent-api'
 
-type SavedAgent = Pick<AgentSession, 'provider' | 'providerSessionId' | 'title' | 'project'>
+export type SavedAgent = Pick<
+  AgentSession,
+  'provider' | 'providerSessionId' | 'title' | 'project'
+> & { sandbox?: SandboxKey }
+
+export function savedAgent(session: AgentSession): SavedAgent {
+  const { provider, providerSessionId, title, project, sandbox, sandboxRoot } = session
+  if (sandbox !== undefined && !sandboxRoot) throw new Error('Missing sandbox folder.')
+  return {
+    provider,
+    providerSessionId,
+    title,
+    project,
+    ...(sandbox && sandboxRoot ? { sandbox: { name: sandbox, root: sandboxRoot } } : {})
+  }
+}
+
 export type PaneLeaf = {
   kind: 'pane'
   id: string

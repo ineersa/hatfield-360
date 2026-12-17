@@ -55,6 +55,19 @@ export function parseTerminalLayout(
           title: agent.title,
           project: agent.project
         }
+        if (agent.sandbox !== undefined) {
+          const key = agent.sandbox
+          if (
+            agent.provider !== 'claude' ||
+            !isPlainObject(key) ||
+            !string(key.name, 64) ||
+            !key.name ||
+            !path(key.root) ||
+            !key.root
+          )
+            return null
+          leaf.agent.sandbox = { root: key.root, name: key.name }
+        }
       }
       return leaf
     }

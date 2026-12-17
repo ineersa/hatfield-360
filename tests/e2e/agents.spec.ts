@@ -675,7 +675,7 @@ test("a launch profile settings.json sets but that can't be used starts nothing,
   }
 })
 
-test('a named sandbox is a fresh launch only in its own workspace root', async () => {
+test('a named sandbox is offered only in its own workspace root', async () => {
   const { project, userDataDir, cleanup } = await seed()
   try {
     await withApp(
@@ -714,6 +714,62 @@ test('a named sandbox is a fresh launch only in its own workspace root', async (
           page.getByRole('button', { name: /Claude .*\[sandbox prod-loops\]/ })
         ).toBeVisible()
         await saveScreenshot(page, 'sandbox-launch')
+      },
+      { userDataDir }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('Claude resumes in the same sandbox on reopen and never falls back to the default profile', async () => {
+  const { project, userDataDir, cleanup } = await seed()
+  const settings = join(userDataDir, 'settings.json')
+  const sessionId = 'a3f91c2d-3691-4c2f-b54f-e4db8704bbc1'
+  const sandbox = { root: project, name: 'prod-loops' }
+  try {
+    const original = await readFile(settings, 'utf8')
+    await writeFile(
+      settings,
+      JSON.stringify({
+        'terminal.gpuAcceleration': false,
+        'agents.sandboxes': [
+          {
+            ...sandbox,
+            provider: 'claude',
+            executable: process.execPath,
+            args: [fixture, 'claude', sessionId, 'prod-loops']
+          }
+        ]
+      })
+    )
+    await withApp(
+      async (_app, page) => {
+        await launch(page, 'Claude')
+        await page.getByRole('menuitem', { name: 'prod-loops' }).click()
+        const pane = page.getByTestId('terminal-pane')
+        await expect(output(pane)).toContainText('Arguments: ["prod-loops"]')
+        await command(page, pane, 'start')
+      },
+      { userDataDir }
+    )
+    await withApp(
+      async (_app, page) => {
+        const pane = page.getByTestId('terminal-pane')
+        await expect(output(pane)).toContainText(
+          `Arguments: ["prod-loops","--resume","${sessionId}"]`
+        )
+        await expect(output(pane)).toContainText('Mail: disabled')
+        await command(page, pane, 'start')
+      },
+      { userDataDir }
+    )
+    await writeFile(settings, original)
+    await withApp(
+      async (_app, page) => {
+        await expect(page.getByRole('alert', { name: 'Could not restore terminal' })).toContainText(
+          'This sandbox is no longer configured'
+        )
       },
       { userDataDir }
     )
