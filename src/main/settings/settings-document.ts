@@ -23,6 +23,7 @@ import {
   RESTORE_DELAY_RANGE,
   LINE_HEIGHT_RANGE,
   type NumberRange,
+  PHP_SERVERS,
   type SettingKey,
   type Settings
 } from '../../shared/settings-api'
@@ -212,6 +213,7 @@ const CHECKS: { [K in SettingKey]: (value: unknown) => Checked<Settings[K]> } = 
   'editor.fontSize': fontSize,
   'editor.lineHeight': lineHeight,
   'editor.gitBlame': flag,
+  'languageServers.php.server': oneOf(PHP_SERVERS.map(({ value }) => value)),
   'workbench.iconTheme': oneOf(ICON_THEMES),
   'workbench.colorTheme': oneOf(ids(APP_THEMES)),
   'editor.colorTheme': oneOf(ids(EDITOR_THEMES), LIGHT_THEME_ALIAS),

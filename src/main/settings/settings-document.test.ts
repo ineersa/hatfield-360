@@ -212,6 +212,20 @@ describe('parseSettings', () => {
     })
   })
 
+  it('reads the PHP server, and a value naming no server keeps the one in force instead of switching', () => {
+    const phpactor = parseSettings('{ "languageServers.php.server": "phpactor" }', DEFAULT_SETTINGS)
+    expect(phpactor.values['languageServers.php.server']).toBe('phpactor')
+    expect(phpactor.problems).toEqual([])
+    const typo = parseSettings('{ "languageServers.php.server": "phpactr" }', phpactor.values)
+    expect(typo.values['languageServers.php.server']).toBe('phpactor')
+    expect(typo.problems).toEqual([
+      '"languageServers.php.server" must be one of "intelephense", "phpactor".'
+    ])
+    expect(() => checkSettingValue('languageServers.php.server', 'php-language-server')).toThrow(
+      '"languageServers.php.server" must be one of "intelephense", "phpactor".'
+    )
+  })
+
   it('turns a harness and memory search off for false and for any value that is not a boolean, which it reports', () => {
     const text = JSON.stringify({
       'agents.hatfield.enabled': false,

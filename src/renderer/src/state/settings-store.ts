@@ -29,10 +29,14 @@ type SettingsState = {
 }
 
 /**
- * Settings whose change navigates and clears what a view held: shown only once main has saved them,
- * so a change it refuses leaves everything as it was.
+ * Settings whose change navigates and clears what a view held, or restarts a language server: shown
+ * only once main has saved them, so a change it refuses leaves everything as it was.
  */
-const CONFIRMED_FIRST: readonly SettingKey[] = ['tasks.enabled', 'github.enabled']
+const CONFIRMED_FIRST: readonly SettingKey[] = [
+  'tasks.enabled',
+  'github.enabled',
+  'languageServers.php.server'
+]
 
 const failed = (error: unknown): void => {
   notify({ severity: 'error', title: 'Settings', body: mainErrorMessage(error) })
@@ -93,6 +97,17 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     openFile: () => window.desktop.openSettingsFile().catch(failed)
   }
 })
+
+type PhpServerState = Pick<SettingsState, 'loaded' | 'values'>
+
+/**
+ * Whether the PHP server in main's settings is news to the page: they are read for the first time
+ * (also at last, after the first read failed) or the choice changed.
+ */
+export const phpServerChanged = (state: PhpServerState, previous: PhpServerState): boolean =>
+  state.loaded &&
+  (!previous.loaded ||
+    state.values['languageServers.php.server'] !== previous.values['languageServers.php.server'])
 
 /** The harnesses turned on in Settings, in the order menus list them. */
 export function useEnabledAgentProviders(): AgentProvider[] {

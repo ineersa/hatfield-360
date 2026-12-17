@@ -481,7 +481,7 @@ const SECTIONS: SettingsSection[] = [
     rows: [
       {
         terms:
-          'language-servers.json LSP completion diagnostics definition configuration options typescript javascript html css json python ty go gopls rust rust-analyzer php intelephense licence license',
+          'language-servers.json LSP completion diagnostics definition configuration options typescript javascript html css json python ty go gopls rust rust-analyzer php intelephense phpactor languageServers.php.server licence license',
         control: <LanguageServerSettings />
       }
     ]

@@ -9,6 +9,7 @@ import {
   agentEnabled,
   DEFAULT_SETTINGS,
   type SettingKey,
+  type Settings,
   type SettingsView
 } from '../../shared/settings-api'
 import {
@@ -75,6 +76,11 @@ class SettingsStore extends UserConfigFile<SettingsState, SettingsView> {
       return { executable, args, env }
     }
     return values[key]
+  }
+
+  /** The settings in force at this moment, without waiting on a read: the defaults until the first. */
+  valuesNow(): Settings {
+    return this.state.values
   }
 
   /** False for a harness turned off in Settings: nothing of it is read or run. */

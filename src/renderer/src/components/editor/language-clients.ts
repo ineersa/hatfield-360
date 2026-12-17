@@ -31,8 +31,10 @@ import { restartDelay } from '@/lib/restart-backoff'
 import { useEditorTabStore } from '@/state/editor-tab-store'
 import { useLanguageServerStore } from '@/state/language-server-store'
 import { notify } from '@/state/notification-store'
+import { phpServerChanged, useSettingsStore } from '@/state/settings-store'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import { useWorktreeStore } from '@/state/worktree-store'
+import { PHP_LANGUAGES } from '../../../../shared/language-server-settings-api'
 import { isPlainObject } from '../../../../shared/plain-object'
 import type {
   LanguageServerConnection,
@@ -107,6 +109,10 @@ const fileConnections = new Map<string, string>()
 const wanted = new Set<string>()
 /** Each open file's language, to connect it again when its server restarts or its folder comes back. */
 const fileLanguages = new Map<string, string>()
+/** Open files whose last ask ended without a server, to ask again when that may have changed. */
+const unserved = new Set<string>()
+/** Each open file's latest ask, so only that one's answer counts. */
+const asks = new Map<string, number>()
 /** Servers that aren't installed are reported once each. */
 const reportedMissing = new Set<string>()
 /** When each server (per project root) crashed, oldest first. */
@@ -170,6 +176,8 @@ function restartAfterCrash(entry: Client, log: string | undefined): void {
   crashes.set(key, [...earlier, now])
   if (delay === null) {
     showStatus(files, server, 'failed')
+    // No longer restarted, but a change of server in Settings or a recheck asks again.
+    for (const path of files) if (wanted.has(path)) unserved.add(path)
     notify({
       severity: 'error',
       title: `The ${server} language server keeps stopping`,
@@ -360,6 +368,25 @@ window.desktop.subscribeLanguageServerStatus((status: LanguageServerStatus) => {
   }
 })
 
+/**
+ * Open files of these languages whose last ask ended without a server (none installed, refused, or
+ * the ask failed) ask main again. One still being asked isn't: main answers it with the server in force.
+ */
+export function reattachUnconnected(languages: readonly string[]): void {
+  for (const path of unserved) {
+    const language = fileLanguages.get(path)
+    if (language === undefined || !languages.includes(language)) continue
+    unserved.delete(path)
+    wanted.delete(path)
+    void attachLanguageServer(path, language)
+  }
+}
+// PHP's files that found no server try again once main's settings are read and whenever its choice
+// changes; main stops the running ones itself.
+useSettingsStore.subscribe((state, previous) => {
+  if (phpServerChanged(state, previous)) reattachUnconnected(PHP_LANGUAGES)
+})
+
 /** Open files left without a server because their folder left the workspace try again. */
 function reattachOutside(): void {
   for (const [path, language] of fileLanguages) {
@@ -469,6 +496,13 @@ export async function attachLanguageServer(path: string, languageId: string): Pr
   if (wanted.has(path)) return
   wanted.add(path)
   fileLanguages.set(path, languageId)
+  const ask = (asks.get(path) ?? 0) + 1
+  asks.set(path, ask)
+  unserved.delete(path)
+  // Ended without a server, while the tab is open and no later ask has taken over.
+  const leftUnserved = (): void => {
+    if (asks.get(path) === ask && wanted.has(path)) unserved.add(path)
+  }
   try {
     const result = await connect(path, languageId)
     if (result.kind === 'outside') {
@@ -483,7 +517,10 @@ export async function attachLanguageServer(path: string, languageId: string): Pr
         body: result.message
       })
     }
-    if (result.kind !== 'connected') return
+    if (result.kind !== 'connected') {
+      leftUnserved()
+      return
+    }
     const { id } = result.connection
     if (!wanted.has(path)) {
       // The tab closed while main started the server; it is given back unless another file uses it.
@@ -496,12 +533,15 @@ export async function attachLanguageServer(path: string, languageId: string): Pr
     showClientStatus(entry, [path])
   } catch (error) {
     console.error(`Connecting ${path} to its language server failed:`, error)
+    leftUnserved()
   }
 }
 
 /** The file's tab closed; its server stops once none of its files is open. */
 export function detachLanguageServer(path: string): void {
   wanted.delete(path)
+  unserved.delete(path)
+  asks.delete(path)
   fileLanguages.delete(path)
   useLanguageServerStore.getState().clearFiles([path])
   const id = fileConnections.get(path)

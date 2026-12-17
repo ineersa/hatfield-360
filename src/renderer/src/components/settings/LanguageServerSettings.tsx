@@ -1,11 +1,27 @@
-import { CircleAlert, CircleCheck, FileJson, KeyRound, Package } from 'lucide-react'
-import { useEffect } from 'react'
+import { CircleAlert, CircleCheck, FileJson, KeyRound, Package, RefreshCw } from 'lucide-react'
+import { useEffect, useId } from 'react'
+import { reattachUnconnected } from '@/components/editor/language-clients'
 import { useLanguageServerSettingsStore } from '@/state/language-server-settings-store'
-import type {
-  IntelephenseLicence,
-  LanguageServerOptionBlock,
-  LanguageServerOverview
+import { useSettingsStore } from '@/state/settings-store'
+import {
+  type IntelephenseLicence,
+  type LanguageServerOptionBlock,
+  type LanguageServerOverview,
+  PHP_LANGUAGES,
+  PHPACTOR_MINIMUM
 } from '../../../../shared/language-server-settings-api'
+import { PHP_SERVERS, type PhpServer } from '../../../../shared/settings-api'
+import { ResetButton } from './ResetButton'
+
+const PHP_SERVER_KEY = 'languageServers.php.server'
+
+const PHP_SERVER_HINTS: Record<PhpServer, string> = {
+  intelephense: 'comes with the app',
+  phpactor: 'your own, from PATH'
+}
+
+const CHOICE =
+  'relative flex h-control cursor-pointer items-center gap-1.5 rounded-component border border-input-border px-3 has-checked:border-primary has-checked:bg-selection has-focus-visible:ring-2 has-focus-visible:ring-ring has-disabled:cursor-default has-disabled:opacity-50'
 
 const BLOCK_LABELS: Record<LanguageServerOptionBlock, string> = {
   settings: 'settings',
@@ -16,7 +32,9 @@ const blockList = (blocks: LanguageServerOptionBlock[]): string =>
   blocks.map((block) => BLOCK_LABELS[block]).join(' and ')
 
 /** Where a server's options come from, in one sentence. */
-function optionsSource({ user, workspace }: LanguageServerOverview): string {
+function optionsSource({ user, workspace, phpServer }: LanguageServerOverview): string {
+  if (phpServer === 'phpactor')
+    return "Phpactor reads its own configuration. PHP's options in language-servers.json are Intelephense's and never reach it."
   if (user.length === 0 && workspace.length === 0) return "The app's own options."
   const yours = `Your ${blockList(user)} from language-servers.json`
   if (workspace.length === 0) return `${yours}.`
@@ -86,14 +104,97 @@ function Licence({ licence }: { licence: IntelephenseLicence }): React.JSX.Eleme
   )
 }
 
+/** Which PHP server runs, saved app-wide in settings.json; only one runs at a time. */
+function PhpServerChoice(): React.JSX.Element {
+  const current = useSettingsStore((state) => state.values[PHP_SERVER_KEY])
+  const editable = useSettingsStore((state) => state.editable)
+  const update = useSettingsStore((state) => state.update)
+  const labelId = useId()
+  return (
+    <div className="flex flex-col gap-1">
+      <span id={labelId} className="type-description">
+        PHP server
+      </span>
+      <div className="flex items-center gap-2">
+        <div role="radiogroup" aria-labelledby={labelId} className="flex flex-wrap gap-2">
+          {PHP_SERVERS.map(({ value, name }) => (
+            <label key={value} className={CHOICE}>
+              <input
+                type="radio"
+                name={PHP_SERVER_KEY}
+                value={value}
+                checked={current === value}
+                disabled={!editable}
+                onChange={() => void update(PHP_SERVER_KEY, value)}
+                className="sr-only"
+              />
+              {name}
+              <span className="type-hint">({PHP_SERVER_HINTS[value]})</span>
+            </label>
+          ))}
+        </div>
+        <ResetButton settingKey={PHP_SERVER_KEY} label="PHP server" />
+      </div>
+    </div>
+  )
+}
+
+/** Looks for the chosen PHP server again, and gives open PHP files that found none another try. */
+function Recheck(): React.JSX.Element {
+  const load = useLanguageServerSettingsStore((state) => state.load)
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void load()
+        reattachUnconnected(PHP_LANGUAGES)
+      }}
+      className="type-button flex h-control shrink-0 items-center gap-2 self-start rounded-button px-2.5 whitespace-nowrap text-link hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      <RefreshCw className="size-4" aria-hidden />
+      Recheck
+    </button>
+  )
+}
+
+/** The chosen PHP server's status, once Settings have shown the one main describes. */
+function PhpServerStatus({ server }: { server: LanguageServerOverview }): React.JSX.Element {
+  const chosen = useSettingsStore((state) => state.values[PHP_SERVER_KEY])
+  if (server.phpServer !== chosen)
+    return (
+      <p role="status" className="type-hint">
+        Checking for {PHP_SERVERS.find(({ value }) => value === chosen)?.name}…
+      </p>
+    )
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-2">
+        <Command command={server.command} />
+        {chosen === 'phpactor' ? <Recheck /> : null}
+      </div>
+      {chosen === 'phpactor' ? (
+        <p className="type-hint">
+          Needs Phpactor {PHPACTOR_MINIMUM} or newer. Its version is checked when a PHP file starts
+          it, never here.
+        </p>
+      ) : null}
+    </>
+  )
+}
+
 function Server({ server }: { server: LanguageServerOverview }): React.JSX.Element {
+  const chosen = useSettingsStore((state) => state.values[PHP_SERVER_KEY])
+  const php = server.phpServer !== undefined
+  // Intelephense's licence, never shown while Phpactor is chosen, not even before the row catches up.
+  const licence = php && server.phpServer !== chosen ? undefined : server.licence
   return (
     <li aria-label={`${server.name} language server`} className="flex flex-col gap-1.5 py-3">
       <div className="flex items-baseline gap-2">
         <h3 className="type-section-title">{server.name}</h3>
         <span className="type-hint truncate">{server.languages.join(', ')}</span>
       </div>
-      <Command command={server.command} />
+      {php ? <PhpServerChoice /> : null}
+      {php ? <PhpServerStatus server={server} /> : <Command command={server.command} />}
       <p className="type-hint">{optionsSource(server)}</p>
       {server.refused.length > 0 ? (
         <p role="alert" className="type-hint flex items-start gap-1.5 text-warning">
@@ -104,7 +205,7 @@ function Server({ server }: { server: LanguageServerOverview }): React.JSX.Eleme
           </span>
         </p>
       ) : null}
-      {server.licence ? <Licence licence={server.licence} /> : null}
+      {licence ? <Licence licence={licence} /> : null}
     </li>
   )
 }

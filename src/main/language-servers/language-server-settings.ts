@@ -7,8 +7,10 @@ import {
   type LanguageServerOptionBlock,
   type LanguageServerOverview,
   type LanguageServerSettingsView,
-  type LanguageServersOverview
+  type LanguageServersOverview,
+  PHP_LANGUAGES
 } from '../../shared/language-server-settings-api'
+import { settingsStore } from '../settings/settings-store'
 import { UserConfigFile } from '../settings/user-config-file'
 import { workspaceStore } from '../workspace/workspace-store'
 import {
@@ -22,6 +24,7 @@ import {
   intelephenseLicence,
   type LanguageServerDefinition,
   languageServers,
+  PHPACTOR,
   type ServerConfiguration
 } from './language-server-registry'
 import { languageServerSessions } from './language-server-sessions'
@@ -127,25 +130,43 @@ const blocksOf = (options: ServerOptions | undefined): LanguageServerOptionBlock
 
 /** Every server, whether it can run, and what the user and the workspace set for it. */
 export async function languageServerOverview(): Promise<LanguageServersOverview> {
-  const [user, workspace] = await Promise.all([languageServersFile.options(), workspaceOptions()])
+  const [user, workspace, settings] = await Promise.all([
+    languageServersFile.options(),
+    workspaceOptions(),
+    // Unreadable, nothing says which PHP server is chosen; the other servers are still listed.
+    settingsStore.view().then(
+      ({ values }) => values,
+      () => null
+    )
+  ])
+  const php = settings?.['languageServers.php.server']
   const servers = await Promise.all(
-    languageServers().map(async (definition): Promise<LanguageServerOverview> => {
-      const { name, languages } = definition
-      const command = definition.bundled
-        ? ({ kind: 'bundled' } as const)
-        : await definition.command().then(
-            (found) =>
-              'missing' in found
-                ? ({ kind: 'missing', message: found.missing } as const)
-                : ({ kind: 'found', file: found.file } as const),
-            (error: unknown) =>
-              ({
-                kind: 'missing',
-                message: error instanceof Error ? error.message : String(error)
-              }) as const
-          )
+    languageServers().map(async (listed): Promise<LanguageServerOverview> => {
+      const { name, languages } = listed
+      const isPhp = languages.some((language) => PHP_LANGUAGES.includes(language))
+      // PHP's row shows the server Settings choose; finding Phpactor never starts it.
+      const definition = isPhp && php === 'phpactor' ? PHPACTOR : listed
+      const command =
+        isPhp && php === undefined
+          ? ({
+              kind: 'missing',
+              message: 'Settings couldn’t be read, so no PHP language server is started.'
+            } as const)
+          : definition.bundled
+            ? ({ kind: 'bundled' } as const)
+            : await definition.command().then(
+                (found) =>
+                  'missing' in found
+                    ? ({ kind: 'missing', message: found.missing } as const)
+                    : ({ kind: 'found', file: found.file } as const),
+                (error: unknown) =>
+                  ({
+                    kind: 'missing',
+                    message: error instanceof Error ? error.message : String(error)
+                  }) as const
+              )
       const licence =
-        name === 'PHP'
+        isPhp && php === 'intelephense'
           ? {
               ...(await intelephenseLicence()),
               fromSettings: user[name]?.initializationOptions?.['licenceKey'] !== undefined
@@ -158,6 +179,7 @@ export async function languageServerOverview(): Promise<LanguageServersOverview>
         user: blocksOf(user[name]),
         workspace: blocksOf(workspace.options[name]),
         refused: workspace.refused[name] ?? [],
+        ...(isPhp && php !== undefined ? { phpServer: php } : {}),
         ...(licence ? { licence } : {})
       }
     })

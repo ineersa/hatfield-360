@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { unpackedPath } from '../asar-unpacked-path'
 import { constants } from 'node:fs'
-import { access, mkdir } from 'node:fs/promises'
+import { access, mkdir, realpath, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, parse } from 'node:path'
@@ -11,9 +11,19 @@ import { gitIgnoreRules } from '../git/ignore-rules'
 import { intelephenseExclude } from './intelephense-exclude'
 import { indexNeedsClearing } from './intelephense-index'
 import { isPythonLibraryFolder, libraryFoldersBesideHome } from './library-folders'
-import type { IntelephenseLicence } from '../../shared/language-server-settings-api'
+import { type IntelephenseLicence, PHP_LANGUAGES } from '../../shared/language-server-settings-api'
+import type { PhpServer } from '../../shared/settings-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type { OptionPaths } from './language-server-options'
+import {
+  executableOnPath,
+  PHPACTOR_ARGS,
+  PHPACTOR_MISSING,
+  PHPACTOR_VERSION_ARGS,
+  phpactorEnvironment,
+  phpactorVersionRefusal
+} from './phpactor'
+import { phpactorExclude, phpactorIndexPath } from './phpactor-index'
 
 type JsonObject = Record<string, unknown>
 
@@ -58,6 +68,8 @@ export type LanguageServerDefinition = {
   workspaceRefused?: OptionPaths
   /** The configuration once the user's options are merged in, for what main sets in answer to them. */
   adjust?: (configuration: ServerConfiguration) => ServerConfiguration
+  /** Why a found command must not start, asked only as a file starts it, never to show Settings. */
+  startRefusal?: (command: ServerCommand) => Promise<string | null>
 }
 
 const fixed = (configuration: ServerConfiguration) => (): Promise<ServerConfiguration> =>
@@ -488,7 +500,7 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
   },
   {
     name: 'PHP',
-    languages: ['php'],
+    languages: PHP_LANGUAGES,
     command: nodeScript(() => require.resolve('intelephense/lib/intelephense.js'), '--stdio'),
     librarySources: packageFolder(
       () => require.resolve('intelephense/lib/intelephense.js'),
@@ -528,6 +540,74 @@ const LANGUAGE_SERVERS: LanguageServerDefinition[] = [
     configure: rustConfiguration
   }
 ]
+
+/** Phpactor's executables already found to be a supported release, by what they were on disk. */
+const supportedPhpactor = new Map<string, string>()
+
+/**
+ * Asks the found Phpactor its version as it is about to start, from the file system's root (no
+ * project's config or tools) and with its own environment; a release older than the trusted-config
+ * one, or no release at all, isn't started. Settings never asks.
+ */
+async function phpactorRefusal(command: ServerCommand): Promise<string | null> {
+  const identity = await stat(command.file).then(
+    (found) => `${found.dev}:${found.ino}:${found.size}:${found.mtimeMs}`,
+    () => null
+  )
+  if (identity !== null && supportedPhpactor.get(command.file) === identity) return null
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const [name, value] of Object.entries(phpactorEnvironment(process.env['PATH']))) {
+    if (value === null) delete env[name]
+    else env[name] = value
+  }
+  const output = await runTool(command.file, PHPACTOR_VERSION_ARGS, env).then(
+    ({ stdout }) => stdout,
+    () => null
+  )
+  const refusal = phpactorVersionRefusal(output)
+  if (refusal === null && identity !== null) supportedPhpactor.set(command.file, identity)
+  return refusal
+}
+
+/**
+ * Phpactor indexes what git ignores and what the user excluded only when told, in an index of the
+ * app's own for that root and those exclusions (it never drops what an index holds). Both go in
+ * `initialize`, which Phpactor applies over every other configuration, not on its command line.
+ */
+async function phpactorConfiguration(
+  root: string,
+  storage: string,
+  excluded: readonly string[]
+): Promise<ServerConfiguration> {
+  const real = await realpath(root).catch(() => root)
+  const exclude = phpactorExclude(root, real, await gitIgnoreRules(root), excluded)
+  const indexPath = phpactorIndexPath(storage, root, exclude)
+  await mkdir(indexPath, { recursive: true })
+  return {
+    initializationOptions: {
+      'indexer.exclude_patterns': exclude,
+      'indexer.index_path': indexPath
+    },
+    environment: phpactorEnvironment(process.env['PATH'])
+  }
+}
+
+/**
+ * The user's own Phpactor, chosen in Settings instead of Intelephense. It takes none of PHP's
+ * options from language-servers.json (Intelephense's, licence included), as it isn't named there.
+ */
+export const PHPACTOR: LanguageServerDefinition = {
+  name: 'Phpactor',
+  languages: PHP_LANGUAGES,
+  command: async () => {
+    const file = await executableOnPath('phpactor', process.env['PATH'])
+    return file === null
+      ? { missing: PHPACTOR_MISSING }
+      : { file, args: PHPACTOR_ARGS, node: false }
+  },
+  startRefusal: phpactorRefusal,
+  configure: phpactorConfiguration
+}
 
 const sources = new WeakMap<LanguageServerDefinition, Promise<string[]>>()
 
@@ -587,5 +667,17 @@ export const allLibraryRoots = async (): Promise<string[]> =>
 
 export const languageServers = (): readonly LanguageServerDefinition[] => LANGUAGE_SERVERS
 
-export const serverForLanguage = (languageId: string): LanguageServerDefinition | undefined =>
-  LANGUAGE_SERVERS.find((server) => server.languages.includes(languageId))
+/** Every server that may serve PHP's files, the one Settings choose or not. */
+export const phpServerNames = (): string[] =>
+  [...LANGUAGE_SERVERS, PHPACTOR]
+    .filter((server) => server.languages.some((language) => PHP_LANGUAGES.includes(language)))
+    .map((server) => server.name)
+
+/** The server for a language; PHP's is the one Settings choose. */
+export const serverForLanguage = (
+  languageId: string,
+  php: PhpServer = 'intelephense'
+): LanguageServerDefinition | undefined =>
+  php === 'phpactor' && PHPACTOR.languages.includes(languageId)
+    ? PHPACTOR
+    : LANGUAGE_SERVERS.find((server) => server.languages.includes(languageId))

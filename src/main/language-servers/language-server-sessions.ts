@@ -286,6 +286,14 @@ class LanguageServerSessions {
     )
   }
 
+  /** Stops every server of these names, at once; the page starts its files' servers again. */
+  stopServers(names: readonly string[]): Promise<void> {
+    const named = [...this.sessions.values()].filter((session) =>
+      names.includes(session.connection.server)
+    )
+    return Promise.all(named.map((session) => this.stop(session))).then(() => undefined)
+  }
+
   /**
    * Gives each running server its configuration merged again from `configure`: changed settings are
    * pushed to it; changed initialization options or environment, which it reads only as it starts,
