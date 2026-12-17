@@ -1,5 +1,5 @@
 import { FolderGit2, Inbox, LayoutList, RefreshCw } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 import { HidePanelButton } from '@/components/shell/HidePanelButton'
 import { PanelHeaderButton } from '@/components/shell/PanelHeaderButton'
 import { Button } from '@/components/ui/button'
@@ -120,6 +120,8 @@ export function GitHubPanel(): React.JSX.Element {
   const refreshAll = useRepositoryHealthStore((state) => state.refreshAll)
   const healthRefreshing = useRepositoryHealthStore((state) => state.refreshing)
   const [managing, setManaging] = useState(false)
+  const manageButton = useRef<HTMLButtonElement>(null)
+  const destinations = useRef<HTMLUListElement>(null)
   useAttentionView()
   const healthSources = health?.status === 'ready' ? health.sources : []
   // On Repositories, only the accounts this opening's read confirms: none until it answers, so
@@ -189,7 +191,7 @@ export function GitHubPanel(): React.JSX.Element {
         <HidePanelButton view="github" />
       </div>
       <nav aria-label="Attention scope" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        <ul aria-label="GitHub destinations" className="pt-1">
+        <ul ref={destinations} aria-label="GitHub destinations" className="pt-1">
           <DestinationRow
             destination="attention"
             label="Attention"
@@ -290,6 +292,7 @@ export function GitHubPanel(): React.JSX.Element {
             ))}
           </ul>
           <Button
+            ref={manageButton}
             size="sm"
             variant="ghost"
             className="self-start"
@@ -304,6 +307,13 @@ export function GitHubPanel(): React.JSX.Element {
         onOpenChange={setManaging}
         sources={sources}
         workspace={workspace}
+        returnFocus={() =>
+          // Back to the button that opened it, or, when a read took it away, the destination shown.
+          (
+            manageButton.current ??
+            destinations.current?.querySelector<HTMLElement>('[aria-pressed="true"]')
+          )?.focus()
+        }
       />
     </div>
   )

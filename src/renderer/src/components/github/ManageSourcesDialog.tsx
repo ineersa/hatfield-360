@@ -264,10 +264,13 @@ export function ManageSourcesDialog({
   open,
   onOpenChange,
   sources,
-  workspace
+  workspace,
+  returnFocus
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Focuses what opened it as it closes: it has no trigger of its own to go back to. */
+  returnFocus: () => void
   /** The accounts the panel shows: on Repositories, only those its read confirms. */
   sources: readonly AttentionSource[]
   workspace: readonly string[]
@@ -275,7 +278,13 @@ export function ManageSourcesDialog({
   const now = useGitHubAttentionStore((state) => state.now)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-3xl">
+      <DialogContent
+        className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-3xl"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          returnFocus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Sources of incoming issues</DialogTitle>
           <DialogDescription>

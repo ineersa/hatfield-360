@@ -98,6 +98,12 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         const queueSearch = main.getByRole('searchbox', { name: 'Find a pull request or issue' })
         const securitySearch = main.getByRole('searchbox', { name: 'Find a Dependabot alert' })
         await queueSearch.fill('queue words')
+        // Up and Down are the search's own: they move its caret, never to the queue's rows.
+        await expect(queueSearch).toHaveJSProperty('selectionStart', 11)
+        await queueSearch.press('ArrowUp')
+        await expect(queueSearch).toHaveJSProperty('selectionStart', 0)
+        await queueSearch.press('ArrowDown')
+        await expect(queueSearch).toHaveJSProperty('selectionStart', 11)
         await security.click()
         await expect(security).toHaveAttribute('aria-pressed', 'true')
         await expect(show.getByRole('button', { name: 'Issues', exact: true })).toHaveAttribute(

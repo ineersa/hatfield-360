@@ -22,6 +22,7 @@ import { useGitHubAttentionStore } from '@/state/github-attention-store'
 import { useRepositoryHealth, useRepositoryHealthStore } from '@/state/repository-health-store'
 import { COVERAGE, SEVERITY, useDependabotSources } from './DependabotSection'
 import { Notice } from './Notice'
+import { onRowListKeyDown } from './row-list-keys'
 import { inWorkspace, staleRead } from '../../../../shared/github-attention'
 import type { AttentionSource, PullRequestItem } from '../../../../shared/github-attention-api'
 import {
@@ -339,12 +340,14 @@ function Row({
   ].filter((mark) => mark !== null)
   return (
     <li
+      data-row
       aria-label={row.repository}
       className={cn('rounded-component', expanded && 'bg-hover', row.archived && 'opacity-80')}
     >
       <div className="flex flex-col @2xl:grid @2xl:grid-cols-[minmax(0,1fr)_9rem] @2xl:items-start">
         <button
           type="button"
+          data-row-header="repository"
           aria-expanded={expanded}
           onClick={() => setExpanded(expanded ? null : row.key)}
           className="grid w-full grid-cols-[auto_1fr] items-start gap-x-2 gap-y-1 rounded-component px-3 py-2 text-left hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @2xl:grid-cols-[auto_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.4fr)_6rem]"
@@ -590,7 +593,11 @@ export function RepositoriesView(): React.JSX.Element {
             ].filter((each) => each !== null)
           })}
         {sources.length > 0 ? <Freshness sources={sources} health={health} now={now} /> : null}
-        <section aria-label="Repository health" className="flex flex-col gap-1">
+        <section
+          aria-label="Repository health"
+          className="flex flex-col gap-1"
+          onKeyDown={onRowListKeyDown}
+        >
           <h2 className="type-section-title">Repository health</h2>
           {rows.length === 0 ? null : (
             <div className="hidden grid-cols-[minmax(0,1fr)_9rem] border-b border-separator pb-1 type-hint @2xl:grid">

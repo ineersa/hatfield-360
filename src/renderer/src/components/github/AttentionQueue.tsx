@@ -26,6 +26,7 @@ import { briefBasis, briefEntries } from '../../../../shared/github-brief'
 import { AttentionBrief, BriefButton } from './AttentionBrief'
 import { AttentionRow } from './AttentionRow'
 import { Notice } from './Notice'
+import { keyKeptByControl } from './row-list-keys'
 import { DependabotSection } from './DependabotSection'
 
 const SECTIONS: { section: QueueSection; title: string }[] = [
@@ -300,12 +301,14 @@ export function AttentionQueue(): React.JSX.Element {
     store().select(key)
     rows.current.get(key)?.focus()
   }
-  const onKeyDown = (event: React.KeyboardEvent): void => {
-    // A menu open over the queue (Snooze) has arrow keys of its own; Dependabot's rows aren't the queue's.
+  // The list's keys only: the search and toolbar keep theirs, as do a row's details, a menu over
+  // the queue (Snooze) and Dependabot's own rows.
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    const { target } = event
     if (
-      event.defaultPrevented ||
-      (event.target instanceof Element &&
-        event.target.closest('[role="menu"], section[aria-label="Dependabot"]') !== null)
+      keyKeptByControl(event) ||
+      !(target instanceof Element) ||
+      target.closest('section[aria-label="Dependabot"]') !== null
     )
       return
     const index = visible.findIndex((entry) => entry.item.key === selected)
@@ -313,7 +316,10 @@ export function AttentionQueue(): React.JSX.Element {
       const key = expanded
       store().setExpanded(null)
       focusRow(key)
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    } else if (
+      (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+      (target === event.currentTarget || target.matches('[data-key], h2 > button'))
+    ) {
       const step = event.key === 'ArrowDown' ? 1 : -1
       const next =
         visible[index === -1 ? 0 : Math.min(visible.length - 1, Math.max(0, index + step))]
@@ -323,7 +329,7 @@ export function AttentionQueue(): React.JSX.Element {
   }
 
   return (
-    <div className="@container flex min-w-0 flex-1 flex-col" onKeyDown={onKeyDown}>
+    <div className="@container flex min-w-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-separator px-5 py-3">
         <h1 className="type-page-title">Attention</h1>
         <span className="type-description min-w-0 flex-1 truncate">{scopeLabel}</span>
@@ -383,6 +389,18 @@ export function AttentionQueue(): React.JSX.Element {
                 ? store().setSecurityQuery(event.target.value)
                 : store().setQuery(event.target.value)
             }
+            onKeyDown={(event) => {
+              // Escape empties this search alone; the rows, and the other search, stay as they are.
+              if (
+                event.key !== 'Escape' ||
+                event.nativeEvent.isComposing ||
+                (security ? securityQuery : query) === ''
+              )
+                return
+              event.preventDefault()
+              if (security) store().setSecurityQuery('')
+              else store().setQuery('')
+            }}
             className="pl-8"
           />
         </label>
@@ -391,6 +409,7 @@ export function AttentionQueue(): React.JSX.Element {
         ref={list}
         tabIndex={-1}
         aria-label="Attention queue"
+        onKeyDown={onKeyDown}
         className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-3 focus-visible:outline-none"
       >
         {view === null && error === null ? (
