@@ -1,9 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import {
-  AGENT_PROVIDER_LIST,
-  AGENT_PROVIDERS,
-  type AgentProvider
-} from '../../../../shared/agent-api'
+import { AGENT_PROVIDERS, type AgentProvider } from '../../../../shared/agent-api'
+import { fileName } from '@/components/editor/editor-tab-labels'
 import { Button } from '@/components/ui/button'
 import { useWorkspaceStore } from '@/state/workspace-store'
 import { useWorktreeStore } from '@/state/worktree-store'
@@ -33,8 +30,9 @@ function parsedJson(text: string): unknown {
   }
 }
 
-function SandboxSettings({ provider }: { provider: AgentProvider }): React.JSX.Element {
+export function SandboxSettings({ provider }: { provider: AgentProvider }): React.JSX.Element {
   const label = AGENT_PROVIDERS[provider]
+  const enabled = useSettingsStore((state) => state.values[`agents.${provider}.enabled`])
   const profiles = useSettingsStore((state) => state.values['agents.sandboxes'])
   const editable = useSettingsStore((state) => state.editable)
   const update = useSettingsStore((state) => state.update)
@@ -47,6 +45,11 @@ function SandboxSettings({ provider }: { provider: AgentProvider }): React.JSX.E
     (folders ?? []).flatMap(({ path }) => [path, ...agentFolders(projects[path])])
   )
   if (current) roots.add(current.root)
+  const saved = profiles.filter((item) => item.provider === provider)
+  // Fall back to JSON for argument lists that cannot round-trip as lines.
+  const jsonArgs = current?.args.some((arg) => !arg || /[\r\n]/.test(arg))
+  if (!enabled && !saved.length && !editing)
+    return <p className="type-hint py-2">Turn on {label} in Agents to add a sandbox.</p>
 
   function edit(next: typeof editing): void {
     setEditing(next)
@@ -62,15 +65,19 @@ function SandboxSettings({ provider }: { provider: AgentProvider }): React.JSX.E
       name: data.get('name'),
       root: data.get('root'),
       executable: data.get('executable'),
-      args: parsedJson(args),
+      args: jsonArgs ? parsedJson(args) : args.split('\n').filter(Boolean),
       env: current?.env ?? {}
     }
-    const next = profiles.filter((item) => item !== current)
-    if (current && next.length === profiles.length) {
+    const index = current
+      ? profiles.findIndex((item) => JSON.stringify(item) === JSON.stringify(current))
+      : profiles.length
+    if (index < 0) {
       setError('The sandbox list changed. Cancel and edit it again.')
       return
     }
-    const checked = checkSandboxes([...next, entry])
+    const next: unknown[] = [...profiles]
+    next[index] = entry
+    const checked = checkSandboxes(next)
     if ('problem' in checked) {
       setError(`Sandbox ${checked.problem}.`)
       return
@@ -78,96 +85,108 @@ function SandboxSettings({ provider }: { provider: AgentProvider }): React.JSX.E
     if (await update('agents.sandboxes', checked.value)) edit(null)
   }
   return (
-    <div className="flex flex-col gap-2">
-      {profiles
-        .filter((item) => item.provider === provider)
-        .map((item) => (
-          <div key={JSON.stringify([item.root, item.name])} className="flex items-center gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="type-body truncate">{item.name}</div>
-              <div className="type-hint truncate" title={item.root}>
-                {item.root}
-              </div>
+    <div className="flex flex-col gap-2 py-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="type-section-title">{label}</h3>
+        {!editing && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!enabled || !editable || !roots.size}
+            onClick={() => edit('new')}
+          >
+            Add {label} sandbox
+          </Button>
+        )}
+      </div>
+      {saved.map((item) => (
+        <div key={JSON.stringify([item.root, item.name])} className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="type-body truncate text-success">[{item.name}]</div>
+            <div className="type-hint truncate" title={item.root}>
+              {item.root}
             </div>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={!editable || !!editing}
-              aria-label={`Edit ${item.name}`}
-              onClick={() => edit(item)}
-            >
-              Edit
-            </Button>
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={!editable || !!editing}
-              aria-label={`Remove ${item.name}`}
-              onClick={() =>
-                void update(
-                  'agents.sandboxes',
-                  profiles.filter((other) => other !== item)
-                )
-              }
-            >
-              Remove
-            </Button>
           </div>
-        ))}
-      {editing ? (
-        <form
-          onSubmit={(event) => void save(event)}
-          className="flex flex-col gap-2 border-l border-separator pl-3"
-        >
-          <label className="type-description">
-            Project, repository or worktree
-            <select
-              required
-              name="root"
-              defaultValue={current?.root ?? ''}
-              className={`${inputClass} h-control`}
-            >
-              <option value="" disabled>
-                Choose a folder
-              </option>
-              {[...roots].map((path) => (
-                <option key={path} value={path}>
-                  {path}
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!editable || !!editing}
+            aria-label={`Edit ${item.name}`}
+            onClick={() => edit(item)}
+          >
+            Edit
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={!editable || !!editing}
+            aria-label={`Remove ${item.name}`}
+            onClick={() =>
+              void update(
+                'agents.sandboxes',
+                profiles.filter((other) => other !== item)
+              )
+            }
+          >
+            Remove
+          </Button>
+        </div>
+      ))}
+      {editing && (
+        <form onSubmit={(event) => void save(event)} className="flex flex-col gap-3">
+          <div className="grid gap-3 @2xl:grid-cols-2">
+            <label className="type-description min-w-0">
+              Project, repository or worktree
+              <select
+                required
+                name="root"
+                defaultValue={current?.root ?? (roots.size === 1 ? [...roots][0] : '')}
+                className={`${inputClass} h-control`}
+              >
+                <option value="" disabled>
+                  Choose a folder
                 </option>
-              ))}
-            </select>
-          </label>
-          <label className="type-description">
-            Sandbox name
-            <input
-              required
-              name="name"
-              defaultValue={current?.name}
-              maxLength={64}
-              className={`${inputClass} h-control`}
-            />
-          </label>
+                {[...roots].map((path) => (
+                  <option key={path} value={path}>
+                    {fileName(path)} · {path}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="type-description">
+              Sandbox name
+              <input
+                required
+                name="name"
+                defaultValue={current?.name}
+                maxLength={64}
+                className={`${inputClass} h-control`}
+              />
+            </label>
+          </div>
           <label className="type-description">
             Sandbox executable
             <input
               required
               name="executable"
+              placeholder="/path/to/run"
               defaultValue={current?.executable}
               className={`${inputClass} h-control`}
             />
           </label>
           <label className="type-description">
-            Sandbox arguments (JSON array)
-            <input
-              required
+            Sandbox arguments {jsonArgs ? '(JSON array)' : '(one per line)'}
+            <textarea
               name="args"
-              defaultValue={JSON.stringify(current?.args ?? [])}
-              className={`${inputClass} h-control`}
+              rows={2}
+              placeholder={jsonArgs ? '[]' : 'Optional, e.g. production'}
+              defaultValue={jsonArgs ? JSON.stringify(current?.args) : current?.args.join('\n')}
+              className={`${inputClass} resize-y`}
             />
           </label>
           <p className="type-hint">
-            Replaces the {label} command. Project choices also appear in their repositories and
-            worktrees. Sandboxes report status but don’t support messaging.{' '}
+            Runs instead of the default {label} command. Sandboxes report status but don’t support
+            messaging.{' '}
             {provider === 'claude'
               ? 'To restore conversations, the wrapper must forward --resume and the session ID to Claude.'
               : 'Reopening the workspace restores a plain shell.'}
@@ -186,22 +205,12 @@ function SandboxSettings({ provider }: { provider: AgentProvider }): React.JSX.E
             </Button>
           </div>
         </form>
-      ) : (
-        <Button
-          size="sm"
-          variant="outline"
-          className="self-start"
-          disabled={!editable}
-          onClick={() => edit('new')}
-        >
-          Add {label} sandbox
-        </Button>
       )}
     </div>
   )
 }
 
-function ProfileFields({ provider }: { provider: AgentProvider }): React.JSX.Element {
+export function ProfileFields({ provider }: { provider: AgentProvider }): React.JSX.Element {
   const key = `agents.${provider}` as const
   const enabledKey = `agents.${provider}.enabled` as const
   const enabled = useSettingsStore((state) => state.values[enabledKey])
@@ -312,7 +321,6 @@ function ProfileFields({ provider }: { provider: AgentProvider }): React.JSX.Ele
           {label} is off: the app doesn&apos;t start it, read its sessions or offer it.
         </p>
       )}
-      {enabled && <SandboxSettings provider={provider} />}
     </div>
   )
 }
@@ -326,28 +334,8 @@ export function AgentLaunchSettings(): React.JSX.Element {
   const editable = useSettingsStore((state) => state.editable)
   const update = useSettingsStore((state) => state.update)
   return (
-    <section className="py-4" aria-label="Agent launch profiles">
-      <h2 className="type-section-title">Agent launch profiles</h2>
-      <p className="type-description">
-        The executable is one program: a name on your shell&apos;s PATH or a path. Put a
-        wrapper&apos;s program here and the rest in Arguments, for example caffeinate with
-        [&quot;-i&quot;, &quot;claude&quot;]. Relative paths with a separator start from the launch
-        folder. Arguments are passed literally, not interpreted as shell source, except that a
-        leading ~/ means your home folder. Environment adds variables to the agent&apos;s
-        environment. Turn off an agent you don&apos;t have: the app then never starts it, reads its
-        sessions or offers it. A model or reasoning option (--model, --effort, --reasoning)
-        isn&apos;t accepted: it would replace each resumed conversation&apos;s own choice. On
-        Windows, use a native .exe, not a command or PowerShell shim.
-      </p>
-      {AGENT_PROVIDER_LIST.map((provider) => (
-        <ProfileFields key={provider} provider={provider} />
-      ))}
-      <p className="type-hint">
-        Commit messages and the workspace chat on Claude Code run Claude Code from its profile, with
-        its arguments and environment, and its own login: API keys in the environment are not used.
-        On Hatfield they run its profile with acp --temporary.
-      </p>
-      <div className="pt-3">
+    <section className="py-4" aria-label="Agent defaults">
+      <div>
         <SettingChoices
           settingKey="chat.provider"
           label="Workspace chat agent"
@@ -355,10 +343,8 @@ export function AgentLaunchSettings(): React.JSX.Element {
         />
       </div>
       <p className="type-hint">
-        A new chat (New Chat) runs on this agent, from its profile above; a running chat keeps its
-        agent. Hatfield runs as hatfield acp --temporary, so nothing of the chat is kept. It has its
-        own tools and asks for approvals; it gets no playbook tool, and only the prompt keeps its
-        workspace map turn from changing files.
+        Applies to new chats. Claude Code uses its own login, not API keys. Hatfield runs a
+        temporary session.
       </p>
       <div className="flex items-center gap-2 pt-3">
         <span className="type-description">Workers per lead</span>

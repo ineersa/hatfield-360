@@ -1,3 +1,4 @@
+import { sessionTitle } from './session-title'
 import { focusActiveTerminal } from '@/components/terminal/use-terminal-commands'
 import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
 import {
@@ -180,7 +181,7 @@ function activeTerminalId(state: ReturnType<typeof useTerminalStore.getState>): 
 }
 
 export function agentSessionIdentity(
-  session: Pick<AgentSession, 'provider' | 'providerSessionId' | 'title'>
+  session: Pick<AgentSession, 'provider' | 'providerSessionId' | 'title' | 'sandbox'>
 ) {
   const provider = AGENT_PROVIDERS[session.provider]
   const id = session.providerSessionId
@@ -189,7 +190,7 @@ export function agentSessionIdentity(
       ? `#${id}`
       : id.slice(0, 8)
     : 'ID not reported'
-  const title = session.title?.trim()
+  const title = sessionTitle(session)
   const displayName = title
     ? session.provider === 'hatfield' && id
       ? `${identity} — ${title}`
@@ -198,7 +199,16 @@ export function agentSessionIdentity(
   const providerIdentity = id
     ? `${provider} ${session.provider === 'hatfield' ? '#' : ''}${id}`
     : `${provider} · ID not reported`
-  return { title, displayName, providerIdentity }
+  const prefix = title && displayName !== title ? displayName.slice(0, -title.length) : null
+  const label = session.sandbox ? `[${session.sandbox}]` : null
+  const name = (
+    <>
+      {prefix && <span className="text-muted-foreground">{prefix}</span>}
+      {label && <span className="text-success">{label}</span>}
+      {label ? title?.slice(label.length) : title || identity}
+    </>
+  )
+  return { title, displayName, providerIdentity, name }
 }
 
 /** Where a session runs: its project's name and the branch of the working tree it is in. */
@@ -225,9 +235,7 @@ export function AgentSessionRows({
     <>
       {sessions.map((session) => {
         const id = session.providerSessionId
-        const { title, displayName, providerIdentity } = agentSessionIdentity(session)
-        // The hatfield number is the row's handle, not its content, so it reads quieter than the title.
-        const prefix = title && displayName !== title ? displayName.slice(0, -title.length) : null
+        const { title, name: sessionName, providerIdentity } = agentSessionIdentity(session)
         const state = sessionState(session)
         const status = state ? statuses[state] : null
         const next = state === 'scheduled' ? nextRun(session) : null
@@ -288,16 +296,7 @@ export function AgentSessionRows({
                       />
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="flex min-w-0 items-baseline gap-2">
-                          <span className="min-w-0 flex-1 truncate">
-                            {prefix ? (
-                              <>
-                                <span className="text-muted-foreground">{prefix}</span>
-                                {title}
-                              </>
-                            ) : (
-                              displayName
-                            )}
-                          </span>
+                          <span className="min-w-0 flex-1 truncate">{sessionName}</span>
                         </span>
                         {/* Always present, so a row keeps its height when the status arrives. */}
                         <span className="type-hint flex min-w-0 items-center gap-2.5 text-muted-foreground">

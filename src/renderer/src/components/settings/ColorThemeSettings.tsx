@@ -339,15 +339,21 @@ function TerminalThemePreview(): React.JSX.Element {
   )
 }
 
-export function ColorThemeSettings(): React.JSX.Element {
-  return (
-    <>
+export const themeSettings = [
+  {
+    terms: 'App theme workbench.colorTheme colors colours window panels',
+    control: (
       <ThemeSetting
         settingKey="workbench.colorTheme"
         name="App theme"
         description="Colours, text and shapes of the window: panels, lists, menus, tooltips and the status bar."
         themes={APP_THEMES}
       />
+    )
+  },
+  {
+    terms: 'Editor theme editor.colorTheme colors colours syntax diff',
+    control: (
       <ThemeSetting
         settingKey="editor.colorTheme"
         name="Editor theme"
@@ -356,6 +362,11 @@ export function ColorThemeSettings(): React.JSX.Element {
       >
         <EditorThemePreview />
       </ThemeSetting>
+    )
+  },
+  {
+    terms: 'Terminal theme terminal.colorTheme colors colours ansi',
+    control: (
       <ThemeSetting
         settingKey="terminal.colorTheme"
         name="Terminal theme"
@@ -364,6 +375,6 @@ export function ColorThemeSettings(): React.JSX.Element {
       >
         <TerminalThemePreview />
       </ThemeSetting>
-    </>
-  )
-}
+    )
+  }
+]
