@@ -565,6 +565,7 @@ describe('what the scope’s coverage can say', () => {
         repositories: [
           {
             repository: 'ada/older',
+            id: null,
             owned: true,
             tracked: false,
             readAt: null,

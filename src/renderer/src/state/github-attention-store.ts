@@ -4,7 +4,6 @@ import {
   attentionStale,
   authoredPrivacy,
   type ConfirmedIdentity,
-  inWorkspace,
   nextIdentity,
   type ItemFilter,
   keptScope,
@@ -882,7 +881,12 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       return result
     },
     setManaging: (managing, target) => {
-      set({ managing, manageTarget: managing ? (target ?? null) : null })
+      // Ignored and hidden closes with nothing to return to: Manage takes the main area.
+      set({
+        managing,
+        manageTarget: managing ? (target ?? null) : null,
+        ...(managing ? { restoring: false, restoreNotice: null } : {})
+      })
       // Back to Created by me: an account confirmed meanwhile is listed, nothing else read again.
       const { view } = get()
       if (!managing && authoredShows() && view?.status === 'ready')

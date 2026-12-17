@@ -18,6 +18,8 @@ const ADA = { host: 'github.com', login: 'ada' }
 
 const pullRequest = (repository: string, number: number, activityAt: string): PullRequestItem => ({
   key: `github.com/${repository}#${number}`,
+  id: null,
+  repositoryId: null,
   kind: 'pull-request',
   host: 'github.com',
   repository,
@@ -40,6 +42,7 @@ const pullRequest = (repository: string, number: number, activityAt: string): Pu
 
 const owned = (repository: string, fork = false, archived = false) => ({
   repository,
+  id: null,
   fork,
   archived,
   issuesEnabled: true,
@@ -73,6 +76,7 @@ const attention: AttentionSource = {
     repositories: [
       {
         repository: 'acme/tool',
+        id: null,
         owned: false,
         tracked: true,
         readAt: null,
@@ -83,7 +87,8 @@ const attention: AttentionSource = {
         excluded: null
       }
     ]
-  }
+  },
+  visibility: { status: 'ready', ignored: [], hidden: [] }
 }
 
 const entry = (

@@ -427,7 +427,8 @@ function AccountRepositories({
       >
         <p className="type-description">
           {account.login} on {account.host} · Only tracked repositories are monitored. Your own pull
-          requests can still appear in Attention.
+          requests can still appear in Attention: Ignore one there, or Hide from Attention its
+          repository in the side panel; Ignored and hidden lists them.
         </p>
         {message === null ? null : (
           <p role="alert" className="type-description text-error">
@@ -540,8 +541,9 @@ function AccountRepositories({
           <AlertDialogDescription>
             Its incoming issues, default-branch health, security alerts and releases stop being
             read, and what was read of them is forgotten on this machine. Your own pull requests
-            there can still appear in Attention. Tasks projects don’t change, and nothing changes on
-            GitHub. Restore it under Stopped at any time.
+            there can still appear in Attention; to keep them out, Ignore them there or Hide from
+            Attention the repository. Tasks projects don’t change, and nothing changes on GitHub.
+            Restore it under Stopped at any time.
           </AlertDialogDescription>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

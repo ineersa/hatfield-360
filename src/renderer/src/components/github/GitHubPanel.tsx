@@ -66,7 +66,7 @@ import { issuesState, trackedIn } from '../../../../shared/tracked-repositories'
 /** What a destination's badges count. */
 type CountUnit = 'need you' | 'failing'
 
-/** A repository row's menu on Attention: why it is listed, Hide from Attention, Manage sources. */
+/** A repository row's menu on Attention: why it is listed, Hide from Attention, Manage repositories. */
 type RepositoryMenu = {
   reasons: string[]
   /** Null while it can't be hidden: read before ids were kept, or two repositories under its name. */
@@ -83,11 +83,14 @@ function listedBecause(
   workspace: readonly string[]
 ): string[] {
   const listed = listedRepository(source, repository)
+  const yours = listed?.owned === true || listed?.tracked === true
   return [
     listed?.owned === true ? 'You own it' : null,
-    listed?.tracked === true ? 'Tracked for new issues' : null,
+    listed?.tracked === true ? 'You track it' : null,
     listed?.pullRequests === true ? 'Your open pull requests' : null,
-    listed?.issues === true ? 'Its incoming issues' : null,
+    listed?.issues === true ? 'Incoming issues read' : null,
+    // Listed only for the user's own pull requests: what is read of it is not widened.
+    !yours && listed !== undefined ? 'Not tracked' : null,
     inWorkspace(`${source.account.host}/${repository}`, workspace) ? 'In this workspace' : null
   ].filter((reason) => reason !== null)
 }
@@ -109,7 +112,7 @@ function menuActions(
       run: () => menu.hide?.(),
       disabled: pending || menu.hide === null
     },
-    { label: 'Manage sources…', Icon: Settings2, run: menu.manage, disabled: false }
+    { label: 'Manage repositories…', Icon: Settings2, run: menu.manage, disabled: false }
   ]
 }
 
@@ -348,7 +351,8 @@ export function GitHubPanel(): React.JSX.Element {
   const unit: CountUnit = repositoriesShown ? 'failing' : 'need you'
   /** Hides `host/owner/repo` from Attention for the account gh confirms on its host. */
   const repositoryMenu = (repository: string): RepositoryMenu | undefined => {
-    if (repositoriesShown) return undefined
+    // Hidden from ordinary Attention only: Created by me and Repositories offer no Hide.
+    if (repositoriesShown || authoredShows) return undefined
     const host = repository.slice(0, repository.indexOf('/'))
     const name = repository.slice(host.length + 1)
     const source = sources.find((each) => each.account.host === host)
@@ -364,7 +368,11 @@ export function GitHubPanel(): React.JSX.Element {
         ...(hidden ? ['Hidden from Attention'] : [])
       ],
       hint: blocked ?? HIDE_HINT,
-      manage: () => setManaging(true),
+      // Manage repositories for this account, its name searched; the side panel's overlay closes.
+      manage: () => {
+        setManaging(true, { account, repository: listed?.repository ?? name })
+        dismiss?.()
+      },
       hide:
         listed === null || blocked !== null
           ? null
@@ -543,6 +551,17 @@ export function GitHubPanel(): React.JSX.Element {
           <Settings2 aria-hidden />
           Manage repositories
         </Button>
+        {destination === 'attention' && !authoredShows && !managing ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="justify-start"
+            onClick={openHiddenFromAttention}
+          >
+            <EyeOff aria-hidden />
+            Ignored and hidden…
+          </Button>
+        ) : null}
         <ul className="type-hint px-2">
           {sources.map((source) => {
             const tracked = trackedIn(source.incoming)

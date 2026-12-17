@@ -203,7 +203,7 @@ function indexOf(listing: RepositoryListing): ListingIndex {
       })
   }
   for (const each of listing.incoming.repositories)
-    add(each.repository, each.id, each.pinned ? { tracked: true } : {})
+    add(each.repository, each.id, each.tracked ? { tracked: true } : {})
   for (const each of listing.incoming.owned) add(each.repository, each.id, { owned: true })
   for (const { repository, ids } of repositories.values())
     for (const id of ids)

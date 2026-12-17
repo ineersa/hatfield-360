@@ -358,8 +358,8 @@ describe('an owned repository’s id', () => {
       owned: [tool],
       total: 1,
       previous: NO_INCOMING,
-      pins: [],
-      workspaceFields: new Map(),
+      tracking: { tracked: [], stopped: [] },
+      classify,
       now: NOW
     })
     const state = saved({
@@ -369,17 +369,17 @@ describe('an owned repository’s id', () => {
       ownedTotal: 1,
       repositories
     })
-    expect(incomingView(ACCOUNT, state, []).overview.repositories).toMatchObject([
-      { repository: 'ada/tool', id: 'R_kgDOtool' }
-    ])
+    expect(
+      incomingView(ACCOUNT, state, { tracked: [], stopped: [] }).overview.repositories
+    ).toMatchObject([{ repository: 'ada/tool', id: 'R_kgDOtool' }])
   })
 })
 
 describe('an excluded repository’s id', () => {
-  const entry = { repository: 'acme/widgets', owned: false, fields: [] }
-  const pins = [{ repository: 'acme/widgets', field: null }]
+  const entry = { repository: 'acme/widgets', owned: false, fields: [], fieldsProblem: null }
+  const tracking = { tracked: ['acme/widgets'], stopped: [] }
   const idOf = (state: IncomingState): (string | null)[] =>
-    incomingView(ACCOUNT, saved(state), pins).overview.repositories.map((each) => each.id)
+    incomingView(ACCOUNT, saved(state), tracking).overview.repositories.map((each) => each.id)
   const excluded = (read: Record<string, unknown> | null, before = withWidgets(false)) =>
     repositoryRead({
       account: ACCOUNT,

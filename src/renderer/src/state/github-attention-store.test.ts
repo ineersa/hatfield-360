@@ -92,7 +92,8 @@ const source = (account: { host: string; login: string }): AttentionSource => ({
     stopped: [],
     repositories: []
   },
-  triage: {}
+  triage: {},
+  visibility: { status: 'ready', ignored: [], hidden: [] }
 })
 const health = (account: { host: string; login: string }): RepositoryHealthSource => ({
   account,

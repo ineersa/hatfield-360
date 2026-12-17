@@ -99,6 +99,7 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
           'desktop.readDependabot()',
           'desktop.readRepositoryHealth()',
           "desktop.readAuthoredIssues({ account: { host: 'github.com', login: 'ada' }, state: 'open', more: null })",
+          "desktop.changeVisibility({ account: { host: 'github.com', login: 'ada' }, change: 'restore', id: 'PR_kwDOAAbc' })",
           "desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '', basis: '' })"
         ]) {
           const answer = await outcome(page, call)
@@ -148,6 +149,13 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
         await viewButton(page, 'Settings').click()
         await expect(viewButton(page, 'Agents')).toHaveAttribute('aria-pressed', 'true')
         expect(await outcome(page, 'desktop.readAttention()')).toBe('resolved {"status":"no-gh"}')
+        // Ignore and hide don't depend on Tasks: main answers, and without gh nothing changes.
+        expect(
+          await outcome(
+            page,
+            "desktop.changeVisibility({ account: { host: 'github.com', login: 'ada' }, change: 'restore', id: 'PR_kwDOAAbc' })"
+          )
+        ).toBe('resolved {"status":"unavailable"}')
         expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8'))).toMatchObject({
           'tasks.enabled': false
         })
