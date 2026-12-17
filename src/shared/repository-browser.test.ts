@@ -327,7 +327,7 @@ describe('repositoryUrl', () => {
 
 describe('coverageGaps', () => {
   it('has none when every listing and read is there', () => {
-    expect(coverageGaps([attention], [], [health])).toEqual([])
+    expect(coverageGaps([attention], [], [health], NOW)).toEqual([])
   })
 
   it('names each gap: unread and failed listings and reads, caps, partial reads, failed repositories', () => {
@@ -350,27 +350,39 @@ describe('coverageGaps', () => {
           // A repository's own read failed though the account's latest refresh didn't.
           entries: [{ ...entry('ada/Tool', 'failing', '2026-12-12T08:00:00Z'), problem: 'x' }]
         }
-      ]
+      ],
+      NOW
     )
     expect(gaps.map((gap) => `${gap.account.login} ${gap.kind}`)).toEqual([
       'lin account-not-read',
       'ada listing-not-read',
       'ada owned-capped',
       'ada pull-requests-not-read',
+      // Failed, the pull requests' read confirms nothing: no partial note beside it.
       'ada pull-requests-failed',
-      'ada pull-requests-partial',
       'ada branches-not-read',
       'ada repositories-failed'
     ])
     expect(gaps).toContainEqual({ account: ADA, kind: 'owned-capped', listed: 6, total: 9 })
-    expect(gaps).toContainEqual({ account: ADA, kind: 'pull-requests-partial', read: 1, total: 3 })
     expect(gaps).toContainEqual({ account: ADA, kind: 'repositories-failed', count: 1 })
     expect(
       coverageGaps(
         [{ ...attention, incoming: { ...attention.incoming, problem: { kind: 'rate-limited' } } }],
         [],
-        [{ ...health, problem: { kind: 'rate-limited' } }]
+        [{ ...health, problem: { kind: 'rate-limited' } }],
+        NOW
       ).map((gap) => gap.kind)
     ).toEqual(['listing-failed', 'branches-failed'])
+  })
+
+  it('keeps a failing pull request counted only after a recent partial read that worked', () => {
+    const partial = { ...attention, total: 3 }
+    const gap = { account: ADA, kind: 'pull-requests-partial', read: 1, total: 3 }
+    expect(coverageGaps([partial], [], [health], NOW)).toEqual([
+      { ...gap, failuresConfirmed: true }
+    ])
+    expect(coverageGaps([partial], [], [health], NOW + 10 * 60_000)).toEqual([
+      { ...gap, failuresConfirmed: false }
+    ])
   })
 })

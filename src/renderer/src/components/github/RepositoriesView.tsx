@@ -498,9 +498,9 @@ function gapWords(gap: CoverageGap): string {
     case 'pull-requests-not-read':
       return `${login}’s open pull requests haven’t been read yet: repositories you only contribute to don’t show.`
     case 'pull-requests-failed':
-      return `The latest read of ${login}’s open pull requests failed: repositories you contribute to may be missing, and contributions aren’t confirmed unless failing.`
+      return `The latest read of ${login}’s open pull requests failed: repositories you contribute to may be missing, and no contribution is confirmed.`
     case 'pull-requests-partial':
-      return `${gap.read} of ${gap.total} of ${login}’s open pull requests were read: repositories of the others don’t show, and contributions aren’t confirmed unless failing.`
+      return `${gap.read} of ${gap.total} of ${login}’s open pull requests were read: repositories of the others don’t show, and ${gap.failuresConfirmed ? 'contributions aren’t confirmed unless failing' : 'no contribution is confirmed, as the read isn’t recent'}.`
     case 'branches-failed':
       return `The latest read of ${login}’s default branches failed: ${problemWords(gap.problem)} What shows was read before and isn’t confirmed.`
     case 'branches-not-read':
@@ -775,7 +775,7 @@ export function RepositoriesView(): React.JSX.Element {
     )
   )
   // Anything not listed, read or current: the totals are of what was read, not of every repository.
-  const gaps = coverageGaps(sources, unmatched, shownHealth)
+  const gaps = coverageGaps(sources, unmatched, shownHealth, now)
   const incomplete = gaps.length > 0
   // Alerts come from the same read as Attention's, and only for accounts it confirms.
   const dependabot = useDependabotSources()

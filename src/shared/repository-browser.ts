@@ -1,3 +1,4 @@
+import { staleRead } from './github-attention'
 import type { AttentionSource, GitHubAccount } from './github-attention-api'
 import type { RepositoryHealthSource } from './repository-health-api'
 import { type OverviewRow, pullRequestsRead } from './repository-overview'
@@ -160,7 +161,8 @@ export type CoverageGap = { account: GitHubAccount } & (
   | { kind: 'owned-capped'; listed: number; total: number }
   | { kind: 'pull-requests-not-read' }
   | { kind: 'pull-requests-failed' }
-  | { kind: 'pull-requests-partial'; read: number; total: number }
+  /** `failuresConfirmed`: the read is recent, so a failing pull request read still counts. */
+  | { kind: 'pull-requests-partial'; read: number; total: number; failuresConfirmed: boolean }
   | { kind: 'branches-failed'; problem: NonNullable<RepositoryHealthSource['problem']> }
   | { kind: 'branches-not-read'; count: number }
   | { kind: 'repositories-failed'; count: number }
@@ -176,7 +178,8 @@ const sameAccount = (a: GitHubAccount, b: GitHubAccount): boolean =>
 export function coverageGaps(
   sources: readonly AttentionSource[],
   unmatched: readonly GitHubAccount[],
-  health: readonly RepositoryHealthSource[]
+  health: readonly RepositoryHealthSource[],
+  now: number
 ): CoverageGap[] {
   return [
     ...unmatched.map((account): CoverageGap => ({ account, kind: 'account-not-read' })),
@@ -198,7 +201,16 @@ export function coverageGaps(
           : null,
         source.syncedAt === null ? { account, kind: 'pull-requests-not-read' } : null,
         source.problem === null ? null : { account, kind: 'pull-requests-failed' },
-        read < total ? { account, kind: 'pull-requests-partial', read, total } : null,
+        // A failed read confirms no contribution: its own note says so, not a partial one.
+        source.problem === null && source.syncedAt !== null && read < total
+          ? {
+              account,
+              kind: 'pull-requests-partial',
+              read,
+              total,
+              failuresConfirmed: !staleRead(source.syncedAt, now)
+            }
+          : null,
         branches === undefined || branches.problem === null
           ? null
           : { account, kind: 'branches-failed', problem: branches.problem },
