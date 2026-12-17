@@ -1,4 +1,4 @@
-import type { PaneLayout } from '../../shared/terminal-workspace-api'
+import { savedAgent, type PaneLayout } from '../../shared/terminal-workspace-api'
 import { agentSnapshot, resumeDirectory } from '../agent-status/agent-sessions'
 import { terminalSessions } from '../terminal/terminal-sessions'
 import { parseTerminalLayout } from '../workspace/terminal-layout'
@@ -45,18 +45,18 @@ export function registerWorkspaceIpc(): void {
         placement &&
         sessions.findLast((item) => item.terminalId === terminalId && item.process === 'running')
       if (terminalId && !placement) ended.add(leaf.id)
-      // A sandbox owns its session ID. Never replay it through the ordinary provider on reopen.
-      if (session?.sandbox) return { kind: 'pane', id: leaf.id, cwd: session.cwd }
+      // Only Claude wrappers support resuming the sandbox's conversation.
+      if (session?.sandbox && session.provider !== 'claude')
+        return { kind: 'pane', id: leaf.id, cwd: session.cwd }
       if (!session) {
         if (terminalId && terminalSessions.manualPlacement(terminalId)) delete leaf.agent
         return { ...leaf, cwd: placement?.cwd ?? leaf.cwd }
       }
       if (leaf.agent && session.providerSessionId === null) return leaf
-      const { provider, providerSessionId, title, project } = session
       return {
         ...leaf,
         cwd: resumeDirectory(session),
-        agent: { provider, providerSessionId, title, project }
+        agent: savedAgent(session)
       }
     }
     return workspaceStore.checkpointTerminals(

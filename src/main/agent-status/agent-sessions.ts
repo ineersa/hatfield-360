@@ -7,6 +7,7 @@ import type {
   AgentSession,
   AgentSnapshot,
   AgentProfile,
+  SandboxKey,
   AgentProvider
 } from '../../shared/agent-api'
 import { worktreeStore } from '../git/worktree-store'
@@ -350,7 +351,7 @@ export function trackAgentSessions(
     provider: AgentProvider,
     profile: AgentProfile,
     project: string | null,
-    request: { cwd: string; cols: number; rows: number; sandbox?: string },
+    request: { cwd: string; cols: number; rows: number; sandbox?: SandboxKey },
     expectedSessionId?: string,
     /** Called with the launch ID as soon as the launch is registered, before its program starts. */
     registered?: (launchId: string) => void,
@@ -385,8 +386,9 @@ export function trackAgentSessions(
     const channel = mailEndpoint !== undefined && provider === 'claude'
     const session = newSession(terminalId, provider, request.cwd, project)
     if (request.sandbox) {
-      session.sandbox = request.sandbox
-      session.title = `[sandbox ${request.sandbox}]`
+      session.sandbox = request.sandbox.name
+      session.sandboxRoot = request.sandbox.root
+      session.title = `[sandbox ${request.sandbox.name}]`
     }
     if (initiallyMuted) session.initiallyMuted = true
     const policy = new AgentNotificationPolicy()

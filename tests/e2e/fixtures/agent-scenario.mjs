@@ -101,6 +101,10 @@ const report = () => emit('session.snapshot', snapshot)
 
 print(`Scenario ready: ${marker}`)
 print(`Directory: ${process.cwd()}`)
+if (marker === 'prod-loops') {
+  print(`Arguments: ${JSON.stringify(process.argv.slice(4))}`)
+  print(`Mail: ${process.env.H360_MAIL_ENDPOINT ? 'enabled' : 'disabled'}`)
+}
 // Resume scenarios acknowledge the real launch credentials without displaying them.
 if (marker === 'resume-proof') {
   const requested = process.argv.slice(5)
