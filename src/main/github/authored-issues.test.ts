@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { AUTHORED_LIMIT } from '../../shared/github-attention-api'
+import { AUTHORED_LIMIT, AUTHORED_MAX_PAGES } from '../../shared/github-attention-api'
 import {
-  AUTHORED_MAX_PAGES,
   AUTHORED_PAGE,
   type AuthoredPage,
   authoredPage,
@@ -173,11 +172,20 @@ describe('authoredPage', () => {
     const page = (options: Answer) =>
       authoredPage(answer([{ number: 1 }], options), ACCOUNT, 'open', NO_FIELDS)
     expect(page({ viewer: 'lin' })).toBe('other-viewer')
-    expect(page({ hasNextPage: true })).toBe(null)
     expect(page({ hasNextPage: 'yes' })).toBe(null)
-    expect(page({ next: `GH_TOKEN=${MARK}` })).toBe(null)
-    expect(page({ next: 'a b' })).toBe(null)
-    expect(page({ next: '' })).toBe(null)
+    // A cursor it won't pass on ends the listing; the page's issues still show, never the cursor.
+    for (const next of [`GH_TOKEN=${MARK}`, 'a b', '', null]) {
+      const answered = page({ hasNextPage: true, next })
+      expect(
+        answered !== null &&
+          answered !== 'other-viewer' && [
+            answered.items.length,
+            answered.next,
+            answered.cursorRefused
+          ]
+      ).toEqual([1, null, true])
+      expect(JSON.stringify(answered)).not.toContain(MARK)
+    }
     expect(authoredPage('not json', ACCOUNT, 'open', NO_FIELDS)).toBe(null)
   })
 
@@ -225,6 +233,10 @@ describe('listings', () => {
     ])
     expect(continuable(session)).toBe(false)
     expect(listingView(session)).toMatchObject({ more: false, incomplete: true })
+    // A cursor it won't pass on ends it the same way, keeping what the page held.
+    const refused = listed([read(issues(1, 2), { total: 9, hasNextPage: true, next: 'a b' })])
+    expect(listingView(refused)).toMatchObject({ more: false, capped: false, incomplete: true })
+    expect(refused.items).toHaveLength(2)
   })
 
   it('ends after its pages even when they hold nothing it can show', () => {

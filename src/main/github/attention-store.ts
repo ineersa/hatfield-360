@@ -23,7 +23,7 @@ import { mapWithConcurrency } from '../../shared/limited-concurrency'
 import { isPlainObject } from '../../shared/plain-object'
 import { projectRepositories } from '../../shared/project-repositories'
 import { writeFileAtomic } from '../files/atomic-write'
-import { findGh, originOnGitHub, runGh } from '../git/review'
+import { findGh, originOnGitHub, runGh, SIGNED_OUT_EXIT } from '../git/review'
 import { featureBoundary, featureRun, ofThisRun } from '../settings/feature-context'
 import { worktreeStore } from '../git/worktree-store'
 import { PROJECTS_UNAVAILABLE } from '../tasks/task-project-store'
@@ -702,10 +702,15 @@ export async function readAuthoredIssues(request: unknown): Promise<AuthoredResu
   ])
   featureBoundary()
   if (!current()) return { status: 'stale' }
+  // gh exits 1 when GitHub answers with errors beside its data (a result in an organization the
+  // account can't read through this sign-in): what it did answer is read, the rest left out.
+  const page =
+    run.timedOut || run.stdout.trim() === ''
+      ? null
+      : authoredPage(run.stdout, account, state, fields)
   const answered = run.exitCode === 0 && !run.timedOut
-  const page = answered ? authoredPage(run.stdout, account, state, fields) : null
-  if (page === 'other-viewer') {
-    // GitHub answered for someone else: nothing read for this account stays.
+  if (page === 'other-viewer' || run.exitCode === SIGNED_OUT_EXIT) {
+    // GitHub answered for someone else, or gh was signed out: nothing read for this account stays.
     forgetAuthored(key)
     return { status: 'unavailable' }
   }
@@ -740,12 +745,15 @@ export async function readIssueDetails(request: unknown): Promise<IssueDetailsRe
   const own = authoredItem(account, key)
   // The listing it is one of: an answer arriving for an earlier listing of the same key is dropped.
   const listing = authored.get(accountKey(account))?.listing
-  const gh = await confirmedGh(account)
-  featureBoundary()
-  if (gh === null) {
-    forgetAuthored(accountKey(account))
+  // Access lost for an own issue drops the listing it was one of, not a newer one under way.
+  const lose = (): IssueDetailsResult => {
+    if (own !== undefined && authored.get(accountKey(account))?.listing === listing)
+      authored.delete(accountKey(account))
     return { status: 'unavailable' }
   }
+  const gh = await confirmedGh(account)
+  featureBoundary()
+  if (gh === null) return lose()
   const state = (await load()).get(accountKey(account))
   const listed = state === undefined ? undefined : listedItem(state, key)
   const ownNow = (): boolean =>
@@ -772,6 +780,7 @@ export async function readIssueDetails(request: unknown): Promise<IssueDetailsRe
   featureBoundary()
   // Created by me closed or listed again meanwhile: the answer belongs to no listing shown.
   if (item === own && !ownNow()) return { status: 'unavailable' }
+  if (item === own && run.exitCode === SIGNED_OUT_EXIT) return lose()
   if (run.exitCode !== 0 || run.timedOut) {
     const problem = problemOf(run)
     return {
@@ -784,11 +793,8 @@ export async function readIssueDetails(request: unknown): Promise<IssueDetailsRe
             : 'GitHub’s rate limit is used up.'
     }
   }
-  if (item === own && answeredLogin(run.stdout) !== account.login) {
-    // GitHub answered for someone else: the account's own listing goes with it.
-    forgetAuthored(accountKey(account))
-    return { status: 'unavailable' }
-  }
+  // GitHub answered for someone else: the account's own listing goes with it.
+  if (item === own && answeredLogin(run.stdout) !== account.login) return lose()
   const details = issueDetails(run.stdout, account)
   return details === null
     ? { status: 'failed', message: UNKNOWN_ANSWER }

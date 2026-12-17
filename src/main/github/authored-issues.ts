@@ -1,5 +1,6 @@
 import {
   AUTHORED_LIMIT,
+  AUTHORED_MAX_PAGES,
   type AuthoredIssue,
   type AuthoredListing,
   type AuthoredState,
@@ -54,6 +55,8 @@ export type AuthoredPage = {
   total: number
   next: string | null
   items: AuthoredIssue[]
+  /** GitHub said there is more, with a cursor this app won't pass on: paging ends here. */
+  cursorRefused: boolean
   /**
    * Results left out of this page: pull requests, issues GitHub wouldn't show here (null), by
    * another author or in the other state (its index lags), in a repository named like a credential
@@ -78,8 +81,8 @@ export function answeredLogin(json: string): string | null {
 /**
  * One page of {@link AUTHORED_QUERY}'s answer for `account`: only issues the account opened,
  * made safe before anything is cut, each once (names ignore case), with a link built from what was
- * verified. `other-viewer` when another login answered; null when it isn't an answer, its count or
- * paging can't be trusted, or a cursor isn't one this app passes on.
+ * verified. `other-viewer` when another login answered; null when it isn't an answer or its count
+ * or paging is malformed. A cursor this app won't pass on ends the listing, keeping the page.
  */
 export function authoredPage(
   json: string,
@@ -103,7 +106,7 @@ export function authoredPage(
   const { issueCount, pageInfo, nodes } = search
   if (!count(issueCount) || !isPlainObject(pageInfo) || !Array.isArray(nodes)) return null
   const { hasNextPage, endCursor } = pageInfo
-  if (typeof hasNextPage !== 'boolean' || (hasNextPage && !safeCursor(endCursor))) return null
+  if (typeof hasNextPage !== 'boolean') return null
   const items: AuthoredIssue[] = []
   const seen = new Set<string>()
   let skipped = 0
@@ -161,13 +164,11 @@ export function authoredPage(
   return {
     total: issueCount,
     next: hasNextPage && safeCursor(endCursor) ? endCursor : null,
+    cursorRefused: hasNextPage && !safeCursor(endCursor),
     items,
     skipped
   }
 }
-
-/** Pages read at most per listing, whatever they hold: Load more always ends. */
-export const AUTHORED_MAX_PAGES = Math.ceil(AUTHORED_LIMIT / AUTHORED_PAGE)
 
 /** An account's latest listing of its own issues, as main keeps it in memory. */
 export type AuthoredSession = {
@@ -182,8 +183,8 @@ export type AuthoredSession = {
   pages: number
   /** Results left out over every page read, repeats included. */
   skipped: number
-  /** GitHub gave a cursor already used: what follows it can't be told. */
-  repeated: boolean
+  /** GitHub gave a cursor already used, or one this app won't pass on: what follows can't be told. */
+  pagingStopped: boolean
   /** More issues were read than {@link AUTHORED_LIMIT}: those past it aren't kept. */
   overflow: boolean
   readAt: string
@@ -215,7 +216,7 @@ export function continuedListing(
     cursors: page.next === null || repeated ? cursors : [...cursors, page.next],
     pages: (before?.pages ?? 0) + 1,
     skipped: (before?.skipped ?? 0) + page.skipped + (page.items.length - fresh.length),
-    repeated: (before?.repeated ?? false) || repeated,
+    pagingStopped: (before?.pagingStopped ?? false) || repeated || page.cursorRefused,
     overflow: (before?.overflow ?? false) || all.length > AUTHORED_LIMIT,
     readAt
   }
@@ -244,7 +245,7 @@ export function listingView(session: AuthoredSession): AuthoredListing {
     capped,
     incomplete:
       session.skipped > 0 ||
-      session.repeated ||
+      session.pagingStopped ||
       (session.next === null && !capped && session.items.length !== session.total),
     skipped: session.skipped,
     readAt: session.readAt

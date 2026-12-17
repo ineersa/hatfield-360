@@ -330,6 +330,9 @@ export type AuthoredListing = {
 /** Rows Created by me reads at most, per account and state. */
 export const AUTHORED_LIMIT = 200
 
+/** Pages Created by me reads at most per listing, whatever they hold: Load more always ends. */
+export const AUTHORED_MAX_PAGES = 8
+
 /** GitHub's search answers at most this many results, whatever it counts. */
 export const SEARCH_CAP = 1000
 

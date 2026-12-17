@@ -15,6 +15,7 @@ import {
 import { type AuthoredEntry, authoredShown } from '../../../../shared/github-attention'
 import {
   AUTHORED_LIMIT,
+  AUTHORED_MAX_PAGES,
   type AuthoredIssue,
   type GitHubAccount,
   SEARCH_CAP
@@ -72,8 +73,9 @@ function ListingNotices({
       {listing?.capped ? (
         <Notice tone="info">
           <p>
-            Showing the {AUTHORED_LIMIT} most recently updated of your {listing.total} {things}
-            {who}; the rest are on GitHub.
+            Showing {listing.items.length} of your {listing.total} {things}
+            {who}, most recently updated first: at most {AUTHORED_LIMIT} are read here, in{' '}
+            {AUTHORED_MAX_PAGES} pages. The rest are on GitHub.
             {listing.total > SEARCH_CAP
               ? ` GitHub’s search reaches at most ${SEARCH_CAP.toLocaleString()} of them.`
               : ''}

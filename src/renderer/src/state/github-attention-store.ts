@@ -300,7 +300,13 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
                 'gh couldn’t confirm this account just now, so its issues were cleared. Refresh to read them again.'
             }
           : result.status === 'stale'
-            ? { ...current, reading: false }
+            ? more
+              ? { ...current, reading: false }
+              : {
+                  ...current,
+                  reading: false,
+                  problem: 'Reading your issues was interrupted. Refresh to read them again.'
+                }
             : { ...current, reading: false, problem: result.message }
     set((state) => ({
       authored: { ...state.authored, [id]: next },
@@ -336,7 +342,11 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       view,
       error: null,
       now: Date.now(),
-      scope: keptScope(scope, [...repositories, ...own]),
+      // Kept while Created by me reads again (its rows briefly gone); not past an account's loss.
+      scope:
+        authoredShows() && kept.length === Object.keys(authored).length
+          ? scope
+          : keptScope(scope, [...repositories, ...own]),
       scopeBefore: scopeBefore === null ? null : keptScope(scopeBefore, repositories),
       selected: has(selected) ? selected : null,
       expanded: has(expanded) ? expanded : null,
