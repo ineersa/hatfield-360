@@ -47,7 +47,7 @@ export function AgentAttention({
       </h3>
       <ul aria-label="Unresolved requests" className="max-h-36 overflow-y-auto px-2 pb-1">
         {waiting.map((session) => {
-          const { title, displayName, providerIdentity } = agentSessionIdentity(session)
+          const { title, displayName, providerIdentity, name } = agentSessionIdentity(session)
           const project =
             folders.find((folder) => folder.path === session.project)?.name ?? 'Other terminals'
           return (
@@ -68,7 +68,7 @@ export function AgentAttention({
                     </span>
                     <span className="type-tree-row flex min-w-0 items-center gap-1.5">
                       <AgentProviderIcon provider={session.provider} />
-                      <span className="truncate">{displayName}</span>
+                      <span className="truncate">{name}</span>
                     </span>
                   </button>
                 </TooltipTrigger>

@@ -71,7 +71,7 @@ class SettingsStore extends UserConfigFile<SettingsState, SettingsView> {
           item.provider === provider && item.root === sandbox.root && item.name === sandbox.name
       )
       if (!selected)
-        throw new Error('This sandbox is no longer configured. Check Settings → Agents.')
+        throw new Error('This sandbox is no longer configured. Check Settings → Sandboxes.')
       const { executable, args, env } = selected
       return { executable, args, env }
     }

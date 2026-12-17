@@ -681,13 +681,17 @@ test('a named sandbox is offered only in its own workspace root', async () => {
     await withApp(
       async (_app, page) => {
         await page.getByRole('button', { name: 'Settings', exact: true }).click()
+        await page
+          .getByRole('navigation', { name: 'Settings sections' })
+          .getByRole('button', { name: 'Sandboxes' })
+          .click()
         await page.getByRole('button', { name: 'Add Claude sandbox' }).click()
         await page
           .getByRole('combobox', { name: 'Project, repository or worktree' })
           .selectOption(project)
         await page.getByRole('textbox', { name: 'Sandbox name' }).fill('prod-loops')
         await page.getByRole('textbox', { name: 'Sandbox executable' }).fill('/bin/cat')
-        await page.getByRole('textbox', { name: 'Sandbox arguments (JSON array)' }).fill('["-u"]')
+        await page.getByRole('textbox', { name: 'Sandbox arguments (one per line)' }).fill('-u')
         await saveScreenshot(page, 'sandbox-settings')
         await page.getByRole('button', { name: 'Save sandbox' }).click()
         await expect(page.getByRole('button', { name: 'Edit prod-loops' })).toBeEnabled()
@@ -710,9 +714,7 @@ test('a named sandbox is offered only in its own workspace root', async () => {
         await expect(page.getByRole('menuitem', { name: 'Default', exact: true })).toBeVisible()
         await saveScreenshot(page, 'sandbox-menu')
         await page.getByRole('menuitem', { name: 'prod-loops' }).click()
-        await expect(
-          page.getByRole('button', { name: /Claude .*\[sandbox prod-loops\]/ })
-        ).toBeVisible()
+        await expect(page.getByRole('button', { name: /Claude .*\[prod-loops\]/ })).toBeVisible()
         await saveScreenshot(page, 'sandbox-launch')
       },
       { userDataDir }

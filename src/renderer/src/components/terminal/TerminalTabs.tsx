@@ -255,7 +255,7 @@ export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element
                       const relation = peerRelation(session, sessions)
                       return (
                         <div key={session.id}>
-                          {agentSessionIdentity(session).displayName}
+                          {agentSessionIdentity(session).name}
                           {state ? (
                             <span className="text-tooltip-muted-foreground">
                               {' · '}

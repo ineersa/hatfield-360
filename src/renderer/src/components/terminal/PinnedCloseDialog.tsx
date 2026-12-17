@@ -50,7 +50,7 @@ export function PinnedCloseDialog(): React.JSX.Element {
               >
                 <AgentProviderIcon provider={session.provider} className="size-4" />
                 <span className="min-w-0 flex-1 truncate">
-                  {agentSessionIdentity(session).displayName}
+                  {agentSessionIdentity(session).name}
                 </span>
                 {status ? (
                   <span className={cn('type-hint flex shrink-0 items-center gap-1', status.color)}>

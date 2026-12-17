@@ -432,7 +432,7 @@ test('agent sound choices and mute survive restart, and selected sounds preview 
   }
 })
 
-test('the Settings page jumps to its sections, keeps sizes whole and asks before Escape drops unsaved typing', async () => {
+test('Settings filters across sections and protects unsaved typing even when the form is hidden', async () => {
   const [userDataDir, cleanup] = await makeTempDir('settings-page')
   try {
     await withApp(
@@ -447,19 +447,41 @@ test('the Settings page jumps to its sections, keeps sizes whole and asks before
           .click()
         await expect(servers).toBeInViewport()
 
-        // A font size is a whole number, whatever is typed.
+        const nav = settings.getByRole('navigation', { name: 'Settings sections' })
+        await expect(
+          settings.getByRole('combobox', { name: 'App theme', exact: true })
+        ).toBeHidden()
+        await nav.getByRole('button', { name: 'Fonts' }).click()
         const size = settings.getByLabel('App font size', { exact: true })
         await size.fill('13.6')
         await size.press('Tab')
         await expect(size).toHaveValue('14')
 
-        // Escape with a form's typing unsaved asks first; Keep Editing keeps it.
+        await nav.getByRole('button', { name: 'Git', exact: true }).click()
         const rules = settings.getByRole('textbox', { name: /Your rules for commit messages/ })
         await rules.fill('Short subjects')
+        await page.keyboard.press('ControlOrMeta+f')
+        const search = settings.getByRole('searchbox', { name: 'Search settings' })
+        await expect(search).toBeFocused()
+        await search.fill('GPU terminal')
+        await expect(
+          settings.getByRole('checkbox', { name: 'Terminal GPU rendering' })
+        ).toBeVisible()
+        await expect(rules).toBeHidden()
+        await expect(size).toBeHidden()
+        await saveScreenshot(page, 'settings-search')
+        await search.fill('no-matching-setting')
+        await expect(settings.getByRole('status')).toContainText('No settings found')
+        await search.press('Escape')
+        await expect(search).toHaveValue('')
+        await expect(rules).toHaveValue('Short subjects')
+        await nav.getByRole('button', { name: 'Appearance' }).click()
+        await expect(rules).toBeHidden()
         await page.keyboard.press('Escape')
         const confirm = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })
         await confirm.getByRole('button', { name: 'Keep Editing' }).click()
         await expect(confirm).toHaveCount(0)
+        await nav.getByRole('button', { name: 'Git', exact: true }).click()
         await expect(rules).toHaveValue('Short subjects')
         await rules.press('Escape')
         await confirm.getByRole('button', { name: 'Discard' }).click()
