@@ -243,7 +243,12 @@ const uncertain = (message: string): Evidence => ({
  * couldn't see, read in full, or read in a form this app knows say nothing: all its issues may be
  * tasks.
  */
-function evidenceOf(repository: Record<string, unknown>, names: readonly string[]): Evidence {
+function evidenceOf(
+  repository: Record<string, unknown>,
+  names: readonly string[],
+  namesProblem: string | null
+): Evidence {
+  if (namesProblem !== null) return uncertain(namesProblem)
   const visible = repository['viewerCanSeeIssueFields']
   if (visible === false)
     return uncertain('The signed-in account can’t see this repository’s issue fields.')
@@ -327,11 +332,13 @@ function membership(values: unknown, evidence: Evidence): 'task' | 'uncertain' |
 export function issueWorkflow(
   repository: unknown,
   values: unknown,
-  names: readonly string[]
+  names: readonly string[],
+  /** Why its workflow field isn't known for sure, as for Incoming: every issue that may be a task is uncertain. */
+  namesProblem: string | null
 ): 'task' | 'uncertain' | 'none' {
   const read = kept(repository, { viewerCanSeeIssueFields: 'value', issueFields: FIELDS })
   if (!isPlainObject(read)) return 'uncertain'
-  return membership(kept(values, FIELD_VALUES), evidenceOf(read, names))
+  return membership(kept(values, FIELD_VALUES), evidenceOf(read, names, namesProblem))
 }
 
 /**
@@ -346,8 +353,10 @@ export function incomingIssues(input: {
   repository: string
   read: Record<string, unknown>
   carried: readonly unknown[]
-  /** The workflow fields named for it: pinned, and by the workspace's task workflow settings. */
+  /** The workflow fields named for it: by the workspace's task workflow settings, else as added to Tasks. */
   fields: readonly string[]
+  /** Why its workflow field isn't known for sure; null when it is (or it has none). */
+  fieldsProblem: string | null
   baselineAt: string
   /** False when its latest read failed: nothing shown was confirmed by it. */
   confirmed: boolean
@@ -356,7 +365,9 @@ export function incomingIssues(input: {
   const issues = connection(read['issues'])
   if (issues === null) return null
   const evidence =
-    issues.nodes.length === 0 && input.carried.length === 0 ? null : evidenceOf(read, input.fields)
+    issues.nodes.length === 0 && input.carried.length === 0
+      ? null
+      : evidenceOf(read, input.fields, input.fieldsProblem)
   const since = Date.parse(baselineAt) - RECENT_MS
   const items: IssueItem[] = []
   const seen = new Set<number>()

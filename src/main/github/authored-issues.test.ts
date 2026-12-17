@@ -10,6 +10,7 @@ import {
   continuedListing,
   listingView
 } from './authored-issues'
+import { classification } from './incoming-sources'
 
 const ACCOUNT = { host: 'github.com', login: 'ada' }
 const STAGES = ['TODO', 'IN-PROGRESS', 'CODE-REVIEW', 'DONE', 'CANCELLED']
@@ -19,7 +20,8 @@ const STATUS = {
   name: 'Workflow',
   options: STAGES.map((option) => ({ id: `F1-${option}`, name: option }))
 }
-const NO_FIELDS: ReadonlyMap<string, readonly string[]> = new Map()
+/** No workflow field named anywhere: Tasks' projects read, none for these repositories. */
+const NO_FIELDS = (repository: string) => classification(repository, new Map(), new Map())
 // A harmless marker standing in for a credential's value: it must never survive.
 const MARK = 'SENTINEL'
 
@@ -121,7 +123,8 @@ describe('authoredPage', () => {
       ]),
       ACCOUNT,
       'open',
-      new Map([['acme/widgets', ['Workflow']]])
+      (repository) =>
+        classification(repository, new Map([['acme/widgets', ['Workflow']]]), new Map())
     )
     expect(
       page !== null && page !== 'other-viewer'
@@ -133,6 +136,24 @@ describe('authoredPage', () => {
       [3, 'uncertain'],
       [4, 'uncertain']
     ])
+    // Its field not known for sure (workspace settings disagree, Tasks unreadable): never ordinary.
+    for (const unknown of [
+      (repository: string) =>
+        classification(repository, new Map([['acme/widgets', ['Workflow', 'Stage']]]), new Map()),
+      (repository: string) => classification(repository, new Map(), null)
+    ]) {
+      const doubtful = authoredPage(
+        answer([{ number: 2, fields: [STATUS] }]),
+        ACCOUNT,
+        'open',
+        unknown
+      )
+      expect(
+        doubtful !== null && doubtful !== 'other-viewer'
+          ? doubtful.items.map((item) => item.workflow)
+          : doubtful
+      ).toEqual(['uncertain'])
+    }
   })
 
   it('makes titles and excerpts safe whole before cutting them', () => {

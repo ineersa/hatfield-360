@@ -150,20 +150,19 @@ export type WorkflowEvidence =
   | { kind: 'none' }
   /**
    * No field is named for it, but these hold the workflow's stages: issues with a value in them may
-   * be tasks and are uncertain until the repository is pinned with the field's name.
+   * be tasks and are uncertain until a workspace project or Tasks names its workflow field.
    */
   | { kind: 'unmapped'; names: string[] }
   /** Its issues may be tasks: they are shown apart, with why. */
   | { kind: 'uncertain'; message: string }
 
-/** A repository whose new issues the queue lists: one the account owns, or one pinned. */
+/** A repository whose new issues the queue lists: one the account owns, or one it tracks besides. */
 export type IncomingRepository = {
   /** `owner/repo`, on the account's host. */
   repository: string
   owned: boolean
-  pinned: boolean
-  /** The workflow field named for it when pinned; null for none. */
-  pinnedField: string | null
+  /** Tracked by the user's choice, owned or not. */
+  tracked: boolean
   /** When its issues were last read; null before the first time. */
   readAt: string | null
   /** Its first read: issues opened since are new. */
@@ -174,7 +173,7 @@ export type IncomingRepository = {
   partial: boolean
   /** Why its latest read failed, in the app's words; what was read before stays, unconfirmed. */
   problem: string | null
-  /** Archived, or with issues off: not read for incoming issues, though pinned. */
+  /** Archived, or with issues off: not read for incoming issues, though tracked. */
   excluded: 'archived' | 'issues-off' | null
 }
 
@@ -195,6 +194,8 @@ export type IncomingOverview = {
   owned: OwnedRepository[]
   /** How many repositories the account owns; more than `owned.length` when discovery stopped short. */
   ownedTotal: number
+  /** Tracking stopped by the user, on this machine: nothing of these is read, owned or not. */
+  stopped: string[]
   repositories: IncomingRepository[]
 }
 
@@ -258,19 +259,22 @@ export type TriageResult =
    */
   | { status: 'unavailable' }
 
-type PinRequest = {
+/**
+ * Track a typed repository, Stop tracking one read now, or Restore one stopped: on this machine
+ * only. Nothing is asked of GitHub, and Tasks' projects never change.
+ */
+export type TrackingRequest = {
   account: GitHubAccount
   /** `owner/repo` on the account's host. */
   repository: string
-  /** The exact name of its workflow field, to tell its tasks apart; null for none. */
-  field: string | null
+  change: 'track' | 'stop' | 'restore'
 }
 
-type UnpinRequest = { account: GitHubAccount; repository: string }
-
-export type PinResult =
+export type TrackingResult =
   | { status: 'done' }
+  /** Refused, in the app's words: nothing changed. */
   | { status: 'invalid'; message: string }
+  /** gh doesn't confirm the account now: nothing changed. */
   | { status: 'unavailable' }
 
 export type IssueDetailsResult =
@@ -355,8 +359,7 @@ export const GITHUB_ATTENTION_CHANNELS = {
   read: 'github-attention:read',
   refresh: 'github-attention:refresh',
   triage: 'github-attention:triage',
-  pin: 'github-attention:pin',
-  unpin: 'github-attention:unpin',
+  tracking: 'github-attention:tracking',
   issueDetails: 'github-attention:issue-details',
   authoredIssues: 'github-attention:authored-issues',
   forgetAuthored: 'github-attention:forget-authored'
@@ -369,9 +372,8 @@ export type GitHubAttentionApi = {
   refreshAttention: () => Promise<AttentionView>
   /** Sets an item aside or brings it back, on this machine only; returns the account's triage. */
   triageAttention: (request: TriageRequest) => Promise<TriageResult>
-  /** Tracks a repository's new issues for the account, on this machine only; nothing is asked of GitHub. */
-  pinRepository: (request: PinRequest) => Promise<PinResult>
-  unpinRepository: (request: UnpinRequest) => Promise<PinResult>
+  /** Tracks a repository for the account, stops or restores it; on this machine only. */
+  changeTracking: (request: TrackingRequest) => Promise<TrackingResult>
   /**
    * Lists the account's own issues, or continues its latest listing; read from GitHub each time
    * and kept in main's memory only, never with the queue.

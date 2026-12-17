@@ -39,6 +39,20 @@ const store = taskProjectStore(() => app.getPath('userData'))
  */
 export const taskProjectsMigrated = (): Promise<void> => store.migrated()
 
+/**
+ * The workflow field of each project added to Tasks for the account, by `owner/repo` in lower case:
+ * read-only, on this machine, for the GitHub view to tell tasks from issues. Main-only: nothing is
+ * asked of gh or GitHub, and no project is added, changed or removed. Rejects, saying only
+ * {@link PROJECTS_UNAVAILABLE}, when they can't be read.
+ */
+export async function taskProjectFields(account: GitHubAccount): Promise<Map<string, string>> {
+  await store.migrated()
+  const projects = await store.projects(account)
+  return new Map(
+    projects.map((project) => [`${project.owner}/${project.repo}`.toLowerCase(), project.field])
+  )
+}
+
 /** The projects added for the accounts gh confirms now; none, saying why, when they can't be read. */
 export async function addedTaskSources(): Promise<Pick<SourcesNow, 'added' | 'addedProblem'>> {
   try {

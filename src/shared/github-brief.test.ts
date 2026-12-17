@@ -83,6 +83,7 @@ const source = (
     problem: null,
     owned: [],
     ownedTotal: 0,
+    stopped: [],
     repositories: []
   },
   ...changes

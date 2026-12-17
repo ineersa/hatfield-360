@@ -1,4 +1,4 @@
-import { ExternalLink, Inbox, MoreHorizontal, PanelTop, ShieldAlert } from 'lucide-react'
+import { ExternalLink, Inbox, MoreHorizontal, PanelTop, Settings2, ShieldAlert } from 'lucide-react'
 import { type ReactNode, useRef } from 'react'
 import { useAfterMenu } from '@/components/tree/use-after-menu'
 import { Button } from '@/components/ui/button'
@@ -60,6 +60,17 @@ function showInAttention(row: OverviewRow): void {
   useGitHubAttentionStore.setState({ focus: { key: null } })
 }
 
+/**
+ * Manage repositories over this destination, for the row's account (one this listing verified)
+ * with its name searched: tracking it, or stopping it after the usual confirmation. Back returns
+ * focus to what opened it.
+ */
+function manageTracking(row: OverviewRow): void {
+  useGitHubAttentionStore
+    .getState()
+    .setManaging(true, { account: row.account, repository: row.repository })
+}
+
 const ICON = 'size-4'
 
 /**
@@ -103,6 +114,12 @@ export function repositoryActions(
           run: () => showAlerts(row, alerts),
           movesFocus: true
         },
+    {
+      label: 'Manage tracking',
+      icon: <Settings2 className={ICON} aria-hidden />,
+      run: () => manageTracking(row),
+      movesFocus: true
+    },
     url === null
       ? null
       : {

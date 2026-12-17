@@ -18,7 +18,8 @@ import type {
   AuthoredState,
   GitHubAccount,
   IssueDetailsResult,
-  PinResult,
+  TrackingRequest,
+  TrackingResult,
   TriageAction
 } from '../../../shared/github-attention-api'
 import type { RepositoryHealthView } from '../../../shared/repository-health-api'
@@ -60,6 +61,16 @@ type GitHubAttentionState = {
   /** Why the last Reviewed, Snooze or Undo didn't happen. */
   notice: string | null
   destination: GitHubDestination
+  /**
+   * Manage repositories shows in the main area, over the destination, which Back shows again as it
+   * was: not a destination of its own. Ends with the view.
+   */
+  managing: boolean
+  /**
+   * The repository Manage repositories was opened for, from its row: its account is chosen and its
+   * name searched, when gh still confirms that account. Nothing is changed for it unasked.
+   */
+  manageTarget: { account: GitHubAccount; repository: string } | null
   /** Shared by both destinations; the filter, search and selection are Attention's own. */
   scope: QueueScope
   filter: ItemFilter
@@ -125,13 +136,17 @@ type GitHubAttentionState = {
   focused: (key: string | null) => void
   /** Reads an issue's whole body and comments, once per opening. */
   readDetails: (account: GitHubAccount, key: string) => Promise<void>
-  /** Tracks a repository for the account, or stops; refreshes when it did. */
-  pin: (
+  /**
+   * Tracks a repository for the account, stops or restores it, then reads main's view again; null
+   * when the view closed meanwhile.
+   */
+  changeTracking: (
     account: GitHubAccount,
     repository: string,
-    field: string | null,
-    pinned: boolean
-  ) => Promise<PinResult | null>
+    change: TrackingRequest['change']
+  ) => Promise<TrackingResult | null>
+  /** Opens Manage repositories, or leaves it; `target` names the repository it is opened for. */
+  setManaging: (managing: boolean, target?: { account: GitHubAccount; repository: string }) => void
   tick: (now: number) => void
   setDestination: (destination: GitHubDestination) => void
   setScope: (scope: QueueScope) => void
@@ -171,15 +186,16 @@ export const showsAuthored = (
 
 /**
  * What Attention's Refresh does now, said the same in the header and the side panel: Created by
- * me's is busy from asking gh for the accounts until every listing it starts has answered.
+ * me's is busy from asking gh for the accounts until every listing it starts has answered. Under
+ * Manage repositories it reads what tracking is about, never the user's own issues.
  */
 export function attentionRefresh(
   state: Pick<
     GitHubAttentionState,
-    'filter' | 'security' | 'issues' | 'refreshing' | 'authoredChecking' | 'authored'
+    'filter' | 'security' | 'issues' | 'refreshing' | 'authoredChecking' | 'authored' | 'managing'
   >
 ): { busy: boolean; status: string; tip: string } {
-  if (!showsAuthored(state))
+  if (!showsAuthored(state) || state.managing)
     return {
       busy: state.refreshing,
       status: 'Reading GitHub…',
@@ -194,6 +210,18 @@ export function attentionRefresh(
 
 /** Each opening of the view; an answer for an earlier one is dropped. */
 let session = 0
+
+type TrackingForget = (account: GitHubAccount, repository: string) => void
+/** What the health and alert stores forget of a repository whose tracking main changed. */
+const trackingForgets: TrackingForget[] = []
+
+/**
+ * Has a store forget what it shows of a repository, and answers asked for before, as soon as main
+ * answers a tracking change of it: main forgot it then, done or not.
+ */
+export function onTrackingAnswered(forget: TrackingForget): void {
+  trackingForgets.push(forget)
+}
 /** The last view {@link GitHubAttentionState.reconcile} made, so the same change reads main once. */
 let reconciled: string | null = null
 
@@ -387,7 +415,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
   /** Applies a view, dropping a repository filter, selection or undo it no longer has. */
   const apply = (view: AttentionView): void => {
     const sources = view.status === 'ready' ? view.sources : []
-    const { scope, selected, expanded, undo, authored } = get()
+    const { scope, selected, expanded, undo, authored, manageTarget } = get()
     // An account gh no longer confirms takes its own issues with it, and their search.
     const kept = Object.entries(authored).filter(([, each]) =>
       sources.some((source) => sameAccount(source.account, each.account))
@@ -423,6 +451,12 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       authoredQuery: privacy.query,
       selected: has(selected) ? selected : null,
       expanded: has(expanded) ? expanded : null,
+      // The repository Manage was opened for goes with its account: a returning one isn't told it.
+      manageTarget:
+        manageTarget !== null &&
+        sources.some((source) => sameAccount(source.account, manageTarget.account))
+          ? manageTarget
+          : null,
       undo:
         undo !== null && sources.some((source) => sameAccount(source.account, undo.account))
           ? undo
@@ -433,7 +467,8 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       generation: get().generation + 1,
       authored: Object.fromEntries(kept)
     })
-    if (authoredShows())
+    // Not under Manage repositories: Back lists them (see setManaging).
+    if (authoredShows() && !get().managing)
       for (const { account } of sources)
         if (get().authored[accountId(account)] === undefined) void readAuthored(account, false)
   }
@@ -468,6 +503,8 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     error: null,
     notice: null,
     destination: 'attention',
+    managing: false,
+    manageTarget: null,
     scope: { kind: 'all' },
     filter: 'all',
     security: false,
@@ -520,6 +557,8 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
         undo: null,
         focus: null,
         details: {},
+        managing: false,
+        manageTarget: null,
         generation: get().generation + 1
       })
     },
@@ -640,27 +679,41 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       )
         void readAuthored(account, false)
     },
-    pin: async (account, repository, field, pinned) => {
+    changeTracking: async (account, repository, change) => {
       const opened = session
-      let result: PinResult
+      let result: TrackingResult
       try {
-        result = await (pinned
-          ? window.desktop.pinRepository({ account, repository, field })
-          : window.desktop.unpinRepository({ account, repository }))
+        result = await window.desktop.changeTracking({ account, repository, change })
       } catch {
-        result = { status: 'invalid', message: 'The repository couldn’t be changed.' }
+        result = { status: 'invalid', message: 'Tracking couldn’t be changed.' }
       }
+      for (const forget of trackingForgets) forget(account, repository)
       if (opened !== session) return null
-      if (result.status === 'done') {
-        // An unpinned repository's issues are gone from what main keeps: show that before reading.
-        await request(() => window.desktop.readAttention())
-        if (opened === session) void get().refresh()
-      }
+      // Main's view says what is tracked now, done or not: a stopped repository's issues are gone.
+      await request(() => window.desktop.readAttention())
+      if (opened !== session) return null
+      // One tracked again is read, as the user asked for it; it shows unread until then.
+      if (result.status === 'done' && change !== 'stop') void get().refresh()
       return result
     },
+    setManaging: (managing, target) => {
+      set({ managing, manageTarget: managing ? (target ?? null) : null })
+      // Back to Created by me: an account confirmed meanwhile is listed, nothing else read again.
+      const { view } = get()
+      if (!managing && authoredShows() && view?.status === 'ready')
+        for (const { account } of view.sources)
+          if (get().authored[accountId(account)] === undefined) void readAuthored(account, false)
+    },
     tick: (now) => set({ now }),
-    setDestination: (destination) => set({ ...leftAuthored(), destination, securityQuery: '' }),
-    setScope: (scope) => set({ scope }),
+    setDestination: (destination) =>
+      set({
+        ...leftAuthored(),
+        destination,
+        managing: false,
+        manageTarget: null,
+        securityQuery: ''
+      }),
+    setScope: (scope) => set({ scope, managing: false, manageTarget: null }),
     setFilter: (filter) =>
       set({
         ...(filter === 'issues' && get().filter === 'issues' ? {} : leftAuthored()),

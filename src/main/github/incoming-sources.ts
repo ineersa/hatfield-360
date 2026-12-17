@@ -8,7 +8,9 @@ import type {
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { type GhRun, runGh, SIGNED_OUT_EXIT } from '../git/review'
-import { githubText, safeRepository } from './github-text'
+import { instant } from './authored-issues'
+import { credentialFreeText, safeRepository } from './github-text'
+import { isStopped, trackedRepositories, type Tracking } from './repository-tracking'
 import {
   carriedOver,
   incomingIssues,
@@ -21,12 +23,6 @@ import {
   ownedPage,
   storedRepository
 } from './incoming-issues'
-
-/** A repository the user tracks for an account, on that account's host; `field` names its workflow field. */
-export type Pin = { repository: string; field: string | null }
-
-/** At most this many repositories are pinned per account. */
-export const PIN_LIMIT = 50
 
 /** What was last read of a tracked repository's issues. */
 type RepositoryState = {
@@ -42,6 +38,8 @@ type RepositoryState = {
   carried: unknown[]
   /** The workflow field names it was read with. */
   fields: string[]
+  /** Why its tasks can't be told from its issues (its workflow field isn't known for sure); null when they can. */
+  fieldsProblem: string | null
   /** Why what is shown of it wasn't confirmed by the latest read; null when it was. */
   problem: string | null
   /** Archived, or with issues off: nothing of it is read or shown. */
@@ -69,31 +67,8 @@ export const NO_INCOMING: IncomingState = {
 
 const text = (value: unknown): value is string => typeof value === 'string'
 const names = (value: unknown): value is string[] => Array.isArray(value) && value.every(text)
-
-/** Why a pin can't be kept, or null: a name GitHub could have, nothing shaped like a credential. */
-export function pinProblem(repository: unknown, field: unknown): string | null {
-  if (!safeRepository(repository))
-    return text(repository) && githubText(repository) !== repository
-      ? 'That repository name looks like a credential.'
-      : 'Name the repository as owner/repo.'
-  if (field === null) return null
-  if (!text(field) || field.trim() !== field || field === '' || field.length > 256)
-    return 'Name the workflow field exactly, or leave it empty.'
-  if (githubText(field) !== field) return 'That field name looks like a credential.'
-  return null
-}
-
-/** Saved pins, the damaged ones dropped. */
-export function pinsOf(value: unknown): Pin[] {
-  if (!Array.isArray(value)) return []
-  return value.flatMap((each) => {
-    if (!isPlainObject(each)) return []
-    const { repository, field } = each
-    return text(repository) && pinProblem(repository, field ?? null) === null
-      ? [{ repository, field: text(field) ? field : null }]
-      : []
-  })
-}
+/** A time as kept: only an instant as GitHub and this app write them. */
+const time = (value: unknown): value is string => instant(value) !== null
 
 function ownedOf(value: unknown): OwnedRepository | null {
   if (!isPlainObject(value)) return null
@@ -113,14 +88,29 @@ function carriedNodes(carried: unknown[]): unknown[] {
 
 const EXCLUSIONS = ['archived', 'issues-off'] as const
 
+const CONFLICTING = 'Workspace projects name different workflow fields for it.'
+const PROJECTS_UNREADABLE =
+  'Projects added to Tasks couldn’t be read, so its workflow field isn’t known.'
+/** For a saved reason or field name that isn't one this app wrote: never read as ordinary. */
+const FIELDS_UNKNOWN = 'Its workflow field isn’t known for sure.'
+const FIELDS_PROBLEMS = [CONFLICTING, PROJECTS_UNREADABLE, FIELDS_UNKNOWN] as const
+
 function repositoryStateOf(value: unknown): RepositoryState | null {
   if (!isPlainObject(value)) return null
   const { repository, owned, baselineAt, readAt, read, carried, fields, problem } = value
   if (!safeRepository(repository) || typeof owned !== 'boolean') return null
-  if (!text(baselineAt) || Number.isNaN(Date.parse(baselineAt))) return null
-  if ((readAt !== null && !text(readAt)) || (problem !== null && !text(problem))) return null
+  // Times only as written: anything else is damage, and the entry goes.
+  if (!time(baselineAt) || (readAt !== null && !time(readAt))) return null
+  if (problem !== null && !text(problem)) return null
   if (!Array.isArray(carried) || !names(fields)) return null
   const excluded = EXCLUSIONS.find((each) => each === value['excluded']) ?? null
+  // Only the app's own reasons are kept; a field name holding a credential is never reused.
+  const saved = value['fieldsProblem']
+  const fieldsProblem =
+    fields.some((field) => credentialFreeText(field) !== field) ||
+    (saved !== undefined && saved !== null && !FIELDS_PROBLEMS.some((each) => each === saved))
+      ? FIELDS_UNKNOWN
+      : (FIELDS_PROBLEMS.find((each) => each === saved) ?? null)
   // Read back through the kept fields again: nothing else of the file reaches the queue.
   const stored = read === null || excluded !== null ? null : storedRepository(read)
   return {
@@ -130,8 +120,10 @@ function repositoryStateOf(value: unknown): RepositoryState | null {
     readAt: stored === null && excluded === null ? null : readAt,
     read: stored,
     carried: excluded === null ? carriedNodes(carried) : [],
-    fields,
-    problem: problem === null ? null : githubText(problem),
+    fields: fieldsProblem === FIELDS_UNKNOWN ? [] : fields,
+    // Saved before it was kept (absent): nothing then was told apart without a field.
+    fieldsProblem,
+    problem: problem === null ? null : credentialFreeText(problem),
     excluded
   }
 }
@@ -140,18 +132,19 @@ export function problemValue(value: unknown): AttentionProblem | null {
   if (!isPlainObject(value)) return null
   const { kind, message } = value
   if (kind === 'rate-limited' || kind === 'offline') return { kind }
-  return kind === 'failed' && text(message) ? { kind, message: githubText(message) } : null
+  return kind === 'failed' && text(message) ? { kind, message: credentialFreeText(message) } : null
 }
 
 /** Saved incoming state; a damaged part is dropped, the whole when it isn't one. */
 export function incomingStateOf(value: unknown): IncomingState {
   if (!isPlainObject(value)) return NO_INCOMING
   const { syncedAt, owned, ownedTotal, repositories } = value
-  if ((syncedAt !== null && !text(syncedAt)) || !Array.isArray(owned)) return NO_INCOMING
+  if (!Array.isArray(owned)) return NO_INCOMING
   if (typeof ownedTotal !== 'number' || !isPlainObject(repositories)) return NO_INCOMING
   const kept = owned.map(ownedOf)
   return {
-    syncedAt,
+    // A sync time not written as one says it wasn't read: what was read of each repository stays.
+    syncedAt: time(syncedAt) ? syncedAt : null,
     problem: problemValue(value['problem']),
     owned: kept.filter((each) => each !== null),
     // A repository dropped as damaged was still counted: discovery reads as incomplete.
@@ -190,7 +183,32 @@ const baselineOf = (before: RepositoryState | undefined, now: string): string =>
   before?.read === null || before === undefined ? now : before.baselineAt
 
 /** A tracked repository to read: `owned` as discovery found it, `fields` its workflow field names. */
-type Tracked = { repository: string; owned: boolean; fields: string[] }
+type Tracked = { repository: string; owned: boolean } & Classification
+
+/**
+ * How a repository's tasks are told from its issues: the workflow field names to read it with, or
+ * why that isn't known for sure, which makes every issue of it that may be a task uncertain.
+ */
+export type Classification = { fields: string[]; fieldsProblem: string | null }
+
+/**
+ * The repository's workflow field: the one its workspace projects' settings name, else the one it
+ * was added to Tasks with for this account. Settings naming different fields, or Tasks' projects
+ * unreadable (`projects` null), leave it unknown: never one picked over another.
+ */
+export function classification(
+  repository: string,
+  workspace: ReadonlyMap<string, readonly string[]>,
+  projects: ReadonlyMap<string, string> | null
+): Classification {
+  const key = repository.toLowerCase()
+  const named = workspace.get(key) ?? []
+  if (named.length > 1) return { fields: [], fieldsProblem: CONFLICTING }
+  if (named.length === 1) return { fields: [...named], fieldsProblem: null }
+  if (projects === null) return { fields: [], fieldsProblem: PROJECTS_UNREADABLE }
+  const field = projects.get(key)
+  return { fields: field === undefined ? [] : [field], fieldsProblem: null }
+}
 
 const NOT_REACHED =
   'The latest read of your repositories stopped short of it: what is shown was read before.'
@@ -211,45 +229,41 @@ const excludedState = (
   read: null,
   carried: [],
   fields: entry.fields,
+  fieldsProblem: entry.fieldsProblem,
   problem: null,
   excluded
 })
 
 /**
- * What a refresh reads, from what discovery found (`owned`, of `total`), the pins and what was read
- * before: repositories it settles without asking GitHub (archived or issues off; a confirmed zero
- * open issues; owned ones a discovery stopping short didn't reach, kept unconfirmed), and those to
- * read. A pin is read whatever discovery reached, unless discovery found it archived or issues off.
+ * What a refresh reads, from what discovery found (`owned`, of `total`), the tracking and what was
+ * read before: repositories it settles without asking GitHub (archived or issues off; a confirmed
+ * zero open issues; owned ones a discovery stopping short didn't reach, kept unconfirmed), and those
+ * to read. A tracked one is read whatever discovery reached, unless discovery found it archived or
+ * issues off. Nothing stopped is read or kept.
  */
 export function incomingPlan(input: {
   owned: readonly OwnedRepository[]
   total: number
   previous: IncomingState
-  pins: readonly Pin[]
-  /** The workflow field the workspace's settings name for `owner/repo` in lower case. */
-  workspaceFields: ReadonlyMap<string, string>
+  tracking: Tracking
+  classify: (repository: string) => Classification
   now: string
 }): { repositories: Record<string, RepositoryState>; toRead: Tracked[] } {
-  const { owned, previous, pins, workspaceFields, now } = input
-  const pinned = new Map(pins.map((pin) => [pin.repository.toLowerCase(), pin]))
+  const { owned, previous, tracking, classify, now } = input
+  const explicit = new Set(tracking.tracked.map((name) => name.toLowerCase()))
   const discovered = new Set(owned.map((each) => each.repository.toLowerCase()))
   const complete = owned.length >= input.total
-  const fieldsFor = (name: string): string[] => {
-    const named = [
-      pinned.get(name.toLowerCase())?.field ?? null,
-      workspaceFields.get(name.toLowerCase()) ?? null
-    ]
-    return [...new Set(named.filter((each) => each !== null))]
-  }
   const repositories: Record<string, RepositoryState> = {}
   const toRead: Tracked[] = []
+  const tracked = trackedRepositories(owned, tracking)
   for (const each of owned) {
     const key = each.repository.toLowerCase()
-    const entry = { repository: each.repository, owned: true, fields: fieldsFor(each.repository) }
+    if (isStopped(tracking, each.repository)) continue
+    const entry = { repository: each.repository, owned: true, ...classify(each.repository) }
     const before = previous.repositories[key]
     if (each.archived || !each.issuesEnabled) {
-      // Listed only while pinned, so its pin can be seen and taken off.
-      if (pinned.has(key))
+      // Listed only while tracked besides, so that can be seen and stopped.
+      if (explicit.has(key))
         repositories[key] = excludedState(
           entry,
           before,
@@ -271,23 +285,30 @@ export function incomingPlan(input: {
       read: NO_ISSUES,
       carried: [],
       fields: entry.fields,
+      fieldsProblem: entry.fieldsProblem,
       problem: null,
       excluded: null
     }
   }
-  for (const [key, pin] of pinned) {
-    if (discovered.has(key)) continue
+  for (const { repository, reason } of tracked) {
+    const key = repository.toLowerCase()
+    if (reason !== 'tracked' || discovered.has(key)) continue
     const before = previous.repositories[key]
     toRead.push({
-      repository: pin.repository,
+      repository,
       owned: !complete && before?.owned === true,
-      fields: fieldsFor(pin.repository)
+      ...classify(repository)
     })
   }
   // Owned repositories a discovery stopping short didn't reach keep what was read, unconfirmed.
   if (!complete)
     for (const [key, state] of Object.entries(previous.repositories))
-      if (state.owned && !discovered.has(key) && !pinned.has(key))
+      if (
+        state.owned &&
+        !discovered.has(key) &&
+        !explicit.has(key) &&
+        !isStopped(tracking, state.repository)
+      )
         repositories[key] = { ...state, problem: NOT_REACHED }
   return { repositories, toRead }
 }
@@ -315,6 +336,7 @@ export function repositoryRead(input: {
     read: before?.read ?? null,
     carried: before?.carried ?? [],
     fields: before?.fields ?? entry.fields,
+    fieldsProblem: before?.fieldsProblem ?? entry.fieldsProblem,
     problem,
     excluded: before?.excluded ?? null
   })
@@ -335,6 +357,7 @@ export function repositoryRead(input: {
     read,
     carried: [],
     fields: entry.fields,
+    fieldsProblem: entry.fieldsProblem,
     baselineAt,
     confirmed: true
   })
@@ -347,6 +370,7 @@ export function repositoryRead(input: {
     read,
     carried: carriedOver(before?.read ?? null, before?.carried ?? [], read, issues.partial),
     fields: entry.fields,
+    fieldsProblem: entry.fieldsProblem,
     problem: null,
     excluded: null
   }
@@ -354,7 +378,7 @@ export function repositoryRead(input: {
 
 /**
  * Reads the account's incoming issues: the repositories it owns (forks with issues on included,
- * archived ones and those without issues left out) and those pinned, in batches of
+ * archived ones and those without issues left out) and those it tracks besides, none it stopped, in batches of
  * {@link ISSUE_BATCH} (see {@link incomingPlan}). A repository whose read fails keeps what was read
  * before, flagged.
  */
@@ -363,9 +387,11 @@ export async function refreshIncoming(
   cwd: string,
   account: GitHubAccount,
   previous: IncomingState,
-  pins: readonly Pin[],
-  workspaceFields: ReadonlyMap<string, string>,
-  now: string
+  tracking: Tracking,
+  classify: (repository: string) => Classification,
+  now: string,
+  /** Asked before each request: GitHub isn't asked about one whose tracking changed meanwhile. */
+  stillTracked: (repository: string) => boolean = () => true
 ): Promise<IncomingState | { failed: AttentionProblem }> {
   const owned: OwnedRepository[] = []
   let total = 0
@@ -393,12 +419,15 @@ export async function refreshIncoming(
     owned,
     total,
     previous,
-    pins,
-    workspaceFields,
+    tracking,
+    classify,
     now
   })
   for (let start = 0; start < toRead.length; start += ISSUE_BATCH) {
-    const batch = toRead.slice(start, start + ISSUE_BATCH)
+    const batch = toRead
+      .slice(start, start + ISSUE_BATCH)
+      .filter((each) => stillTracked(each.repository))
+    if (batch.length === 0) continue
     const run = await runGh(gh, cwd, [
       'api',
       'graphql',
@@ -438,13 +467,23 @@ export async function refreshIncoming(
 }
 
 /**
- * The state with a repository unpinned: one tracked only for its pin (not owned, or archived or
- * with issues off) goes at once, whatever a read under way or failing says.
+ * The repositories the account owns as far as is known: those discovery listed, then those a
+ * discovery stopping short didn't reach whose earlier read is kept and shown. Both are tracked as
+ * owned, so both can be stopped, and every read takes the same list.
  */
-export function withoutPin(state: IncomingState, repository: string): IncomingState {
+export function ownedKnown(state: IncomingState): Pick<OwnedRepository, 'repository'>[] {
+  const listed = new Set(state.owned.map((each) => each.repository.toLowerCase()))
+  // Only its name is known for sure: discovery's other facts about it aren't made up.
+  const kept = Object.entries(state.repositories).flatMap(([key, each]) =>
+    each.owned && !listed.has(key) ? [{ repository: each.repository }] : []
+  )
+  return [...state.owned.map(({ repository }) => ({ repository })), ...kept]
+}
+
+/** The state without what was read of a repository: one stopped goes at once, read or not. */
+export function withoutRepository(state: IncomingState, repository: string): IncomingState {
   const key = repository.toLowerCase()
-  const each = state.repositories[key]
-  if (each === undefined || (each.owned && each.excluded === null)) return state
+  if (state.repositories[key] === undefined) return state
   const { [key]: _gone, ...repositories } = state.repositories
   return { ...state, repositories }
 }
@@ -466,6 +505,7 @@ export function incomingComplete(state: IncomingState, account: GitHubAccount): 
             read: each.read,
             carried: each.carried,
             fields: each.fields,
+            fieldsProblem: each.fieldsProblem,
             baselineAt: each.baselineAt,
             confirmed: true
           })?.partial === false)
@@ -474,19 +514,22 @@ export function incomingComplete(state: IncomingState, account: GitHubAccount): 
 }
 
 /**
- * The account's incoming issues and what they were read from. When the latest read failed as a
- * whole, or failed for a repository, what is listed of it isn't confirmed.
+ * The account's incoming issues and what they were read from, of the repositories it tracks now.
+ * When the latest read failed as a whole, or failed for a repository, what is listed of it isn't
+ * confirmed. One tracked and not read yet is listed unread: never as clear.
  */
 export function incomingView(
   account: GitHubAccount,
   state: IncomingState,
-  pins: readonly Pin[]
+  tracking: Tracking
 ): { items: IssueItem[]; overview: IncomingOverview } {
   const { problem } = state
   const items: IssueItem[] = []
   const repositories: IncomingRepository[] = []
-  const pinned = new Map(pins.map((pin) => [pin.repository.toLowerCase(), pin]))
+  const explicit = new Set(tracking.tracked.map((name) => name.toLowerCase()))
   for (const [key, each] of Object.entries(state.repositories)) {
+    // Stopped, or neither owned nor tracked any more: nothing of it shows, whatever was kept.
+    if (isStopped(tracking, each.repository) || (!each.owned && !explicit.has(key))) continue
     const read =
       each.read === null || each.excluded !== null
         ? null
@@ -496,6 +539,7 @@ export function incomingView(
             read: each.read,
             carried: each.carried,
             fields: each.fields,
+            fieldsProblem: each.fieldsProblem,
             baselineAt: each.baselineAt,
             confirmed: each.problem === null && problem === null
           })
@@ -503,8 +547,7 @@ export function incomingView(
     repositories.push({
       repository: each.repository,
       owned: each.owned,
-      pinned: pinned.has(key),
-      pinnedField: pinned.get(key)?.field ?? null,
+      tracked: explicit.has(key),
       readAt: each.readAt,
       baselineAt: each.read === null ? null : each.baselineAt,
       evidence: read?.evidence ?? null,
@@ -517,14 +560,16 @@ export function incomingView(
       excluded: each.excluded
     })
   }
-  // Pins not read yet are listed too, so a new one shows before the next refresh.
-  for (const [key, pin] of pinned)
-    if (state.repositories[key] === undefined)
+  // Tracked ones not read yet are listed too, so a new one shows, unread, before the next refresh.
+  for (const repository of tracking.tracked)
+    if (
+      state.repositories[repository.toLowerCase()] === undefined &&
+      !isStopped(tracking, repository)
+    )
       repositories.push({
-        repository: pin.repository,
+        repository,
         owned: false,
-        pinned: true,
-        pinnedField: pin.field,
+        tracked: true,
         readAt: null,
         baselineAt: null,
         evidence: null,
@@ -539,6 +584,7 @@ export function incomingView(
       problem,
       owned: state.owned,
       ownedTotal: state.ownedTotal,
+      stopped: [...tracking.stopped],
       repositories: repositories.toSorted((a, b) =>
         a.repository.toLowerCase().localeCompare(b.repository.toLowerCase())
       )

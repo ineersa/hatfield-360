@@ -5,6 +5,7 @@ import {
   repositoryIdentity,
   staleRead
 } from './github-attention'
+import { issuesState, stoppedIn } from './tracked-repositories'
 import type {
   AttentionSource,
   AttentionView,
@@ -25,7 +26,7 @@ import {
 export type RowVerdict = ChecksVerdict | 'unread' | 'archived'
 
 /**
- * A repository of the overview: one the account owns or pins (judged on its default branch), or
+ * A repository of the overview: one the account owns or tracks (judged on its default branch), or
  * one it only contributes to (judged on the account's own pull requests there). One row each.
  */
 export type OverviewRow = {
@@ -34,8 +35,9 @@ export type OverviewRow = {
   account: GitHubAccount
   /** `owner/repo`. */
   repository: string
-  role: 'owned' | 'pinned' | 'contribution'
-  fork: boolean
+  role: 'owned' | 'tracked' | 'contribution'
+  /** Null when not known: an owned repository kept from before discovery stopped short of it. */
+  fork: boolean | null
   archived: boolean
   /** Null when nothing read says. */
   issuesEnabled: boolean | null
@@ -149,7 +151,7 @@ type Draft = Omit<OverviewRow, 'verdict' | 'confirmed' | 'changedAt'>
 
 /**
  * Every repository of each account's overview: the ones it owns as discovery last listed them, the
- * ones it pins, and those of its open pull requests; each once. Only accounts
+ * ones it tracks besides, none it stopped, and those of its open pull requests; each once. Only accounts
  * {@link overviewAccounts} shows: none before the default-branch read answers, nor one gh no
  * longer confirms. Failures come first, archived repositories last.
  */
@@ -183,18 +185,34 @@ export function overviewRows(
           ...draft
         })
       }
-      for (const owned of source.incoming.owned)
+      for (const owned of source.incoming.owned) {
+        // Stopped: none of its own rows; the account's pull requests there still make one below.
+        if (stoppedIn(source.incoming, owned.repository)) continue
         add(owned.repository, {
           role: 'owned',
           fork: owned.fork,
           archived: owned.archived,
           issuesEnabled: owned.issuesEnabled
         })
+      }
+      // Owned, kept from before a discovery stopping short: still the account's, though whether a
+      // fork isn't known.
+      for (const kept of source.incoming.repositories) {
+        if (!kept.owned || rows.has(kept.repository.toLowerCase())) continue
+        if (stoppedIn(source.incoming, kept.repository)) continue
+        const issues = issuesState(source.incoming, kept.repository)
+        add(kept.repository, {
+          role: 'owned',
+          fork: null,
+          archived: issues === 'archived',
+          issuesEnabled: issues === 'on' ? true : issues === 'off' ? false : null
+        })
+      }
       for (const tracked of source.incoming.repositories) {
-        if (!tracked.pinned) continue
+        if (!tracked.tracked) continue
         const known = rows.get(tracked.repository.toLowerCase())
         add(known?.repository ?? tracked.repository, {
-          role: known?.role ?? 'pinned',
+          role: known?.role ?? 'tracked',
           archived: (known?.archived ?? false) || tracked.excluded === 'archived',
           issuesEnabled: tracked.excluded === 'issues-off' ? false : (known?.issuesEnabled ?? null)
         })
@@ -287,7 +305,7 @@ export function failingByRepository(rows: readonly OverviewRow[]): RepositoryCou
 export type RecentRelease = { row: OverviewRow; release: LatestRelease; confirmed: boolean }
 
 /**
- * The latest release of each owned or pinned row, when published in the last
+ * The latest release of each owned or tracked row, when published in the last
  * {@link RECENT_RELEASE_DAYS} days: newest first. Not a feed: one release a repository at most.
  */
 export function recentReleases(rows: readonly OverviewRow[], now: number): RecentRelease[] {

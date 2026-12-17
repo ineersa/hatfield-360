@@ -370,7 +370,7 @@ const SECTIONS: SettingsSection[] = [
       flag(
         'tasks.enabled',
         'Tasks',
-        'The workflow board and History of the workspace’s projects and pinned repositories, read through gh. Off removes the view and reads nothing for it.'
+        'The workflow board and History of the workspace’s projects and those added to Tasks, read through gh. Off removes the view and reads nothing for it.'
       ),
       flag(
         'github.enabled',

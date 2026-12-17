@@ -5,10 +5,11 @@ import {
   changeBrowse,
   type RepositoryBrowse
 } from '../../../shared/repository-browser'
+import type { GitHubAccount } from '../../../shared/github-attention-api'
 import type { RepositoryHealthView } from '../../../shared/repository-health-api'
 import { overviewReads } from '../../../shared/repository-overview'
 import { useDependabotStore } from './dependabot-store'
-import { useGitHubAttentionStore } from './github-attention-store'
+import { onTrackingAnswered, useGitHubAttentionStore } from './github-attention-store'
 
 type RepositoryHealthState = {
   /** The default branches main has for the accounts gh confirms; null until it answers this opening. */
@@ -51,6 +52,11 @@ type RepositoryHealthState = {
   /** Back to the list as it was left; `returnTo` stays for the list to restore, then is dropped. */
   closeDetail: () => void
   restored: () => void
+  /**
+   * Forgets what is shown of a repository whose tracking changed, and every answer asked for
+   * before: none read before the change shows again, whatever it becomes. It is read again once.
+   */
+  forget: (account: GitHubAccount, repository: string) => void
 }
 
 type RepositoriesTab = 'health' | 'releases'
@@ -68,6 +74,8 @@ let asked = new Set<string>()
 let active = false
 /** The accounts the last view applied was for: another set drops the search and the page open. */
 let accounts: string | null = null
+/** Counts tracking changes: an answer asked for before one is dropped. */
+let trackingChanges = 0
 const PULL_REQUESTS = 'pull requests'
 
 const FAILED = 'The repositories couldn’t be read.'
@@ -86,9 +94,10 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
   const request = async (call: () => Promise<RepositoryHealthView>): Promise<void> => {
     const id = ++issued
     const opened = session
+    const changes = trackingChanges
     try {
       const view = await call()
-      if (opened !== session || id < applied) return
+      if (opened !== session || changes !== trackingChanges || id < applied) return
       applied = id
       const signature =
         view.status === 'ready'
@@ -109,7 +118,7 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
       useGitHubAttentionStore.getState().reconcile(view)
     } catch {
       // Main's message isn't shown: it could quote anything it read.
-      if (opened === session && id >= applied) set({ error: FAILED })
+      if (opened === session && changes === trackingChanges && id >= applied) set({ error: FAILED })
     }
   }
 
@@ -181,9 +190,40 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
       if (detail !== null) set({ detail: { ...detail, section } })
     },
     closeDetail: () => set({ detail: null }),
-    restored: () => set({ returnTo: null })
+    restored: () => set({ returnTo: null }),
+    forget: (account, repository) => {
+      trackingChanges++
+      const key = `${account.host}/${repository}`.toLowerCase()
+      asked.delete(key)
+      const { view, expanded, detail } = get()
+      set({
+        expanded: expanded === key ? null : expanded,
+        // Its page shows nothing read before: back to the list, which keeps its place.
+        detail: detail?.key === key ? null : detail,
+        view:
+          view?.status === 'ready'
+            ? {
+                ...view,
+                sources: view.sources.map((source) =>
+                  source.account.host === account.host && source.account.login === account.login
+                    ? {
+                        ...source,
+                        entries: source.entries.filter(
+                          (entry) => entry.repository.toLowerCase() !== repository.toLowerCase()
+                        )
+                      }
+                    : source
+                )
+              }
+            : view
+      })
+    }
   }
 })
+
+onTrackingAnswered((account, repository) =>
+  useRepositoryHealthStore.getState().forget(account, repository)
+)
 
 /**
  * Reads the default branches while the Repositories view is on screen, never before: nothing is

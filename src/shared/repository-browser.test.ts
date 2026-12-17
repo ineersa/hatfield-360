@@ -69,12 +69,12 @@ const attention: AttentionSource = {
       owned('ada/old', false, true)
     ],
     ownedTotal: 6,
+    stopped: [],
     repositories: [
       {
         repository: 'acme/tool',
         owned: false,
-        pinned: true,
-        pinnedField: null,
+        tracked: true,
         readAt: null,
         baselineAt: null,
         evidence: null,
@@ -252,7 +252,7 @@ describe('browseRows', () => {
       'ada/old',
       'ada/Tool'
     ])
-    // HEAD's commit for owned and pinned ones; the pull request's activity for a contribution.
+    // HEAD's commit for owned and tracked ones; the pull request's activity for a contribution.
     expect(names({ sort: 'updated' })).toEqual([
       'acme/docs',
       'ada/bare',

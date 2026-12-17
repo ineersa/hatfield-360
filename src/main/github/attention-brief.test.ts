@@ -386,7 +386,14 @@ const source = (owner: GitHubAccount, items: PullRequestItem[]): AttentionSource
   total: items.length,
   items,
   triage: {},
-  incoming: { syncedAt: null, problem: null, owned: [], ownedTotal: 0, repositories: [] }
+  incoming: {
+    syncedAt: null,
+    problem: null,
+    owned: [],
+    ownedTotal: 0,
+    stopped: [],
+    repositories: []
+  }
 })
 const pr = (number: number, repository = 'acme/widgets'): PullRequestItem => {
   const { item } = entry(number, {

@@ -5,7 +5,7 @@ import { isPlainObject } from '../../shared/plain-object'
 import type { TaskProjectOrigin } from '../../shared/task-board-api'
 import { writeFileAtomic } from '../files/atomic-write'
 import { credentialFreeText, safeRepository } from '../github/github-text'
-import { pinsOf } from '../github/incoming-sources'
+import { pinsOf, trackingOf } from '../github/repository-tracking'
 import { knownHost, savedAccountOf } from '../github/pull-request-attention'
 import { safeLogin } from './task-workflow'
 
@@ -128,14 +128,18 @@ function legacyProjects(text: string): AccountProjects[] | null {
   const accounts: AccountProjects[] = []
   const seen = new Set<string>()
   for (const entry of value['accounts']) {
-    if (!isPlainObject(entry) || !pinsWellFormed(entry['pins'])) return null
+    if (!isPlainObject(entry)) return null
+    // With tracking saved, its pins are history, never imported; tracking not as the GitHub view
+    // writes it (a half missing, or damaged) could hide anything, so nothing is guessed.
+    const tracking = 'tracked' in entry || 'stopped' in entry
+    if (tracking ? trackingOf(entry) === null : !pinsWellFormed(entry['pins'])) return null
     const saved = savedAccountOf(entry)
     // Two entries the GitHub view keeps for one account: which one it uses isn't for Tasks to guess.
     if (saved !== null) {
       if (seen.has(accountKey(saved))) return null
       seen.add(accountKey(saved))
     }
-    const pinned = pinsOf(entry['pins']).filter((pin) => pin.field !== null)
+    const pinned = tracking ? [] : pinsOf(entry['pins']).filter((pin) => pin.field !== null)
     // The GitHub view drops an entry not in its form, and writes its file again without it.
     if (saved === null) {
       if (pinned.length > 0 && keptAccount(entry['host'], entry['login']) !== null) return null

@@ -36,7 +36,7 @@ const BODY_LIMIT = 65_536
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
 
 /** `value` as a canonical ISO instant, when it is one as GitHub writes them; null otherwise. */
-function instant(value: unknown): string | null {
+export function instant(value: unknown): string | null {
   if (!text(value) || !INSTANT.test(value)) return null
   const time = Date.parse(value)
   return Number.isNaN(time) ? null : new Date(time).toISOString()
@@ -88,8 +88,11 @@ export function authoredPage(
   json: string,
   account: GitHubAccount,
   state: AuthoredState,
-  /** The workflow fields named for `owner/repo` in lower case, as Incoming names them. */
-  fields: ReadonlyMap<string, readonly string[]>
+  /** How each repository's tasks are told apart, as Incoming tells them (see `classification`). */
+  classify: (repository: string) => {
+    fields: readonly string[]
+    fieldsProblem: string | null
+  }
 ): AuthoredPage | 'other-viewer' | null {
   let value: unknown
   try {
@@ -142,6 +145,7 @@ export function authoredPage(
       continue
     }
     seen.add(key.toLowerCase())
+    const { fields, fieldsProblem } = classify(name)
     items.push({
       key,
       host: account.host,
@@ -154,11 +158,7 @@ export function authoredPage(
       // Made safe whole, then cut to its first paragraph.
       excerpt: taskExcerpt(redactedText(node['body'], BODY_LIMIT)),
       comments: total,
-      workflow: issueWorkflow(
-        repository,
-        node['issueFieldValues'],
-        fields.get(name.toLowerCase()) ?? []
-      )
+      workflow: issueWorkflow(repository, node['issueFieldValues'], fields, fieldsProblem)
     })
   }
   return {
