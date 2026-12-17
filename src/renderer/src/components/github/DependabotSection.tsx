@@ -25,6 +25,7 @@ import { agoText } from '@/lib/elapsed-time'
 import { useDependabotStore } from '@/state/dependabot-store'
 import { useGitHubAttentionStore } from '@/state/github-attention-store'
 import { Notice } from './Notice'
+import { onRowListKeyDown } from './row-list-keys'
 import type {
   DependabotAlert,
   DependabotCoverage,
@@ -170,9 +171,10 @@ function PackageRow({
   const Chevron = expanded ? ChevronDown : ChevronRight
   const label = `${pkg.package} in ${group.repository}`
   return (
-    <li className="border-t border-separator first:border-t-0">
+    <li data-row className="border-t border-separator first:border-t-0">
       <button
         type="button"
+        data-row-header="package"
         data-dependabot-focus={pkg.id}
         aria-expanded={expanded}
         onClick={() => store().setExpandedPackage(expanded ? null : pkg.id)}
@@ -296,9 +298,10 @@ function RepositoryRow({
   const Chevron = expanded ? ChevronDown : ChevronRight
   const name = multipleHosts ? group.key : group.repository
   return (
-    <li className="border-b border-separator last:border-b-0">
+    <li data-row className="border-b border-separator last:border-b-0">
       <button
         type="button"
+        data-row-header="repository"
         data-dependabot-focus={key}
         aria-expanded={expanded}
         disabled={searching}
@@ -580,7 +583,12 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
                   ? `No alerts shown: ${countedNoun(snoozedAlerts, 'alert')} snoozed until tomorrow, listed below.`
                   : `No alerts shown${snoozedAlerts > 0 ? ` (${snoozedAlerts} snoozed)` : ''}. ${unconfirmed} of ${inScope.length} ${inScope.length === 1 ? 'repository isn’t' : 'repositories aren’t'} confirmed: see which below${only ? '' : ' under Security'}.`
   return (
-    <section aria-label="Dependabot" ref={list} className="flex flex-col gap-2">
+    <section
+      aria-label="Dependabot"
+      ref={list}
+      className="flex flex-col gap-2"
+      onKeyDown={onRowListKeyDown}
+    >
       <h2>
         <button
           type="button"
