@@ -1,4 +1,10 @@
-import { inWorkspace, type QueueScope, staleRead } from './github-attention'
+import {
+  inWorkspace,
+  type QueueScope,
+  type RepositoryCounts,
+  repositoryIdentity,
+  staleRead
+} from './github-attention'
 import type {
   AttentionSource,
   AttentionView,
@@ -256,9 +262,26 @@ export function inOverviewScope(
   return inWorkspace(row.key, [scope.repository])
 }
 
+const failing = (row: OverviewRow): boolean => row.confirmed && row.verdict === 'failing'
+
 /** Rows whose default branch or pull requests fail, by the latest read: what the view counts. */
-export const failingRows = (rows: readonly OverviewRow[]): OverviewRow[] =>
-  rows.filter((row) => row.confirmed && row.verdict === 'failing')
+export const failingRows = (rows: readonly OverviewRow[]): OverviewRow[] => rows.filter(failing)
+
+/**
+ * Each row's repository by {@link repositoryIdentity}, counted 1 when {@link failingRows} has it:
+ * once however many of its jobs, pull requests or accounts fail, and named as its first row is.
+ */
+export function failingByRepository(rows: readonly OverviewRow[]): RepositoryCounts {
+  const counts: RepositoryCounts = new Map()
+  for (const row of rows) {
+    const identity = repositoryIdentity(row.key)
+    const known = counts.get(identity)
+    const count = failing(row) ? 1 : 0
+    if (known === undefined) counts.set(identity, { repository: row.key, count })
+    else known.count = Math.max(known.count, count)
+  }
+  return counts
+}
 
 /** A release with its row; `confirmed` when its read is the row's own, recent, that worked. */
 export type RecentRelease = { row: OverviewRow; release: LatestRelease; confirmed: boolean }

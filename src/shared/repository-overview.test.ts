@@ -6,8 +6,10 @@ import type {
   PullRequestItem
 } from './github-attention-api'
 import type { HealthEntry, HeadChecksState, RepositoryHealthSource } from './repository-health-api'
+import { countOf, listedRepositories, scopeCount } from './github-attention'
 import {
   confirmedView,
+  failingByRepository,
   failingRows,
   inOverviewScope,
   overviewAccounts,
@@ -213,6 +215,91 @@ describe('overviewRows', () => {
     expect(
       recentReleases(rows, NOW).map((each) => `${each.row.repository}:${each.confirmed}`)
     ).toEqual(['ada/quiet:true'])
+  })
+})
+
+describe('failing repositories, as the side panel counts them', () => {
+  const failingChecks = checks({ state: 'failing', failing: ['lint', 'test'], verdict: 'failing' })
+  // Lin contributes to Ada's tool and to widgets, failing, and has a reply on docs that passes.
+  const lin: AttentionSource = {
+    ...attention,
+    account: { host: 'github.com', login: 'lin' },
+    total: 4,
+    items: [
+      pullRequest('ADA/Tool', 1, failingChecks),
+      pullRequest('acme/widgets', 2, failingChecks),
+      pullRequest('acme/widgets', 4, failingChecks),
+      { ...pullRequest('acme/docs', 5, checks()), reason: 'response' }
+    ],
+    incoming: { ...attention.incoming, owned: [], ownedTotal: 0, repositories: [] }
+  }
+  // The same short name on another host is another repository.
+  const enterprise: AttentionSource = {
+    ...lin,
+    account: { host: 'ghe.example', login: 'ada' },
+    total: 1,
+    items: [{ ...pullRequest('ada/tool', 6, failingChecks), host: 'ghe.example' }]
+  }
+  const sources = [attention, lin, enterprise]
+  const reads = sources.map((each) =>
+    health({ account: each.account, entries: each === attention ? health().entries : [] })
+  )
+  const counts = failingByRepository(overviewRows(sources, reads, NOW))
+  const workspace = ['github.com/ACME/Widgets', 'github.com/acme/docs']
+
+  it('counts a failing repository once, however many jobs, pull requests or accounts fail', () => {
+    expect(countOf(counts, 'github.com/ada/tool')).toBe(1)
+    expect(countOf(counts, 'github.com/acme/widgets')).toBe(1)
+    expect(countOf(counts, 'ghe.example/ada/tool')).toBe(1)
+    // A reply waiting on a passing contribution, an unread, passing or archived branch: not failing.
+    for (const quiet of ['acme/docs', 'acme/gears', 'ada/quiet', 'acme/legacy', 'ada/old'])
+      expect(countOf(counts, `github.com/${quiet}`)).toBe(0)
+    expect(scopeCount(counts, { kind: 'all' }, workspace)).toBe(3)
+    expect(scopeCount(counts, { kind: 'workspace' }, workspace)).toBe(1)
+    expect(
+      scopeCount(counts, { kind: 'repository', repository: 'github.com/Ada/TOOL' }, workspace)
+    ).toBe(1)
+    expect(
+      scopeCount(counts, { kind: 'repository', repository: 'github.com/ada/quiet' }, workspace)
+    ).toBe(0)
+  })
+
+  it('lists failing repositories and the one picked, each once, or every one when browsing', () => {
+    const names = overviewRows(sources, reads, NOW).map((row) => row.key)
+    const quiet = { kind: 'repository', repository: 'github.com/ADA/quiet' } as const
+    expect(listedRepositories(names, counts, { kind: 'all' }, false)).toEqual([
+      'github.com/acme/widgets',
+      'ghe.example/ada/tool',
+      'github.com/ada/tool'
+    ])
+    // Picked while quiet, it stays listed.
+    expect(listedRepositories(names, counts, quiet, false)).toContain('github.com/ada/quiet')
+    expect(listedRepositories(names, counts, { kind: 'all' }, true)).toEqual([
+      'github.com/acme/widgets',
+      'ghe.example/ada/tool',
+      'github.com/ada/tool',
+      'github.com/acme/gears',
+      'github.com/acme/docs',
+      'github.com/ada/quiet',
+      'github.com/acme/legacy',
+      'github.com/ada/old'
+    ])
+  })
+
+  it('counts no stale, failed or unread verdict, nor one of an account gh no longer confirms', () => {
+    const old = { ...entry('ada/tool', 'failing'), readAt: '2026-12-13T09:00:00Z' }
+    const stale = failingByRepository(overviewRows([attention], [health({ entries: [old] })], NOW))
+    expect(countOf(stale, 'github.com/ada/tool')).toBe(0)
+    expect(scopeCount(stale, { kind: 'all' }, [])).toBe(1)
+    const failedRead = failingByRepository(
+      overviewRows([{ ...attention, problem: { kind: 'rate-limited' } }], [health()], NOW)
+    )
+    expect(countOf(failedRead, 'github.com/acme/widgets')).toBe(0)
+    // gh switched to lin: nothing of ada's is counted or listed.
+    const switched = failingByRepository(
+      overviewRows([attention], [health({ account: lin.account })], NOW)
+    )
+    expect([...switched.values()]).toEqual([])
   })
 })
 
