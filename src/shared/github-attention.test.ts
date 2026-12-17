@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   attentionStale,
+  authoredShown,
   compareAttention,
   countOf,
   mergedCounts,
@@ -15,6 +16,7 @@ import type {
   AttentionMarks,
   AttentionSource,
   AttentionTriage,
+  AuthoredIssue,
   IssueItem,
   PullRequestItem
 } from './github-attention-api'
@@ -317,5 +319,44 @@ describe('compareAttention', () => {
     expect(
       tied.toSorted(compareAttention).map((each) => `${each.repository}#${each.number}`)
     ).toEqual(['acme/Gears#2', 'acme/widgets#9', 'acme/widgets#10'])
+  })
+})
+
+const own = (repository: string, number: number, workflow: AuthoredIssue['workflow']) => ({
+  account: { host: 'github.com', login: 'ada' },
+  item: {
+    key: `github.com/${repository}#${number}`,
+    host: 'github.com',
+    repository,
+    number,
+    title: `Report ${number}`,
+    url: `https://github.com/${repository}/issues/${number}`,
+    state: 'open' as const,
+    updatedAt: `2026-12-1${number}T10:00:00Z`,
+    excerpt: '',
+    comments: 0,
+    workflow
+  }
+})
+const shownNumbers = (result: ReturnType<typeof authoredShown>) =>
+  result.shown.map((entry) => entry.item.number)
+
+describe('authoredShown', () => {
+  const entries = [
+    own('acme/widgets', 1, 'task'),
+    own('acme/widgets', 2, 'uncertain'),
+    own('lin/tool', 3, 'none'),
+    own('acme/widgets', 4, 'none')
+  ]
+  it('lists every repository newest first, and says what the scope, the task filter and the search hid', () => {
+    expect(shownNumbers(authoredShown(entries, { kind: 'all' }, false, '', []))).toEqual([
+      4, 3, 2, 1
+    ])
+    const narrowed = authoredShown(entries, { kind: 'workspace' }, true, '#4', [
+      'github.com/ACME/widgets'
+    ])
+    expect(shownNumbers(narrowed)).toEqual([4])
+    // Uncertain issues are never hidden as tasks: the search hid #2.
+    expect([narrowed.outOfScope, narrowed.tasks, narrowed.unmatched]).toEqual([1, 1, 1])
   })
 })

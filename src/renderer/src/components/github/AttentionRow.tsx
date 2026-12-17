@@ -61,7 +61,7 @@ export const reasonLabel = (reason: AttentionReason): string => REASONS[reason].
 const DAY = 24 * 60 * 60_000
 
 /** A response's text as one plain line: no quoted replies, code blocks, markup or links' targets. */
-function plainLine(body: string): string {
+export function plainLine(body: string): string {
   return body
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/```[\s\S]*?(```|$)/g, ' ')
@@ -242,7 +242,7 @@ const ACTIONS: Record<AttentionResponse['source'], string> = {
   inline: 'commented on the code'
 }
 
-function ResponseView({
+export function ResponseView({
   response,
   now
 }: {

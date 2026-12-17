@@ -11,6 +11,9 @@ import type {
   AttentionGroup,
   AttentionItem,
   AttentionView,
+  AuthoredListing,
+  AuthoredResult,
+  AuthoredState,
   GitHubAccount,
   IssueDetailsResult,
   PinResult,
@@ -27,6 +30,18 @@ export type QueueSection = AttentionGroup | 'set-aside'
 
 /** The GitHub view's two destinations: the queue of what needs the user, and the overview. */
 export type GitHubDestination = 'attention' | 'repositories'
+
+/** Issues' two views: others' issues on tracked repositories, or the user's own, anywhere. */
+type IssuesView = 'incoming' | 'authored'
+
+/** Created by me for one account: what main listed, kept only while Created by me shows. */
+export type AuthoredRead = {
+  account: GitHubAccount
+  listing: AuthoredListing | null
+  reading: boolean
+  /** Why the latest read didn't list them, in the app's words; rows read before stay. */
+  problem: string | null
+}
 
 /** The last Reviewed or Snooze, which Undo takes back. */
 type TriageUndo = { account: GitHubAccount; key: string; title: string; done: string }
@@ -51,6 +66,16 @@ type GitHubAttentionState = {
    * search, and it lasts only while Security shows (cleared on entering and leaving it).
    */
   securityQuery: string
+  issues: IssuesView
+  authoredState: AuthoredState
+  /** Hide the user's own issues identified as workflow tasks; uncertain ones always show. */
+  hideTasks: boolean
+  /** Created by me's own search, like Security's: never the queue's, gone on leaving it. */
+  authoredQuery: string
+  /** By {@link accountId}; empty unless Created by me shows. */
+  authored: Record<string, AuthoredRead>
+  /** The scope Created by me widened to every repository, given back on leaving it. */
+  scopeBefore: QueueScope | null
   /** Issues' details by {@link detailsKey}, as read on expanding them; dropped with each view applied. */
   details: Record<string, IssueDetailsResult | 'reading'>
   /** Counts the views applied: details read for an earlier one are dropped when they arrive. */
@@ -104,6 +129,15 @@ type GitHubAttentionState = {
   setFilter: (filter: ItemFilter) => void
   setSecurity: () => void
   setQuery: (query: string) => void
+  /** Incoming, or Created by me: listed from GitHub on entering, forgotten on leaving. */
+  setIssues: (issues: IssuesView) => void
+  setAuthoredState: (state: AuthoredState) => void
+  setHideTasks: (hide: boolean) => void
+  setAuthoredQuery: (query: string) => void
+  /** Lists every account's own issues again from the start. */
+  listAuthored: () => void
+  /** Reads the next page of the account's latest listing. */
+  moreAuthored: (account: GitHubAccount) => Promise<void>
   setSecurityQuery: (query: string) => void
   select: (key: string | null) => void
   setExpanded: (key: string | null) => void
@@ -123,6 +157,14 @@ type GitHubAttentionState = {
 let session = 0
 /** The last view {@link GitHubAttentionState.reconcile} made, so the same change reads main once. */
 let reconciled: string | null = null
+
+/** Each time Created by me shows; an answer for an earlier showing is dropped. */
+let authoredRun = 0
+/** The latest listing request per account; an earlier one's answer is dropped. */
+const authoredLatest = new Map<string, number>()
+let authoredCalls = 0
+
+export const accountId = (account: GitHubAccount): string => `${account.host} ${account.login}`
 
 /** An issue's details belong to the account they were read for, not only to the issue's key. */
 export const detailsKey = (account: GitHubAccount, key: string): string =>
@@ -146,12 +188,97 @@ const stale = (view: AttentionView, now: number): boolean =>
   view.status === 'ready' && attentionStale(view.sources, now)
 
 export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) => {
+  const authoredShows = (): boolean => {
+    const { filter, security, issues } = get()
+    return filter === 'issues' && !security && issues === 'authored'
+  }
+
+  /**
+   * What leaving Created by me leaves behind: none of its rows, search or details, here or in main,
+   * and the scope it widened given back.
+   */
+  const leftAuthored = (): Partial<GitHubAttentionState> => {
+    const { issues, scopeBefore, scope, authored } = get()
+    if (issues === 'incoming' && Object.keys(authored).length === 0) return {}
+    authoredRun++
+    authoredLatest.clear()
+    void window.desktop.forgetAuthoredIssues().catch(() => undefined)
+    return {
+      issues: 'incoming',
+      authored: {},
+      authoredQuery: '',
+      hideTasks: false,
+      scopeBefore: null,
+      scope: issues === 'authored' && scopeBefore !== null ? scopeBefore : scope,
+      details: {},
+      generation: get().generation + 1
+    }
+  }
+
+  /** Lists the account's own issues from the start, or reads its listing's next page. */
+  const readAuthored = async (account: GitHubAccount, more: boolean): Promise<void> => {
+    const id = accountId(account)
+    const before = get().authored[id]
+    const continuing = more ? (before?.listing?.listing ?? null) : null
+    if (more && continuing === null) return
+    const run = authoredRun
+    const opened = session
+    const mine = ++authoredCalls
+    authoredLatest.set(id, mine)
+    set((state) => ({
+      authored: {
+        ...state.authored,
+        [id]: {
+          account,
+          listing: more ? (before?.listing ?? null) : null,
+          reading: true,
+          problem: null
+        }
+      }
+    }))
+    let result: AuthoredResult
+    try {
+      result = await window.desktop.readAuthoredIssues({
+        account,
+        state: get().authoredState,
+        more: continuing
+      })
+    } catch {
+      result = { status: 'failed', message: 'Your issues couldn’t be read.' }
+    }
+    const current = get().authored[id]
+    // Left, closed, another account or a later read meanwhile: this answer is not shown.
+    if (run !== authoredRun || opened !== session || authoredLatest.get(id) !== mine) return
+    if (current === undefined) return
+    const next: AuthoredRead =
+      result.status === 'read'
+        ? { account, listing: result.listing, reading: false, problem: null }
+        : result.status === 'unavailable'
+          ? {
+              account,
+              listing: null,
+              reading: false,
+              problem: 'gh isn’t signed in to this account now, so its issues were cleared.'
+            }
+          : result.status === 'stale'
+            ? { ...current, reading: false }
+            : { ...current, reading: false, problem: result.message }
+    set((state) => ({ authored: { ...state.authored, [id]: next } }))
+    if (result.status === 'unavailable') void request(() => window.desktop.readAttention())
+  }
+
   /** Applies a view, dropping a repository filter, selection or undo it no longer has. */
   const apply = (view: AttentionView): void => {
     const sources = view.status === 'ready' ? view.sources : []
+    const { scope, selected, expanded, undo, authored } = get()
+    // An account gh no longer confirms takes its own issues with it, and their search.
+    const kept = Object.entries(authored).filter(([, each]) =>
+      sources.some((source) => sameAccount(source.account, each.account))
+    )
     const has = (key: string | null): boolean =>
-      key !== null && sources.some((source) => source.items.some((item) => item.key === key))
-    const { scope, selected, expanded, undo } = get()
+      key !== null &&
+      (sources.some((source) => source.items.some((item) => item.key === key)) ||
+        kept.some(([, each]) => each.listing?.items.some((item) => item.key === key) === true))
     const repositories = sources.flatMap((source) => [
       ...source.items.map(repositoryOf),
       ...source.incoming.repositories.map((each) => `${source.account.host}/${each.repository}`),
@@ -175,8 +302,13 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       // What was read may have changed, or be another account's: an expanded issue reads its
       // details again, and answers to reads under way are dropped.
       details: {},
-      generation: get().generation + 1
+      generation: get().generation + 1,
+      authored: Object.fromEntries(kept),
+      ...(kept.length < Object.keys(authored).length ? { authoredQuery: '' } : {})
     })
+    if (authoredShows())
+      for (const { account } of sources)
+        if (get().authored[accountId(account)] === undefined) void readAuthored(account, false)
   }
 
   /** Asks main for the view; an answer applies unless a later request's already did. */
@@ -214,6 +346,12 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     security: false,
     query: '',
     securityQuery: '',
+    issues: 'incoming',
+    authoredState: 'open',
+    hideTasks: false,
+    authoredQuery: '',
+    authored: {},
+    scopeBefore: null,
     details: {},
     generation: 0,
     selected: null,
@@ -235,10 +373,14 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     },
     close: () => {
       session++
-      const { scope } = get()
+      // Created by me's private search, rows and scope go first; the scope it gives back is the
+      // one judged next.
+      const left = leftAuthored()
+      const scopeAfter = left.scope ?? get().scope
       set({
+        ...left,
         // Nothing read confirms a repository picked before: the next opening doesn't name it.
-        scope: scope.kind === 'repository' ? { kind: 'all' } : scope,
+        scope: scopeAfter.kind === 'repository' ? { kind: 'all' } : scopeAfter,
         view: null,
         refreshing: false,
         error: null,
@@ -378,10 +520,53 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       return result
     },
     tick: (now) => set({ now }),
-    setDestination: (destination) => set({ destination, securityQuery: '' }),
+    setDestination: (destination) => set({ ...leftAuthored(), destination, securityQuery: '' }),
     setScope: (scope) => set({ scope }),
-    setFilter: (filter) => set({ filter, security: false, securityQuery: '' }),
-    setSecurity: () => set({ security: true, securityQuery: '' }),
+    setFilter: (filter) =>
+      set({
+        ...(filter === 'issues' && get().filter === 'issues' ? {} : leftAuthored()),
+        filter,
+        security: false,
+        securityQuery: ''
+      }),
+    setSecurity: () => set({ ...leftAuthored(), security: true, securityQuery: '' }),
+    setIssues: (issues) => {
+      if (issues === get().issues && authoredShows() === (issues === 'authored')) return
+      if (issues === 'incoming') {
+        set({ ...leftAuthored(), selected: null, expanded: null })
+        return
+      }
+      authoredRun++
+      // Every repository the account can see, whatever the queue was narrowed to.
+      set({
+        issues,
+        filter: 'issues',
+        security: false,
+        securityQuery: '',
+        scopeBefore: get().scope,
+        scope: { kind: 'all' },
+        authoredState: 'open',
+        authoredQuery: '',
+        hideTasks: false,
+        authored: {},
+        selected: null,
+        expanded: null
+      })
+      get().listAuthored()
+    },
+    setAuthoredState: (authoredState) => {
+      if (authoredState === get().authoredState) return
+      set({ authoredState, authored: {}, selected: null, expanded: null })
+      get().listAuthored()
+    },
+    setHideTasks: (hideTasks) => set({ hideTasks }),
+    setAuthoredQuery: (authoredQuery) => set({ authoredQuery }),
+    listAuthored: () => {
+      const { view } = get()
+      if (!authoredShows() || view?.status !== 'ready') return
+      for (const { account } of view.sources) void readAuthored(account, false)
+    },
+    moreAuthored: (account) => readAuthored(account, true),
     setQuery: (query) => set({ query }),
     setSecurityQuery: (securityQuery) => set({ securityQuery }),
     select: (key) => set({ selected: key }),
@@ -392,6 +577,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       })),
     reveal: (key, section, { clearQuery, showAll }) =>
       set((state) => ({
+        ...leftAuthored(),
         query: clearQuery ? '' : state.query,
         filter: showAll ? 'all' : state.filter,
         security: false,

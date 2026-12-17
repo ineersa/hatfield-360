@@ -5,7 +5,9 @@ import {
   type AttentionMarks,
   type AttentionReason,
   type AttentionSource,
-  type AttentionTriage
+  type AttentionTriage,
+  type AuthoredIssue,
+  type GitHubAccount
 } from './github-attention-api'
 
 /**
@@ -96,8 +98,11 @@ const KINDS: Record<ItemFilter, readonly AttentionItem['kind'][]> = {
   issues: ['issue']
 }
 
+/** What scope and search go by: pull requests, incoming issues and the user's own alike. */
+type Listed = Pick<AttentionItem, 'host' | 'repository' | 'number' | 'title'>
+
 /** `host/owner/repo` of an item, as workspace repositories and repository filters name it. */
-export const repositoryOf = (item: AttentionItem): string => `${item.host}/${item.repository}`
+export const repositoryOf = (item: Listed): string => `${item.host}/${item.repository}`
 
 /** What tells `host/owner/repo` apart from other repositories: GitHub names ignore case. */
 export const repositoryIdentity = (repository: string): string => repository.toLowerCase()
@@ -109,7 +114,7 @@ export function inWorkspace(repository: string, workspaceRepositories: readonly 
 }
 
 function inScope(
-  item: AttentionItem,
+  item: Listed,
   scope: QueueScope,
   workspaceRepositories: readonly string[]
 ): boolean {
@@ -125,7 +130,7 @@ export const sameScope = (a: QueueScope, b: QueueScope): boolean =>
     (b.kind === 'repository' && inWorkspace(a.repository, [b.repository])))
 
 /** Matches the title, the repository, `#number` or `repo#number`, ignoring case. */
-function matchesQuery(item: AttentionItem, query: string): boolean {
+function matchesQuery(item: Listed, query: string): boolean {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const text =
     `${item.title} ${item.repository} #${item.number} ${item.repository.split('/')[1] ?? ''}#${item.number}`.toLowerCase()
@@ -270,4 +275,34 @@ export function listedRepositories(
   const picked =
     unique.find((repository) => sameScope(scope, { kind: 'repository', repository })) ?? null
   return { listed, picked: picked === null || listed.includes(picked) ? null : picked }
+}
+
+export type AuthoredEntry = { item: AuthoredIssue; account: GitHubAccount }
+
+/**
+ * Which of the user's own issues show in the scope, with workflow tasks hidden or not, that match
+ * the search; and how many each of those hid, in that order, so an empty list can say why.
+ */
+export function authoredShown(
+  entries: readonly AuthoredEntry[],
+  scope: QueueScope,
+  hideTasks: boolean,
+  query: string,
+  workspaceRepositories: readonly string[]
+): { shown: AuthoredEntry[]; outOfScope: number; tasks: number; unmatched: number } {
+  const shown: AuthoredEntry[] = []
+  let outOfScope = 0
+  let tasks = 0
+  let unmatched = 0
+  for (const entry of entries)
+    if (!inScope(entry.item, scope, workspaceRepositories)) outOfScope++
+    else if (hideTasks && entry.item.workflow === 'task') tasks++
+    else if (!matchesQuery(entry.item, query)) unmatched++
+    else shown.push(entry)
+  shown.sort(
+    (a, b) =>
+      b.item.updatedAt.localeCompare(a.item.updatedAt) ||
+      a.item.key.toLowerCase().localeCompare(b.item.key.toLowerCase())
+  )
+  return { shown, outOfScope, tasks, unmatched }
 }

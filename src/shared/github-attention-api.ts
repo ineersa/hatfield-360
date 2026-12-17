@@ -278,13 +278,78 @@ export type IssueDetailsResult =
   | { status: 'unavailable' }
   | { status: 'failed'; message: string }
 
+/** Which of the account's own issues Created by me lists. */
+export type AuthoredState = 'open' | 'closed'
+
+/** An issue the account opened, anywhere it can see: listed on demand, kept in memory only. */
+export type AuthoredIssue = {
+  /** `host/owner/repo#number`. */
+  key: string
+  host: string
+  /** `owner/repo`. */
+  repository: string
+  number: number
+  title: string
+  /** Built from the host, repository and number GitHub answered with, not taken from the answer. */
+  url: string
+  state: AuthoredState
+  updatedAt: string
+  /** Plain text from the body's first paragraph; the whole body loads with the details. */
+  excerpt: string
+  comments: number
+  /**
+   * `task` when its repository's workflow field holds a stage for it, `uncertain` when that can't be
+   * told (as Incoming's May be tasks), `none` for an ordinary issue.
+   */
+  workflow: 'none' | 'uncertain' | 'task'
+}
+
+/** The latest listing of the account's own issues, as far as it was read. */
+export type AuthoredListing = {
+  /** Names this listing: only its latest one is continued. */
+  listing: number
+  state: AuthoredState
+  /** Most recently updated first. */
+  items: AuthoredIssue[]
+  /** How many GitHub's search counts, read or not. */
+  total: number
+  /** More can be read: Load more continues it. */
+  more: boolean
+  /** {@link AUTHORED_LIMIT} were read and GitHub has more: the rest are only on GitHub. */
+  capped: boolean
+  readAt: string
+}
+
+/** Rows Created by me reads at most, per account and state. */
+export const AUTHORED_LIMIT = 200
+
+/** GitHub's search answers at most this many results, whatever it counts. */
+export const SEARCH_CAP = 1000
+
+type AuthoredRequest = {
+  account: GitHubAccount
+  state: AuthoredState
+  /** The listing to continue, or null to list from the start. */
+  more: number | null
+}
+
+export type AuthoredResult =
+  | { status: 'read'; listing: AuthoredListing }
+  /** gh isn't signed in to that account now: nothing of it is kept. */
+  | { status: 'unavailable' }
+  /** A later listing replaced the one asked to continue, or the request was overtaken. */
+  | { status: 'stale' }
+  | { status: 'failed'; message: string }
+
 export const GITHUB_ATTENTION_CHANNELS = {
   read: 'github-attention:read',
   refresh: 'github-attention:refresh',
   triage: 'github-attention:triage',
   pin: 'github-attention:pin',
   unpin: 'github-attention:unpin',
-  issueDetails: 'github-attention:issue-details'
+  issueDetails: 'github-attention:issue-details',
+  authoredIssues: 'github-attention:authored-issues',
+  forgetAuthored: 'github-attention:forget-authored'
 } as const
 
 export type GitHubAttentionApi = {
@@ -297,7 +362,14 @@ export type GitHubAttentionApi = {
   /** Tracks a repository's new issues for the account, on this machine only; nothing is asked of GitHub. */
   pinRepository: (request: PinRequest) => Promise<PinResult>
   unpinRepository: (request: UnpinRequest) => Promise<PinResult>
-  /** Reads one listed issue's whole body and latest comments. */
+  /**
+   * Lists the account's own issues, or continues its latest listing; read from GitHub each time
+   * and kept in main's memory only, never with the queue.
+   */
+  readAuthoredIssues: (request: AuthoredRequest) => Promise<AuthoredResult>
+  /** Forgets every listing of the user's own issues: Created by me closed. */
+  forgetAuthoredIssues: () => Promise<void>
+  /** Reads one listed issue's whole body and latest comments: incoming, or of the latest own listing. */
   readIssueDetails: (request: {
     account: GitHubAccount
     key: string

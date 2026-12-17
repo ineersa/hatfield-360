@@ -156,6 +156,58 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await show.getByRole('button', { name: 'Issues', exact: true }).click()
         await expect(queueSearch).toHaveValue('queue words')
 
+        // Issues are others' on tracked repositories, or the user's own anywhere: each says which,
+        // with a search of its own, and the user's own are never briefed.
+        const issues = main.getByRole('group', { name: 'Issues' })
+        const incoming = issues.getByRole('button', { name: /^Incoming/ })
+        const createdByMe = issues.getByRole('button', { name: 'Created by me' })
+        await expect(incoming).toHaveAttribute('aria-pressed', 'true')
+        await expect(issues).toHaveAccessibleDescription(
+          /^Opened by others in repositories you own or pin/
+        )
+        await createdByMe.click()
+        await expect(createdByMe).toHaveAttribute('aria-pressed', 'true')
+        await expect(issues).toHaveAccessibleDescription(
+          /^Issues you opened in any repository .* pull requests aren’t listed\. All repositories\./
+        )
+        await expect(
+          main.getByRole('group', { name: 'Issue state' }).getByRole('button', { name: 'Open' })
+        ).toHaveAttribute('aria-pressed', 'true')
+        await expect(main.getByRole('button', { name: 'Hide workflow tasks' })).toHaveAttribute(
+          'aria-pressed',
+          'false'
+        )
+        await expect(main.getByRole('button', { name: 'Brief me' })).toHaveCount(0)
+        const ownSearch = main.getByRole('searchbox', { name: 'Find one of your issues' })
+        await expect(ownSearch).toHaveValue('')
+        await ownSearch.fill('own words')
+        await saveScreenshot(page, 'github-issues-created-by-me-no-gh')
+        // Main lists them only for an account gh confirms, and checks what it is asked.
+        expect(
+          await page.evaluate<unknown>(
+            "window.desktop.readAuthoredIssues({ account: { host: 'github.com', login: 'ada' }, state: 'open', more: null })"
+          )
+        ).toEqual({ status: 'unavailable' })
+        await expect(
+          page.evaluate<unknown>(
+            "window.desktop.readAuthoredIssues({ account: { host: 'github.com', login: 'ada' }, state: 'merged', more: null })"
+          )
+        ).rejects.toThrow('Your issues couldn’t be read.')
+        await expect(
+          page.evaluate<unknown>(
+            "window.desktop.readAuthoredIssues({ account: { host: 'example.com', login: 'ada' }, state: 'open', more: null })"
+          )
+        ).rejects.toThrow('Your issues couldn’t be read.')
+        // Leaving takes its search with it; the queue's own comes back.
+        await incoming.click()
+        await expect(queueSearch).toHaveValue('queue words')
+        await createdByMe.click()
+        await expect(ownSearch).toHaveValue('')
+        await show.getByRole('button', { name: 'All', exact: true }).click()
+        await show.getByRole('button', { name: 'Issues', exact: true }).click()
+        await expect(incoming).toHaveAttribute('aria-pressed', 'true')
+        await expect(queueSearch).toHaveValue('queue words')
+
         // Sources are per account: with none signed in there is nothing to manage.
         await expect(
           sidePanel(page, 'GitHub').getByRole('button', { name: 'Manage sources…' })
@@ -168,6 +220,17 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await expect(panel.getByRole('heading', { name: 'Scope · needs attention' })).toBeVisible()
         await expect(panel.getByRole('button', { name: /^Browse all/ })).toHaveCount(0)
         await panel.getByRole('button', { name: 'Current workspace' }).press('Enter')
+        // Created by me starts across every repository, and gives the narrower scope back.
+        await createdByMe.click()
+        await expect(panel.getByRole('button', { name: 'All tracked' })).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        )
+        await incoming.click()
+        await expect(panel.getByRole('button', { name: 'Current workspace' })).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        )
         const destinations = panel.getByRole('list', { name: 'GitHub destinations' })
         await destinations.getByRole('button', { name: 'Repositories' }).click()
         await expect(destinations.getByRole('button', { name: 'Repositories' })).toHaveAttribute(
