@@ -197,6 +197,9 @@ function Body({
             {preview.unconfirmed > 0
               ? ` ${countedNoun(preview.unconfirmed, 'unconfirmed issue')} under Needs you ${preview.unconfirmed === 1 ? 'is' : 'are'} not sent: the latest read didn’t see ${preview.unconfirmed === 1 ? 'it' : 'them'}.`
               : ''}
+            {preview.unresolved > 0
+              ? ` ${countedNoun(preview.unresolved, 'item')} under Needs you ${preview.unresolved === 1 ? 'is' : 'are'} not sent: read before this version of the app, ${preview.unresolved === 1 ? 'it' : 'they'} can’t be checked against what you ignored or hid. Refresh to include ${preview.unresolved === 1 ? 'it' : 'them'}.`
+              : ''}
           </p>
           <ol aria-label="What would be sent" className="flex flex-col">
             {preview.items.map((item) => (

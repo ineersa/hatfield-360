@@ -1,4 +1,4 @@
-import { counted, queueGroups, type QueueEntry } from './github-attention'
+import { counted, queueGroups, type QueueEntry, unresolvedItem } from './github-attention'
 import type { AttentionItem, AttentionSource } from './github-attention-api'
 import type { AgentProfile } from './agent-api'
 import type { BriefSelection } from './github-brief-api'
@@ -14,23 +14,29 @@ const briefable = (item: AttentionItem): boolean =>
 /**
  * The items a brief covers: those the queue shows under Needs you for this scope, filter and
  * search, after triage, most pressing first, without unconfirmed issues (`unconfirmed` counts
- * them), capped (`omitted` counts the rest). Waiting, quiet, uncertain and set-aside items are never
- * briefed.
+ * them) or items the account's ignore and hide rules can't be checked for (`unresolved`), capped
+ * (`omitted` counts the rest). Waiting, quiet, uncertain and set-aside items are never briefed.
  */
 export function briefEntries(
   sources: readonly AttentionSource[],
   { scope, filter, query }: BriefSelection,
   workspaceRepositories: readonly string[],
   now: number
-): { entries: QueueEntry[]; omitted: number; unconfirmed: number } {
+): { entries: QueueEntry[]; omitted: number; unconfirmed: number; unresolved: number } {
   const needsYou = queueGroups(sources, scope, filter, query, workspaceRepositories, now)[
     'needs-you'
   ]
-  const briefed = needsYou.filter(({ item }) => briefable(item))
+  const confirmed = needsYou.filter(({ item }) => briefable(item))
+  // Rules that may leave an item out can't be checked without its id: it isn't sent.
+  const briefed = confirmed.filter(({ item, account }) => {
+    const source = sources.find((each) => each.account === account)
+    return source !== undefined && !unresolvedItem(source, item)
+  })
   return {
     entries: briefed.slice(0, BRIEF_ITEM_LIMIT),
     omitted: Math.max(0, briefed.length - BRIEF_ITEM_LIMIT),
-    unconfirmed: needsYou.length - briefed.length
+    unconfirmed: needsYou.length - confirmed.length,
+    unresolved: confirmed.length - briefed.length
   }
 }
 

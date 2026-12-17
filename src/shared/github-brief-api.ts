@@ -39,6 +39,11 @@ export type BriefPreview = {
   omitted: number
   /** Visible Needs you issues the latest read didn't confirm: they are never sent. */
   unconfirmed: number
+  /**
+   * Visible Needs you items read before ids were kept, while ignore or hide rules exist that
+   * can't be checked for them: never sent until a refresh reads their ids.
+   */
+  unresolved: number
   /** The oldest time any of the briefed items' pull requests or issues were read. */
   readAt: string
   /** Names the queue the snapshot was taken of (see `briefBasis`): the one the window showed. */

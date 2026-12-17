@@ -575,9 +575,12 @@ export async function changeVisibility(request: unknown): Promise<VisibilityResu
   const account = requestAccount(request)
   const change = visibilityChangeOf(request)
   if (account === null || change === null) throw new Error('Invalid visibility request.')
-  if ((await confirmedGh(account)) === null) return { status: 'unavailable' }
   featureBoundary()
+  // Confirmed once its turn comes: a change queued behind another acts only for whom gh confirms then.
   return changeVisibilityFile<VisibilityResult>(async (saved) => {
+    featureBoundary()
+    if ((await confirmedGh(account)) === null)
+      return { write: null, answer: { status: 'unavailable' } }
     featureBoundary()
     if (saved === null)
       return { write: null, answer: { status: 'invalid', message: VISIBILITY_UNREADABLE } }

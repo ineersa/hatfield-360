@@ -7,6 +7,7 @@ import type {
 import type { RepositoryListing } from '../../shared/github-attention'
 import {
   changedRules,
+  HIDDEN_LIMIT,
   IGNORED_LIMIT,
   NO_RULES,
   visibilityChangeOf,
@@ -77,6 +78,13 @@ const listing = (
 ): RepositoryListing => ({ items, incoming: { owned: ownedRepositories, repositories } })
 
 const saved = (accounts: unknown[]): string => JSON.stringify({ version: 1, accounts })
+
+/** `count` hidden repositories, each under its own id. */
+const hidden = (count: number) =>
+  Array.from({ length: count }, (_unused, index) => ({
+    id: `R_${index + 1000}`,
+    name: `acme/repo-${index}`
+  }))
 
 describe('visibilityFileOf', () => {
   it('holds no rules without a file, and reads back what it writes', () => {
@@ -229,5 +237,21 @@ describe('changedRules', () => {
       listing([item(7, 'PR_7')])
     )
     expect(refused.status).toBe('invalid')
+  })
+
+  it('hides at most 200 repositories: the last one fits, one more is refused, and a full file reads back', () => {
+    const hide = { change: 'hide', repository: 'acme/gears', id: 'R_gears' } as const
+    const gears = listing([], [owned('acme/gears', 'R_gears')])
+    const last = changedRules({ ignored: [], hidden: hidden(HIDDEN_LIMIT - 1) }, hide, ADA, gears)
+    expect(last.status === 'done' ? last.rules.hidden.length : last.status).toBe(HIDDEN_LIMIT)
+    expect(
+      changedRules({ ignored: [], hidden: hidden(HIDDEN_LIMIT) }, hide, ADA, gears).status
+    ).toBe('invalid')
+    // Restoring one of a full list makes room again.
+    const full = { ignored: [], hidden: hidden(HIDDEN_LIMIT) }
+    expect(changedRules(full, { change: 'show', id: 'R_1000' }, ADA, gears).status).toBe('done')
+    const rules = { host: 'github.com', login: 'ada', ignored: [] }
+    expect(visibilityFileOf(saved([{ ...rules, hidden: hidden(HIDDEN_LIMIT) }]))).not.toBeNull()
+    expect(visibilityFileOf(saved([{ ...rules, hidden: hidden(HIDDEN_LIMIT + 1) }]))).toBeNull()
   })
 })

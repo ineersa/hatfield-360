@@ -497,4 +497,38 @@ describe('briefSnapshot', () => {
     ]
     expect(briefSnapshot(unreadable, [], shown(unreadable), NOW).status).toBe('unavailable')
   })
+
+  it('never briefs an item read without the id a saved rule matches by, even under the hidden name, and says so', () => {
+    const legacy = pr(1, 'acme/gears')
+    const hiding = {
+      status: 'ready' as const,
+      ignored: [],
+      hidden: [{ id: 'R_acme_gears', name: 'acme/gears' }]
+    }
+    const mixed = [{ ...source(account, [legacy, withIds(2, 'acme/widgets')]), visibility: hiding }]
+    const taken = briefSnapshot(mixed, [], shown(mixed), NOW)
+    expect(keys(taken)).toEqual(['github.com/acme/widgets#2'])
+    expect(taken).toMatchObject({ unresolved: 1 })
+    // Nothing else to send: refused, with Refresh as the way out, rather than an empty brief.
+    const only = [{ ...source(account, [legacy]), visibility: hiding }]
+    expect(briefSnapshot(only, [], shown(only), NOW)).toMatchObject({ status: 'unavailable' })
+    // An ignore rule needs the item's own id; a repository rule, its repository's.
+    const ignoring = {
+      status: 'ready' as const,
+      ignored: [{ id: 'PR_n9', name: 'acme/widgets#9' }],
+      hidden: []
+    }
+    const halfRead = { ...withIds(3, 'acme/widgets'), repositoryId: null }
+    const partly = [{ ...source(account, [legacy, halfRead]), visibility: ignoring }]
+    expect(keys(briefSnapshot(partly, [], shown(partly), NOW))).toEqual([
+      'github.com/acme/widgets#3'
+    ])
+  })
+
+  it('briefs items read without ids as before while no rule is saved', () => {
+    const sources = [source(account, [pr(1), pr(2, 'acme/gears')])]
+    const taken = briefSnapshot(sources, [], shown(sources), NOW)
+    expect(keys(taken)).toHaveLength(2)
+    expect(taken).toMatchObject({ unresolved: 0 })
+  })
 })

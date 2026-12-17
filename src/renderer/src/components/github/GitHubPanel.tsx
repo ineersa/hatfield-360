@@ -9,7 +9,7 @@ import {
   RefreshCw,
   Settings2
 } from 'lucide-react'
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { HidePanelButton } from '@/components/shell/HidePanelButton'
 import { PanelHeaderButton } from '@/components/shell/PanelHeaderButton'
 import { usePanelOverlayDismiss } from '@/components/shell/panel-overlay'
@@ -46,6 +46,7 @@ import {
   hiddenRepositoryId,
   inWorkspace,
   listedRepositories,
+  listedRepository,
   mergedCounts,
   needsYouByRepository,
   type QueueScope,
@@ -70,25 +71,23 @@ type RepositoryMenu = {
   reasons: string[]
   /** Null while it can't be hidden: read before ids were kept, or two repositories under its name. */
   hide: (() => void) | null
+  /** What hiding does, or why it can't be done now and what to do. */
+  hint: string
   manage: () => void
 }
 
-/** Why `owner/repo` is on the account's Attention, in words. */
+/** Why `owner/repo` is on the account's Attention, in words, from the account's own listing. */
 function listedBecause(
   source: AttentionSource,
   repository: string,
   workspace: readonly string[]
 ): string[] {
-  const named = (name: string): boolean =>
-    repositoryIdentity(name) === repositoryIdentity(repository)
-  const items = source.items.filter((item) => named(item.repository))
+  const listed = listedRepository(source, repository)
   return [
-    source.incoming.owned.some((each) => named(each.repository)) ? 'You own it' : null,
-    source.incoming.repositories.some((each) => named(each.repository) && each.pinned)
-      ? 'Tracked for new issues'
-      : null,
-    items.some((item) => item.kind === 'pull-request') ? 'Your open pull requests' : null,
-    items.some((item) => item.kind === 'issue') ? 'Its incoming issues' : null,
+    listed?.owned === true ? 'You own it' : null,
+    listed?.tracked === true ? 'Tracked for new issues' : null,
+    listed?.pullRequests === true ? 'Your open pull requests' : null,
+    listed?.issues === true ? 'Its incoming issues' : null,
     inWorkspace(`${source.account.host}/${repository}`, workspace) ? 'In this workspace' : null
   ].filter((reason) => reason !== null)
 }
@@ -115,7 +114,20 @@ function menuActions(
 }
 
 const HIDE_HINT =
-  'Hidden repositories stay out of Attention after new activity, until restored. They stay tracked; security warnings and Repositories are unchanged.'
+  'A hidden repository stays out of Attention after new activity, until restored. Hiding changes nothing in what is tracked; Security and Repositories show it as before.'
+
+/** Why `owner/repo` can't be hidden now, and what to do; null when it can. */
+function hideBlocked(source: AttentionSource, repository: string, hidden: boolean): string | null {
+  if (source.visibility.status !== 'ready')
+    return 'The saved list of ignored and hidden can’t be read, so nothing can be hidden.'
+  if (hidden) return 'Hidden from Attention: Show in Attention restores it.'
+  const ids = [...(listedRepository(source, repository)?.ids ?? [])]
+  if (ids.filter((id) => id !== null).length > 1)
+    return 'GitHub listed two repositories under this name, one since renamed: Refresh, then hide it.'
+  if (ids.length !== 1 || ids[0] === null)
+    return 'Read before this version of the app: Refresh, then hide it.'
+  return null
+}
 
 function ScopeRow({
   scope,
@@ -186,7 +198,7 @@ function ScopeRow({
               {action}
             </ContextMenuItem>
           ))}
-          <p className="type-hint max-w-64 px-2 py-1.5">{HIDE_HINT}</p>
+          <p className="type-hint max-w-64 px-2 py-1.5">{menu.hint}</p>
         </ContextMenuContent>
       </ContextMenu>
       <DropdownMenu>
@@ -209,7 +221,7 @@ function ScopeRow({
               {action}
             </DropdownMenuItem>
           ))}
-          <DropdownMenuLabel className="type-hint max-w-64">{HIDE_HINT}</DropdownMenuLabel>
+          <DropdownMenuLabel className="type-hint max-w-64">{menu.hint}</DropdownMenuLabel>
         </DropdownMenuContent>
       </DropdownMenu>
     </li>
@@ -283,6 +295,14 @@ export function GitHubPanel(): React.JSX.Element {
   const destinations = useRef<HTMLUListElement>(null)
   const [browsing, setBrowsing] = useState(false)
   const nav = useRef<HTMLElement>(null)
+  const [refocus, setRefocus] = useState(0)
+  useEffect(() => {
+    if (refocus === 0) return
+    const at = document.activeElement
+    const lost = at === null || at === document.body || !at.isConnected
+    if (!lost && nav.current?.contains(at) !== true) return
+    nav.current?.querySelector<HTMLElement>('ul[data-scopes] [aria-pressed="true"]')?.focus()
+  }, [refocus])
   useAttentionView()
   const healthSources = health?.status === 'ready' ? health.sources : []
   // On Repositories, only the accounts this opening's read confirms: none until it answers, so
@@ -337,36 +357,38 @@ export function GitHubPanel(): React.JSX.Element {
     const listed = repositoryIdOf(source, name)
     // Already hidden (picked as the scope): the queue offers Show in Attention.
     const hidden = hiddenRepositoryId(source, name) !== null
+    const blocked = hideBlocked(source, name, hidden)
     return {
       reasons: [
         ...listedBecause(source, name, workspace),
         ...(hidden ? ['Hidden from Attention'] : [])
       ],
+      hint: blocked ?? HIDE_HINT,
       manage: () => setManaging(true),
       hide:
-        listed === null || hidden
+        listed === null || blocked !== null
           ? null
           : () => {
-              const store = useGitHubAttentionStore.getState()
-              const picked = sameScope(store.scope, { kind: 'repository', repository })
-              void store
+              void useGitHubAttentionStore
+                .getState()
                 .changeVisibility(
                   { account, change: 'hide', repository: listed.repository, id: listed.id },
                   {
                     title: listed.repository,
                     done: 'Hidden from Attention',
                     undo: { account, change: 'show', id: listed.id },
-                    focusAfter: null
+                    focusAfter: null,
+                    report: 'queue'
                   }
                 )
                 .then((done) => {
                   if (!done) return
-                  // Hiding the scope shown returns to every contribution.
-                  if (picked) useGitHubAttentionStore.getState().setScope({ kind: 'all' })
-                  // The row is gone: focus goes to the scope shown.
-                  nav.current
-                    ?.querySelector<HTMLElement>('ul[data-scopes] [aria-pressed="true"]')
-                    ?.focus()
+                  const store = useGitHubAttentionStore.getState()
+                  // Hiding the scope still shown returns to every contribution; one picked since stays.
+                  if (sameScope(store.scope, { kind: 'repository', repository }))
+                    store.setScope({ kind: 'all' })
+                  // Once that renders, focus goes to the scope shown, unless it went elsewhere meanwhile.
+                  setRefocus((tick) => tick + 1)
                 })
             }
     }

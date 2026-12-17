@@ -222,6 +222,9 @@ export function briefPoints(reply: string, items: readonly BriefItem[]): BriefPo
   return points.length > 0 ? points : null
 }
 
+const UNRESOLVED =
+  'The items under Needs you were read before this version of the app, so whether you ignored or hid them can’t be checked. Nothing was sent. Refresh, then brief again.'
+
 /**
  * What a brief of `request` would send from the queue main read, or `changed` when that queue isn't
  * the one the window showed (`request.basis`): another account, another read, other items or
@@ -242,6 +245,7 @@ export function briefSnapshot(
       items: BriefItem[]
       omitted: number
       unconfirmed: number
+      unresolved: number
       readAt: string
       basis: string
     } {
@@ -251,7 +255,7 @@ export function briefSnapshot(
       message:
         'The saved list of ignored items and hidden repositories can’t be read, so nothing was sent.'
     }
-  const { entries, omitted, unconfirmed } = briefEntries(
+  const { entries, omitted, unconfirmed, unresolved } = briefEntries(
     sources,
     request,
     workspaceRepositories,
@@ -260,6 +264,7 @@ export function briefSnapshot(
   const basis = briefBasis(sources, entries)
   if (basis !== request.basis) return { status: 'changed' }
   const items = briefItems(entries)
+  if (items.length === 0 && unresolved > 0) return { status: 'unavailable', message: UNRESOLVED }
   if (items.length === 0) return { status: 'empty' }
   // When each briefed item was read: pull requests and issues are read apart.
   const readTimes = entries.flatMap(({ account, item }) => {
@@ -268,7 +273,7 @@ export function briefSnapshot(
     return typeof readAt === 'string' ? [readAt] : []
   })
   const readAt = readTimes.toSorted()[0] ?? ''
-  return { status: 'ready', items, omitted, unconfirmed, readAt, basis }
+  return { status: 'ready', items, omitted, unconfirmed, unresolved, readAt, basis }
 }
 
 /**

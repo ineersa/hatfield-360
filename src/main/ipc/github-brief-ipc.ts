@@ -168,6 +168,7 @@ async function preview(sender: Electron.WebContents, raw: unknown): Promise<Brie
       items: taken.items,
       omitted: taken.omitted,
       unconfirmed: taken.unconfirmed,
+      unresolved: taken.unresolved,
       readAt: taken.readAt,
       basis: taken.basis
     }

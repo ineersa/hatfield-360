@@ -17,7 +17,7 @@ const VISIBILITY_FILE_VERSION = 1
 
 /** At most this many items are ignored, and repositories hidden, per account. */
 export const IGNORED_LIMIT = 500
-const HIDDEN_LIMIT = 200
+export const HIDDEN_LIMIT = 200
 
 export type VisibilityRules = { ignored: VisibilityRule[]; hidden: VisibilityRule[] }
 

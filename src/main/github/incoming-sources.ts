@@ -44,6 +44,8 @@ type RepositoryState = {
   problem: string | null
   /** Archived, or with issues off: nothing of it is read or shown. */
   excluded: 'archived' | 'issues-off' | null
+  /** GitHub's id for it, from the answer that excluded it: never carried from an earlier one. */
+  id?: string
 }
 
 /** An account's incoming issues as kept: discovery's list and each tracked repository's read. */
@@ -114,7 +116,9 @@ function repositoryStateOf(value: unknown): RepositoryState | null {
       : (FIELDS_PROBLEMS.find((each) => each === saved) ?? null)
   // Read back through the kept fields again: nothing else of the file reaches the queue.
   const stored = read === null || excluded !== null ? null : storedRepository(read)
+  const { id } = value
   return {
+    ...(excluded !== null && safeNodeId(id) ? { id } : {}),
     repository,
     owned,
     baselineAt,
@@ -216,13 +220,15 @@ const NOT_REACHED =
 const INACCESSIBLE = 'The signed-in account can’t read it, or it was renamed, moved or deleted.'
 const UNKNOWN_FORM = 'GitHub answered in a form this app does not know.'
 
-/** A repository nothing is read of: archived, or with issues off. */
+/** A repository nothing is read of: archived, or with issues off, as the answer with `id` said. */
 const excludedState = (
   entry: Tracked,
   before: RepositoryState | undefined,
   excluded: 'archived' | 'issues-off',
-  now: string
+  now: string,
+  id: string | null
 ): RepositoryState => ({
+  ...(id === null ? {} : { id }),
   repository: entry.repository,
   owned: entry.owned,
   baselineAt: baselineOf(before, now),
@@ -269,7 +275,8 @@ export function incomingPlan(input: {
           entry,
           before,
           each.archived ? 'archived' : 'issues-off',
-          now
+          now,
+          each.id
         )
       continue
     }
@@ -349,8 +356,9 @@ export function repositoryRead(input: {
   if (typeof isArchived !== 'boolean' || typeof hasIssuesEnabled !== 'boolean')
     return kept(UNKNOWN_FORM)
   const named = { ...entry, repository: name }
-  if (isArchived) return excludedState(named, before, 'archived', now)
-  if (!hasIssuesEnabled) return excludedState(named, before, 'issues-off', now)
+  const id = safeNodeId(read['id']) ? read['id'] : null
+  if (isArchived) return excludedState(named, before, 'archived', now, id)
+  if (!hasIssuesEnabled) return excludedState(named, before, 'issues-off', now, id)
   const baselineAt = baselineOf(before, now)
   const issues = incomingIssues({
     account,
@@ -550,7 +558,8 @@ export function incomingView(
     const id = each.read?.['id']
     repositories.push({
       repository: each.repository,
-      id: safeNodeId(id) ? id : (ownedIds.get(key) ?? null),
+      // Excluded, nothing was kept of it but the id of the answer that excluded it.
+      id: safeNodeId(id) ? id : (ownedIds.get(key) ?? each.id ?? null),
       owned: each.owned,
       tracked: explicit.has(key),
       readAt: each.readAt,

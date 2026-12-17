@@ -13,7 +13,6 @@ import {
 } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
-import { countedNoun } from '@/lib/counted-noun'
 import { agoText } from '@/lib/elapsed-time'
 import { refreshAttention } from '@/state/dependabot-store'
 import {
@@ -412,9 +411,8 @@ function HiddenScope({
   return (
     <Notice tone="info">
       <p>
-        {name} is hidden from Attention: its pull requests and issues don’t show or count here. It
-        is still tracked, its security warnings still show under Security, and Repositories is
-        unchanged.
+        {name} is hidden from Attention: its pull requests and issues don’t show or count here.
+        Hiding it changes nothing in what is tracked; Security and Repositories show it as before.
       </p>
       <Button
         size="sm"
@@ -432,7 +430,8 @@ function HiddenScope({
                 listed?.id === id
                   ? { account, change: 'hide', repository: listed.repository, id }
                   : null,
-              focusAfter: { key: null }
+              focusAfter: { key: null },
+              report: 'queue'
             }
           )
         }
@@ -510,8 +509,6 @@ export function AttentionQueue(): React.JSX.Element {
     items.filter((item) => filter === 'all' || (filter === 'issues') === (item.kind === 'issue'))
       .length
   const everyItem = sources.reduce((sum, source) => sum + ofFilter(shownItems(source)), 0)
-  // Items ignored or of hidden repositories: the empty queue says where they are.
-  const leftOut = sources.reduce((sum, source) => sum + ofFilter(source.items), 0) - everyItem
   const unreadableRules = sources.some((source) => source.visibility.status !== 'ready')
   const rules = sources.reduce(
     (sum, { visibility }) =>
@@ -806,8 +803,9 @@ export function AttentionQueue(): React.JSX.Element {
                       : scope.kind === 'workspace'
                         ? `No ${things} in this workspace’s repositories.`
                         : `No ${things} here.`}
-                {leftOut > 0 && !neverRead
-                  ? ` ${countedNoun(leftOut, 'item')} ignored or of hidden repositories.`
+                {/* Never counted: a count here would tell what a search or scope matches among them. */}
+                {rules > 0 && !neverRead
+                  ? ' Ignored items and hidden repositories don’t show here.'
                   : ''}
               </p>
             ) : null}
@@ -892,7 +890,8 @@ export function AttentionQueue(): React.JSX.Element {
                                   title: item.title,
                                   done: 'Ignored',
                                   undo: { account, change: 'restore', id },
-                                  focusAfter: { key: near?.item.key ?? null }
+                                  focusAfter: { key: near?.item.key ?? null },
+                                  report: 'queue'
                                 }
                               )
                             }}
