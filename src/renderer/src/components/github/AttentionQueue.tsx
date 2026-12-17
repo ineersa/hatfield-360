@@ -270,7 +270,12 @@ function AuthoredScope({ scopeLabel }: { scopeLabel: string }): React.JSX.Elemen
         )
       }
     >
-      <SelectTrigger size="sm" aria-label="Repository" className="max-w-64">
+      <SelectTrigger
+        size="sm"
+        aria-label="Repository"
+        title={scopeLabel}
+        className="max-w-64 min-w-0"
+      >
         <SelectValue>{scopeLabel}</SelectValue>
       </SelectTrigger>
       <SelectContent>
@@ -279,7 +284,7 @@ function AuthoredScope({ scopeLabel }: { scopeLabel: string }): React.JSX.Elemen
         {[...named]
           .toSorted(([a], [b]) => a.localeCompare(b))
           .map(([key, repository]) => (
-            <SelectItem key={key} value={key}>
+            <SelectItem key={key} value={key} title={repository}>
               {repository.slice(repository.indexOf('/') + 1)}
             </SelectItem>
           ))}
@@ -365,7 +370,9 @@ function IssuesBar({
           <AuthoredScope scopeLabel={scopeLabel} />
         </>
       ) : null}
-      <p id="issues-scope" className="type-description basis-full">
+      {/* Narrow, the rows keep the room: what each view lists is read out, and Repository names the
+          scope. */}
+      <p id="issues-scope" className="type-description sr-only basis-full @lg:not-sr-only">
         {mine
           ? `Issues you opened in any repository ${accounts === '' ? 'your account' : accounts} can see, other people’s included, most recently updated first, up to ${AUTHORED_LIMIT}; pull requests aren’t listed. ${scope.kind === 'all' ? 'All repositories.' : `Narrowed to ${scopeLabel}.`} Read from GitHub when shown and kept only while it shows.`
           : 'Opened by others in repositories you own or pin: the newest 20 open issues of each. Your own issues and identified workflow tasks aren’t listed here.'}

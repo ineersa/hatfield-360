@@ -524,6 +524,25 @@ test('in the smallest window the GitHub panel shows over the queue, hides with E
         await expect(queueSearch).toHaveValue('queue words')
         await saveScreenshot(page, 'github-narrow-queue')
 
+        // Issues' own controls stay in reach too; what each view lists is still read out.
+        const issueViews = main.getByRole('group', { name: 'Issues' })
+        await issueViews.getByRole('button', { name: 'Created by me' }).click()
+        await expect(issueViews).toHaveAccessibleDescription(/^Issues you opened in any repository/)
+        const ownSearch = main.getByRole('searchbox', { name: 'Find one of your issues' })
+        await expect(ownSearch).toHaveValue('')
+        await inReach([
+          issueViews.getByRole('button', { name: /^Incoming/ }),
+          issueViews.getByRole('button', { name: 'Created by me' }),
+          main.getByRole('group', { name: 'Issue state' }).getByRole('button', { name: 'Closed' }),
+          main.getByRole('button', { name: 'Hide workflow tasks' }),
+          main.getByRole('combobox', { name: 'Repository' }),
+          main.getByRole('button', { name: 'Refresh' }),
+          ownSearch
+        ])
+        await saveScreenshot(page, 'github-narrow-created-by-me')
+        await issueViews.getByRole('button', { name: /^Incoming/ }).click()
+        await expect(queueSearch).toHaveValue('queue words')
+
         // A destination chosen in the panel shows at once too.
         await github.click()
         await destinations.getByRole('button', { name: 'Repositories' }).click()
