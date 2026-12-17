@@ -303,10 +303,31 @@ test('Brief me refuses, before reading GitHub, a selected agent that is off or c
 })
 
 test('in the smallest window the GitHub panel shows over the queue, hides with Escape, a click beside it or a choice in it, and every filter and action stays in reach', async () => {
+  const [userData, cleanUserData] = await makeTempDir('user-data')
   const [home, cleanHome] = await makeTempDir('home')
   // git, sh and the login shell, nothing else: no gh, so nothing is read.
   const [bin, cleanBin] = await makeTempDir('bin')
   for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  // The GitHub panel was made wider than it starts.
+  await writeFile(
+    join(userData, 'window-state.json'),
+    JSON.stringify({
+      version: 1,
+      layout: {
+        activeView: 'agents',
+        panels: {
+          agents: { width: 300, collapsed: false },
+          files: { width: 300, collapsed: false },
+          search: { width: 300, collapsed: true },
+          git: { width: 300, collapsed: false },
+          github: { width: 420, collapsed: false }
+        },
+        notificationsWidth: 380,
+        chatWidth: 440,
+        commitMessageHeight: 80
+      }
+    })
+  )
   try {
     await withApp(
       async (app, page) => {
@@ -343,16 +364,25 @@ test('in the smallest window the GitHub panel shows over the queue, hides with E
 
         await github.click()
         await expect(main.getByRole('heading', { name: 'Attention', level: 1 })).toBeVisible()
-        await expect(resizeHandle(page, 'GitHub')).toHaveAttribute('aria-valuenow', '300')
+        await expect(resizeHandle(page, 'GitHub')).toHaveAttribute('aria-valuenow', '420')
         await expect(covered).not.toHaveAttribute('inert')
+        const panelWidth = async (): Promise<number> => {
+          const box = await panel.boundingBox()
+          if (!box) throw new Error('panel is not rendered')
+          return box.width
+        }
+        expect(await panelWidth()).toBe(420)
 
         await resize(600, 400)
-        // Beside the panel the queue would keep a sliver; over it, the panel keeps its width.
+        // Beside the panel the queue would keep a sliver; over it, the panel is capped to leave a
+        // strip of the queue to click away.
         await expect(covered).toHaveAttribute('inert')
         await expect(resizeHandle(page, 'GitHub')).toHaveCount(0)
         const over = await panel.boundingBox()
-        if (!over) throw new Error('panel is not rendered')
-        expect(over.width).toBe(300)
+        const under = await covered.boundingBox()
+        if (!over || !under) throw new Error('layout is not rendered')
+        expect(over.width).toBeLessThan(420)
+        expect(over.x + over.width).toBeLessThanOrEqual(under.x + under.width - 120)
         expect(await page.evaluate('document.documentElement.scrollWidth')).toBe(
           Number(await page.evaluate('window.innerWidth'))
         )
@@ -365,7 +395,8 @@ test('in the smallest window the GitHub panel shows over the queue, hides with E
         await expect(github).toBeFocused()
         await expect(main.getByText('Current workspace', { exact: true })).toBeVisible()
 
-        // Opened from its button, the panel takes focus and keeps Tab to itself, not the queue under it.
+        // Opened from its button, the panel takes focus; Tab goes on to its controls, never into the
+        // queue it covers (the activity and status bars stay reachable).
         await page.keyboard.press('Enter')
         await expect(panel).toBeFocused()
         await page.keyboard.press('Tab')
@@ -415,29 +446,34 @@ test('in the smallest window the GitHub panel shows over the queue, hides with E
         await github.click()
         await destinations.getByRole('button', { name: 'Attention' }).click()
 
-        // With room for both, the panel sits beside the queue again, at the width it had.
+        // With room for the queue beside it, the panel sits there again, narrowed so the queue keeps
+        // its room, and its own width comes back once there is space.
         await github.click()
         await expect(covered).toHaveAttribute('inert')
         await resize(800, 600)
         await expect(covered).not.toHaveAttribute('inert')
-        await expect(resizeHandle(page, 'GitHub')).toHaveAttribute('aria-valuenow', '300')
+        await expect(resizeHandle(page, 'GitHub')).toHaveAttribute('aria-valuenow', '420')
+        expect(await panelWidth()).toBeLessThan(420)
+        const beside = await main.boundingBox()
+        if (!beside) throw new Error('main area is not rendered')
+        expect(beside.width).toBeGreaterThanOrEqual(360)
         await inReach([main.getByRole('button', { name: 'Refresh' }), show, queueSearch])
         await resize(1200, 800)
         await expect(main.getByRole('group', { name: 'Show' })).toBeVisible()
         await expect(show).toHaveCount(0)
-        await expect(resizeHandle(page, 'GitHub')).toHaveAttribute('aria-valuenow', '300')
-        // However wide the panel is made, the queue keeps its room beside it instead of being covered.
-        await resizeHandle(page, 'GitHub').focus()
-        await page.keyboard.press('End')
-        await expect(covered).not.toHaveAttribute('inert')
-        const beside = await main.boundingBox()
-        if (!beside) throw new Error('main area is not rendered')
-        expect(beside.width).toBeGreaterThanOrEqual(360)
+        expect(await panelWidth()).toBe(420)
+        await expect(resizeHandle(page, 'GitHub')).toHaveAttribute('aria-valuenow', '420')
       },
-      { env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') } }
+      { userDataDir: userData, env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') } }
     )
+    // Resizing the window never changed the width saved for the panel.
+    const saved: unknown = JSON.parse(await readFile(join(userData, 'window-state.json'), 'utf8'))
+    expect(saved).toMatchObject({
+      layout: { panels: { github: { width: 420, collapsed: false } } }
+    })
   } finally {
     await cleanBin()
     await cleanHome()
+    await cleanUserData()
   }
 })

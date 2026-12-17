@@ -32,8 +32,10 @@ export type ShellView = {
   Main?: ComponentType
   Panel: ComponentType
   /**
-   * Below this main area width the open side panel shows over the main area instead of beside it,
-   * at its chosen width; without it the main area keeps only a sliver.
+   * The main area width this view needs. Beside the open side panel it keeps that much, the panel
+   * narrowing; where even the narrowest panel would leave less, the panel shows over the main area
+   * instead, still capped to leave a dimmed strip to click away. Its saved width is never changed
+   * by this and shows again once there is room. Without it the main area keeps only a sliver.
    */
   panelOverlayBelow?: number
 }

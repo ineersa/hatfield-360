@@ -371,25 +371,29 @@ export function AttentionQueue(): React.JSX.Element {
     <div className="@container flex min-w-0 flex-1 flex-col">
       {/* The title and actions on one line, what shows and the search on another when they don't fit. */}
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-separator px-5 py-3">
-        <div className="flex min-w-0 flex-auto items-center gap-x-4">
+        {/* Narrow, the scope keeps some room: the reading status and Brief me show as icons, named
+            for assistive technology, and the actions wrap below before the scope disappears. */}
+        <div className="flex min-w-0 flex-auto flex-wrap items-center gap-2 @lg:gap-x-4">
           <h1 className="type-page-title">Attention</h1>
-          <span className="type-description min-w-0 flex-1 truncate">{scopeLabel}</span>
-          {refreshing ? (
-            <span className="type-hint flex shrink-0 items-center gap-1.5">
-              <Spinner className="size-3.5" aria-hidden />
-              Reading GitHub…
-            </span>
-          ) : null}
-          {view?.status === 'ready' && !security ? <BriefButton onBrief={brief} /> : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label="Refresh"
-            disabled={refreshing || view?.status === undefined}
-            onClick={() => void refreshWithAlerts()}
-          >
-            <RefreshCw aria-hidden />
-          </Button>
+          <span className="type-description min-w-16 flex-1 truncate">{scopeLabel}</span>
+          <div className="ml-auto flex shrink-0 items-center gap-2 @lg:gap-4">
+            {refreshing ? (
+              <span className="type-hint flex items-center gap-1.5">
+                <Spinner className="size-3.5" aria-hidden />
+                <span className="sr-only @lg:not-sr-only">Reading GitHub…</span>
+              </span>
+            ) : null}
+            {view?.status === 'ready' && !security ? <BriefButton onBrief={brief} /> : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Refresh"
+              disabled={refreshing || view?.status === undefined}
+              onClick={() => void refreshWithAlerts()}
+            >
+              <RefreshCw aria-hidden />
+            </Button>
+          </div>
         </div>
         <div className="flex min-w-0 flex-auto flex-wrap items-center gap-2 @4xl:flex-none">
           <ShowPicker />
