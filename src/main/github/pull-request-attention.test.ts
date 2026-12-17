@@ -437,6 +437,17 @@ describe('credentials written as settings, variables or headers', () => {
     )
     expect(kept).not.toBe(null)
     expect(kept).not.toContain(MARKER)
+    const parsed: unknown = JSON.parse(kept ?? 'null')
+    expect(parsed).toMatchObject({
+      data: {
+        search: {
+          nodes: [
+            { number: 1, url: null },
+            { number: 2, url: 'https://github.com/acme/widgets/pull/2' }
+          ]
+        }
+      }
+    })
     expect(attentionItems([kept ?? ''], account)).toBe(null)
   })
 })

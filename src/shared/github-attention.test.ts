@@ -3,6 +3,7 @@ import {
   attentionStale,
   compareAttention,
   countOf,
+  mergedCounts,
   needsYouByRepository,
   queueGroups,
   sameScope,
@@ -210,7 +211,7 @@ describe('incoming issues in the queue', () => {
       [1],
       [22]
     ])
-    expect(needsYouByRepository(sources, NOW).get('github.com/acme/widgets')).toBe(2)
+    expect(countOf(needsYouByRepository(sources, NOW), 'github.com/acme/widgets')).toBe(2)
     const issues = queueGroups(sources, { kind: 'all' }, 'issues', '', [], NOW)
     expect(Object.values(issues).flatMap(numbers)).toEqual([20, 23, 21, 22])
     const pullRequests = queueGroups(sources, { kind: 'all' }, 'pull-requests', '', [], NOW)
@@ -252,11 +253,16 @@ describe('repository scopes, however a name is cased', () => {
 
   it('counts a repository once, named as its first item spells it, apart from the same name on another host', () => {
     const counts = needsYouByRepository(sources, NOW)
-    expect([...counts]).toEqual([
-      ['github.com/Acme/Widget', 2],
-      ['ghe.example/acme/widget', 1],
-      ['github.com/acme/widget-2', 1]
-    ])
+    const named = [
+      { repository: 'github.com/Acme/Widget', count: 2 },
+      { repository: 'ghe.example/acme/widget', count: 1 },
+      { repository: 'github.com/acme/widget-2', count: 1 }
+    ]
+    expect([...counts.values()]).toEqual(named)
+    // Each account counted apart, then together, as the side panel does: the same counts.
+    const apart = sources.map((each) => needsYouByRepository([each], NOW))
+    expect(apart.map((each) => countOf(each, 'github.com/acme/widget'))).toEqual([1, 1])
+    expect([...mergedCounts(apart).values()]).toEqual(named)
     expect(countOf(counts, 'github.com/acme/WIDGET')).toBe(2)
     expect(countOf(counts, 'GHE.example/Acme/Widget')).toBe(1)
     expect(countOf(counts, 'github.com/acme/gears')).toBe(0)

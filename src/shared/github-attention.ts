@@ -99,10 +99,13 @@ const KINDS: Record<ItemFilter, readonly AttentionItem['kind'][]> = {
 /** `host/owner/repo` of an item, as workspace repositories and repository filters name it. */
 export const repositoryOf = (item: AttentionItem): string => `${item.host}/${item.repository}`
 
+/** What tells `host/owner/repo` apart from other repositories: GitHub names ignore case. */
+export const repositoryIdentity = (repository: string): string => repository.toLowerCase()
+
 /** Whether `host/owner/repo` is one of the workspace's: GitHub names ignore case. */
 export function inWorkspace(repository: string, workspaceRepositories: readonly string[]): boolean {
-  const name = repository.toLowerCase()
-  return workspaceRepositories.some((each) => each.toLowerCase() === name)
+  const name = repositoryIdentity(repository)
+  return workspaceRepositories.some((each) => repositoryIdentity(each) === name)
 }
 
 function inScope(
@@ -188,31 +191,46 @@ export const attentionStale = (sources: readonly AttentionSource[], now: number)
     [source.syncedAt, source.incoming.syncedAt].some((syncedAt) => staleRead(syncedAt, now))
   )
 
-/**
- * How many items need the user, by `host/owner/repo`: what the side panel counts. A repository
- * whose items spell its name in different cases is one, named as its first item spells it.
- */
+/** How many items of a repository need the user, named as its first item spells it. */
+export type RepositoryCount = { repository: string; count: number }
+
+/** Counts by {@link repositoryIdentity}: a repository once, however its items spell it. */
+export type RepositoryCounts = Map<string, RepositoryCount>
+
+function addCount(counts: RepositoryCounts, repository: string, count: number): void {
+  const key = repositoryIdentity(repository)
+  const known = counts.get(key)
+  if (known === undefined) counts.set(key, { repository, count })
+  else known.count += count
+}
+
+/** How many items need the user, by repository: what the side panel counts. */
 export function needsYouByRepository(
   sources: readonly AttentionSource[],
   now: number
-): Map<string, number> {
-  const counts = new Map<string, number>()
+): RepositoryCounts {
+  const counts: RepositoryCounts = new Map()
   for (const source of sources)
     for (const item of source.items) {
-      const repository =
-        [...counts.keys()].find((key) => inWorkspace(key, [repositoryOf(item)])) ??
-        repositoryOf(item)
       const needed =
         attentionGroup(item, now) === 'needs-you' &&
         counted(item) &&
         !setAside(source.triage[item.key], item, now)
           ? 1
           : 0
-      counts.set(repository, (counts.get(repository) ?? 0) + needed)
+      addCount(counts, repositoryOf(item), needed)
     }
   return counts
 }
 
-/** The count of `host/owner/repo` in counts by repository, however either spells its name. */
-export const countOf = (counts: ReadonlyMap<string, number>, repository: string): number =>
-  [...counts].find(([key]) => inWorkspace(key, [repository]))?.[1] ?? 0
+/** Counts of several accounts as one, each repository named as the first counts spell it. */
+export function mergedCounts(each: readonly RepositoryCounts[]): RepositoryCounts {
+  const counts: RepositoryCounts = new Map()
+  for (const accountCounts of each)
+    for (const { repository, count } of accountCounts.values()) addCount(counts, repository, count)
+  return counts
+}
+
+/** The count of `host/owner/repo`, however it spells its name. */
+export const countOf = (counts: ReadonlyMap<string, RepositoryCount>, repository: string): number =>
+  counts.get(repositoryIdentity(repository))?.count ?? 0

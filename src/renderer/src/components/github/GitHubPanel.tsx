@@ -16,8 +16,10 @@ import { ManageSourcesDialog } from './ManageSourcesDialog'
 import {
   countOf,
   inWorkspace,
+  mergedCounts,
   needsYouByRepository,
   type QueueScope,
+  repositoryIdentity,
   sameScope
 } from '../../../../shared/github-attention'
 import {
@@ -129,30 +131,28 @@ export function GitHubPanel(): React.JSX.Element {
         ? overviewAccounts(view.sources, healthSources).shown
         : view.sources
   const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
-  const counts = needsYouByRepository(sources, now)
-  const total = [...counts.values()].reduce((sum, count) => sum + count, 0)
-  const workspaceCount = [...counts]
-    .filter(([repository]) => inWorkspace(repository, workspace))
-    .reduce((sum, [, count]) => sum + count, 0)
+  // Counted once per account: each Repositories row is one account's, Attention's are all of them.
+  const accountCounts = new Map(
+    sources.map((source) => [source.account, needsYouByRepository([source], now)] as const)
+  )
+  const merged = mergedCounts([...accountCounts.values()])
+  const counts = [...merged.values()]
+  const total = counts.reduce((sum, { count }) => sum + count, 0)
+  const workspaceCount = counts
+    .filter(({ repository }) => inWorkspace(repository, workspace))
+    .reduce((sum, { count }) => sum + count, 0)
   const scope = useGitHubAttentionStore((state) => state.scope)
   // A repository picked on Repositories stays the scope on Attention, listed even with nothing to count.
   const scoped =
-    scope.kind === 'repository' &&
-    ![...counts.keys()].some((key) => inWorkspace(key, [scope.repository]))
-      ? [[scope.repository, 0] as const]
+    scope.kind === 'repository' && !merged.has(repositoryIdentity(scope.repository))
+      ? [{ repository: scope.repository, count: 0 }]
       : []
   const repositories = [...counts, ...scoped].toSorted(
-    ([a, countA], [b, countB]) => countB - countA || a.localeCompare(b)
+    (a, b) => b.count - a.count || a.repository.localeCompare(b.repository)
   )
   const multipleHosts = new Set(sources.map((source) => source.account.host)).size > 1
   // Health is counted only as read for this opening: never from another account or session.
   const overview = destination === 'repositories' ? overviewRows(sources, healthSources, now) : []
-  // Each Repositories row is one account's, so it counts only that account's items.
-  const accountCounts = new Map(
-    destination === 'repositories'
-      ? sources.map((source) => [source.account, needsYouByRepository([source], now)] as const)
-      : []
-  )
   // Counted as shown: in the scope picked.
   const failing = failingRows(
     overview.filter((row) => inOverviewScope(row, scope, workspace))
@@ -250,7 +250,7 @@ export function GitHubPanel(): React.JSX.Element {
           <>
             <h3 className="type-group-label px-2 pt-3 pb-1">Repositories</h3>
             <ul>
-              {repositories.map(([repository, count]) => (
+              {repositories.map(({ repository, count }) => (
                 <ScopeRow
                   key={repository}
                   scope={{ kind: 'repository', repository }}
