@@ -235,13 +235,14 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
       await request(() => window.desktop.refreshDependabot())
       if (opened !== session) return
       markAsked(get().view)
-      set({ refreshing: false })
-      // Pinned or discovered while it read: main's view names it unread, and it is read once.
-      if (stale) {
+      // Pinned or discovered while it read: main's view names it unread, and it is read once. Still
+      // refreshing meanwhile, so an earlier read never stands as the answer for those.
+      while (stale) {
         stale = false
         await get().read()
         if (opened !== session) return
       }
+      set({ refreshing: false })
       await get().catchUp()
     },
     catchUp: async () => {

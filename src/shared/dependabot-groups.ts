@@ -218,6 +218,53 @@ export function statedText<T>(
 export const confirmedZero = (groups: readonly RepositoryGroup[]): boolean =>
   groups.length > 0 && groups.every((each) => each.coverage === 'checked' && each.total === 0)
 
+/** The order a summary names coverage in: what was read, then each reason it is incomplete. */
+const COVERAGE_ORDER: readonly DependabotCoverage[] = [
+  'checked',
+  'partial',
+  'not-enabled',
+  'no-access',
+  'unavailable',
+  'skipped',
+  'unread'
+]
+
+/**
+ * How many repositories are in each coverage state, in {@link COVERAGE_ORDER}, only states with
+ * any: alerts off, no access, a failed read and not read yet are never one count.
+ */
+export const coverageTally = (
+  groups: readonly RepositoryGroup[]
+): { coverage: DependabotCoverage; count: number }[] =>
+  COVERAGE_ORDER.flatMap((coverage) => {
+    const count = groups.filter((each) => each.coverage === coverage).length
+    return count === 0 ? [] : [{ coverage, count }]
+  })
+
+/**
+ * What the scope's alerts can say now:
+ * - `discovering`: none in scope yet while the queue still lists an account's repositories for the
+ *   first time, so no answer, not none tracked;
+ * - `untracked`: no repository in scope is owned or pinned;
+ * - `reading`: one in scope isn't read yet and a read runs: an earlier read, of other repositories,
+ *   isn't its answer;
+ * - `read`: every one has an answer, or waits for Refresh.
+ */
+export type DependabotPhase = 'discovering' | 'untracked' | 'reading' | 'read'
+
+export function dependabotPhase(
+  inScope: readonly RepositoryGroup[],
+  attention: readonly AttentionSource[],
+  queueRefreshing: boolean,
+  refreshing: boolean
+): DependabotPhase {
+  if (inScope.length === 0)
+    return queueRefreshing && attention.some((source) => source.incoming.syncedAt === null)
+      ? 'discovering'
+      : 'untracked'
+  return refreshing && inScope.some((each) => each.coverage === 'unread') ? 'reading' : 'read'
+}
+
 /**
  * The repositories alerts are read for, as main picks them from the queue's own read: those the
  * account pins and those it owns, archived ones left out; `owner/repo` in lower case.

@@ -288,9 +288,12 @@ function SecurityCell({
   row: OverviewRow
   group: RepositoryGroup | undefined
 }): React.JSX.Element {
+  const reading = useDependabotStore((state) => state.refreshing)
   if (row.role === 'contribution') return hint('Not tracked')
   if (row.archived) return hint('Not read: archived')
-  if (group === undefined) return hint(COVERAGE.unread)
+  // Not read yet while a read runs is being read now: an earlier read isn't its answer.
+  if (group === undefined || group.coverage === 'unread')
+    return hint(reading ? 'Reading…' : COVERAGE.unread)
   const [top] = group.packages
   if (top === undefined)
     return hint(
