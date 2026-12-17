@@ -258,13 +258,16 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
               account,
               listing: null,
               reading: false,
-              problem: 'gh isn’t signed in to this account now, so its issues were cleared.'
+              problem:
+                'gh couldn’t confirm this account just now, so its issues were cleared. Refresh to read them again.'
             }
           : result.status === 'stale'
             ? { ...current, reading: false }
             : { ...current, reading: false, problem: result.message }
     set((state) => ({ authored: { ...state.authored, [id]: next } }))
     if (result.status === 'unavailable') void request(() => window.desktop.readAttention())
+    // Main no longer holds the listing being continued: it is listed again from the start.
+    if (result.status === 'stale' && more) void readAuthored(account, false)
   }
 
   /** Applies a view, dropping a repository filter, selection or undo it no longer has. */

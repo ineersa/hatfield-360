@@ -32,7 +32,7 @@ import { PROJECTS_UNAVAILABLE } from '../tasks/task-project-store'
 import { taskProjectsMigrated } from '../tasks/task-projects'
 import { taskWorkflowSource } from '../tasks/task-workflow'
 import { AUTHORED_QUERY, authoredPage, authoredSearch } from './authored-issues'
-import { githubText, safeRepository } from './github-text'
+import { credentialFreeText, githubText, safeRepository } from './github-text'
 import { ISSUE_DETAILS_QUERY, issueDetails } from './incoming-issues'
 import {
   incomingComplete,
@@ -656,10 +656,8 @@ export async function readAuthoredIssues(request: unknown): Promise<AuthoredResu
   )
     throw new Error('Invalid issues request.')
   const key = accountKey(account)
-  const id = ++authoredRequests
-  authoredLatest.set(key, id)
-  const current = (): boolean => authoredLatest.get(key) === id
   const before = authored.get(key)
+  // A continuation of no current listing overtakes nothing: a listing under way still answers.
   if (
     more !== null &&
     (before === undefined ||
@@ -669,6 +667,9 @@ export async function readAuthoredIssues(request: unknown): Promise<AuthoredResu
       before.items.length >= AUTHORED_LIMIT)
   )
     return { status: 'stale' }
+  const id = ++authoredRequests
+  authoredLatest.set(key, id)
+  const current = (): boolean => authoredLatest.get(key) === id
   const gh = await confirmedGh(account)
   featureBoundary()
   if (gh === null) {
@@ -793,7 +794,19 @@ export async function readIssueDetails(request: unknown): Promise<IssueDetailsRe
   if (own !== undefined && authoredItem(account, key) === undefined)
     return { status: 'unavailable' }
   const details = issueDetails(run.stdout, account)
-  return details === null
-    ? { status: 'failed', message: UNKNOWN_ANSWER }
-    : { status: 'read', details }
+  if (details === null) return { status: 'failed', message: UNKNOWN_ANSWER }
+  // The user's own issues are made as safe whole as their rows: credentials written as settings go too.
+  return own === undefined
+    ? { status: 'read', details }
+    : {
+        status: 'read',
+        details: {
+          ...details,
+          body: credentialFreeText(details.body),
+          responses: details.responses.map((response) => ({
+            ...response,
+            body: credentialFreeText(response.body)
+          }))
+        }
+      }
 }

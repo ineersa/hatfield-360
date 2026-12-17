@@ -44,14 +44,18 @@ const node = (each: Node) => ({
         : [{ name: each.stage, optionId: `F1-${each.stage}`, field: { id: 'F1' } }]
   }
 })
-const answer = (nodes: Node[], options: { viewer?: string; total?: number; next?: string } = {}) =>
+const answer = (
+  nodes: Node[],
+  options: { viewer?: string; total?: number; next?: string; unreadable?: number } = {}
+) =>
   JSON.stringify({
     data: {
       viewer: { login: options.viewer ?? 'ada' },
       search: {
         issueCount: options.total ?? nodes.length,
         pageInfo: { hasNextPage: options.next !== undefined, endCursor: options.next ?? null },
-        nodes: nodes.map(node)
+        // GitHub answers null for an issue it won't show here (an SSO-protected organization).
+        nodes: [...nodes.map(node), ...Array.from({ length: options.unreadable ?? 0 }, () => null)]
       }
     }
   })
@@ -106,6 +110,17 @@ describe('authoredPage', () => {
     ])
   })
 
+  it('leaves out, one by one, issues the search still lists in the other state or can’t show', () => {
+    const page = authoredPage(
+      answer([{ number: 1 }, { number: 2, state: 'CLOSED' }], { total: 3, unreadable: 1 }),
+      ACCOUNT,
+      'open',
+      none
+    )
+    expect(page?.items.map((item) => item.number)).toEqual([1])
+    expect(page?.total).toBe(1)
+  })
+
   it('makes titles and excerpts safe before cutting them', () => {
     const page = authoredPage(
       answer([
@@ -130,7 +145,6 @@ describe('authoredPage', () => {
     expect(authoredPage(answer([{ number: 1 }], { viewer: 'lin' }), ACCOUNT, 'open', none)).toBe(
       null
     )
-    expect(authoredPage(answer([{ number: 1 }]), ACCOUNT, 'closed', none)).toBe(null)
     expect(authoredPage(answer([{ number: 1, state: 'MERGED' }]), ACCOUNT, 'open', none)).toBe(null)
     expect(authoredPage('not json', ACCOUNT, 'open', none)).toBe(null)
   })

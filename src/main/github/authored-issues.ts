@@ -53,6 +53,11 @@ export function authoredPage(
   const items: AuthoredIssue[] = []
   let refused = 0
   for (const node of nodes) {
+    // Null for an issue the account can't read here (an SSO-protected organization): left out.
+    if (node === null) {
+      refused++
+      continue
+    }
     if (!isPlainObject(node)) return null
     if (node['__typename'] !== 'Issue') {
       refused++
@@ -79,7 +84,8 @@ export function authoredPage(
     )
       return null
     // The search names the author; one answered as someone else's is never shown as the user's.
-    if (opener !== account.login) {
+    // Its index lags the issue: one closed or reopened since is left out of the other state's list.
+    if (opener !== account.login || node['state'] !== (state === 'open' ? 'OPEN' : 'CLOSED')) {
       refused++
       continue
     }
@@ -98,8 +104,6 @@ export function authoredPage(
       workflow: issueWorkflow(repository, node['issueFieldValues'], fieldsFor(name))
     })
   }
-  // A search for one state answering with another is not this listing.
-  if (items.some((item) => item.state !== state)) return null
   const cursor = pageInfo['endCursor']
   const next = pageInfo['hasNextPage'] === true && text(cursor) ? cursor : null
   return { total: Math.max(0, issueCount - refused), next, items }

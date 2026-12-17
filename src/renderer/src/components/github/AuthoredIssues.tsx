@@ -121,10 +121,17 @@ export function AuthoredIssues({
     workspace
   )
   const reading = reads.some((read) => read.reading)
-  // Only a listing read in full, with nothing failing, is a clean zero.
+  // Only a listing read in full, with nothing failing and nothing more to read, is a clean zero.
   const settled =
     reads.length > 0 &&
-    reads.every((read) => !read.reading && read.problem === null && read.listing !== null)
+    reads.every(
+      (read) =>
+        !read.reading &&
+        read.problem === null &&
+        read.listing !== null &&
+        !read.listing.more &&
+        !read.listing.capped
+    )
   const listed = reads.reduce((sum, read) => sum + (read.listing?.items.length ?? 0), 0)
   const things = listedState === 'closed' ? 'closed issues' : 'open issues'
   const other = listedState === 'closed' ? 'open' : 'closed'
