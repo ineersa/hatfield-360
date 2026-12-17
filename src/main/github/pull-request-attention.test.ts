@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { attentionGroup } from '../../shared/github-attention'
-import { attentionItems, confirmedAccounts, keptPage, redactedText } from './pull-request-attention'
+import {
+  attentionItems,
+  confirmedAccounts,
+  keptPage,
+  knownHost,
+  knownLogin,
+  redactedText
+} from './pull-request-attention'
 
 const account = { host: 'github.com', login: 'ada' }
 const NOW = Date.parse('2026-12-13T12:00:00Z')
@@ -452,36 +459,54 @@ describe('credentials written as settings, variables or headers', () => {
   })
 })
 
-describe('a login shaped like a token', () => {
-  // GitHub allows such names; built here, so none sits in the repository as written.
-  const login = ['xoxp', '1234567890'].join('-')
+const commented = (author: string, typename = 'User') =>
+  keptPage(
+    page([
+      pullRequest({
+        comments: [
+          comment(80, { __typename: typename, login: author }, '2026-12-12T08:00:00Z', 'Hi')
+        ]
+      })
+    ])
+  )
+const actors = (kept: string | null) =>
+  attentionItems([kept ?? ''], account)?.items[0]?.responses.map((each) => each.actor)
 
-  it('is kept as written, for a commenter and for the account itself, so the page still reads', () => {
-    const commented = keptPage(
-      page([
-        pullRequest({
-          comments: [comment(80, person(login), '2026-12-12T08:00:00Z', 'Looks good')]
-        })
-      ])
-    )
+describe('an identity shaped like a credential', () => {
+  // Built from fragments, so none sits in the repository as written.
+  const login = ['xoxp', MARKER].join('-')
+
+  it('is never a known login or host, nor an account gh confirms', () => {
+    expect(knownLogin(login)).toBe(false)
+    expect(knownHost(`${login}.ghe.com`)).toBe(false)
     expect(
-      attentionItems([commented ?? ''], account)?.items[0]?.responses.map(
-        (each) => each.actor.login
+      confirmedAccounts(
+        status({
+          'github.com': [entry(login, 'success')],
+          'acme.ghe.com': [entry('ada', 'success')]
+        })
       )
-    ).toEqual([login])
-    const own = keptPage(page([pullRequest({})], { viewer: login }))
-    expect(attentionItems([own ?? ''], { host: 'github.com', login })?.items).toHaveLength(1)
+    ).toEqual([{ host: 'acme.ghe.com', login: 'ada' }])
+    // Ordinary people, managed users and tenants stay known.
+    expect(['lin', 'ada-b', 'ada_acme'].map(knownLogin)).toEqual([true, true, true])
+    expect(['github.com', 'acme.ghe.com'].map(knownHost)).toEqual([true, true])
   })
 
-  it('is dropped when not in a login’s form, as a written credential would be', () => {
-    const kept = keptPage(
-      page([
-        pullRequest({
-          comments: [comment(80, person(`GH_TOKEN=${MARKER}`), '2026-12-12T08:00:00Z')]
-        })
-      ])
-    )
+  it('is dropped from an answer, never kept: an author or viewer without a login reads as unknown, not as someone', () => {
+    const kept = commented(login)
+    expect(kept).not.toBe(null)
     expect(kept).not.toContain(MARKER)
+    expect(attentionItems([kept ?? ''], account)).toBe(null)
+    const own = keptPage(page([pullRequest({})], { viewer: login }))
+    expect(own).not.toContain(MARKER)
+    expect(attentionItems([own ?? ''], { host: 'github.com', login })).toBe(null)
+  })
+
+  it('leaves ordinary people and bots as they are', () => {
+    expect(actors(commented('lin'))).toEqual([{ login: 'lin', kind: 'human' }])
+    expect(actors(commented('dependabot[bot]', 'Bot'))).toEqual([
+      { login: 'dependabot[bot]', kind: 'bot' }
+    ])
   })
 })
 

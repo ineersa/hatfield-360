@@ -14,13 +14,18 @@ import { credentialFreeText, safeRepository } from './github-text'
 
 /** github.com and `<tenant>.ghe.com`, the hosts the Git view's pull request actions know too. */
 export const knownHost = (host: string): boolean =>
-  host === 'github.com' || /^[a-z0-9-]+\.ghe\.com$/.test(host)
+  (host === 'github.com' || /^[a-z0-9-]+\.ghe\.com$/.test(host)) &&
+  credentialFreeText(host) === host
 
 /** GitHub logins, with the underscore of managed users' ones. */
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 
-/** A login as gh confirms them; one read back from a file must be one too. */
-export const knownLogin = (login: string): boolean => LOGIN.test(login)
+/**
+ * A login as gh confirms them; one read back from a file or answered by GitHub must be one too.
+ * Nothing shaped like a credential is one, whatever GitHub allows: it is dropped, never kept.
+ */
+export const knownLogin = (login: string): boolean =>
+  LOGIN.test(login) && credentialFreeText(login) === login
 
 const UNREADABLE_ACCOUNTS = 'gh reported its accounts in a form this app does not know.'
 
@@ -111,19 +116,10 @@ export function redactedText(text: string, limit = RESPONSE_BODY_LIMIT): string 
   ).slice(0, limit)
 }
 
-/**
- * Which fields of an answer are kept: a plain value, a login, a text made safe, or an object's
- * fields.
- */
-export type Shape = 'value' | 'login' | 'text' | { readonly [field: string]: Shape }
+/** Which fields of an answer are kept: a plain value, a text made safe, or an object's fields. */
+export type Shape = 'value' | 'text' | { readonly [field: string]: Shape }
 
-/**
- * A login as GitHub answers it, a bot's with `[bot]`: kept as written even when shaped like a
- * token (a login is public, and GitHub allows such names), but only in that form.
- */
-const ANSWERED_LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}(?:\[bot\])?$/
-
-export const AUTHOR: Shape = { __typename: 'value', login: 'login' }
+export const AUTHOR: Shape = { __typename: 'value', login: 'value' }
 export const COMMENT: Shape = {
   databaseId: 'value',
   author: AUTHOR,
@@ -185,7 +181,7 @@ const PULL_REQUEST: Shape = {
 }
 const PAGE: Shape = {
   data: {
-    viewer: { login: 'login' },
+    viewer: { login: 'value' },
     search: {
       issueCount: 'value',
       pageInfo: { hasNextPage: 'value', endCursor: 'value' },
@@ -196,14 +192,12 @@ const PAGE: Shape = {
 
 /**
  * Only the fields `shape` names, texts made safe; lists keep their items' shape. A plain value
- * holding anything credential-shaped is dropped, not rewritten: a name or link made safe could
- * name another repository or page.
+ * holding anything credential-shaped is dropped, not rewritten: a name, login or link made safe
+ * could name another repository or person, and an author without a login is no one's.
  */
 export function kept(value: unknown, shape: Shape): unknown {
   if (Array.isArray(value)) return value.map((each) => kept(each, shape))
   if (shape === 'text') return typeof value === 'string' ? redactedText(value) : null
-  if (shape === 'login')
-    return typeof value === 'string' && ANSWERED_LOGIN.test(value) ? value : null
   if (shape === 'value')
     return typeof value === 'string'
       ? credentialFreeText(value) === value

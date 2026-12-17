@@ -12,6 +12,7 @@ import {
 import { isPlainObject } from '../../shared/plain-object'
 import { credentialShaped, plainText } from './attention-brief'
 import { safeRepository } from './github-text'
+import { knownLogin } from './pull-request-attention'
 
 /** Repositories per request. */
 export const DEPENDABOT_BATCH = 10
@@ -245,7 +246,12 @@ export function dependabotAnswer(
   }
   const data = isPlainObject(value) ? value['data'] : null
   const viewer = isPlainObject(data) ? data['viewer'] : null
-  if (!isPlainObject(data) || !isPlainObject(viewer) || typeof viewer['login'] !== 'string')
+  if (
+    !isPlainObject(data) ||
+    !isPlainObject(viewer) ||
+    typeof viewer['login'] !== 'string' ||
+    !knownLogin(viewer['login'])
+  )
     return null
   const errors = errorsOf(isPlainObject(value) ? value['errors'] : null)
   return {

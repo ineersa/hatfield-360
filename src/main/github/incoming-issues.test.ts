@@ -273,6 +273,9 @@ describe('issuesAnswer', () => {
   })
 })
 
+const answeredFor = (viewer: string) =>
+  issuesAnswer(JSON.stringify({ data: { viewer: { login: viewer }, r0: null } }), 1)
+
 describe('credentials written in issues', () => {
   const MARKER = 'H360FICTIONALMARKER'
   const WRITTEN = [
@@ -316,10 +319,16 @@ describe('credentials written in issues', () => {
     expect(JSON.stringify(storedRepository(cached))).not.toContain(MARKER)
   })
 
-  it('keep an issue opened under a login shaped like a token, which GitHub allows', () => {
-    const login = ['xoxp', '1234567890'].join('-')
+  it('drop a login shaped like a credential: an opener without one makes the issues unknown, a viewer the answer', () => {
+    const login = ['xoxp', MARKER].join('-')
     const repository = read([{ number: 1, createdAt: '2026-12-12T08:00:00Z', author: login }])
-    expect(shown(repository)?.items.map((item) => item.author)).toEqual([login])
+    expect(JSON.stringify(repository)).not.toContain(MARKER)
+    expect(shown(repository)).toBeNull()
+    // An ordinary opener is shown.
+    const ordinary = read([{ number: 1, createdAt: '2026-12-12T08:00:00Z', author: 'lin' }])
+    expect(shown(ordinary)?.items.map((item) => item.author)).toEqual(['lin'])
+    expect(answeredFor(login)).toBeNull()
+    expect(answeredFor('ada')?.viewer).toBe('ada')
   })
 
   it('never reach an issue’s details', () => {

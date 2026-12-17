@@ -255,6 +255,13 @@ describe('dependabotAnswer', () => {
     ).toBe('unavailable')
   })
 
+  it('isn’t an answer for a viewer shaped like a credential', () => {
+    const viewer = ['xoxp', 'H360FICTIONALMARKER'].join('-')
+    expect(
+      dependabotAnswer(answer({ viewer, alerts: null }), ['ada/tool'], 'github.com')
+    ).toBeNull()
+  })
+
   it('names who GitHub answered for, and isn’t an answer without one', () => {
     expect(
       dependabotAnswer(answer({ viewer: 'eve', alerts: null }), ['ada/tool'], 'github.com')?.viewer

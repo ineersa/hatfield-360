@@ -13,7 +13,7 @@ import {
   statusState
 } from './check-evidence'
 import { githubText, safeRepository } from './github-text'
-import { connection, kept, type Shape } from './pull-request-attention'
+import { connection, kept, knownLogin, type Shape } from './pull-request-attention'
 
 /** Repositories per request, and checks read on each HEAD: past these, the rollup still counts them. */
 export const HEALTH_BATCH = 10
@@ -97,7 +97,12 @@ export function healthAnswer(
   const value = parse(json)
   const data = isPlainObject(value) ? value['data'] : null
   const viewer = isPlainObject(data) ? data['viewer'] : null
-  if (!isPlainObject(data) || !isPlainObject(viewer) || typeof viewer['login'] !== 'string')
+  if (
+    !isPlainObject(data) ||
+    !isPlainObject(viewer) ||
+    typeof viewer['login'] !== 'string' ||
+    !knownLogin(viewer['login'])
+  )
     return null
   return {
     viewer: viewer['login'],

@@ -196,3 +196,13 @@ describe('credentials written in a release name', () => {
     expect(release({ name: `Rotate GH_TOKEN=${MARKER}` })?.name).toBe('Rotate GH_TOKEN=[redacted]')
   })
 })
+
+const answeredFor = (login: string) =>
+  healthAnswer(JSON.stringify({ data: { viewer: { login }, r0: null } }), 1)
+
+describe('a viewer shaped like a credential', () => {
+  it('makes no answer, while an ordinary one does', () => {
+    expect(answeredFor(['xoxp', 'H360FICTIONALMARKER'].join('-'))).toBeNull()
+    expect(answeredFor('ada')?.viewer).toBe('ada')
+  })
+})
