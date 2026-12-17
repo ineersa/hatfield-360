@@ -165,6 +165,12 @@ const ISSUE_FIELDS_QUERY = `query($owner:String!,$name:String!,$cursor:String){v
 
 const text = (value: unknown): value is string => typeof value === 'string'
 
+/** A GitHub login as GitHub allows them, with nothing in it shaped like a credential. */
+const LOGIN = /^[A-Za-z\d][A-Za-z\d-]{0,38}$/
+
+export const safeLogin = (value: unknown): value is string =>
+  text(value) && LOGIN.test(value) && credentialFreeText(value) === value
+
 function option(value: unknown): { id: string; name: string } | null {
   return isPlainObject(value) && text(value['id']) && text(value['name'])
     ? { id: value['id'], name: value['name'] }
@@ -182,7 +188,9 @@ export function parseIssueFieldPage(json: string): IssueFieldPage | 'hidden' | n
   const data = isPlainObject(value) ? value['data'] : null
   const viewer = isPlainObject(data) ? data['viewer'] : null
   const repository = isPlainObject(data) ? data['repository'] : null
-  if (!isPlainObject(viewer) || !text(viewer['login']) || !isPlainObject(repository)) return null
+  // The viewer is passed on with the field: one shaped like a credential is never kept.
+  if (!isPlainObject(viewer) || !safeLogin(viewer['login']) || !isPlainObject(repository))
+    return null
   if (!text(repository['nameWithOwner'])) return null
   if (repository['viewerCanSeeIssueFields'] === false) return 'hidden'
   const connection = repository['issueFields']
@@ -401,23 +409,22 @@ export function detectedWorkflowField(
   fields: readonly IssueField[],
   repository: string
 ): WorkflowField | WorkflowProblem {
-  const names = [...new Set(fields.map((field) => field.name))]
-  const usable = names.flatMap((name) => {
-    const field = workflowField(fields, name)
-    return 'problem' in field ? [] : [field]
-  })
+  // Each field on its own: two that could hold the stages are two, even under one name.
+  const usable = fields.filter((field) => !('problem' in workflowField([field], field.name)))
   const [only] = usable
   if (only === undefined)
     return {
       problem: 'no-field',
       message: `${repository} has no single-select issue field with the TODO, IN-PROGRESS, CODE-REVIEW and DONE options.`
     }
-  if (usable.length > 1)
+  // Read by its name later, it must be the only field so named.
+  const named = workflowField(fields, only.name)
+  if (usable.length > 1 || 'problem' in named)
     return {
       problem: 'ambiguous-field',
-      message: `${usable.length} of ${repository}’s issue fields can hold the workflow’s stages. Name one in a project’s task workflow settings instead.`
+      message: `More than one of ${repository}’s issue fields can hold the workflow’s stages, or shares a name with one. Name one in a project’s task workflow settings instead.`
     }
-  return only
+  return named
 }
 
 /** The repository's one workflow field and the signed-in account, asked of GitHub read-only. */

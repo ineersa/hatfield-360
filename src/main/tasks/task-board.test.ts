@@ -364,6 +364,23 @@ describe('addedChecked', () => {
     // Whatever field the workspace names, the added project shows, so it can be removed.
     expect(origins([other])).toEqual([{ origin: 'imported', account: 'ada' }])
     expect(origins([addedFor('acme/app', 'lin')])).toEqual([null])
+    // Added by one account when the read began, read and still added by another at its end: the
+    // row is the other's alone, never named for the first.
+    const begun = {
+      ...board,
+      repositories: [
+        {
+          ...row('acme/app', ['app'], { viewer: 'lin' }),
+          added: { origin: 'added' as const, account: 'ada' }
+        }
+      ]
+    }
+    expect(
+      addedChecked(begun, [addedFor('acme/app', 'lin')]).repositories.map((each) => each.added)
+    ).toEqual([{ origin: 'imported', account: 'lin' }])
+    expect(
+      addedChecked(begun, [addedFor('acme/app', 'ada')]).repositories.map((each) => each.added)
+    ).toEqual([null])
     // An added-only repository is shown only with the field it was added with.
     const alone = { ...board, repositories: [row('acme/app', [], { viewer: 'ada' })] }
     expect(addedChecked(alone, [other]).repositories).toEqual([])

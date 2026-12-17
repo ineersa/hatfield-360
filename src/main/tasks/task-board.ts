@@ -39,6 +39,7 @@ import {
   taskWorkflowSource,
   type WorkflowField,
   type WorkflowProblem,
+  safeLogin,
   workflowStageOf
 } from './task-workflow'
 
@@ -156,12 +157,6 @@ function pullRequestOf(value: unknown, host: string): TaskPullRequest | null {
   )
   return page.test(url) && credentialFreeText(url) === url ? { number, url, state } : null
 }
-
-/** A GitHub login as GitHub allows them, with nothing in it shaped like a credential. */
-const LOGIN = /^[A-Za-z\d][A-Za-z\d-]{0,38}$/
-
-const safeLogin = (value: unknown): value is string =>
-  text(value) && LOGIN.test(value) && credentialFreeText(value) === value
 
 /** A branch name kept as written: one with hidden characters or a credential's shape isn't shown. */
 const safeBranch = (value: unknown): value is string =>
@@ -547,10 +542,8 @@ export function addedChecked(board: TaskBoard, current: readonly AddedTaskSource
         repository.viewer ??
         (repository.status === 'problem' ? (repository.added?.account ?? null) : null)
       const now = account === null ? undefined : added.get(addedKey(repository.id, account))
-      const still =
-        now === undefined || repository.added === null
-          ? null
-          : { origin: now.origin, account: repository.added.account }
+      // Named as added only for the account checked now: never the one the read began with.
+      const still = now === undefined ? null : { origin: now.origin, account: now.viewer }
       if (repository.projects.length > 0) return [{ ...repository, added: still }]
       return still === null || now?.source.field !== repository.field
         ? []

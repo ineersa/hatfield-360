@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { GitHubAccount } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
@@ -43,10 +43,12 @@ export const keptField = (field: unknown): field is string =>
   field.trim() === field &&
   credentialFreeText(field) === field
 
+/** A login kept or passed on only as a login: nothing in it shaped like a credential. */
+export const keptLogin = (login: unknown): login is string =>
+  typeof login === 'string' && knownLogin(login) && credentialFreeText(login) === login
+
 const keptAccount = (host: unknown, login: unknown): GitHubAccount | null =>
-  typeof host === 'string' && knownHost(host) && typeof login === 'string' && knownLogin(login)
-    ? { host, login }
-    : null
+  typeof host === 'string' && knownHost(host) && keptLogin(login) ? { host, login } : null
 
 const sameRepository = (a: Pick<TaskProject, 'owner' | 'repo'>, b: typeof a): boolean =>
   a.owner.toLowerCase() === b.owner.toLowerCase() && a.repo.toLowerCase() === b.repo.toLowerCase()
@@ -84,10 +86,29 @@ function savedProjects(text: string): AccountProjects[] | null {
   return accounts
 }
 
+/** The GitHub view's file version: the only one it has written. */
+const LEGACY_VERSION = 1
+
+/**
+ * Whether saved pins are in the form the GitHub view writes them, each one by one: a pin may still
+ * name something unsafe, which is dropped on its own; anything else is damage.
+ */
+const pinsWellFormed = (pins: unknown): boolean =>
+  pins === undefined ||
+  (Array.isArray(pins) &&
+    pins.every(
+      (pin) =>
+        isPlainObject(pin) &&
+        typeof pin['repository'] === 'string' &&
+        (pin['field'] === undefined || pin['field'] === null || typeof pin['field'] === 'string')
+    ))
+
 /**
  * The repositories the GitHub view's file pinned with a workflow field, per account, as projects
- * imported once into Tasks; null when the file can't be read as JSON with accounts. Entries the
- * GitHub view itself drops as damaged, and pins with no field, bring nothing.
+ * imported once into Tasks. Null, so nothing is taken as imported, when the file isn't one the
+ * GitHub view wrote (another version, no accounts) or holds damage that would hide such a pin: an
+ * account entry or pin list not in the form it writes. Entries written before pins existed bring
+ * nothing; an account, repository or field that isn't safe to keep is dropped on its own.
  */
 function legacyProjects(text: string): AccountProjects[] | null {
   let value: unknown
@@ -96,14 +117,22 @@ function legacyProjects(text: string): AccountProjects[] | null {
   } catch {
     return null
   }
-  if (!isPlainObject(value) || !Array.isArray(value['accounts'])) return null
-  return value['accounts'].flatMap((entry) => {
+  if (!isPlainObject(value) || value['version'] !== LEGACY_VERSION) return null
+  if (!Array.isArray(value['accounts'])) return null
+  const accounts: AccountProjects[] = []
+  for (const entry of value['accounts']) {
+    if (!isPlainObject(entry) || !pinsWellFormed(entry['pins'])) return null
     const saved = savedAccountOf(entry)
-    if (saved === null || !isPlainObject(entry)) return []
+    const pinned = pinsOf(entry['pins']).filter((pin) => pin.field !== null)
+    // The GitHub view drops an entry not in its form, and writes its file again without it.
+    if (saved === null) {
+      if (pinned.length > 0 && keptAccount(entry['host'], entry['login']) !== null) return null
+      continue
+    }
     const account = keptAccount(saved.host, saved.login)
-    if (account === null) return []
+    if (account === null) continue
     const projects: TaskProject[] = []
-    for (const pin of pinsOf(entry['pins'])) {
+    for (const pin of pinned) {
       const [owner, repo] = pin.repository.split('/')
       if (owner === undefined || repo === undefined || !keptField(pin.field)) continue
       const project = { owner, repo, field: pin.field, origin: 'imported' as const }
@@ -113,8 +142,24 @@ function legacyProjects(text: string): AccountProjects[] | null {
       )
         projects.push(project)
     }
-    return projects.length === 0 ? [] : [{ account, projects }]
-  })
+    if (projects.length > 0) accounts.push({ account, projects })
+  }
+  return accounts
+}
+
+/**
+ * The account's projects with `project` put back as it was removed; why not, in the app's words,
+ * when it is back already or the account is at the limit.
+ */
+export function restoredProjects(
+  projects: readonly TaskProject[],
+  project: TaskProject
+): TaskProject[] | { refused: string } {
+  if (projects.some((each) => sameRepository(each, project)))
+    return { refused: 'It is in Tasks again already.' }
+  if (projects.length >= TASK_PROJECT_LIMIT)
+    return { refused: `At most ${TASK_PROJECT_LIMIT} projects can be added for one account.` }
+  return [...projects, project]
 }
 
 const accountKey = ({ host, login }: GitHubAccount): string => `${host} ${login}`
@@ -146,12 +191,8 @@ export function taskProjectStore(folder: () => string): TaskProjectStore {
   async function write(next: Map<string, AccountProjects>): Promise<void> {
     const saved = [...next.values()].map(({ account, projects }) => ({ ...account, projects }))
     const contents = `${JSON.stringify({ version: FILE_VERSION, legacyPins: 'imported', accounts: saved })}\n`
-    // Which repositories the user works on is theirs alone, from the first write on.
-    await mkdir(folder(), { recursive: true })
-    await writeFile(file(), '', { flag: 'wx', mode: 0o600 }).catch((error: unknown) => {
-      if (!(isPlainObject(error) && error['code'] === 'EEXIST')) throw error
-    })
-    await writeFileAtomic(file(), contents)
+    // Which repositories the user works on is theirs alone, at every write, its temp file included.
+    await writeFileAtomic(file(), contents, { mode: 0o600 })
   }
 
   async function settle(): Promise<Map<string, AccountProjects>> {
@@ -159,14 +200,15 @@ export function taskProjectStore(folder: () => string): TaskProjectStore {
       if (isMissing(error)) return null
       throw new TaskProjectsUnavailable()
     })
-    // Empty only as a first write that failed left it: it holds nothing yet.
-    if (text !== null && text !== '') {
+    // Present, it is used only as written: empty or damaged, it is left alone and nothing is imported.
+    if (text !== null) {
       const saved = savedProjects(text)
       if (saved === null) throw new TaskProjectsUnavailable()
       return new Map(saved.map((each) => [accountKey(each.account), each]))
     }
     // Read from the file as it is, before the GitHub view writes it again: its writes wait for this.
     // Empty only as the GitHub view's own failed first write leaves it: no pins in it.
+    // A failed first write here leaves no file: the atomic write creates it only whole.
     const legacy = await readFile(join(folder(), LEGACY_PINS_FILE), 'utf8').then(
       (legacyText) => (legacyText === '' ? [] : legacyProjects(legacyText)),
       (error: unknown) => (isMissing(error) ? [] : null)

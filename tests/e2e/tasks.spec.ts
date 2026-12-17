@@ -377,7 +377,7 @@ const openTasks = async (page: Page): Promise<void> => {
   )
 }
 
-test('Tasks imports pins with a workflow field once as its own projects, and removing one changes only Tasks', async () => {
+test('Tasks imports pins with a workflow field once as its own projects, and changes them only for an account gh confirms', async () => {
   const [dir, cleanup] = await makeTempDir('tasks-projects')
   const root = await realpath(dir)
   const plain = join(root, 'plain-project')
@@ -415,7 +415,6 @@ test('Tasks imports pins with a workflow field once as its own projects, and rem
     legacyPins: 'imported',
     accounts: [{ host: 'github.com', login: 'ada', projects: [imported] }]
   }
-  const withNone = { version: 1, legacyPins: 'imported', accounts: [] }
   const options = {
     userDataDir: userData,
     env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') }
@@ -451,32 +450,46 @@ test('Tasks imports pins with a workflow field once as its own projects, and rem
       await expect(dialog).toHaveCount(0)
       expect(await saved()).toEqual(withProject)
 
-      // Removed and restored on this machine only; the renderer can't name anything else.
-      const asked = { id: 'acme/app', account: 'ada' }
-      // Evaluated as text: the malformed request is deliberately outside DesktopApi's types.
+      // With no account confirmed, nothing is removed, and the answer never tells whether the
+      // project, or an Undo, exists: an added project, one never added and another account alike.
+      // Evaluated as text: the malformed requests are deliberately outside DesktopApi's types.
       const answers: unknown = await page.evaluate(`(async () => ({
-        removed: await window.desktop.removeTaskProject(${JSON.stringify(asked)}),
-        again: await window.desktop.removeTaskProject(${JSON.stringify(asked)}),
-        restored: await window.desktop.restoreTaskProject(${JSON.stringify(asked)}),
+        added: await window.desktop.removeTaskProject({ id: 'acme/app', account: 'ada' }),
+        never: await window.desktop.removeTaskProject({ id: 'acme/other', account: 'ada' }),
+        another: await window.desktop.removeTaskProject({ id: 'acme/app', account: 'lin' }),
+        undo: await window.desktop.restoreTaskProject({ undo: 'guessed' }),
         malformed: await window.desktop
           .removeTaskProject({ id: '../acme/app', account: 'ada' })
-          .then(() => 'done', () => 'refused')
+          .then(() => 'answered', () => 'refused'),
+        named: await window.desktop
+          .restoreTaskProject({ id: 'acme/app', account: 'ada' })
+          .then(() => 'answered', () => 'refused')
       }))()`)
+      const unconfirmed = {
+        status: 'problem',
+        message: 'gh doesn’t confirm this account is signed in now: refresh Tasks, then try again.'
+      }
       expect(answers).toEqual({
-        removed: { status: 'done' },
-        again: { status: 'problem', message: 'It isn’t added to Tasks any more.' },
-        restored: { status: 'done' },
-        malformed: 'refused'
+        added: unconfirmed,
+        never: unconfirmed,
+        another: unconfirmed,
+        undo: { status: 'problem', message: 'There is nothing to undo.' },
+        malformed: 'refused',
+        named: 'refused'
       })
       expect(await saved()).toEqual(withProject)
-      await page.evaluate(`window.desktop.removeTaskProject(${JSON.stringify(asked)})`)
-      expect(await saved()).toEqual(withNone)
     }, options)
 
-    // After a restart the pin is still in the GitHub view's file, and still not a project again.
+    // After a restart: still imported once, still not removed, the GitHub view's file untouched.
     await withApp(async (_app, page) => {
       await openTasks(page)
-      expect(await saved()).toEqual(withNone)
+      expect(
+        await page.evaluate(`window.desktop.removeTaskProject({ id: 'acme/app', account: 'ada' })`)
+      ).toEqual({
+        status: 'problem',
+        message: 'gh doesn’t confirm this account is signed in now: refresh Tasks, then try again.'
+      })
+      expect(await saved()).toEqual(withProject)
       expect(await readFile(join(userData, 'github-attention.json'), 'utf8')).toBe(attention)
     }, options)
   } finally {

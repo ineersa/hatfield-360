@@ -214,8 +214,16 @@ export type TaskProjectAddRequest = { repository: string; field: string; account
 
 export type TaskProjectChange = { status: 'done' } | { status: 'problem'; message: string }
 
-/** An added project to remove from Tasks, or to restore right after (Undo): local only. */
+/** An added project to remove from Tasks, for the account gh confirms signed in now: local only. */
 type TaskProjectRemoveRequest = { id: string; account: string }
+
+/** A removal done, with the one Undo main holds for it, until another removal or an account change. */
+export type TaskProjectRemoval =
+  | { status: 'removed'; undo: string }
+  | { status: 'problem'; message: string }
+
+/** Undoes the removal main handed out `undo` for. */
+type TaskProjectRestoreRequest = { undo: string }
 
 export type TaskBoardApi = {
   /**
@@ -234,7 +242,7 @@ export type TaskBoardApi = {
   /** Adds a repository to Tasks on this machine, for the account that read it; GitHub is unchanged. */
   addTaskProject: (request: TaskProjectAddRequest) => Promise<TaskProjectChange>
   /** Removes an added repository from Tasks on this machine; workspace projects naming it stay. */
-  removeTaskProject: (request: TaskProjectRemoveRequest) => Promise<TaskProjectChange>
-  /** Undoes the latest removal of that project in this session. */
-  restoreTaskProject: (request: TaskProjectRemoveRequest) => Promise<TaskProjectChange>
+  removeTaskProject: (request: TaskProjectRemoveRequest) => Promise<TaskProjectRemoval>
+  /** Undoes the latest removal, while its account is still the one gh confirms. */
+  restoreTaskProject: (request: TaskProjectRestoreRequest) => Promise<TaskProjectChange>
 }

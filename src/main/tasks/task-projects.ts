@@ -1,17 +1,24 @@
 import { app } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import type { GitHubAccount } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
-import type { TaskProjectChange, TaskProjectCheck } from '../../shared/task-board-api'
+import type {
+  TaskProjectChange,
+  TaskProjectCheck,
+  TaskProjectRemoval
+} from '../../shared/task-board-api'
 import { findGh } from '../git/review'
-import { safeRepository } from '../github/github-text'
-import { knownHost, knownLogin, signedInAccounts } from '../github/pull-request-attention'
+import { credentialFreeText, safeRepository } from '../github/github-text'
+import { confirmedGh, knownHost, signedInAccounts } from '../github/pull-request-attention'
 import { featureBoundary } from '../settings/feature-context'
 import { type AddedTaskSource, repositoryId, type SourcesNow } from './task-board'
 import {
   keptField,
+  keptLogin,
   PROJECTS_UNAVAILABLE,
+  restoredProjects,
   TASK_PROJECT_LIMIT,
   type TaskProject,
   taskProjectStore
@@ -37,8 +44,11 @@ export async function addedTaskSources(): Promise<Pick<SourcesNow, 'added' | 'ad
   try {
     await store.migrated()
     const gh = await findGh(homedir())
-    const signedIn = gh === null ? [] : await signedInAccounts(gh)
-    if (!Array.isArray(signedIn)) return { added: [], addedProblem: null }
+    const listed = gh === null ? [] : await signedInAccounts(gh)
+    const signedIn = Array.isArray(listed) ? listed.filter((each) => keptLogin(each.login)) : []
+    // An Undo never outlives its account being the signed-in one.
+    const held = undoable
+    if (held !== null && !signedIn.some((each) => sameAccount(each, held.account))) undoable = null
     const lists = await Promise.all(
       signedIn.map(async (account) =>
         (await store.projects(account)).map((project): AddedTaskSource => ({
@@ -86,6 +96,13 @@ const problem = (message: string): { status: 'problem'; message: string } => ({
 
 const TYPED = 'Name the repository as owner/repo, or host/owner/repo on a ghe.com tenant.'
 
+/** Said alike for no gh, another account and a failed check: nothing tells which, or what is kept. */
+const UNCONFIRMED =
+  'gh doesn’t confirm this account is signed in now: refresh Tasks, then try again.'
+
+const sameAccount = (a: GitHubAccount, b: GitHubAccount): boolean =>
+  a.host === b.host && a.login === b.login
+
 /**
  * What adding the typed repository would show, read-only: its workflow field as a workspace
  * project's settings name it, else its one issue field that can hold the stages, and the signed-in
@@ -122,8 +139,10 @@ export async function checkTaskProject(
       : await resolveWorkflowField(gh, homedir(), { ...typed, field: workspaceField })
   if ('problem' in resolved) return problem(resolved.message)
   const { viewer, field } = resolved
-  if (!knownLogin(viewer) || !keptField(field.name))
+  if (!keptLogin(viewer) || !keptField(field.name))
     return problem('GitHub answered in a form this app does not know.')
+  // Only an account gh confirms signed in now has its projects looked at.
+  if ((await confirmedGh({ host: typed.host, login: viewer })) === null) return problem(UNCONFIRMED)
   let existing: readonly TaskProject[]
   try {
     existing = await store.projects({ host: typed.host, login: viewer })
@@ -143,7 +162,7 @@ export async function checkTaskProject(
       field: field.name,
       fieldFrom: workspaceField === undefined ? 'repository' : 'workspace',
       account: viewer,
-      workspace: [...new Set(named.map((each) => each.project))]
+      workspace: [...new Set(named.map((each) => credentialFreeText(each.project)))]
     }
   }
 }
@@ -156,8 +175,10 @@ export async function addTaskProject(
   if (!isPlainObject(request)) throw new Error('Invalid task project request.')
   const { repository, field, account } = request
   const typed = typedRepository(repository)
-  if (typed === null || typeof field !== 'string' || typeof account !== 'string')
+  if (typed === null || typeof field !== 'string' || !keptLogin(account))
     throw new Error('Invalid task project request.')
+  if ((await confirmedGh({ host: typed.host, login: account })) === null)
+    return problem(UNCONFIRMED)
   const check = await checkTaskProject({ repository }, folders)
   if (check.status === 'problem') return check
   if (check.preview.field !== field || check.preview.account !== account)
@@ -172,16 +193,11 @@ export async function addTaskProject(
   })
 }
 
-/** Projects removed in this session, for Undo: by account and repository. */
-const removed = new Map<string, TaskProject>()
-
-const removalKey = (account: GitHubAccount, repository: TaskRepositoryName): string =>
-  JSON.stringify([
-    account.host,
-    account.login,
-    repository.owner.toLowerCase(),
-    repository.repo.toLowerCase()
-  ])
+/**
+ * The latest removal, which alone can be undone, with the token handed out for it and the account
+ * it was made for: none once another is made, Tasks is turned off or that account isn't signed in.
+ */
+let undoable: { token: string; account: GitHubAccount; project: TaskProject } | null = null
 
 function removalRequest(
   request: unknown
@@ -189,11 +205,12 @@ function removalRequest(
   if (!isPlainObject(request)) return null
   const repository = typedRepository(request['id'])
   const login = request['account']
-  return repository === null || typeof login !== 'string' || !knownLogin(login)
+  return repository === null || !keptLogin(login)
     ? null
     : { account: { host: repository.host, login }, repository }
 }
 
+/** Changes the account's projects; what the change found is said by `found`, in the app's words. */
 async function changed(
   account: GitHubAccount,
   change: Parameters<typeof store.change>[1]
@@ -208,10 +225,14 @@ async function changed(
   }
 }
 
-/** Removes an added project for the account, on this machine only; workspace projects stay. */
-export async function removeTaskProject(request: unknown): Promise<TaskProjectChange> {
+/**
+ * Removes an added project for the account, on this machine only; workspace projects stay. The
+ * account must be the one gh confirms signed in now, before anything of its projects is looked at.
+ */
+export async function removeTaskProject(request: unknown): Promise<TaskProjectRemoval> {
   const asked = removalRequest(request)
   if (asked === null) throw new Error('Invalid task project request.')
+  if ((await confirmedGh(asked.account)) === null) return problem(UNCONFIRMED)
   let taken: TaskProject | undefined
   const result = await changed(asked.account, (projects) => {
     featureBoundary()
@@ -220,29 +241,41 @@ export async function removeTaskProject(request: unknown): Promise<TaskProjectCh
   })
   if (result.status === 'problem') return result
   if (taken === undefined) return problem('It isn’t added to Tasks any more.')
-  removed.set(removalKey(asked.account, asked.repository), taken)
-  return result
+  const token = randomUUID()
+  undoable = { token, account: asked.account, project: taken }
+  return { status: 'removed', undo: token }
 }
 
-/** Puts back a project removed in this session, as it was. */
+const NOTHING_TO_UNDO = 'There is nothing to undo.'
+
+/**
+ * Puts back the latest removal, as it was, for the token handed out for it, while its account is
+ * still the one gh confirms signed in. Anything short of putting it back is no success.
+ */
 export async function restoreTaskProject(request: unknown): Promise<TaskProjectChange> {
-  const asked = removalRequest(request)
-  if (asked === null) throw new Error('Invalid task project request.')
-  const key = removalKey(asked.account, asked.repository)
-  const held = removed.get(key)
-  if (held === undefined) return problem('There is nothing to undo.')
-  const result = await changed(asked.account, (projects) => {
+  const token = isPlainObject(request) ? request['undo'] : null
+  if (typeof token !== 'string') throw new Error('Invalid task project request.')
+  const held = undoable
+  if (held === null || held.token !== token) return problem(NOTHING_TO_UNDO)
+  if ((await confirmedGh(held.account)) === null) {
+    if (undoable === held) undoable = null
+    return problem(UNCONFIRMED)
+  }
+  if (undoable !== held) return problem(NOTHING_TO_UNDO)
+  let refused: string | null = null
+  const result = await changed(held.account, (projects) => {
     featureBoundary()
-    return projects.some((each) => sameRepository(each, held)) ||
-      projects.length >= TASK_PROJECT_LIMIT
-      ? null
-      : [...projects, held]
+    const restored = restoredProjects(projects, held.project)
+    if (Array.isArray(restored)) return restored
+    refused = restored.refused
+    return null
   })
-  if (result.status === 'done') removed.delete(key)
-  return result
+  if (undoable === held) undoable = null
+  if (result.status === 'problem') return result
+  return refused === null ? result : problem(refused)
 }
 
 /** Tasks turned off: nothing removed before can be undone. */
 export function forgetRemovedProjects(): void {
-  removed.clear()
+  undoable = null
 }

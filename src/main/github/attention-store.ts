@@ -48,6 +48,7 @@ import {
   ATTENTION_QUERY,
   ATTENTION_SEARCH,
   attentionItems,
+  confirmedGh,
   attentionPage,
   keptPage,
   knownHost,
@@ -187,20 +188,6 @@ function save(states: Map<string, AccountState>): Promise<void> {
       await writeFileAtomic(file(), contents)
     })
   return writing
-}
-
-const sameAccount = (a: GitHubAccount, b: GitHubAccount): boolean =>
-  a.host === b.host && a.login === b.login
-
-/** `gh`, when it confirms `account` is signed in now; null otherwise. */
-async function confirmedGh(account: GitHubAccount): Promise<string | null> {
-  const gh = await findGh(homedir())
-  const signedIn = gh === null ? [] : await signedInAccounts(gh)
-  return gh !== null &&
-    Array.isArray(signedIn) &&
-    signedIn.some((each) => sameAccount(each, account))
-    ? gh
-    : null
 }
 
 /** A request's account, when it names one on a host this app reads. */

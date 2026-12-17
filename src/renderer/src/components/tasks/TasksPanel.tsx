@@ -223,8 +223,9 @@ export function TasksPanel(): React.JSX.Element {
   const listedUnconfigured = useTaskBoardStore((state) => state.unconfigured)
   const unconfigured = current ? listedUnconfigured : []
   const projectsProblem = useTaskBoardStore((state) => (current ? state.projectsProblem : null))
-  const removed = useTaskBoardStore((state) => (current ? state.removed : null))
-  const projectError = useTaskBoardStore((state) => (current ? state.projectError : null))
+  // Only beside the confirmed board it was made on: never carried to another account or opening.
+  const removed = useTaskBoardStore((state) => (verified ? state.removed : null))
+  const projectError = useTaskBoardStore((state) => (verified ? state.projectError : null))
   const undoRemove = useTaskBoardStore((state) => state.undoRemove)
   const dismissRemoved = useTaskBoardStore((state) => state.dismissRemoved)
   const workspaceEmpty = useWorkspaceStore((state) => state.workspace?.folders.length === 0)
@@ -232,7 +233,11 @@ export function TasksPanel(): React.JSX.Element {
   // As on the board: with no workspace folders, the projects added to Tasks are all there is.
   const scope: TaskScope = workspaceEmpty && stored.kind === 'workspace' ? { kind: 'all' } : stored
   const setScope = useTaskBoardStore((state) => state.setScope)
-  const [adding, setAdding] = useState(false)
+  // The scope Add project was opened for: a check or preview goes once the board it was made
+  // beside is no longer the confirmed one shown.
+  const opening = useTaskBoardStore((state) => `${state.key ?? ''} ${state.opening}`)
+  const [addingFor, setAddingFor] = useState<string | null>(null)
+  const adding = verified && addingFor === opening
   const countIn = (kind: TaskScope): number | null =>
     verified
       ? repositories
@@ -293,7 +298,8 @@ export function TasksPanel(): React.JSX.Element {
             variant="ghost"
             size="xs"
             className="justify-start text-muted-foreground"
-            onClick={() => setAdding(true)}
+            disabled={!verified}
+            onClick={() => setAddingFor(opening)}
           >
             <Plus aria-hidden />
             Add project
@@ -323,7 +329,9 @@ export function TasksPanel(): React.JSX.Element {
           <p className="type-hint min-w-0 flex-1">
             {removed === null
               ? projectError
-              : `Removed ${removed.name} from Tasks. ${remains(removed.workspace)}`}
+              : `Project removed from Tasks. ${
+                  removed.workspace ? 'A workspace project still lists it.' : 'GitHub is unchanged.'
+                }`}
           </p>
           {removed === null ? null : (
             <Button size="xs" variant="outline" onClick={undoRemove}>
@@ -345,7 +353,14 @@ export function TasksPanel(): React.JSX.Element {
         <Lock className="size-3.5" aria-hidden />
         Read-only workflow · projects are local
       </p>
-      <AddTaskProjectDialog open={adding} onOpenChange={setAdding} />
+      {adding ? (
+        <AddTaskProjectDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setAddingFor(null)
+          }}
+        />
+      ) : null}
     </>
   )
 }

@@ -1,8 +1,22 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { PROJECTS_UNAVAILABLE, TASK_PROJECTS_FILE, taskProjectStore } from './task-project-store'
+import {
+  PROJECTS_UNAVAILABLE,
+  restoredProjects,
+  TASK_PROJECT_LIMIT,
+  TASK_PROJECTS_FILE,
+  taskProjectStore
+} from './task-project-store'
 
 const root = mkdtempSync(join(tmpdir(), 'hatfield-task-projects-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -45,13 +59,8 @@ const ATTENTION = JSON.stringify({
       triage: {},
       pins: [{ repository: 'team/api', field: 'Stage' }]
     },
-    // Damaged as the GitHub view reads it (no pages): it shows none of its pins, so none is taken.
-    {
-      host: 'github.com',
-      login: 'lin',
-      triage: {},
-      pins: [{ repository: 'x/y', field: 'Workflow' }]
-    },
+    // Written before pins existed: nothing to take.
+    { host: 'github.com', login: 'lin', ...SHAPE },
     // Neither a host this app reads nor a login: nothing of it is taken.
     {
       host: 'gitlab.com',
@@ -64,9 +73,23 @@ const ATTENTION = JSON.stringify({
       login: '../ada',
       ...SHAPE,
       pins: [{ repository: 'x/y', field: 'Workflow' }]
+    },
+    // A login shaped like a credential is never kept.
+    {
+      host: 'github.com',
+      login: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+      ...SHAPE,
+      pins: [{ repository: 'x/y', field: 'Workflow' }]
     }
   ]
 })
+
+/** The GitHub view's file with one account entry as given, beside a well-formed one. */
+const attentionWith = (entry: unknown, version: unknown = 1): string =>
+  JSON.stringify({
+    version,
+    accounts: [{ ...ADA, ...SHAPE, pins: [{ repository: 'acme/app', field: 'Workflow' }] }, entry]
+  })
 
 const names = (projects: readonly { owner: string; repo: string; origin: string }[]) =>
   projects.map((each) => `${each.owner}/${each.repo}:${each.origin}`)
@@ -82,6 +105,8 @@ describe('taskProjectStore', () => {
     expect(await store.projects({ host: 'github.com', login: 'lin' })).toEqual([])
     expect(readFileSync(join(folder, 'github-attention.json'), 'utf8')).toBe(ATTENTION)
     expect(statSync(join(folder, TASK_PROJECTS_FILE)).mode & 0o777).toBe(0o600)
+    // Written whole, private from the start: nothing else is left beside it.
+    expect(readdirSync(folder).toSorted()).toEqual(['github-attention.json', TASK_PROJECTS_FILE])
   })
 
   it('never imports again: a removed project stays removed, and later pins never become projects', async () => {
@@ -93,7 +118,7 @@ describe('taskProjectStore', () => {
       join(folder, 'github-attention.json'),
       JSON.stringify({
         version: 1,
-        accounts: [{ ...ADA, pins: [{ repository: 'acme/new', field: 'Workflow' }] }]
+        accounts: [{ ...ADA, ...SHAPE, pins: [{ repository: 'acme/new', field: 'Workflow' }] }]
       })
     )
     // As after a restart.
@@ -101,6 +126,35 @@ describe('taskProjectStore', () => {
     await again.migrated()
     expect(await again.projects(ADA)).toEqual([])
     expect(names(await again.projects(LIN))).toEqual(['team/api:imported'])
+  })
+
+  it('keeps a removal and its Undo across restarts, and refuses an Undo it can’t carry out', async () => {
+    const folder = userData(ATTENTION)
+    const app = { owner: 'acme', repo: 'app', field: 'Workflow', origin: 'imported' as const }
+    await taskProjectStore(() => folder).change(LIN, () => null)
+    await taskProjectStore(() => folder).change(ADA, (projects) =>
+      projects.filter((each) => each.repo !== 'app')
+    )
+    expect(await taskProjectStore(() => folder).projects(ADA)).toEqual([])
+    // Put back as it was, imported, and only for its own account.
+    await taskProjectStore(() => folder).change(ADA, (projects) => {
+      const restored = restoredProjects(projects, app)
+      return Array.isArray(restored) ? restored : null
+    })
+    const after = taskProjectStore(() => folder)
+    expect(await after.projects(ADA)).toEqual([app])
+    expect(names(await after.projects(LIN))).toEqual(['team/api:imported'])
+    // Back already, or the account full meanwhile: no success.
+    expect(restoredProjects([app], { ...app, repo: 'APP' })).toEqual({
+      refused: 'It is in Tasks again already.'
+    })
+    const full = Array.from({ length: TASK_PROJECT_LIMIT }, (_, index) => ({
+      ...app,
+      repo: `r${index}`
+    }))
+    expect(restoredProjects(full, app)).toEqual({
+      refused: `At most ${TASK_PROJECT_LIMIT} projects can be added for one account.`
+    })
   })
 
   it('sets up with nothing to import when the GitHub view never wrote its file', async () => {
@@ -138,10 +192,18 @@ describe('taskProjectStore', () => {
     expect(readFileSync(join(folder, TASK_PROJECTS_FILE), 'utf8')).toBe(damaged)
   })
 
-  it('takes the empty files a failed first write leaves as holding nothing yet', async () => {
-    const folder = userData(ATTENTION)
-    writeFileSync(join(folder, TASK_PROJECTS_FILE), '')
-    expect(names(await taskProjectStore(() => folder).projects(ADA))).toEqual(['acme/app:imported'])
+  it('refuses an empty or cut-short projects file, never importing again over it', async () => {
+    for (const text of ['', '{"version":1,"legacyPins":"imported","accounts":[']) {
+      const folder = userData(ATTENTION)
+      writeFileSync(join(folder, TASK_PROJECTS_FILE), text)
+      const store = taskProjectStore(() => folder)
+      await expect(store.projects(ADA)).rejects.toThrow(PROJECTS_UNAVAILABLE)
+      await expect(store.change(ADA, () => [])).rejects.toThrow(PROJECTS_UNAVAILABLE)
+      expect(readFileSync(join(folder, TASK_PROJECTS_FILE), 'utf8')).toBe(text)
+    }
+  })
+
+  it('imports nothing from an empty GitHub view’s file, its own failed first write', async () => {
     const empty = userData('')
     await taskProjectStore(() => empty).migrated()
     expect(JSON.parse(readFileSync(join(empty, TASK_PROJECTS_FILE), 'utf8'))).toEqual({
@@ -149,5 +211,43 @@ describe('taskProjectStore', () => {
       legacyPins: 'imported',
       accounts: []
     })
+  })
+
+  it('takes nothing as imported from a GitHub view’s file whose damage could hide a pin', async () => {
+    const damaged = [
+      // Another version, or none.
+      attentionWith({ ...LIN, ...SHAPE }, 2),
+      JSON.stringify({
+        accounts: [{ ...ADA, ...SHAPE, pins: [{ repository: 'acme/app', field: 'Workflow' }] }]
+      }),
+      // An entry the GitHub view would drop (no pages), holding a pin with a field.
+      attentionWith({ ...LIN, triage: {}, pins: [{ repository: 'team/api', field: 'Stage' }] }),
+      // Pins not in the form it writes them.
+      attentionWith({ ...LIN, ...SHAPE, pins: { repository: 'team/api', field: 'Stage' } }),
+      attentionWith({ ...LIN, ...SHAPE, pins: ['team/api'] }),
+      attentionWith({ ...LIN, ...SHAPE, pins: [{ repository: 'team/api', field: 7 }] }),
+      attentionWith('github.com lin')
+    ]
+    for (const text of damaged) {
+      const folder = userData(text)
+      await expect(taskProjectStore(() => folder).migrated()).rejects.toThrow(PROJECTS_UNAVAILABLE)
+      expect(readdirSync(folder)).toEqual(['github-attention.json'])
+      expect(readFileSync(join(folder, 'github-attention.json'), 'utf8')).toBe(text)
+    }
+    // Damage with nothing for Tasks in it, or an identity never kept, still lets the rest import.
+    for (const entry of [
+      { ...LIN, triage: {}, pins: [{ repository: 'team/api', field: null }] },
+      {
+        host: 'gitlab.com',
+        login: 'lin',
+        triage: {},
+        pins: [{ repository: 'x/y', field: 'Stage' }]
+      }
+    ]) {
+      const folder = userData(attentionWith(entry))
+      expect(names(await taskProjectStore(() => folder).projects(ADA))).toEqual([
+        'acme/app:imported'
+      ])
+    }
   })
 })

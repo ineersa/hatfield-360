@@ -29,10 +29,12 @@ type TaskBoardState = {
   unconfigured: TaskBoard['unconfigured']
   /** Why the projects added to Tasks couldn't be read, as the last read said. */
   projectsProblem: string | null
-  /** The project removed last, while its Undo is offered. */
+  /** The removal made last in this opening of the view, while its Undo is offered. */
   removed: RemovedProject | null
   /** Why the latest remove or Undo didn't happen. */
   projectError: string | null
+  /** The view's opening on its scope: a new one for every open, close and scope change. */
+  opening: number
   /** The tasks shown were confirmed for the signed-in account since the view opened. */
   verified: boolean
   loading: boolean
@@ -71,12 +73,17 @@ type TaskBoardState = {
   dismissRemoved: () => void
 }
 
-/** An added project just removed, and the workspace projects that still name its repository. */
-type RemovedProject = { id: string; name: string; account: string; workspace: string[] }
+/**
+ * A removal just made: the Undo main handed out for it, and whether a workspace project still
+ * lists its repository. Nothing names the project: the notice may outlast what was confirmed.
+ */
+type RemovedProject = { undo: string; workspace: boolean }
 
 const PROJECT_FAILED = 'Tasks couldn’t change its projects.'
 
 let reading = 0
+/** The view's opening a project change belongs to: one answered after the view closed or moved on changes nothing. */
+let session = 0
 let asking = 0
 
 export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
@@ -90,10 +97,10 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
         if (generation !== reading || get().key !== key) return
         const repositories = syncedRepositories(board.repositories, get().repositories)
         const scope = get().scope
-        // A search typed for one account's or settings' tasks isn't carried to another's.
+        // A search typed, or a removal made, for one account's or settings' tasks isn't carried to another's.
         const kept = contextKept(get().repositories, repositories)
         set({
-          ...(kept ? {} : { query: '' }),
+          ...(kept ? {} : { query: '', removed: null }),
           repositories,
           unconfigured: board.unconfigured,
           projectsProblem: board.projectsProblem,
@@ -118,8 +125,10 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
   }
   const follow = (key: string | null): void => {
     if (get().key === key) return
-    // Reads still under way belong to the old scope.
+    // Reads and project changes still under way belong to the old scope.
     reading++
+    session++
+    set({ opening: session })
     set({
       key,
       repositories: [],
@@ -147,6 +156,7 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
     projectsProblem: null,
     removed: null,
     projectError: null,
+    opening: 0,
     verified: false,
     loading: false,
     error: null,
@@ -157,14 +167,25 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
     groupByProject: true,
     open: (key) => {
       follow(key)
-      set({ verified: false })
+      session++
+      set({ verified: false, removed: null, projectError: null, opening: session })
       read(key, 'none')
     },
     follow,
     close: () => {
       reading++
-      // Details and the search wait for the next confirmation as the tasks do; the view's choices stay.
-      set({ verified: false, loading: false, details: {}, query: '' })
+      session++
+      set({ opening: session })
+      // Details, the search and an Undo wait for, or go before, the next confirmation as the tasks do;
+      // the view's choices stay.
+      set({
+        verified: false,
+        loading: false,
+        details: {},
+        query: '',
+        removed: null,
+        projectError: null
+      })
     },
     refresh: () => {
       const { key } = get()
@@ -218,70 +239,63 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
         .checkTaskProject({ repository })
         .catch(() => ({ status: 'problem', message: PROJECT_FAILED }) as const),
     addProject: async (request) => {
-      const key = get().key
+      const opened = session
       const result = await window.desktop
         .addTaskProject(request)
         .catch(() => ({ status: 'problem', message: PROJECT_FAILED }) as const)
       // Shown under All projects, where an added project always is.
-      if (result.status === 'done' && get().key === key) {
+      if (result.status === 'done' && opened === session) {
         set({ scope: { kind: 'all' }, removed: null, projectError: null })
         reread()
       }
       return result
     },
     removeProject: (repository) => {
-      const { key } = get()
-      if (repository.added === null) return
-      const removed: RemovedProject = {
-        id: repository.id,
-        name: repository.name,
-        account: repository.added.account,
-        workspace: repository.projects
-      }
+      const opened = session
+      if (repository.added === null || !get().verified) return
+      const { id } = repository
       // Gone from the board at once, unless a workspace project still names it; read again after.
       const workspace = repository.projects.length > 0
+      const rest = get().repositories.filter((each) => each.id !== id)
       const { scope } = get()
+      // A read begun before the removal would bring it back: its answer is dropped.
+      reading++
       set({
+        loading: false,
         repositories: workspace
-          ? get().repositories.map((each) =>
-              each.id === removed.id ? { ...each, added: null } : each
-            )
-          : get().repositories.filter((each) => each.id !== removed.id),
-        details: workspace
-          ? get().details
-          : keptDetails(
-              get().details,
-              get().repositories.filter((each) => each.id !== removed.id)
-            ),
+          ? get().repositories.map((each) => (each.id === id ? { ...each, added: null } : each))
+          : rest,
+        details: workspace ? get().details : keptDetails(get().details, rest),
+        // A search or the project's own scope may have been for its tasks: neither stays.
+        ...(workspace ? {} : { query: '' }),
         scope:
-          !workspace && scope.kind === 'repository' && scope.id === removed.id
-            ? { kind: 'all' }
-            : scope,
+          !workspace && scope.kind === 'repository' && scope.id === id ? { kind: 'all' } : scope,
         projectError: null,
         removed: null
       })
       void window.desktop
-        .removeTaskProject({ id: removed.id, account: removed.account })
+        .removeTaskProject({ id, account: repository.added.account })
         .catch(() => ({ status: 'problem', message: PROJECT_FAILED }) as const)
         .then((result) => {
-          if (get().key !== key) return
+          if (opened !== session) return
           set(
-            result.status === 'done'
-              ? { removed, projectError: null }
+            result.status === 'removed'
+              ? { removed: { undo: result.undo, workspace }, projectError: null }
               : { removed: null, projectError: result.message }
           )
           reread()
         })
     },
     undoRemove: () => {
-      const { key, removed } = get()
+      const opened = session
+      const { removed } = get()
       if (removed === null) return
       set({ removed: null })
       void window.desktop
-        .restoreTaskProject({ id: removed.id, account: removed.account })
+        .restoreTaskProject({ undo: removed.undo })
         .catch(() => ({ status: 'problem', message: PROJECT_FAILED }) as const)
         .then((result) => {
-          if (get().key !== key) return
+          if (opened !== session) return
           set({ projectError: result.status === 'done' ? null : result.message })
           reread()
         })

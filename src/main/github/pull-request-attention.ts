@@ -10,7 +10,7 @@ import {
   type GitHubAccount
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
-import { runGh } from '../git/review'
+import { findGh, runGh } from '../git/review'
 import { type CheckState, checksVerdict, runState, statusState } from './check-evidence'
 import { credentialFreeText, safeRepository } from './github-text'
 
@@ -101,6 +101,20 @@ export async function signedInAccounts(gh: string): Promise<GitHubAccount[] | { 
     // gh's own output is never passed on: it can hold anything gh knows.
     return { failed: `gh auth status exited with ${run.exitCode ?? 'no code'}.` }
   return confirmedAccounts(run.stdout)
+}
+
+const sameAccount = (a: GitHubAccount, b: GitHubAccount): boolean =>
+  a.host === b.host && a.login === b.login
+
+/** `gh`, when it confirms `account` is signed in now; null otherwise. */
+export async function confirmedGh(account: GitHubAccount): Promise<string | null> {
+  const gh = await findGh(homedir())
+  const signedIn = gh === null ? [] : await signedInAccounts(gh)
+  return gh !== null &&
+    Array.isArray(signedIn) &&
+    signedIn.some((each) => sameAccount(each, account))
+    ? gh
+    : null
 }
 
 /** The signed-in user's open pull requests in every repository, most recently updated first. */
