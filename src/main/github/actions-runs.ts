@@ -10,7 +10,8 @@ import {
 } from '../../shared/repository-actions-api'
 import { credentialFreeText } from './github-text'
 import { redactedText } from './pull-request-attention'
-import { parsed, positive, type RepositoryIdentity, utcInstant } from './repository-rest'
+import { instant } from './authored-issues'
+import { parsed, positive, type RepositoryIdentity } from './repository-rest'
 
 /** The REST path of a page of the repository's runs, newest first. */
 export const runsPath = (repository: string, page: number): string =>
@@ -94,8 +95,8 @@ function runOf(value: unknown, host: string, identity: RepositoryIdentity): Acti
     conclusion
   } = value
   const state = actionsState(status, conclusion)
-  const createdAt = utcInstant(value['created_at'])
-  const updatedAt = utcInstant(value['updated_at'])
+  const createdAt = instant(value['created_at'])
+  const updatedAt = instant(value['updated_at'])
   if (
     !positive(id) ||
     !positive(number) ||

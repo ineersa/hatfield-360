@@ -84,7 +84,7 @@ const ICON = 'size-4'
 /**
  * What can be done with a row: open it in the main pane (`open`, unless it already shows), its
  * Actions runs there when they are read for it, Attention scoped to it, its alerts when it has
- * some, and its page on GitHub when the names read are plain.
+ * some, its tracking, and its page on GitHub when the names read are plain.
  */
 export function repositoryActions(
   row: OverviewRow,
@@ -108,7 +108,7 @@ export function repositoryActions(
           run: open,
           movesFocus: true
         },
-    // Runs are read only for repositories whose default branch is: owned or pinned, not archived.
+    // Runs are read only for repositories whose default branch is: tracked, not archived.
     row.role === 'contribution' || row.archived
       ? null
       : {

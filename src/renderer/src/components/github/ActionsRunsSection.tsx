@@ -72,7 +72,7 @@ const REFUSALS: Record<ActionsRefusal, string> = {
   'accounts-failed': 'Which accounts gh is signed in to couldn’t be read: runs weren’t read.',
   account: 'gh doesn’t confirm this repository’s account now: its runs aren’t read.',
   'not-tracked':
-    'Runs are read only for repositories you own or pin, not archived ones: this one isn’t among them now.',
+    'Runs are read only for repositories you track, not archived ones: this one isn’t among them now.',
   archived: 'GitHub reports this repository archived: its runs aren’t read.'
 }
 

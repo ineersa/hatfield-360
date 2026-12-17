@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { onTrackingAnswered } from './github-attention-store'
 import type { GitHubAccount } from '../../../shared/github-attention-api'
 import type {
   ActionsGap,
@@ -190,4 +191,11 @@ export const useRepositoryActionsStore = create<RepositoryActionsState>((set, ge
     },
     setFilter: (change) => set(change)
   }
+})
+
+// Main forgot the repository's listing when its tracking changed: nothing of it shows again here,
+// runs, jobs and filters alike, whatever its tracking becomes.
+onTrackingAnswered((account, repository) => {
+  if (useRepositoryActionsStore.getState().owner === actionsOwner(account, repository))
+    useRepositoryActionsStore.getState().close()
 })

@@ -44,21 +44,6 @@ export function parsed(json: string): unknown {
   }
 }
 
-/** An instant as GitHub writes them, in UTC (as Created by me reads them). */
-const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
-
-/**
- * `value` as a canonical ISO instant when it is one as GitHub writes them, and a real one: a date
- * past its month's end (`02-30`) isn't moved on to the next month. Null otherwise.
- */
-export function utcInstant(value: unknown): string | null {
-  if (typeof value !== 'string' || !INSTANT.test(value)) return null
-  const time = Date.parse(value)
-  if (Number.isNaN(time)) return null
-  const canonical = new Date(time).toISOString()
-  return canonical.slice(0, 19) === value.slice(0, 19) ? canonical : null
-}
-
 /** A positive id or count GitHub gives. */
 export const positive = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0

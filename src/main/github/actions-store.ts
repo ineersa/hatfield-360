@@ -1,9 +1,11 @@
+import type { GitHubAccount } from '../../shared/github-attention-api'
 import type { ActionsGap, ActionsJobs, ActionsListing } from '../../shared/repository-actions-api'
 import { featureBoundary, featureRun } from '../settings/feature-context'
 import { jobsPage, jobsPath, pageListed, runsPage, runsPath } from './actions-runs'
 import {
   type ReadRefusal,
   readIdentity,
+  readTicket,
   repositoryTarget,
   type RepositoryTarget,
   restGet,
@@ -11,6 +13,7 @@ import {
   targetRequest
 } from './repository-reads'
 import type { RepositoryIdentity } from './repository-rest'
+import { onTrackingChanged } from './repository-tracking'
 
 /**
  * A page's listing of one repository's recent runs, in memory only: which runs and attempts it
@@ -21,6 +24,8 @@ type Listing = {
   owner: number
   /** The GitHub feature run it began in: none outlives GitHub being turned off. */
   run: string
+  /** The account and repository asked for, as the renderer named them. */
+  asked: { account: GitHubAccount; repository: string }
   target: RepositoryTarget | null
   identity: RepositoryIdentity | null
   pages: number
@@ -39,6 +44,18 @@ let issued = 0
 export function forgetActionsListings(): void {
   listings.clear()
 }
+
+// A repository whose tracking changes (a stop, a restore) is listed afresh, if ever: nothing of it
+// is kept, whatever its listing was doing.
+onTrackingChanged(async (account, repository) => {
+  for (const [owner, listing] of listings)
+    if (
+      listing.asked.account.host === account.host &&
+      listing.asked.account.login === account.login &&
+      listing.asked.repository.toLowerCase() === repository.toLowerCase()
+    )
+      listings.delete(owner)
+})
 
 /** Forgets the page's listing: the page is gone. */
 export function forgetPageListing(owner: number): void {
@@ -133,11 +150,13 @@ export async function openActionsRuns(owner: number, request: unknown): Promise<
   const asked = targetRequest(request)
   if (asked === null) throw new Error('Invalid repository.')
   // Taken before anything waits (an async function runs to its first await at once): an
-  // earlier listing's answers are already late.
+  // earlier listing's answers are already late, and a tracking change from now on ends this one.
+  const ticket = readTicket(asked.account)
   const listing: Listing = {
     id: ++issued,
     owner,
     run: featureRun(),
+    asked,
     target: null,
     identity: null,
     pages: 0,
@@ -149,10 +168,11 @@ export async function openActionsRuns(owner: number, request: unknown): Promise<
   }
   listings.set(owner, listing)
   return step(listing, async (): Promise<ActionsListing> => {
-    const target = await repositoryTarget(asked.account, asked.repository)
+    const target = await repositoryTarget(asked.account, asked.repository, ticket)
     featureBoundary()
     if (!current(listing)) return CHANGED
-    if ('refused' in target) return { status: 'refused', reason: target.refused }
+    if ('refused' in target)
+      return target.refused === 'changed' ? CHANGED : { status: 'refused', reason: target.refused }
     listing.target = target
     return readPage(listing, target)
   })
