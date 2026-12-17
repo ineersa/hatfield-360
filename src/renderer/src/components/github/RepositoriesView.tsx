@@ -549,7 +549,7 @@ function LatestReleasePart({ row, now }: { row: OverviewRow; now: number }): Rea
       ) : row.archived ? (
         <p className="type-description">Archived: not read.</p>
       ) : health === null ? (
-        <p className="type-description">Not read yet.</p>
+        <p className="type-description">{row.entry?.problem ?? 'Not read yet.'}</p>
       ) : release === null ? (
         <p className="type-description">
           None read: GitHub reported no stable release, or its tag isn’t a plain version name.
@@ -581,13 +581,16 @@ function RepositoryPage({
   section,
   now,
   pullRequestsMissing,
-  security
+  security,
+  notices
 }: {
   row: OverviewRow
   section: RepositorySection
   now: number
   pullRequestsMissing: number
   security: RepositoryGroup | undefined
+  /** Why what shows may not be current or complete, as the list says it. */
+  notices: React.ReactNode
 }): React.JSX.Element {
   const actions = repositoryActions(row, security, null)
   const back = useRef<HTMLButtonElement>(null)
@@ -630,6 +633,7 @@ function RepositoryPage({
         aria-label={`${row.repository}: ${label}`}
         className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-3"
       >
+        {notices}
         {section === 'overview' ? (
           <>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -726,6 +730,76 @@ export function RepositoriesView(): React.JSX.Element {
     )
   )
   const busy = refreshing || attentionRefreshing
+  // What isn't listed, read or current: on the list and on a repository's page alike.
+  const readNotices = (
+    <>
+      {unmatched.map((account) => (
+        <Notice key={`${account.host} ${account.login} unmatched`} tone="info">
+          <p>
+            gh is signed in as {account.login} on {account.host} now: its pull requests and
+            repositories show once they are read. Refresh reads them.
+          </p>
+        </Notice>
+      ))}
+      {sources.flatMap((source) => {
+        const { incoming, account } = source
+        const notices = [
+          incoming.problem === null ? null : (
+            <Notice key={`${account.login} discovery`} tone="warning">
+              <p>
+                The latest listing of {account.login}’s repositories failed: those listed before
+                show.
+              </p>
+            </Notice>
+          ),
+          incoming.ownedTotal > incoming.owned.length ? (
+            <Notice key={`${account.login} owned`} tone="info">
+              <p>
+                {incoming.owned.length} of {incoming.ownedTotal} repositories {account.login} owns
+                were listed: the others don’t show.
+              </p>
+            </Notice>
+          ) : null,
+          (missing.get(`${account.host} ${account.login}`) ?? 0) > 0 ? (
+            <Notice key={`${account.login} pull requests`} tone="info">
+              <p>
+                {pullRequestsRead(source).read} of {pullRequestsRead(source).total} of{' '}
+                {account.login}’s open pull requests were read: repositories of the others don’t
+                show, and contributions aren’t confirmed unless failing.
+              </p>
+            </Notice>
+          ) : null
+        ]
+        return notices.filter((each) => each !== null)
+      })}
+      {error === null ? null : (
+        <Notice tone="error">
+          <p>{error}</p>
+        </Notice>
+      )}
+      {shownHealth.flatMap((source) => {
+        const problem = problemWords(source)
+        return [
+          problem === null ? null : (
+            <Notice key={`${source.account.login} problem`} tone="warning">
+              <p>
+                The latest read of {source.account.login}’s default branches failed: {problem} What
+                shows was read before and isn’t confirmed.
+              </p>
+            </Notice>
+          ),
+          source.unread === 0 ? null : (
+            <Notice key={`${source.account.login} unread`} tone="info">
+              <p>
+                {plural(source.unread, 'repository', 'repositories')} of {source.account.login}{' '}
+                aren’t read: a refresh reads at most {HEALTH_READ_LIMIT}, pinned ones first.
+              </p>
+            </Notice>
+          )
+        ].filter((each) => each !== null)
+      })}
+    </>
+  )
   const openPage = useCallback(
     (key: string) =>
       useRepositoryHealthStore.getState().openDetail(key, list.current?.scrollTop ?? 0),
@@ -766,23 +840,29 @@ export function RepositoriesView(): React.JSX.Element {
   return (
     <div className="@container flex min-w-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-separator px-5 py-3">
-        <h1 className="type-page-title">Repositories</h1>
-        <span className="type-description min-w-0 flex-1 truncate">{scopeLabel}</span>
-        {busy ? (
-          <span className="type-hint flex items-center gap-1.5">
-            <Spinner className="size-3.5" aria-hidden />
-            Reading GitHub…
-          </span>
-        ) : null}
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label="Refresh"
-          disabled={busy || attention?.status !== 'ready'}
-          onClick={() => void refreshAll()}
-        >
-          <RefreshCw aria-hidden />
-        </Button>
+        {/* Narrow, the scope keeps some room and Refresh stays on the line: the reading status
+            shows as a spinner, named for assistive technology. */}
+        <div className="flex min-w-0 flex-auto flex-wrap items-center gap-2 @lg:gap-x-4">
+          <h1 className="type-page-title">Repositories</h1>
+          <span className="type-description min-w-16 flex-1 truncate">{scopeLabel}</span>
+          <div className="ml-auto flex shrink-0 items-center gap-2 @lg:gap-4">
+            {busy ? (
+              <span className="type-hint flex items-center gap-1.5">
+                <Spinner className="size-3.5" aria-hidden />
+                <span className="sr-only @lg:not-sr-only">Reading GitHub…</span>
+              </span>
+            ) : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Refresh"
+              disabled={busy || attention?.status !== 'ready'}
+              onClick={() => void refreshAll()}
+            >
+              <RefreshCw aria-hidden />
+            </Button>
+          </div>
+        </div>
       </header>
       {detail !== null && detailRow !== null ? (
         <RepositoryPage
@@ -793,6 +873,7 @@ export function RepositoriesView(): React.JSX.Element {
             missing.get(`${detailRow.account.host} ${detailRow.account.login}`) ?? 0
           }
           security={security.get(detailRow.key.toLowerCase())}
+          notices={readNotices}
         />
       ) : (
         <div
@@ -818,71 +899,7 @@ export function RepositoriesView(): React.JSX.Element {
               </p>
             </Notice>
           ) : null}
-          {unmatched.map((account) => (
-            <Notice key={`${account.host} ${account.login} unmatched`} tone="info">
-              <p>
-                gh is signed in as {account.login} on {account.host} now: its pull requests and
-                repositories show once they are read. Refresh reads them.
-              </p>
-            </Notice>
-          ))}
-          {sources.flatMap((source) => {
-            const { incoming, account } = source
-            const notices = [
-              incoming.problem === null ? null : (
-                <Notice key={`${account.login} discovery`} tone="warning">
-                  <p>
-                    The latest listing of {account.login}’s repositories failed: those listed before
-                    show.
-                  </p>
-                </Notice>
-              ),
-              incoming.ownedTotal > incoming.owned.length ? (
-                <Notice key={`${account.login} owned`} tone="info">
-                  <p>
-                    {incoming.owned.length} of {incoming.ownedTotal} repositories {account.login}{' '}
-                    owns were listed: the others don’t show.
-                  </p>
-                </Notice>
-              ) : null,
-              (missing.get(`${account.host} ${account.login}`) ?? 0) > 0 ? (
-                <Notice key={`${account.login} pull requests`} tone="info">
-                  <p>
-                    {pullRequestsRead(source).read} of {pullRequestsRead(source).total} of{' '}
-                    {account.login}’s open pull requests were read: repositories of the others don’t
-                    show, and contributions aren’t confirmed unless failing.
-                  </p>
-                </Notice>
-              ) : null
-            ]
-            return notices.filter((each) => each !== null)
-          })}
-          {error === null ? null : (
-            <Notice tone="error">
-              <p>{error}</p>
-            </Notice>
-          )}
-          {shownHealth.flatMap((source) => {
-            const problem = problemWords(source)
-            return [
-              problem === null ? null : (
-                <Notice key={`${source.account.login} problem`} tone="warning">
-                  <p>
-                    The latest read of {source.account.login}’s default branches failed: {problem}{' '}
-                    What shows was read before and isn’t confirmed.
-                  </p>
-                </Notice>
-              ),
-              source.unread === 0 ? null : (
-                <Notice key={`${source.account.login} unread`} tone="info">
-                  <p>
-                    {plural(source.unread, 'repository', 'repositories')} of {source.account.login}{' '}
-                    aren’t read: a refresh reads at most {HEALTH_READ_LIMIT}, pinned ones first.
-                  </p>
-                </Notice>
-              )
-            ].filter((each) => each !== null)
-          })}
+          {readNotices}
           {sources.length > 0 ? <Freshness sources={sources} health={health} now={now} /> : null}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <ButtonGroup aria-label="Repositories list">

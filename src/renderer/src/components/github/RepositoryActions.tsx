@@ -20,8 +20,16 @@ import type { RepositoryGroup } from '../../../../shared/dependabot-groups'
 import { repositoryUrl } from '../../../../shared/repository-browser'
 import type { OverviewRow } from '../../../../shared/repository-overview'
 
-/** A repository action that works now; nothing for lanes not built yet. */
-export type RepositoryAction = { label: string; icon: ReactNode; run: () => void }
+/**
+ * A repository action that works now; nothing for lanes not built yet. `movesFocus`: it puts
+ * focus elsewhere itself (another page or destination), so the menu doesn't return it.
+ */
+export type RepositoryAction = {
+  label: string
+  icon: ReactNode
+  run: () => void
+  movesFocus: boolean
+}
 
 export const openLink = (url: string): void =>
   void window.desktop.openWebLink(url).catch(() => console.error('Opening the link failed.'))
@@ -66,25 +74,33 @@ export function repositoryActions(
   return [
     open === null
       ? null
-      : { label: 'Open repository', icon: <PanelTop className={ICON} aria-hidden />, run: open },
+      : {
+          label: 'Open repository',
+          icon: <PanelTop className={ICON} aria-hidden />,
+          run: open,
+          movesFocus: true
+        },
     {
       label: 'Show in Attention',
       icon: <Inbox className={ICON} aria-hidden />,
-      run: () => showInAttention(row)
+      run: () => showInAttention(row),
+      movesFocus: true
     },
     alerts === null
       ? null
       : {
           label: 'Show alerts in Attention',
           icon: <ShieldAlert className={ICON} aria-hidden />,
-          run: () => showAlerts(row, alerts)
+          run: () => showAlerts(row, alerts),
+          movesFocus: true
         },
     url === null
       ? null
       : {
           label: 'Open on GitHub',
           icon: <ExternalLink className={ICON} aria-hidden />,
-          run: () => openLink(url)
+          run: () => openLink(url),
+          movesFocus: false
         }
   ].filter((each) => each !== null)
 }
@@ -107,7 +123,10 @@ export function RepositoryActionsButton({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" onCloseAutoFocus={afterMenu.onCloseAutoFocus}>
         {actions.map((action) => (
-          <DropdownMenuItem key={action.label} onSelect={() => afterMenu.choose(action.run)}>
+          <DropdownMenuItem
+            key={action.label}
+            onSelect={() => (action.movesFocus ? afterMenu.choose(action.run) : action.run())}
+          >
             {action.icon}
             {action.label}
           </DropdownMenuItem>
@@ -131,7 +150,10 @@ export function RepositoryContextMenu({
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent onCloseAutoFocus={afterMenu.onCloseAutoFocus}>
         {actions.map((action) => (
-          <ContextMenuItem key={action.label} onSelect={() => afterMenu.choose(action.run)}>
+          <ContextMenuItem
+            key={action.label}
+            onSelect={() => (action.movesFocus ? afterMenu.choose(action.run) : action.run())}
+          >
             {action.icon}
             {action.label}
           </ContextMenuItem>
