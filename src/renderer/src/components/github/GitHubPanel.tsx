@@ -147,6 +147,12 @@ export function GitHubPanel(): React.JSX.Element {
   const multipleHosts = new Set(sources.map((source) => source.account.host)).size > 1
   // Health is counted only as read for this opening: never from another account or session.
   const overview = destination === 'repositories' ? overviewRows(sources, healthSources, now) : []
+  // Each Repositories row is one account's, so it counts only that account's items.
+  const accountCounts = new Map(
+    destination === 'repositories'
+      ? sources.map((source) => [source.account, needsYouByRepository([source], now)] as const)
+      : []
+  )
   // Counted as shown: in the scope picked.
   const failing = failingRows(
     overview.filter((row) => inOverviewScope(row, scope, workspace))
@@ -224,7 +230,7 @@ export function GitHubPanel(): React.JSX.Element {
                     key={row.key}
                     scope={{ kind: 'repository', repository: row.key }}
                     label={label(row.key)}
-                    count={countOf(counts, row.key)}
+                    count={countOf(accountCounts.get(row.account) ?? new Map(), row.key)}
                     icon={
                       <span
                         aria-hidden
