@@ -14,8 +14,9 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
-import { refreshWithAlerts } from '@/state/dependabot-store'
+import { refreshAttention } from '@/state/dependabot-store'
 import {
+  attentionRefresh,
   type QueueSection,
   useAttentionView,
   useGitHubAttentionStore
@@ -388,6 +389,10 @@ function IssuesBar({
 export function AttentionQueue(): React.JSX.Element {
   const view = useGitHubAttentionStore((state) => state.view)
   const refreshing = useGitHubAttentionStore((state) => state.refreshing)
+  // Refresh's busy state and words, shared with the side panel's.
+  const refreshBusy = useGitHubAttentionStore((state) => attentionRefresh(state).busy)
+  const refreshStatus = useGitHubAttentionStore((state) => attentionRefresh(state).status)
+  const refreshTip = useGitHubAttentionStore((state) => attentionRefresh(state).tip)
   const error = useGitHubAttentionStore((state) => state.error)
   const scope = useGitHubAttentionStore((state) => state.scope)
   const filter = useGitHubAttentionStore((state) => state.filter)
@@ -537,10 +542,10 @@ export function AttentionQueue(): React.JSX.Element {
           <h1 className="type-page-title">Attention</h1>
           <span className="type-description min-w-16 flex-1 truncate">{scopeLabel}</span>
           <div className="ml-auto flex shrink-0 items-center gap-2 @lg:gap-4">
-            {refreshing ? (
+            {refreshBusy ? (
               <span className="type-hint flex items-center gap-1.5">
                 <Spinner className="size-3.5" aria-hidden />
-                <span className="sr-only @lg:not-sr-only">Reading GitHub…</span>
+                <span className="sr-only @lg:not-sr-only">{refreshStatus}</span>
               </span>
             ) : null}
             {view?.status === 'ready' && !security && !authored ? (
@@ -550,8 +555,9 @@ export function AttentionQueue(): React.JSX.Element {
               size="sm"
               variant="ghost"
               aria-label="Refresh"
-              disabled={refreshing || view?.status === undefined}
-              onClick={() => void (authored ? store().refreshAuthored() : refreshWithAlerts())}
+              title={refreshTip}
+              disabled={refreshBusy || view?.status === undefined}
+              onClick={() => void refreshAttention()}
             >
               <RefreshCw aria-hidden />
             </Button>

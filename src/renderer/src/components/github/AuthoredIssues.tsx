@@ -132,6 +132,8 @@ export function AuthoredIssues({
     query,
     workspace
   )
+  // Refresh asks gh for the accounts first: until then nothing is listed, and it says so.
+  const checking = useGitHubAttentionStore((state) => state.authoredChecking)
   const reading = reads.some((read) => read.reading)
   // Only a listing read in full, with nothing failing and nothing more to read, is a clean zero.
   const settled =
@@ -212,9 +214,10 @@ export function AuthoredIssues({
           {hidden}
         </div>
       ) : null}
-      {shown.length === 0 && reading && listed === 0 ? (
-        <p className="type-description flex items-center gap-2 py-6">
-          <Spinner className="size-4" aria-hidden /> Reading your issues on GitHub…
+      {shown.length === 0 && (checking || reading) && listed === 0 ? (
+        <p role="status" className="type-description flex items-center gap-2 py-6">
+          <Spinner className="size-4" aria-hidden />{' '}
+          {checking ? 'Checking your GitHub account…' : 'Reading your issues on GitHub…'}
         </p>
       ) : null}
       {settled && listed === 0 ? (

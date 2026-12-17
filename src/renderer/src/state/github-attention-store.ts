@@ -83,6 +83,8 @@ type GitHubAttentionState = {
   scopeBefore: QueueScope | null
   /** The verified accounts Created by me's search and narrowing were made under (`viewersOf`). */
   authoredViewers: string | null
+  /** Created by me's Refresh is asking gh for the accounts again, before it lists their issues. */
+  authoredChecking: boolean
   /** Issues' details by {@link detailsKey}, as read on expanding them; dropped with each view applied. */
   details: Record<string, IssueDetailsResult | 'reading'>
   /** Counts the views applied: details read for an earlier one are dropped when they arrive. */
@@ -162,6 +164,34 @@ type GitHubAttentionState = {
   ) => void
 }
 
+/** Whether Created by me shows: Issues, not Security, with the user's own picked. */
+export const showsAuthored = (
+  state: Pick<GitHubAttentionState, 'filter' | 'security' | 'issues'>
+): boolean => state.filter === 'issues' && !state.security && state.issues === 'authored'
+
+/**
+ * What Attention's Refresh does now, said the same in the header and the side panel: Created by
+ * me's is busy from asking gh for the accounts until every listing it starts has answered.
+ */
+export function attentionRefresh(
+  state: Pick<
+    GitHubAttentionState,
+    'filter' | 'security' | 'issues' | 'refreshing' | 'authoredChecking' | 'authored'
+  >
+): { busy: boolean; status: string; tip: string } {
+  if (!showsAuthored(state))
+    return {
+      busy: state.refreshing,
+      status: 'Reading GitHub…',
+      tip: 'Read your pull requests and incoming issues from GitHub again'
+    }
+  return {
+    busy: state.authoredChecking || Object.values(state.authored).some((read) => read.reading),
+    status: state.authoredChecking ? 'Checking your GitHub account…' : 'Reading your issues…',
+    tip: 'Check your GitHub account, then read the issues you opened again'
+  }
+}
+
 /** Each opening of the view; an answer for an earlier one is dropped. */
 let session = 0
 /** The last view {@link GitHubAttentionState.reconcile} made, so the same change reads main once. */
@@ -208,10 +238,7 @@ const ordinaryRepositories = (view: AttentionView | null): string[] =>
       ])
 
 export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) => {
-  const authoredShows = (): boolean => {
-    const { filter, security, issues } = get()
-    return filter === 'issues' && !security && issues === 'authored'
-  }
+  const authoredShows = (): boolean => showsAuthored(get())
 
   /**
    * What leaving Created by me leaves behind: none of its rows, search or details, here or in main,
@@ -230,6 +257,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       hideTasks: false,
       scopeBefore: null,
       authoredViewers: null,
+      authoredChecking: false,
       // A repository only Created by me listed never narrows the other views.
       scope: keptScope(
         issues === 'authored' && scopeBefore !== null ? scopeBefore : scope,
@@ -452,6 +480,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     authored: {},
     scopeBefore: null,
     authoredViewers: null,
+    authoredChecking: false,
     details: {},
     generation: 0,
     selected: null,
@@ -479,6 +508,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       const scopeAfter = left.scope ?? get().scope
       set({
         ...left,
+        authoredChecking: false,
         // Nothing read confirms a repository picked before: the next opening doesn't name it.
         scope: scopeAfter.kind === 'repository' ? { kind: 'all' } : scopeAfter,
         view: null,
@@ -670,6 +700,8 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       set({
         authoredState,
         authored: {},
+        // A check under way for the earlier state no longer leads anywhere: this listing is its own.
+        authoredChecking: false,
         selected: null,
         expanded: null,
         details: {},
@@ -687,21 +719,31 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     },
     moreAuthored: (account) => readAuthored(account, true),
     refreshAuthored: async () => {
-      authoredRun++
+      // One at a time, from the header or the side panel: the one under way says it is reading.
+      if (!authoredShows() || attentionRefresh(get()).busy) return
+      const run = ++authoredRun
       authoredLatest.clear()
+      // Nothing listed before shows until gh confirms the accounts again.
       set({
         authored: {},
+        authoredChecking: true,
         selected: null,
         expanded: null,
         details: {},
         generation: get().generation + 1
       })
-      // Without gh, or signed out, before: the view is read again, so Refresh can recover.
-      await request(() => window.desktop.readAttention())
-      const { view } = get()
-      if (!authoredShows() || view?.status !== 'ready') return
-      for (const { account } of view.sources)
-        if (get().authored[accountId(account)] === undefined) void readAuthored(account, false)
+      try {
+        // Without gh, or signed out, before: the view is read again, so Refresh can recover.
+        await request(() => window.desktop.readAttention())
+        const { view } = get()
+        if (run !== authoredRun || !authoredShows() || view?.status !== 'ready') return
+        for (const { account } of view.sources)
+          if (get().authored[accountId(account)] === undefined) void readAuthored(account, false)
+      } finally {
+        // Each listing started says it is reading from here; a later state, leaving or closing
+        // already ended this check.
+        if (run === authoredRun) set({ authoredChecking: false })
+      }
     },
     setQuery: (query) => set({ query }),
     setSecurityQuery: (securityQuery) => set({ securityQuery }),

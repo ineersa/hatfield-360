@@ -230,10 +230,26 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
           'All repositories'
         )
         // Refresh asks gh again first: still without it, it says so, and Created by me stays.
-        await main.getByRole('button', { name: 'Refresh' }).click()
+        const ownRefresh = 'Check your GitHub account, then read the issues you opened again'
+        const headerRefresh = main.getByRole('button', { name: 'Refresh' })
+        await expect(headerRefresh).toHaveAttribute('title', ownRefresh)
+        await headerRefresh.click()
         await expect(main).toContainText('gh auth login')
         await expect(createdByMe).toHaveAttribute('aria-pressed', 'true')
+        // The side panel's Refresh is Created by me's too, and says so; neither stays busy after.
+        const panelRefresh = panel.getByRole('button', { name: 'Refresh' })
+        await panelRefresh.hover()
+        await expect(page.getByRole('tooltip')).toHaveText(ownRefresh)
+        await panelRefresh.click()
+        await expect(main).toContainText('gh auth login')
+        await expect(createdByMe).toHaveAttribute('aria-pressed', 'true')
+        await expect(panelRefresh).toBeEnabled()
+        await expect(headerRefresh).toBeEnabled()
         await incoming.click()
+        await expect(headerRefresh).toHaveAttribute(
+          'title',
+          'Read your pull requests and incoming issues from GitHub again'
+        )
         await expect(panel.getByRole('button', { name: 'Current workspace' })).toHaveAttribute(
           'aria-pressed',
           'true'

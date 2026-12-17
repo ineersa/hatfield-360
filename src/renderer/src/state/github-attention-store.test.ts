@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { useGitHubAttentionStore } from './github-attention-store'
+import { attentionRefresh, useGitHubAttentionStore } from './github-attention-store'
 
 const store = useGitHubAttentionStore.getState
 const sample = { kind: 'repository', repository: 'github.com/example/sample' } as const
@@ -23,5 +23,55 @@ describe('the GitHub view’s scope across openings', () => {
     store().close()
     store().open()
     expect(store().scope).toEqual({ kind: 'workspace' })
+  })
+})
+
+// Opened afresh with nothing of Created by me: closing then has nothing to tell main to forget.
+const opened = (): void => {
+  useGitHubAttentionStore.setState({ issues: 'incoming', authored: {}, authoredChecking: false })
+  store().open()
+}
+
+describe('Refresh while Created by me shows', () => {
+  const account = { host: 'github.com', login: 'example' }
+  const reading = { example: { account, listing: null, reading: true, problem: null } }
+  const ownIssues = { filter: 'issues', security: false, issues: 'authored', view: null } as const
+
+  it('says the same in the header and the side panel from the account check to the last listing', () => {
+    opened()
+    useGitHubAttentionStore.setState({ ...ownIssues, authored: {}, authoredChecking: true })
+    expect(attentionRefresh(store())).toMatchObject({
+      busy: true,
+      status: 'Checking your GitHub account…'
+    })
+    useGitHubAttentionStore.setState({ authoredChecking: false, authored: reading })
+    expect(attentionRefresh(store())).toMatchObject({ busy: true, status: 'Reading your issues…' })
+    useGitHubAttentionStore.setState({
+      authored: { example: { ...reading.example, reading: false } }
+    })
+    expect(attentionRefresh(store()).busy).toBe(false)
+    // The other views keep their own: only a refresh of the queue is theirs.
+    useGitHubAttentionStore.setState({
+      issues: 'incoming',
+      refreshing: false,
+      authoredChecking: true
+    })
+    expect(attentionRefresh(store())).toMatchObject({ busy: false, status: 'Reading GitHub…' })
+  })
+
+  it('starts no second refresh while one reads, and a state switch ends the check it overtook', async () => {
+    opened()
+    useGitHubAttentionStore.setState({ ...ownIssues, authored: reading, authoredChecking: false })
+    // Refused before asking anything: the listing under way stays, and nothing new starts.
+    await store().refreshAuthored()
+    expect(store().authored).toEqual(reading)
+    expect(store().authoredChecking).toBe(false)
+    useGitHubAttentionStore.setState({ authored: {}, authoredChecking: true })
+    await store().refreshAuthored()
+    expect(store().authoredChecking).toBe(true)
+    // Closed issues list on their own: the busy state isn't left behind by the earlier check.
+    store().setAuthoredState('closed')
+    expect(attentionRefresh(store()).busy).toBe(false)
+    store().setAuthoredState('open')
   })
 })
