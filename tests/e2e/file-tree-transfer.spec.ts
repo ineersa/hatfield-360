@@ -57,9 +57,11 @@ test('entries move and copy by dragging, Cut, Copy and Paste, and drops from out
         // A drag onto a folder moves the entry there, which is then selected.
         await item(page, 'a.md').dragTo(item(page, 'drafts'))
         // The drag's mousedown selects the root's a.md: wait for the moved row inside drafts.
-        await expect(
-          tree(page).locator('[aria-level="3"][aria-label="a.md"][aria-selected="true"]')
-        ).toBeVisible()
+        const moved = tree(page).getByRole('treeitem', { name: 'a.md', exact: true, level: 3 })
+        await expect(moved).toHaveAttribute('aria-selected', 'true')
+        await expect(moved).toBeFocused()
+        await page.keyboard.press('ControlOrMeta+KeyX')
+        await expect(moved).toHaveAccessibleDescription('Cut')
         await expect(tree(page).locator('[aria-level="2"][aria-label="a.md"]')).toHaveCount(0)
         expect(await listed(drafts)).toEqual(['a.md', 'd.md'])
         expect(await listed(root)).toEqual(['archive', 'b.md', 'c.md', 'd.md', 'drafts'])
@@ -82,7 +84,8 @@ test('entries move and copy by dragging, Cut, Copy and Paste, and drops from out
         const pasted = item(page, 'c (1).md')
         await expect(pasted).toHaveAttribute('aria-selected', 'true')
         await expect(pasted).toBeFocused()
-        await expect(pasted).toHaveAttribute('tabindex', '0')
+        await page.keyboard.press('ControlOrMeta+KeyX')
+        await expect(pasted).toHaveAccessibleDescription('Cut')
         expect(await readFile(join(root, 'c (1).md'), 'utf8')).toBe('c.md')
 
         // A move onto a taken name says why and keeps both files.
