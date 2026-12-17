@@ -15,6 +15,14 @@ export function GitHubMain(): React.JSX.Element {
   useDependabotView()
   const destination = useGitHubAttentionStore((state) => state.destination)
   const managing = useGitHubAttentionStore((state) => state.managing)
-  if (managing) return <ManageRepositoriesView />
-  return destination === 'repositories' ? <RepositoriesView /> : <AttentionQueue />
+  return (
+    <>
+      {managing ? <ManageRepositoriesView /> : null}
+      {/* Kept as it was under Manage repositories, out of sight and reach: a brief, the
+          Repositories opening and their reads go on, and Back shows them unchanged. */}
+      <div className={managing ? 'hidden' : 'contents'}>
+        {destination === 'repositories' ? <RepositoriesView /> : <AttentionQueue />}
+      </div>
+    </>
+  )
 }

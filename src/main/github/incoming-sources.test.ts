@@ -8,6 +8,7 @@ import {
   incomingView,
   type IncomingState,
   NO_INCOMING,
+  ownedKnown,
   repositoryRead,
   withoutRepository
 } from './incoming-sources'
@@ -277,6 +278,12 @@ describe('incoming state across reads and restarts', () => {
     })
     expect(tainted.owned).toEqual([])
     expect(Object.keys(tainted.repositories)).toEqual(['acme/widgets'])
+  })
+
+  it('counts as owned, and so stoppable, a repository a discovery stopping short kept from before', () => {
+    const kept = { ...withWidgets(true), owned: [owned('ada/busy')], ownedTotal: 150 }
+    expect(ownedKnown(kept).map((each) => each.repository)).toEqual(['ada/busy', 'acme/widgets'])
+    expect(ownedKnown(withWidgets(false)).map((each) => each.repository)).toEqual([])
   })
 
   it('forgets a stopped repository’s issues at once, owned or not', () => {

@@ -6,7 +6,8 @@ export const stoppedIn = (incoming: IncomingOverview, repository: string): boole
 
 /**
  * The repositories an account tracks, as main read them, each once: those it owns that discovery
- * found and that weren't stopped, then those tracked besides. The one list issues, health,
+ * found (or, stopping short, whose earlier read is kept) and that weren't stopped, then those
+ * tracked besides. The one list issues, health,
  * security and releases are read for (archived ones are listed, though nothing of them is read).
  */
 export function trackedIn(
@@ -15,6 +16,9 @@ export function trackedIn(
   const listed = new Map<string, { repository: string; reason: 'owned' | 'tracked' }>()
   for (const each of incoming.owned)
     if (!stoppedIn(incoming, each.repository) && !listed.has(each.repository.toLowerCase()))
+      listed.set(each.repository.toLowerCase(), { repository: each.repository, reason: 'owned' })
+  for (const each of incoming.repositories)
+    if (each.owned && !listed.has(each.repository.toLowerCase()))
       listed.set(each.repository.toLowerCase(), { repository: each.repository, reason: 'owned' })
   for (const each of incoming.repositories)
     if (each.tracked && !listed.has(each.repository.toLowerCase()))

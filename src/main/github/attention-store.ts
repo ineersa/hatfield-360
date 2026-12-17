@@ -48,6 +48,7 @@ import {
   incomingStateOf,
   incomingView,
   NO_INCOMING,
+  ownedKnown,
   problemOf,
   problemText,
   refreshIncoming,
@@ -710,7 +711,7 @@ export async function changeTracking(request: unknown): Promise<TrackingResult> 
     const before = trackingFor(account)
     const next = changedTracking(
       before,
-      stateFor(states, account).incoming.owned,
+      ownedKnown(stateFor(states, account).incoming),
       repository,
       change
     )
@@ -723,9 +724,9 @@ export async function changeTracking(request: unknown): Promise<TrackingResult> 
         incoming: withoutRepository(state.incoming, repository)
       })
     }
-    // Reads under way keep nothing of it; a stop has every cache forget it.
-    await trackingChanged(account, repository, change)
     try {
+      // Reads under way keep nothing of it; a stop has every cache forget it, or nothing changes.
+      await trackingChanged(account, repository, change)
       await save()
     } catch {
       if (trackings.get(key) === next) trackings.set(key, before)
@@ -795,7 +796,7 @@ function targetsOf(state: AccountState, tracking: Tracking): string[] {
       .filter(([, each]) => each.excluded === 'archived')
       .map(([key]) => key)
   ])
-  const tracked = trackedRepositories(state.incoming.owned, tracking)
+  const tracked = trackedRepositories(ownedKnown(state.incoming), tracking)
   const names = [
     ...tracked.filter((each) => each.reason === 'tracked'),
     ...tracked.filter((each) => each.reason === 'owned')

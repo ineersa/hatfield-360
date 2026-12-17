@@ -446,6 +446,29 @@ export async function refreshIncoming(
   return { syncedAt: now, problem: null, owned, ownedTotal: total, repositories }
 }
 
+/**
+ * The repositories the account owns as far as is known: those discovery listed, then those a
+ * discovery stopping short didn't reach whose earlier read is kept and shown. Both are tracked as
+ * owned, so both can be stopped, and every read takes the same list.
+ */
+export function ownedKnown(state: IncomingState): OwnedRepository[] {
+  const listed = new Set(state.owned.map((each) => each.repository.toLowerCase()))
+  const kept = Object.entries(state.repositories).flatMap(([key, each]) =>
+    each.owned && !listed.has(key)
+      ? [
+          {
+            repository: each.repository,
+            fork: false,
+            archived: each.excluded === 'archived',
+            issuesEnabled: each.excluded !== 'issues-off',
+            openIssues: 0
+          }
+        ]
+      : []
+  )
+  return [...state.owned, ...kept]
+}
+
 /** The state without what was read of a repository: one stopped goes at once, read or not. */
 export function withoutRepository(state: IncomingState, repository: string): IncomingState {
   const key = repository.toLowerCase()

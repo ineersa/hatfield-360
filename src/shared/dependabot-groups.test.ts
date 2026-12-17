@@ -549,6 +549,27 @@ describe('what the scope’s coverage can say', () => {
     const base = discovered('ada', ['ada/tool', 'ada/lib'], { archived: ['ada/old'] })
     const stopped = [{ ...base, incoming: { ...base.incoming, stopped: ['Ada/Tool', 'ada/old'] } }]
     expect([...trackedKeys(stopped)]).toEqual(['github.com ada ada/lib'])
+    // Owned, kept from before a discovery stopping short: tracked like those it listed.
+    const kept = {
+      ...base,
+      incoming: {
+        ...base.incoming,
+        repositories: [
+          {
+            repository: 'ada/older',
+            owned: true,
+            tracked: false,
+            readAt: null,
+            baselineAt: null,
+            evidence: null,
+            partial: false,
+            problem: 'The latest read of your repositories stopped short of it.',
+            excluded: null
+          }
+        ]
+      }
+    }
+    expect(trackedKeys([kept]).has('github.com ada ada/older')).toBe(true)
     expect(phase([], stopped, false, false, one('ada/old'))).toMatchObject({
       phase: 'untracked',
       archived: 0

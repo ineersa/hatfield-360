@@ -377,6 +377,9 @@ test('Manage repositories opens in the main area over the destination and scope,
           'false'
         )
         await expect(main).toContainText('nothing can be tracked')
+        // The destination stays as it was beneath it, out of sight and reach, for Back.
+        await expect(main.locator('h1', { hasText: /^Repositories$/ })).toHaveCount(1)
+        await expect(main.locator('h1', { hasText: /^Repositories$/ })).toBeHidden()
         await saveScreenshot(page, 'github-manage-repositories-no-gh')
 
         // Back shows the destination and scope it was opened over, and focuses what opened it.
