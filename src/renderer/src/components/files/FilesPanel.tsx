@@ -1030,7 +1030,14 @@ export function FilesPanel(): React.JSX.Element {
       selectionFeature,
       hotkeysCoreFeature,
       renamingFeature,
-      dragAndDropFeature
+      dragAndDropFeature,
+      {
+        key: 'mounted-row-focus',
+        // Rows are already mounted. A deferred lookup of a moved row can reset focus to the root.
+        treeInstance: {
+          updateDomFocus: ({ tree: current }) => current.getFocusedItem()?.getElement()?.focus()
+        }
+      }
     ],
     // Plain arrows move the selection with the focus, as in JetBrains trees, passing status rows by.
     // Each keeps its key: headless-tree matches keys on the override alone, not merged with the preset.
