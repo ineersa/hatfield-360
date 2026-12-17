@@ -59,7 +59,7 @@ Two columns, JetBrains-style, not Orca's three columns (no right-hand file/proje
 
 ### 4. Tasks and GitHub (read-only)
 
-- **Tasks:** the workspace projects' and pinned repositories' task workflow issues by stage, read through `gh`. See [tasks](tasks.md).
+- **Tasks:** the workspace projects' and the projects added to Tasks' task workflow issues by stage, read through `gh`. See [tasks](tasks.md).
 - **GitHub:** Attention, the signed-in user's open pull requests and new non-task issues in their own and pinned repositories, ranked by who has to act, with local triage. See [GitHub Attention](github-attention.md). Repositories, its second destination, gives each owned, pinned or contributed-to repository's default-branch or pull request checks and latest stable releases. See [GitHub Repositories](github-repositories.md).
 - Each can be turned off on its own in Settings → Activity bar; ordinary Git and pull request review keep working either way.
 

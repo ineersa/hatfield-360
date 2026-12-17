@@ -78,7 +78,7 @@ export function parseHistoryPage(json: string, confirmation: ListConfirmation): 
 }
 
 const inScope = (projects: readonly string[], id: string, scope: HistoryScope): boolean =>
-  scope.kind === 'tracked' || (scope.kind === 'workspace' ? projects.length > 0 : scope.id === id)
+  scope.kind === 'all' || (scope.kind === 'workspace' ? projects.length > 0 : scope.id === id)
 
 /**
  * A failure that says the account, its access or the settings History was opened under are gone:

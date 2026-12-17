@@ -6,7 +6,7 @@ The GitHub view (activity bar, after Git) opens on **Attention**: the signed-in 
 
 Settings → Activity bar → **GitHub** (on by default) turns Attention, [Repositories](github-repositories.md), Dependabot alerts and Brief me off together. The change applies once settings.json is saved; a save that fails changes nothing. If settings.json can't be read, GitHub stays off. Off, the button, panel and views go; Agents shows in their place if one was open, also when a saved layout names GitHub, and the rest of the layout stays. Main refuses their reads, refreshes, triage, snoozes, pins and briefs while it is off, before `gh` or an agent runs. Turning it off cancels a brief, prepared or sent, and stops a refresh under way before its next `gh` call. Nothing read afterwards is kept or shown, even once GitHub is back on, and a refresh begun before is never joined or waited on by a later one. A `gh` call already started finishes. What was kept before (the cached queue, triage, pins) stays for when it is back on. Turned back on, the button returns and nothing opens by itself.
 
-[Tasks](tasks.md), Git and pull request review don't depend on it: they still use `gh`, and Tasks still reads the repositories pinned here.
+[Tasks](tasks.md), Git and pull request review don't depend on it: they still use `gh`. Tasks keeps its own projects: pins here never add, change or remove one (pins with a workflow field were imported into Tasks once). Until that import has succeeded, this view saves nothing; if its file or Tasks' can't be read, see [Tasks](tasks.md) for how to recover without losing either.
 
 ## Where the data comes from
 

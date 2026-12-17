@@ -252,7 +252,10 @@ export type TriageResult =
   | { status: 'done'; triage: Record<string, AttentionTriage> }
   /** The pull request has news the user wasn't shown: nothing was set aside. */
   | { status: 'changed' }
-  /** gh isn't signed in to that account now, or the pull request left its queue. */
+  /**
+   * gh isn't signed in to that account now, the pull request left its queue, or this machine's
+   * saved GitHub or Tasks files can't be read: nothing was set aside.
+   */
   | { status: 'unavailable' }
 
 type PinRequest = {

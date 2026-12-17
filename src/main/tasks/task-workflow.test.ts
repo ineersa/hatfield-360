@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
+  detectedWorkflowField,
   pageMismatch,
   parseIssueFieldPage,
   taskWorkflowSettings,
@@ -196,6 +197,36 @@ describe('workflowField', () => {
   })
 })
 
+describe('detectedWorkflowField', () => {
+  it('finds the one field that can hold the stages, by no name given', () => {
+    const date = { type: 'IssueFieldDate', id: 'd', name: 'Due', options: [] }
+    expect(detectedWorkflowField([PRIORITY, date, STATUS], 'acme/app')).toEqual({
+      id: 'IFSS_status',
+      name: 'Hatfield Status',
+      options: STATUS.options
+    })
+  })
+
+  it('picks none when no field, or more than one, could hold the stages', () => {
+    expect(detectedWorkflowField([PRIORITY], 'acme/app')).toMatchObject({ problem: 'no-field' })
+    // Two fields that could hold it, under one name or beside one sharing its name: none is chosen.
+    for (const fields of [
+      [STATUS, { ...STATUS, id: 'twin' }],
+      [STATUS, { ...PRIORITY, name: 'Hatfield Status' }]
+    ])
+      expect(detectedWorkflowField(fields, 'acme/app')).toMatchObject({
+        problem: 'ambiguous-field'
+      })
+    expect(
+      detectedWorkflowField([STATUS, { ...STATUS, id: 'IFSS_other', name: 'Stage' }], 'acme/app')
+    ).toEqual({
+      problem: 'ambiguous-field',
+      message:
+        'More than one of acme/app’s issue fields can hold the workflow’s stages, or shares a name with one. Name one in a project’s task workflow settings instead.'
+    })
+  })
+})
+
 const page = (nodes: object[]) =>
   JSON.stringify({
     data: {
@@ -228,6 +259,16 @@ describe('parseIssueFieldPage', () => {
     })
     // A field type the query doesn't select has no id: the answer isn't one to trust.
     expect(parseIssueFieldPage(page([{ __typename: 'IssueFieldDate' }, priority]))).toBe(null)
+    // A viewer shaped like a credential is never passed on with the fields.
+    const credential = page([priority]).replace(
+      '"login":"ineersa"',
+      '"login":"ghp_abcdefghijklmnopqrstuvwxyz0123456789"'
+    )
+    expect(credential).toContain('ghp_')
+    expect(parseIssueFieldPage(credential)).toBe(null)
+    // A managed user's login, as gh and the GitHub view accept it, is read as any other.
+    const managed = page([priority]).replace('"login":"ineersa"', '"login":"demo_acme"')
+    expect(parseIssueFieldPage(managed)).toMatchObject({ viewer: 'demo_acme' })
   })
 
   it('says when the account cannot see the repository’s issue fields', () => {

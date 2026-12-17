@@ -22,7 +22,7 @@ const repository = (id: string, name: string, todo: Task[], done: Task[]): TaskR
   url: `https://github.com/${id}`,
   field: 'Workflow',
   projects: [name],
-  pinned: false,
+  added: null,
   status: 'listed',
   viewer: 'octo',
   confirmation: 'c-octo',

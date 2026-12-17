@@ -4,8 +4,8 @@ import { parseHistoryDetails, parseHistoryRequest } from './task-history-session
 describe('parseHistoryRequest', () => {
   it('takes a scope by kind, or one repository by id only', () => {
     expect(
-      parseHistoryRequest({ kind: 'open', scope: { kind: 'tracked', extra: 1 }, repositories: [] })
-    ).toEqual({ kind: 'open', scope: { kind: 'tracked' }, repositories: [] })
+      parseHistoryRequest({ kind: 'open', scope: { kind: 'all', extra: 1 }, repositories: [] })
+    ).toEqual({ kind: 'open', scope: { kind: 'all' }, repositories: [] })
     expect(
       parseHistoryRequest({
         kind: 'open',
@@ -28,11 +28,11 @@ describe('parseHistoryRequest', () => {
   })
 
   it('refuses an open without the board’s listings, or naming a repository twice', () => {
-    expect(parseHistoryRequest({ kind: 'open', scope: { kind: 'tracked' } })).toBeNull()
+    expect(parseHistoryRequest({ kind: 'open', scope: { kind: 'all' } })).toBeNull()
     expect(
       parseHistoryRequest({
         kind: 'open',
-        scope: { kind: 'tracked' },
+        scope: { kind: 'all' },
         repositories: [
           { id: 'o/r', confirmation: 'c' },
           { id: 'O/R', confirmation: 'd' }
@@ -42,7 +42,7 @@ describe('parseHistoryRequest', () => {
     expect(
       parseHistoryRequest({
         kind: 'open',
-        scope: { kind: 'tracked' },
+        scope: { kind: 'all' },
         repositories: Array.from({ length: 257 }, (_each, index) => ({
           id: `o/r${index}`,
           confirmation: 'c'

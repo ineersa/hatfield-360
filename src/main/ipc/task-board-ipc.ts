@@ -1,7 +1,6 @@
 import { projectRepositories } from '../../shared/project-repositories'
 import { TASK_BOARD_CHANNELS, type TaskBoardRequest } from '../../shared/task-board-api'
 import { worktreeStore } from '../git/worktree-store'
-import { trackedTaskSources } from '../github/attention-store'
 import { onFeatureOff, whileFeatureOn } from '../settings/feature-switch'
 import {
   forgetTaskBoard,
@@ -9,22 +8,36 @@ import {
   readTaskDetails,
   type TaskSources
 } from '../tasks/task-board'
+import {
+  addedTaskSources,
+  addTaskProject,
+  checkTaskProject,
+  forgetRemovedProjects,
+  removeTaskProject,
+  restoreTaskProject
+} from '../tasks/task-projects'
 import { isPlainObject } from '../../shared/plain-object'
 import { handleTrusted } from './trusted-ipc'
 import { worktreesListed } from './worktree-ipc'
 
-/** The folders whose settings name task repositories, and the pins held: main's, never the renderer's. */
-export const taskSources: TaskSources = async () => {
+/** The open workspace's folders that may name task repositories: main's, never the renderer's. */
+async function workspaceFolders(): Promise<string[]> {
   await worktreesListed()
-  const folders = worktreeStore.view().flatMap((project) => {
+  return worktreeStore.view().flatMap((project) => {
     const repositories = projectRepositories(project).map((repository) => repository.folder)
     return repositories.length > 0 ? repositories : [project.folder]
   })
-  return { folders, pins: await trackedTaskSources() }
 }
+
+/** The folders whose settings name task repositories, and the projects added to Tasks. */
+export const taskSources: TaskSources = async () => ({
+  folders: await workspaceFolders(),
+  ...(await addedTaskSources())
+})
 
 export function registerTaskBoardIpc(): void {
   onFeatureOff('tasks', forgetTaskBoard)
+  onFeatureOff('tasks', forgetRemovedProjects)
   handleTrusted(TASK_BOARD_CHANNELS.read, (_event, request) =>
     whileFeatureOn('tasks', () => readBoard(request))
   )
@@ -37,6 +50,19 @@ export function registerTaskBoardIpc(): void {
         return { status: 'failed', message: 'The issue couldn’t be read.' }
       }
     })
+  )
+  // Local choices only: GitHub, its tracking and every project's settings stay as they are.
+  handleTrusted(TASK_BOARD_CHANNELS.checkProject, (_event, request) =>
+    whileFeatureOn('tasks', async () => checkTaskProject(request, await workspaceFolders()))
+  )
+  handleTrusted(TASK_BOARD_CHANNELS.addProject, (_event, request) =>
+    whileFeatureOn('tasks', async () => addTaskProject(request, await workspaceFolders()))
+  )
+  handleTrusted(TASK_BOARD_CHANNELS.removeProject, (_event, request) =>
+    whileFeatureOn('tasks', () => removeTaskProject(request))
+  )
+  handleTrusted(TASK_BOARD_CHANNELS.restoreProject, (_event, request) =>
+    whileFeatureOn('tasks', () => restoreTaskProject(request))
   )
 }
 

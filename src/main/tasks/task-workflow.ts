@@ -10,10 +10,14 @@ import {
   type WorkflowStage
 } from '../../shared/task-board-api'
 import { credentialFreeText } from '../github/github-text'
+import { knownLogin } from '../github/pull-request-attention'
 import { GH_TIMEOUT_MS, type GhRun, runGh, SIGNED_OUT_EXIT } from '../git/review'
 
 /** The repository whose issues are a project's tasks, and the issue field that holds their stage. */
 export type TaskWorkflowSource = { host: string; owner: string; repo: string; field: string }
+
+/** A repository by host and name, before its workflow field is known. */
+export type TaskRepositoryName = Pick<TaskWorkflowSource, 'host' | 'owner' | 'repo'>
 
 /** Settings files are small; a bigger one is refused unread rather than parsed. */
 const SETTINGS_MAX_BYTES = 256 * 1024
@@ -162,6 +166,10 @@ const ISSUE_FIELDS_QUERY = `query($owner:String!,$name:String!,$cursor:String){v
 
 const text = (value: unknown): value is string => typeof value === 'string'
 
+/** A login as the GitHub view keeps it (managed users' underscore, never a credential's shape). */
+export const safeLogin = (value: unknown): value is string =>
+  text(value) && value.length <= 100 && knownLogin(value)
+
 function option(value: unknown): { id: string; name: string } | null {
   return isPlainObject(value) && text(value['id']) && text(value['name'])
     ? { id: value['id'], name: value['name'] }
@@ -179,7 +187,9 @@ export function parseIssueFieldPage(json: string): IssueFieldPage | 'hidden' | n
   const data = isPlainObject(value) ? value['data'] : null
   const viewer = isPlainObject(data) ? data['viewer'] : null
   const repository = isPlainObject(data) ? data['repository'] : null
-  if (!isPlainObject(viewer) || !text(viewer['login']) || !isPlainObject(repository)) return null
+  // The viewer is passed on with the field: one shaped like a credential is never kept.
+  if (!isPlainObject(viewer) || !safeLogin(viewer['login']) || !isPlainObject(repository))
+    return null
   if (!text(repository['nameWithOwner'])) return null
   if (repository['viewerCanSeeIssueFields'] === false) return 'hidden'
   const connection = repository['issueFields']
@@ -217,7 +227,7 @@ export type WorkflowProblem = { problem: TaskSourceProblem; message: string }
 
 /** The issue field named `name` among a repository's, when it can hold the workflow's stages. */
 export function workflowField(
-  fields: IssueFieldPage['fields'],
+  fields: readonly IssueField[],
   name: string
 ): WorkflowField | WorkflowProblem {
   const named = fields.filter((field) => field.name === name)
@@ -313,7 +323,7 @@ export function ghProblem(run: GhRun, host: string): WorkflowProblem {
  */
 export function pageMismatch(
   page: Pick<IssueFieldPage, 'viewer' | 'repository'>,
-  source: TaskWorkflowSource,
+  source: TaskRepositoryName,
   viewer: string | null
 ): WorkflowProblem | null {
   if (page.repository.toLowerCase() !== `${source.owner}/${source.repo}`.toLowerCase())
@@ -332,13 +342,13 @@ export function pageMismatch(
 /** At most this many pages of issue fields are read: 500 fields. */
 const ISSUE_FIELD_PAGES = 5
 
-/** The source's workflow field and the signed-in account, asked of GitHub read-only. */
-export async function resolveWorkflowField(
+/** A repository's issue fields and the signed-in account, asked of GitHub read-only. */
+async function readIssueFields(
   gh: string,
   root: string,
-  source: TaskWorkflowSource
-): Promise<{ field: WorkflowField; viewer: string } | WorkflowProblem> {
-  const fields: IssueFieldPage['fields'] = []
+  source: TaskRepositoryName
+): Promise<{ fields: IssueField[]; viewer: string } | WorkflowProblem> {
+  const fields: IssueField[] = []
   let viewer = ''
   let cursor: string | null = null
   for (let page = 0; page < ISSUE_FIELD_PAGES; page++) {
@@ -370,13 +380,60 @@ export async function resolveWorkflowField(
     viewer = parsed.viewer
     fields.push(...parsed.fields)
     cursor = parsed.next
-    if (cursor === null) {
-      const field = workflowField(fields, source.field)
-      return 'problem' in field ? field : { field, viewer }
-    }
+    if (cursor === null) return { fields, viewer }
   }
   return {
     problem: 'failed',
     message: `${source.owner}/${source.repo} has more than ${ISSUE_FIELD_PAGES * 100} issue fields.`
   }
+}
+
+/** The source's workflow field and the signed-in account, asked of GitHub read-only. */
+export async function resolveWorkflowField(
+  gh: string,
+  root: string,
+  source: TaskWorkflowSource
+): Promise<{ field: WorkflowField; viewer: string } | WorkflowProblem> {
+  const read = await readIssueFields(gh, root, source)
+  if ('problem' in read) return read
+  const field = workflowField(read.fields, source.field)
+  return 'problem' in field ? field : { field, viewer: read.viewer }
+}
+
+/**
+ * The one issue field among a repository's that can hold the workflow's stages: none, or more
+ * than one, is a problem named in the app's words.
+ */
+export function detectedWorkflowField(
+  fields: readonly IssueField[],
+  repository: string
+): WorkflowField | WorkflowProblem {
+  // Each field on its own: two that could hold the stages are two, even under one name.
+  const usable = fields.filter((field) => !('problem' in workflowField([field], field.name)))
+  const [only] = usable
+  if (only === undefined)
+    return {
+      problem: 'no-field',
+      message: `${repository} has no single-select issue field with the TODO, IN-PROGRESS, CODE-REVIEW and DONE options.`
+    }
+  // Read by its name later, it must be the only field so named.
+  const named = workflowField(fields, only.name)
+  if (usable.length > 1 || 'problem' in named)
+    return {
+      problem: 'ambiguous-field',
+      message: `More than one of ${repository}’s issue fields can hold the workflow’s stages, or shares a name with one. Name one in a project’s task workflow settings instead.`
+    }
+  return named
+}
+
+/** The repository's one workflow field and the signed-in account, asked of GitHub read-only. */
+export async function detectWorkflowField(
+  gh: string,
+  root: string,
+  source: TaskRepositoryName
+): Promise<{ field: WorkflowField; viewer: string } | WorkflowProblem> {
+  const read = await readIssueFields(gh, root, source)
+  if ('problem' in read) return read
+  const field = detectedWorkflowField(read.fields, `${source.owner}/${source.repo}`)
+  return 'problem' in field ? field : { field, viewer: read.viewer }
 }

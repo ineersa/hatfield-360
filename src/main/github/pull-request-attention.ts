@@ -1,3 +1,4 @@
+import { homedir } from 'node:os'
 import { compareAttention } from '../../shared/github-attention'
 import {
   RESPONSE_BODY_LIMIT,
@@ -9,6 +10,7 @@ import {
   type GitHubAccount
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
+import { findGh, runGh } from '../git/review'
 import { type CheckState, checksVerdict, runState, statusState } from './check-evidence'
 import { credentialFreeText, safeRepository } from './github-text'
 
@@ -26,6 +28,33 @@ const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
  */
 export const knownLogin = (login: string): boolean =>
   LOGIN.test(login) && credentialFreeText(login) === login
+
+/**
+ * A saved account entry of the GitHub view's file in the shape it keeps, with what is read of it
+ * as such; null for an entry it drops as damaged.
+ */
+export function savedAccountOf(value: unknown): {
+  host: string
+  login: string
+  syncedAt: string | null
+  pages: string[]
+  triage: Record<string, unknown>
+} | null {
+  if (!isPlainObject(value)) return null
+  const { host, login, syncedAt, pages, triage } = value
+  if (
+    typeof host !== 'string' ||
+    !knownHost(host) ||
+    typeof login !== 'string' ||
+    !knownLogin(login) ||
+    (syncedAt !== null && typeof syncedAt !== 'string') ||
+    !Array.isArray(pages) ||
+    !pages.every((page) => typeof page === 'string') ||
+    !isPlainObject(triage)
+  )
+    return null
+  return { host, login, syncedAt, pages, triage }
+}
 
 const UNREADABLE_ACCOUNTS = 'gh reported its accounts in a form this app does not know.'
 
@@ -60,6 +89,32 @@ export function confirmedAccounts(json: string): GitHubAccount[] | { failed: str
           'GitHub may be out of reach, or the sign-in no longer works, so nothing read before is shown.'
       }
     : confirmed
+}
+
+/**
+ * The accounts `gh` is signed in to as active, on hosts this app reads, that GitHub confirmed just
+ * now (see {@link confirmedAccounts}).
+ */
+export async function signedInAccounts(gh: string): Promise<GitHubAccount[] | { failed: string }> {
+  const run = await runGh(gh, homedir(), ['auth', 'status', '--json', 'hosts'])
+  if (run.exitCode !== 0 && run.exitCode !== 1)
+    // gh's own output is never passed on: it can hold anything gh knows.
+    return { failed: `gh auth status exited with ${run.exitCode ?? 'no code'}.` }
+  return confirmedAccounts(run.stdout)
+}
+
+const sameAccount = (a: GitHubAccount, b: GitHubAccount): boolean =>
+  a.host === b.host && a.login === b.login
+
+/** `gh`, when it confirms `account` is signed in now; null otherwise. */
+export async function confirmedGh(account: GitHubAccount): Promise<string | null> {
+  const gh = await findGh(homedir())
+  const signedIn = gh === null ? [] : await signedInAccounts(gh)
+  return gh !== null &&
+    Array.isArray(signedIn) &&
+    signedIn.some((each) => sameAccount(each, account))
+    ? gh
+    : null
 }
 
 /** The signed-in user's open pull requests in every repository, most recently updated first. */

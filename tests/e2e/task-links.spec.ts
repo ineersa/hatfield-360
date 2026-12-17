@@ -55,8 +55,8 @@ test('Start agent is offered only in the workspace folders whose own settings na
           { project: app, cwd: feature, name: 'app-feature', branch: 'task/issue-7' },
           { project: twin, cwd: twin, name: 'app', branch: null }
         ])
-        // Named by no project, as a repository only pinned in the GitHub view: nowhere to start.
-        expect(await page.evaluate(destinations('team/pinned'))).toEqual([])
+        // Named by no project, as a repository only added to Tasks: nowhere to start.
+        expect(await page.evaluate(destinations('team/added'))).toEqual([])
         // Not a repository the board could name: refused before anything is read.
         expect(await page.evaluate(refusal('team/app; touch pwned'))).toContain(
           'Invalid task repository.'

@@ -79,10 +79,11 @@ export const SHELL_VIEWS: readonly ShellView[] = [
   {
     id: 'tasks',
     label: 'Tasks',
-    description: 'Workflow tasks of the workspace’s projects and pinned repositories, read-only',
+    description:
+      'Workflow tasks of the workspace’s projects and the projects added to Tasks, read-only',
     Icon: SquareKanban,
     Panel: TasksPanel,
-    // Pinned repositories' tasks show with no workspace folders too.
+    // Added projects' tasks show with no workspace folders too.
     Main: TaskBoard,
     mainPlaceholder: 'The workspace’s tasks show here by stage.'
   },

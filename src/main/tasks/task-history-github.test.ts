@@ -24,7 +24,7 @@ const FIELD: WorkflowField = {
 const CONFIRMATION: ListConfirmation = {
   root: '/work/hatfield-360',
   source: SOURCE,
-  pinViewer: null,
+  addedViewer: null,
   viewer: 'octo',
   field: FIELD
 }
@@ -115,7 +115,7 @@ describe('History through the board’s confirmed listings', () => {
     url: 'https://github.com/ineersa/hatfield-360',
     field: 'Workflow',
     projects: ['hatfield-360'],
-    pinned: false,
+    added: null,
     status: 'listed',
     viewer: 'octo',
     confirmation: token,
@@ -126,11 +126,19 @@ describe('History through the board’s confirmed listings', () => {
   }
   const confirm = () =>
     rememberConfirmed(
-      { repositories: [listed], unconfigured: [], readAt: '2026-12-13T12:00:00Z' },
+      {
+        repositories: [listed],
+        unconfigured: [],
+        projectsProblem: null,
+        readAt: '2026-12-13T12:00:00Z'
+      },
       new Map([['ineersa/hatfield-360', confirmation]])
     )
   let folders = [folder]
-  const github = historyGitHub(() => Promise.resolve({ folders, pins: [] }), home)
+  const github = historyGitHub(
+    () => Promise.resolve({ folders, added: [], addedProblem: null }),
+    home
+  )
   const listing = { id: 'ineersa/hatfield-360', confirmation: token }
 
   it('reads only a repository listed under the very confirmation the renderer shows', async () => {
@@ -153,10 +161,10 @@ describe('History through the board’s confirmed listings', () => {
     ).resolves.toEqual([])
     const other = confirmationToken({ ...confirmation, viewer: 'lin' })
     await expect(
-      github.inScope({ kind: 'tracked' }, [{ ...listing, confirmation: other }])
+      github.inScope({ kind: 'all' }, [{ ...listing, confirmation: other }])
     ).resolves.toBeNull()
     await expect(
-      github.inScope({ kind: 'tracked' }, [{ id: 'acme/app', confirmation: token }])
+      github.inScope({ kind: 'all' }, [{ id: 'acme/app', confirmation: token }])
     ).resolves.toBeNull()
   })
 
@@ -164,17 +172,17 @@ describe('History through the board’s confirmed listings', () => {
     settings('ineersa/hatfield-360')
     confirm()
     folders = []
-    await expect(github.inScope({ kind: 'tracked' }, [listing])).resolves.toBeNull()
+    await expect(github.inScope({ kind: 'all' }, [listing])).resolves.toBeNull()
     folders = [folder]
     settings('ineersa/elsewhere')
-    await expect(github.inScope({ kind: 'tracked' }, [listing])).resolves.toBeNull()
+    await expect(github.inScope({ kind: 'all' }, [listing])).resolves.toBeNull()
   })
 
   it('reads no further page once its folder left the workspace or its settings changed', async () => {
     settings('ineersa/hatfield-360')
     folders = [folder]
     confirm()
-    const [source] = (await github.inScope({ kind: 'tracked' }, [listing])) ?? []
+    const [source] = (await github.inScope({ kind: 'all' }, [listing])) ?? []
     if (source === undefined) throw new Error('The listed repository wasn’t in scope.')
     // Refused before gh is looked for: no page is read for a source no longer named.
     folders = []
@@ -192,7 +200,7 @@ describe('History through the board’s confirmed listings', () => {
     const open = async (owner: number): Promise<Extract<HistoryAnswer, { status: 'read' }>> => {
       const answer = await sessions.read(owner, {
         kind: 'open',
-        scope: { kind: 'tracked' },
+        scope: { kind: 'all' },
         repositories: []
       })
       if (answer.status !== 'read') throw new Error(`History didn’t open: ${answer.status}`)
@@ -221,7 +229,7 @@ describe('History through the board’s confirmed listings', () => {
     await expect(
       sessions.read(1, {
         kind: 'open',
-        scope: { kind: 'tracked' },
+        scope: { kind: 'all' },
         repositories: [
           { ...listing, confirmation: confirmationToken({ ...confirmation, viewer: 'lin' }) }
         ]

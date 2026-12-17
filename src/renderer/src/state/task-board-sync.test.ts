@@ -22,7 +22,7 @@ const base = {
   url: 'https://github.com/acme/app',
   field: 'Workflow',
   projects: ['app'],
-  pinned: false
+  added: null
 }
 const empty = { read: true, tasks: [], total: 0, dropped: 0 }
 /** A repository listed by `viewer`, under a confirmation of its own unless `confirmation` says. */

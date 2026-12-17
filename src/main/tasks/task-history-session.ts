@@ -108,7 +108,7 @@ export function parseHistoryRequest(value: unknown): HistoryRequest | null {
     const scope = value['scope']
     const repositories = listingsOf(value['repositories'])
     if (!isPlainObject(scope) || repositories === null) return null
-    if (scope['kind'] === 'workspace' || scope['kind'] === 'tracked')
+    if (scope['kind'] === 'workspace' || scope['kind'] === 'all')
       return { kind, scope: { kind: scope['kind'] }, repositories }
     const id = scope['id']
     return scope['kind'] === 'repository' && typeof id === 'string' && id.length <= 512
