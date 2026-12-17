@@ -39,7 +39,7 @@ import {
   overviewAccounts,
   overviewRows
 } from '../../../../shared/repository-overview'
-import { trackedIn } from '../../../../shared/tracked-repositories'
+import { issuesState, trackedIn } from '../../../../shared/tracked-repositories'
 
 /** What a destination's badges count. */
 type CountUnit = 'need you' | 'failing'
@@ -352,21 +352,10 @@ export function GitHubPanel(): React.JSX.Element {
         <ul className="type-hint px-2">
           {sources.map((source) => {
             const tracked = trackedIn(source.incoming)
-            // Counted as read: archived and issues-off ones are tracked, but no issues are read.
-            const issuesOn = tracked.filter(({ repository }) => {
-              const key = repository.toLowerCase()
-              const owned = source.incoming.owned.find(
-                (each) => each.repository.toLowerCase() === key
-              )
-              const read = source.incoming.repositories.find(
-                (each) => each.repository.toLowerCase() === key
-              )
-              return (
-                owned?.archived !== true &&
-                owned?.issuesEnabled !== false &&
-                (read?.excluded ?? null) === null
-              )
-            }).length
+            // Only those known to have issues on: not archived or issues-off ones, nor one not read yet.
+            const issuesOn = tracked.filter(
+              ({ repository }) => issuesState(source.incoming, repository) === 'on'
+            ).length
             return (
               <li key={`${source.account.host} ${source.account.login}`} className="break-words">
                 {source.account.login} · {source.account.host}

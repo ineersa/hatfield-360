@@ -8,7 +8,7 @@ import type {
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { type GhRun, runGh, SIGNED_OUT_EXIT } from '../git/review'
-import { githubText, safeRepository } from './github-text'
+import { credentialFreeText, safeRepository } from './github-text'
 import { isStopped, trackedRepositories, type Tracking } from './repository-tracking'
 import {
   carriedOver,
@@ -85,6 +85,13 @@ function carriedNodes(carried: unknown[]): unknown[] {
 
 const EXCLUSIONS = ['archived', 'issues-off'] as const
 
+const CONFLICTING = 'Workspace projects name different workflow fields for it.'
+const PROJECTS_UNREADABLE =
+  'Projects added to Tasks couldn’t be read, so its workflow field isn’t known.'
+/** For a saved reason or field name that isn't one this app wrote: never read as ordinary. */
+const FIELDS_UNKNOWN = 'Its workflow field isn’t known for sure.'
+const FIELDS_PROBLEMS = [CONFLICTING, PROJECTS_UNREADABLE, FIELDS_UNKNOWN] as const
+
 function repositoryStateOf(value: unknown): RepositoryState | null {
   if (!isPlainObject(value)) return null
   const { repository, owned, baselineAt, readAt, read, carried, fields, problem } = value
@@ -93,6 +100,13 @@ function repositoryStateOf(value: unknown): RepositoryState | null {
   if ((readAt !== null && !text(readAt)) || (problem !== null && !text(problem))) return null
   if (!Array.isArray(carried) || !names(fields)) return null
   const excluded = EXCLUSIONS.find((each) => each === value['excluded']) ?? null
+  // Only the app's own reasons are kept; a field name holding a credential is never reused.
+  const saved = value['fieldsProblem']
+  const fieldsProblem =
+    fields.some((field) => credentialFreeText(field) !== field) ||
+    (saved !== undefined && saved !== null && !FIELDS_PROBLEMS.some((each) => each === saved))
+      ? FIELDS_UNKNOWN
+      : (FIELDS_PROBLEMS.find((each) => each === saved) ?? null)
   // Read back through the kept fields again: nothing else of the file reaches the queue.
   const stored = read === null || excluded !== null ? null : storedRepository(read)
   return {
@@ -102,10 +116,10 @@ function repositoryStateOf(value: unknown): RepositoryState | null {
     readAt: stored === null && excluded === null ? null : readAt,
     read: stored,
     carried: excluded === null ? carriedNodes(carried) : [],
-    fields,
-    // Saved before it was kept: nothing then was told apart without a field.
-    fieldsProblem: text(value['fieldsProblem']) ? githubText(value['fieldsProblem']) : null,
-    problem: problem === null ? null : githubText(problem),
+    fields: fieldsProblem === FIELDS_UNKNOWN ? [] : fields,
+    // Saved before it was kept (absent): nothing then was told apart without a field.
+    fieldsProblem,
+    problem: problem === null ? null : credentialFreeText(problem),
     excluded
   }
 }
@@ -114,7 +128,7 @@ export function problemValue(value: unknown): AttentionProblem | null {
   if (!isPlainObject(value)) return null
   const { kind, message } = value
   if (kind === 'rate-limited' || kind === 'offline') return { kind }
-  return kind === 'failed' && text(message) ? { kind, message: githubText(message) } : null
+  return kind === 'failed' && text(message) ? { kind, message: credentialFreeText(message) } : null
 }
 
 /** Saved incoming state; a damaged part is dropped, the whole when it isn't one. */
@@ -171,10 +185,6 @@ type Tracked = { repository: string; owned: boolean } & Classification
  * why that isn't known for sure, which makes every issue of it that may be a task uncertain.
  */
 export type Classification = { fields: string[]; fieldsProblem: string | null }
-
-const CONFLICTING = 'Workspace projects name different workflow fields for it.'
-const PROJECTS_UNREADABLE =
-  'Projects added to Tasks couldn’t be read, so its workflow field isn’t known.'
 
 /**
  * The repository's workflow field: the one its workspace projects' settings name, else the one it
@@ -374,7 +384,9 @@ export async function refreshIncoming(
   previous: IncomingState,
   tracking: Tracking,
   classify: (repository: string) => Classification,
-  now: string
+  now: string,
+  /** Asked before each request: GitHub isn't asked about one whose tracking changed meanwhile. */
+  stillTracked: (repository: string) => boolean = () => true
 ): Promise<IncomingState | { failed: AttentionProblem }> {
   const owned: OwnedRepository[] = []
   let total = 0
@@ -407,7 +419,10 @@ export async function refreshIncoming(
     now
   })
   for (let start = 0; start < toRead.length; start += ISSUE_BATCH) {
-    const batch = toRead.slice(start, start + ISSUE_BATCH)
+    const batch = toRead
+      .slice(start, start + ISSUE_BATCH)
+      .filter((each) => stillTracked(each.repository))
+    if (batch.length === 0) continue
     const run = await runGh(gh, cwd, [
       'api',
       'graphql',
@@ -451,22 +466,13 @@ export async function refreshIncoming(
  * discovery stopping short didn't reach whose earlier read is kept and shown. Both are tracked as
  * owned, so both can be stopped, and every read takes the same list.
  */
-export function ownedKnown(state: IncomingState): OwnedRepository[] {
+export function ownedKnown(state: IncomingState): Pick<OwnedRepository, 'repository'>[] {
   const listed = new Set(state.owned.map((each) => each.repository.toLowerCase()))
+  // Only its name is known for sure: discovery's other facts about it aren't made up.
   const kept = Object.entries(state.repositories).flatMap(([key, each]) =>
-    each.owned && !listed.has(key)
-      ? [
-          {
-            repository: each.repository,
-            fork: false,
-            archived: each.excluded === 'archived',
-            issuesEnabled: each.excluded !== 'issues-off',
-            openIssues: 0
-          }
-        ]
-      : []
+    each.owned && !listed.has(key) ? [{ repository: each.repository }] : []
   )
-  return [...state.owned, ...kept]
+  return [...state.owned.map(({ repository }) => ({ repository })), ...kept]
 }
 
 /** The state without what was read of a repository: one stopped goes at once, read or not. */

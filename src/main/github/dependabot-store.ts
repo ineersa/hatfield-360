@@ -13,7 +13,7 @@ import { isPlainObject } from '../../shared/plain-object'
 import { HEALTH_READ_LIMIT } from '../../shared/repository-health-api'
 import { runGh } from '../git/review'
 import { featureBoundary, featureRun, ofThisRun } from '../settings/feature-context'
-import { healthTargets } from './attention-store'
+import { healthTargets, healthTargetsNow } from './attention-store'
 import {
   ADVISORY_ID,
   type AccountAlerts,
@@ -27,7 +27,7 @@ import {
 import { safeRepository } from './github-text'
 import { problemOf } from './incoming-sources'
 import { knownHost, knownLogin } from './pull-request-attention'
-import { changedSince, onTrackingStopped, trackingTicket } from './repository-tracking'
+import { changedSince, onTrackingChanged, trackingTicket } from './repository-tracking'
 
 /**
  * Open Dependabot alerts per account (host and login), in memory only: nothing of them is written
@@ -70,7 +70,7 @@ function pruneAccount(
 }
 
 // A repository stopped is forgotten, with its snoozes, before it can be tracked again.
-onTrackingStopped(async (account, repository) => {
+onTrackingChanged(async (account, repository) => {
   const key = accountKey(account)
   const name = repository.toLowerCase()
   const state = states.get(key)
@@ -125,11 +125,20 @@ async function refreshAccount(
   repositories: readonly string[]
 ): Promise<void> {
   const ticket = trackingTicket(account)
+  // Only those still read once the ticket is taken: one stopped since the targets were found isn't asked about.
+  const targets = new Set((await healthTargetsNow(account))?.map((each) => each.toLowerCase()))
   const read = new Map<string, DependabotRepository>()
   let problem: AttentionProblem | null = null
   const toRead = repositories.slice(0, HEALTH_READ_LIMIT)
   for (let start = 0; start < toRead.length && problem === null; start += DEPENDABOT_BATCH) {
-    const batch = toRead.slice(start, start + DEPENDABOT_BATCH)
+    // GitHub isn't asked about a repository whose tracking changed since the read began.
+    const batch = toRead
+      .slice(start, start + DEPENDABOT_BATCH)
+      .filter(
+        (repository) =>
+          targets.has(repository.toLowerCase()) && !changedSince(account, repository, ticket)
+      )
+    if (batch.length === 0) continue
     const run = await runGh(gh, homedir(), [
       'api',
       'graphql',

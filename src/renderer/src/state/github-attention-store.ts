@@ -203,6 +203,18 @@ export function attentionRefresh(
 
 /** Each opening of the view; an answer for an earlier one is dropped. */
 let session = 0
+
+type TrackingForget = (account: GitHubAccount, repository: string) => void
+/** What the health and alert stores forget of a repository whose tracking main changed. */
+const trackingForgets: TrackingForget[] = []
+
+/**
+ * Has a store forget what it shows of a repository, and answers asked for before, as soon as main
+ * answers a tracking change of it: main forgot it then, done or not.
+ */
+export function onTrackingAnswered(forget: TrackingForget): void {
+  trackingForgets.push(forget)
+}
 /** The last view {@link GitHubAttentionState.reconcile} made, so the same change reads main once. */
 let reconciled: string | null = null
 
@@ -659,6 +671,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       } catch {
         result = { status: 'invalid', message: 'Tracking couldn’t be changed.' }
       }
+      for (const forget of trackingForgets) forget(account, repository)
       if (opened !== session) return null
       // Main's view says what is tracked now, done or not: a stopped repository's issues are gone.
       await request(() => window.desktop.readAttention())

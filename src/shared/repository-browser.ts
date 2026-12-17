@@ -91,7 +91,8 @@ const roleMatches = (row: OverviewRow, role: RoleFilter): boolean =>
   role === 'any'
     ? true
     : role === 'fork'
-      ? row.fork
+      ? // Only one known to be: whether one kept from before is a fork isn't known.
+        row.fork === true
       : role === 'other-tracked'
         ? row.role === 'tracked'
         : row.role === role

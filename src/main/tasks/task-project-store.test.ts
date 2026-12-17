@@ -245,6 +245,33 @@ describe('taskProjectStore', () => {
     })
   })
 
+  it('never imports the pins of an account whose tracking is saved beside them', async () => {
+    // As this version writes it after a restore, an older copy's pins left beside the tracking.
+    const mixed = attentionWith({
+      ...LIN,
+      ...SHAPE,
+      pins: [{ repository: 'team/api', field: 'Stage' }],
+      tracked: [],
+      stopped: ['team/api']
+    })
+    const folder = userData(mixed)
+    const store = taskProjectStore(() => folder)
+    expect(names(await store.projects(ADA))).toEqual(['acme/app:imported'])
+    expect(await store.projects(LIN)).toEqual([])
+    // Half of it, or tracking not as written, could hide anything: nothing is taken.
+    for (const tracking of [
+      { stopped: ['team/api'] },
+      { tracked: 'team/api', stopped: [] },
+      { tracked: [], stopped: ['team/..'] }
+    ]) {
+      const damaged = userData(attentionWith({ ...LIN, ...SHAPE, ...tracking }))
+      await expect(taskProjectStore(() => damaged).migrated()).rejects.toThrow(PROJECTS_UNAVAILABLE)
+    }
+    // The same account again, tracking or not, is still refused.
+    const twice = userData(attentionWith({ ...ADA, ...SHAPE, tracked: [], stopped: [] }))
+    await expect(taskProjectStore(() => twice).migrated()).rejects.toThrow(PROJECTS_UNAVAILABLE)
+  })
+
   it('takes nothing as imported from a GitHub view’s file whose damage could hide a pin', async () => {
     const damaged = [
       // Another version, or none.

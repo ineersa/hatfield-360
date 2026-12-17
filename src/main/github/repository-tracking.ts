@@ -97,7 +97,7 @@ export type TrackedReason = 'owned' | 'tracked'
  * tracks besides, without any it stopped.
  */
 export function trackedRepositories(
-  owned: readonly OwnedRepository[],
+  owned: readonly Pick<OwnedRepository, 'repository'>[],
   tracking: Tracking
 ): { repository: string; reason: TrackedReason }[] {
   const listed: { repository: string; reason: TrackedReason }[] = []
@@ -135,7 +135,7 @@ export type TrackingChange = 'track' | 'stop' | 'restore'
  */
 export function changedTracking(
   tracking: Tracking,
-  owned: readonly OwnedRepository[],
+  owned: readonly Pick<OwnedRepository, 'repository'>[],
   repository: string,
   change: TrackingChange
 ): Tracking | { refused: string } {
@@ -198,27 +198,23 @@ export const changedSince = (account: GitHubAccount, repository: string, ticket:
 
 type Forget = (account: GitHubAccount, repository: string) => Promise<void>
 
-/** What each GitHub cache forgets of a repository whose tracking stopped. */
+/** What each GitHub cache forgets of a repository whose tracking changes. */
 const forgetters: Forget[] = []
 
-/** Registers what a cache forgets of a stopped repository; called once per cache, at its load. */
-export function onTrackingStopped(forget: Forget): void {
+/** Registers what a cache forgets of a repository whose tracking changes; once per cache, at its load. */
+export function onTrackingChanged(forget: Forget): void {
   forgetters.push(forget)
 }
 
 /**
- * Marks the repository's tracking changed for reads under way; once stopped, every cache forgets
- * what it read of it before anything else can show it.
+ * Marks the repository's tracking changed for reads under way, and has every cache forget what it
+ * read of it, before the change is made: whatever it becomes, nothing read before shows again.
  */
-export async function trackingChanged(
-  account: GitHubAccount,
-  repository: string,
-  change: TrackingChange
-): Promise<void> {
+export async function trackingChanged(account: GitHubAccount, repository: string): Promise<void> {
   const key = accountKey(account)
   const entry = revisions.get(key) ?? { revision: 0, changed: new Map<string, number>() }
   entry.revision++
   entry.changed.set(lower(repository), entry.revision)
   revisions.set(key, entry)
-  if (change === 'stop') await Promise.all(forgetters.map((forget) => forget(account, repository)))
+  await Promise.all(forgetters.map((forget) => forget(account, repository)))
 }

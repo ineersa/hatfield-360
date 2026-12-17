@@ -15,7 +15,11 @@ import {
   visibleDependabot
 } from '../../../shared/dependabot-groups'
 import type { AttentionSource, GitHubAccount } from '../../../shared/github-attention-api'
-import { showsAuthored, useGitHubAttentionStore } from './github-attention-store'
+import {
+  onTrackingAnswered,
+  showsAuthored,
+  useGitHubAttentionStore
+} from './github-attention-store'
 
 /** The last snooze, which Undo takes back. */
 type SnoozeUndo = {
@@ -91,6 +95,11 @@ type DependabotState = {
   showRepository: (key: string) => void
   setDrafting: (id: string | null) => void
   saveDraft: (id: string, title: string) => void
+  /**
+   * Forgets what is shown of a repository whose tracking changed (alerts, snoozes, drafts) and every
+   * answer asked for before: none read before the change shows again, whatever it becomes.
+   */
+  forget: (account: GitHubAccount, repository: string) => void
 }
 
 /** Each opening of the GitHub view; an answer for an earlier one is dropped. */
@@ -113,6 +122,8 @@ let stale = false
 let epoch = 0
 /** Reads and refreshes asked of main for this opening and accounts that haven't answered. */
 let inFlight = 0
+/** Counts tracking changes: an answer asked for before one is dropped. */
+let forgotten = 0
 
 const FAILED = 'Dependabot alerts couldn’t be read.'
 
@@ -189,13 +200,14 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
     const opened = session
     const accounts = epoch
     const before = snoozed
+    const forgets = forgotten
     inFlight++
     set({ asking: true })
     // Only an answer of this opening and these accounts ends what it counts: they reset it.
     const current = (): boolean => opened === session && accounts === epoch
     try {
       const view = await call()
-      if (!current() || id < applied) return
+      if (!current() || forgets !== forgotten || id < applied) return
       applied = id
       set({ view, error: null })
       settle()
@@ -204,7 +216,7 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
     } catch {
       // Main's message isn't shown: it could quote anything it read. What was shown before isn't
       // confirmed any more, so it goes too.
-      if (!current() || id < applied) return
+      if (!current() || forgets !== forgotten || id < applied) return
       applied = id
       set({ error: FAILED, view: null })
       settle()
@@ -392,9 +404,42 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
       })),
     setDrafting: (id) => set({ drafting: id }),
     saveDraft: (id, title) =>
-      set((state) => ({ drafts: { ...state.drafts, [id]: title }, drafting: null }))
+      set((state) => ({ drafts: { ...state.drafts, [id]: title }, drafting: null })),
+    forget: (account, repository) => {
+      forgotten++
+      asked.delete(repositoryKey(account, repository))
+      const { view } = get()
+      const name = repository.toLowerCase()
+      if (view?.status === 'ready')
+        set({
+          view: {
+            ...view,
+            sources: view.sources.map((source) =>
+              sameAccount(source.account, account)
+                ? {
+                    ...source,
+                    repositories: source.repositories.filter(
+                      (each) => each.repository.toLowerCase() !== name
+                    ),
+                    snoozes: Object.fromEntries(
+                      Object.entries(source.snoozes).filter(
+                        ([key]) => key.slice(0, key.lastIndexOf('#')) !== name
+                      )
+                    )
+                  }
+                : source
+            )
+          }
+        })
+      // Its drafts, open package and Undo go with what they were of.
+      settle()
+    }
   }
 })
+
+onTrackingAnswered((account, repository) =>
+  useDependabotStore.getState().forget(account, repository)
+)
 
 /** Reads the queue, then Dependabot alerts of the repositories it now tracks. */
 async function refreshWithAlerts(): Promise<void> {

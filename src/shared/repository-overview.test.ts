@@ -17,6 +17,7 @@ import {
   overviewRows,
   recentReleases
 } from './repository-overview'
+import { issuesState } from './tracked-repositories'
 
 const NOW = Date.parse('2026-12-13T12:00:00Z')
 const ADA = { host: 'github.com', login: 'ada' }
@@ -156,6 +157,48 @@ describe('overviewRows', () => {
     const rows = overviewRows([stopped], [health()], NOW)
     expect(rows.find((row) => row.repository === 'ada/tool')?.role).toBe('contribution')
     expect(rows.some((row) => row.repository === 'ada/quiet')).toBe(false)
+  })
+
+  it('keeps an owned repository a discovery stopping short didn’t list, read before, as owned', () => {
+    const kept = {
+      ...attention,
+      incoming: {
+        ...attention.incoming,
+        ownedTotal: 150,
+        repositories: [
+          ...attention.incoming.repositories,
+          {
+            ...trackedRepository('ada/older'),
+            owned: true,
+            tracked: false,
+            readAt: '2026-12-12T08:00:00Z'
+          }
+        ]
+      }
+    }
+    const row = overviewRows([kept], [health()], NOW).find(
+      (each) => each.repository === 'ada/older'
+    )
+    // Whether it is a fork isn't known: never said either way.
+    expect(row).toMatchObject({ role: 'owned', fork: null, issuesEnabled: true, verdict: 'unread' })
+    // Stopped, it has no row of its own.
+    const stopped = { ...kept, incoming: { ...kept.incoming, stopped: ['ada/older'] } }
+    expect(
+      overviewRows([stopped], [health()], NOW).some((each) => each.repository === 'ada/older')
+    ).toBe(false)
+  })
+
+  it('never says a tracked repository has issues on before a read says so', () => {
+    const { incoming } = attention
+    expect(issuesState(incoming, 'acme/gears')).toBe('unknown')
+    expect(issuesState(incoming, 'ada/tool')).toBe('on')
+    expect(issuesState(incoming, 'ada/quiet')).toBe('off')
+    expect(issuesState(incoming, 'acme/legacy')).toBe('archived')
+    const read = {
+      ...incoming,
+      repositories: [{ ...trackedRepository('acme/gears'), readAt: '2026-12-12T08:00:00Z' }]
+    }
+    expect(issuesState(read, 'acme/gears')).toBe('on')
   })
 
   it('lists each repository once, owned ones by HEAD even with your pull requests in them, archived last', () => {

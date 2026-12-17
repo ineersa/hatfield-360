@@ -30,7 +30,7 @@ import type {
   TrackingRequest,
   TrackingResult
 } from '../../../../shared/github-attention-api'
-import { stoppedIn, trackedIn } from '../../../../shared/tracked-repositories'
+import { issuesState, stoppedIn, trackedIn } from '../../../../shared/tracked-repositories'
 import { Notice } from './Notice'
 
 type Status = 'all' | 'tracked' | 'suggestions' | 'stopped'
@@ -75,10 +75,11 @@ function readsLine(
   const owned = source.incoming.owned.find(
     (each) => each.repository.toLowerCase() === name.toLowerCase()
   )
-  if (owned?.archived === true || tracked?.excluded === 'archived')
-    return 'Archived: nothing of it is read'
-  if (owned?.issuesEnabled === false || tracked?.excluded === 'issues-off')
-    return 'Issues off · health, security and releases are still read'
+  const issues = issuesState(source.incoming, name)
+  if (issues === 'archived') return 'Archived: nothing of it is read'
+  if (issues === 'off') return 'Issues off · health, security and releases are still read'
+  // Whether it has issues on isn't known until it is read: never said to be.
+  if (issues === 'unknown') return 'Not read yet'
   const read =
     tracked?.readAt === null || tracked?.readAt === undefined
       ? owned !== undefined && owned.openIssues === 0
@@ -110,7 +111,7 @@ function Row({
   problem?: string | null
   action: 'Stop tracking' | 'Track' | 'Restore'
   busy: boolean
-  onAction: () => void
+  onAction: (opener: HTMLButtonElement) => void
 }): React.JSX.Element {
   return (
     <li className="flex items-center gap-3 border-b border-separator py-2">
@@ -130,7 +131,7 @@ function Row({
         variant="outline"
         disabled={busy}
         aria-label={`${action} ${name}`}
-        onClick={onAction}
+        onClick={(event) => onAction(event.currentTarget)}
       >
         {action}
       </Button>
@@ -183,6 +184,11 @@ function AccountRepositories({
   const [stopping, setStopping] = useState<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
   const typedInput = useRef<HTMLInputElement>(null)
+  const trackButton = useRef<HTMLButtonElement>(null)
+  const feedback = useRef<HTMLDivElement>(null)
+  /** The Stop tracking button the confirmation was opened from, and whether it was confirmed. */
+  const stopOpener = useRef<HTMLButtonElement | null>(null)
+  const confirmed = useRef(false)
   const { account, incoming } = source
 
   useEffect(() => search.current?.focus(), [])
@@ -196,20 +202,33 @@ function AccountRepositories({
     setDone(null)
     const result = await changeTracking(account, repository, kind)
     setBusy(false)
-    // The view closed meanwhile: nothing here is shown any more.
+    // The view closed meanwhile: nothing here is shown any more, and focus is left where it went.
     if (result === null) return false
     setMessage(resultMessage(result))
+    // Focus lost with the row or form it was in goes to what was said, while this view shows.
+    requestAnimationFrame(() => {
+      const at = document.activeElement
+      if ((at === null || at === document.body || !at.isConnected) && feedback.current?.isConnected)
+        feedback.current.focus()
+    })
     if (result.status !== 'done') return false
     setDone(
       kind === 'stop'
         ? `Stopped tracking ${repository}. Tasks projects are unchanged.`
         : `Tracking ${repository}: it is read now. Tasks projects are unchanged.`
     )
-    // What health and security show is main's again: nothing of a repository stopped stays.
+    // Their stores forgot it as main answered (see onTrackingAnswered); main's copy is read again.
     void useDependabotStore.getState().read()
     if (useRepositoryHealthStore.getState().view !== null)
       void useRepositoryHealthStore.getState().read()
     return true
+  }
+
+  const closeForm = (): void => {
+    setAdding(false)
+    setTyped('')
+    setMessage(null)
+    trackButton.current?.focus()
   }
 
   const matches = (name: string): boolean => name.toLowerCase().includes(query.trim().toLowerCase())
@@ -261,7 +280,11 @@ function AccountRepositories({
         problem={read?.problem ?? null}
         action="Stop tracking"
         busy={busy}
-        onAction={() => setStopping(repository)}
+        onAction={(opener) => {
+          stopOpener.current = opener
+          confirmed.current = false
+          setStopping(repository)
+        }}
       />
     )
   }
@@ -278,7 +301,17 @@ function AccountRepositories({
     (!shows('stopped') || shownStopped.length === 0)
 
   return (
-    <>
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      onKeyDown={(event) => {
+        // Escape closes the Track form, then clears the search, before it leaves the view.
+        if (event.key !== 'Escape' || event.defaultPrevented) return
+        if (adding) closeForm()
+        else if (query !== '') setQuery('')
+        else return
+        event.preventDefault()
+      }}
+    >
       <div className="flex flex-wrap items-center gap-2 border-b border-separator px-5 py-2">
         <Input
           ref={search}
@@ -288,14 +321,6 @@ function AccountRepositories({
           spellCheck={false}
           className="h-control w-56 min-w-0 flex-auto @lg:flex-none"
           onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            // Escape clears the search before it leaves the view.
-            if (event.key === 'Escape' && query !== '') {
-              event.preventDefault()
-              event.stopPropagation()
-              setQuery('')
-            }
-          }}
         />
         <Select
           value={status}
@@ -317,6 +342,7 @@ function AccountRepositories({
         </Select>
         {accounts}
         <Button
+          ref={trackButton}
           size="sm"
           className="ml-auto shrink-0"
           aria-expanded={adding}
@@ -342,14 +368,6 @@ function AccountRepositories({
               setTyped('')
             })
           }}
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape') return
-            event.preventDefault()
-            event.stopPropagation()
-            setAdding(false)
-            setTyped('')
-            setMessage(null)
-          }}
         >
           <Input
             ref={typedInput}
@@ -369,7 +387,12 @@ function AccountRepositories({
           </span>
         </form>
       ) : null}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-3">
+      {/* Kept in sight above the list, however far it is scrolled: whose, and what happened. */}
+      <div
+        ref={feedback}
+        tabIndex={-1}
+        className="flex flex-col gap-1 border-b border-separator px-5 py-2 outline-none"
+      >
         <p className="type-description">
           {account.login} on {account.host} · Only tracked repositories are monitored. Your own pull
           requests can still appear in Attention.
@@ -379,11 +402,11 @@ function AccountRepositories({
             {message}
           </p>
         )}
-        {done === null ? null : (
-          <p role="status" className="type-description">
-            {done}
-          </p>
-        )}
+        <p role="status" className="type-description empty:hidden">
+          {busy ? 'Changing tracking…' : (done ?? '')}
+        </p>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-3">
         {shows('tracked') &&
         (incoming.problem !== null || incoming.ownedTotal > incoming.owned.length) ? (
           <Notice tone="warning">
@@ -396,7 +419,8 @@ function AccountRepositories({
             {incoming.ownedTotal > incoming.owned.length ? (
               <p>
                 Only the {incoming.owned.length} most recently updated of your {incoming.ownedTotal}{' '}
-                repositories were listed: others aren’t tracked unless you track them by name.
+                repositories were listed. Others read before stay tracked, with what was read then;
+                the rest aren’t read unless you track them by name.
               </p>
             ) : null}
           </Notice>
@@ -471,7 +495,15 @@ function AccountRepositories({
           if (!open) setStopping(null)
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            // It has no trigger of its own: cancelled, focus goes back to the button it came from;
+            // confirmed, to what the change says once it answers.
+            event.preventDefault()
+            if (!confirmed.current && stopOpener.current?.isConnected) stopOpener.current.focus()
+            stopOpener.current = null
+          }}
+        >
           <AlertDialogTitle>Stop tracking {stopping}?</AlertDialogTitle>
           <AlertDialogDescription>
             Its incoming issues, default-branch health, security alerts and releases stop being
@@ -485,6 +517,7 @@ function AccountRepositories({
               primary
               onClick={() => {
                 const name = stopping
+                confirmed.current = true
                 setStopping(null)
                 if (name !== null) void change(name, 'stop')
               }}
@@ -494,7 +527,7 @@ function AccountRepositories({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </>
+    </div>
   )
 }
 
@@ -509,17 +542,20 @@ export function ManageRepositoriesView(): React.JSX.Element {
   const [chosen, setChosen] = useState<string | null>(null)
   const sources = view?.status === 'ready' ? view.sources : []
   const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
-  // Only an account main's latest read confirms: none chosen before shows once it's gone.
-  const source = sources.find((each) => keyOf(each.account) === chosen) ?? sources[0]
+  // With several accounts one is chosen, never assumed; a choice gone isn't reused if it returns.
+  const source =
+    sources.length === 1 ? sources[0] : sources.find((each) => keyOf(each.account) === chosen)
+  // Gone, the choice is forgotten as it renders: a returning account isn't chosen again unasked.
+  if (chosen !== null && !sources.some((each) => keyOf(each.account) === chosen)) setChosen(null)
   const back = (): void => {
     setManaging(false)
     focusOpener()
   }
   const accounts =
-    sources.length > 1 && source !== undefined ? (
-      <Select value={keyOf(source.account)} onValueChange={setChosen}>
+    sources.length > 1 ? (
+      <Select value={source === undefined ? '' : keyOf(source.account)} onValueChange={setChosen}>
         <SelectTrigger size="sm" aria-label="Account" className="max-w-full shrink-0">
-          <SelectValue />
+          <SelectValue placeholder="Choose an account" />
         </SelectTrigger>
         <SelectContent position="popper" align="start">
           {sources.map((each) => (
@@ -554,7 +590,14 @@ export function ManageRepositoriesView(): React.JSX.Element {
           Back
         </Button>
       </header>
-      {source === undefined ? (
+      {source === undefined && sources.length > 1 ? (
+        <div className="flex flex-col items-start gap-2 px-5 py-3">
+          <p className="type-description">
+            gh is signed in to several accounts: choose whose repositories to manage.
+          </p>
+          {accounts}
+        </div>
+      ) : source === undefined ? (
         <div className="px-5 py-3">
           {view === null ? (
             <p className="type-description">Reading which accounts gh is signed in to…</p>

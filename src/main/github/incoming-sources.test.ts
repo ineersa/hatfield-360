@@ -280,6 +280,45 @@ describe('incoming state across reads and restarts', () => {
     expect(Object.keys(tainted.repositories)).toEqual(['acme/widgets'])
   })
 
+  it('keeps no credential a saved reason, field name or problem holds, and leaves its issues uncertain', () => {
+    const state = withWidgets(false)
+    const entry = state.repositories['acme/widgets']
+    const marker = 'MARKER0123456789abcdef'
+    const shown = (repository: unknown) => {
+      const read = saved({ ...state, repositories: { 'acme/widgets': repository } })
+      const view = incomingView(ACCOUNT, read, WIDGETS)
+      return { read, text: JSON.stringify([read, view]), view }
+    }
+    for (const tainted of [
+      { ...entry, fieldsProblem: `GH_TOKEN=${marker}` },
+      { ...entry, fieldsProblem: `Authorization: Basic ${marker}` },
+      { ...entry, fieldsProblem: 'Anything else it says.' },
+      { ...entry, fields: [`token: ${marker}`] }
+    ]) {
+      const { read, text, view } = shown(tainted)
+      expect(text).not.toContain(marker)
+      expect(read.repositories['acme/widgets']?.fields).toEqual([])
+      // Never read as ordinary: its issue stays listed, uncertain.
+      expect(view.items).toHaveLength(1)
+      expect(view.overview.repositories[0]?.evidence).toEqual({
+        kind: 'uncertain',
+        message: 'Its workflow field isn’t known for sure.'
+      })
+    }
+    // Its own reasons are kept as they are; one saved before they were, absent, is none.
+    const conflicting = 'Workspace projects name different workflow fields for it.'
+    expect(
+      shown({ ...entry, fieldsProblem: conflicting }).view.overview.repositories[0]?.evidence
+    ).toEqual({ kind: 'uncertain', message: conflicting })
+    const { fieldsProblem: _absent, ...older } = entry ?? {}
+    expect(shown(older).read.repositories['acme/widgets']?.fieldsProblem).toBeNull()
+    // A saved problem, of the repository or the whole read, is kept without the credential.
+    const problems = shown({ ...entry, problem: `GH_TOKEN=${marker} gh failed` })
+    expect(problems.text).not.toContain(marker)
+    const whole = saved({ ...state, problem: { kind: 'failed', message: `password: ${marker}` } })
+    expect(JSON.stringify(whole)).not.toContain(marker)
+  })
+
   it('counts as owned, and so stoppable, a repository a discovery stopping short kept from before', () => {
     const kept = { ...withWidgets(true), owned: [owned('ada/busy')], ownedTotal: 150 }
     expect(ownedKnown(kept).map((each) => each.repository)).toEqual(['ada/busy', 'acme/widgets'])

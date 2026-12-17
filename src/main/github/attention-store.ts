@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { snoozeUntil } from '../../shared/github-attention'
@@ -8,7 +8,6 @@ import {
   type AttentionMarks,
   type AttentionProblem,
   type AttentionSource,
-  type AttentionTriage,
   type AttentionView,
   type AuthoredIssue,
   type AuthoredResult,
@@ -39,15 +38,24 @@ import {
   continuedListing,
   listingView
 } from './authored-issues'
+import {
+  type AccountState,
+  accountKey,
+  FILE_NAME,
+  fileContents,
+  GitHubStateUnavailable,
+  loaded,
+  marksOf,
+  refused,
+  STATE_UNAVAILABLE,
+  stateFor
+} from './attention-file'
 import { credentialFreeText, githubText, safeRepository } from './github-text'
 import { ISSUE_DETAILS_QUERY, issueDetails } from './incoming-issues'
 import {
   classification,
   incomingComplete,
-  type IncomingState,
-  incomingStateOf,
   incomingView,
-  NO_INCOMING,
   ownedKnown,
   problemOf,
   problemText,
@@ -63,7 +71,6 @@ import {
   trackableName,
   trackedRepositories,
   trackingChanged,
-  trackingOf,
   trackingTicket
 } from './repository-tracking'
 import {
@@ -76,31 +83,17 @@ import {
   keptPage,
   knownHost,
   knownLogin,
-  savedAccountOf,
   signedInAccounts
 } from './pull-request-attention'
 
-/**
- * `userData/github-attention.json`: per account (host and login), the search pages last read and
- * the items set aside. Private to the user; nothing in it goes back to GitHub.
- */
-const FILE_NAME = 'github-attention.json'
-const FILE_VERSION = 1
-
-type AccountState = {
-  account: GitHubAccount
-  syncedAt: string | null
-  /** The `gh api graphql` answers, kept as read so a cached queue is validated like a fresh one. */
-  pages: string[]
-  triage: Record<string, AttentionTriage>
-  incoming: IncomingState
-}
-
-const accountKey = (account: GitHubAccount): string => `${account.host} ${account.login}`
-
 let accounts: Map<string, AccountState> | null = null
-/** Each account's tracking, apart from what is read for it: a read never carries an old copy back. */
+/**
+ * Each account's tracking as saved, apart from what is read for it: a read never carries an old
+ * copy back. A change is set here only once written.
+ */
 const trackings = new Map<string, Tracking>()
+/** Repositories being stopped, by account: read as stopped already, saved as before until written. */
+const stopping = new Map<string, Set<string>>()
 let loading: Promise<Map<string, AccountState>> | null = null
 /** Why each account's latest pull request read failed; not kept across restarts (issues keep theirs). */
 const problems = new Map<string, AttentionProblem>()
@@ -118,139 +111,24 @@ let writing: Promise<void> = Promise.resolve()
 
 const file = (): string => join(app.getPath('userData'), FILE_NAME)
 
-const ids = (list: unknown): list is string[] =>
-  Array.isArray(list) && list.every((each) => typeof each === 'string')
-
-function marksOf(value: unknown): AttentionTriage['marks'] | null {
-  if (!isPlainObject(value)) return null
-  const { responseAt, changeRequests, failingChecks, conflicting } = value
-  if (
-    (responseAt !== null && typeof responseAt !== 'string') ||
-    !ids(changeRequests) ||
-    !ids(failingChecks) ||
-    typeof conflicting !== 'boolean'
-  )
-    return null
-  return { responseAt, changeRequests, failingChecks, conflicting }
-}
-
-/** Whether `key` names an item of a repository on `host` that is kept: never one named like a credential. */
-function itemKey(key: string, host: string): boolean {
-  const name = /^([^#]+)#[1-9]\d*$/.exec(key)?.[1]
-  return (
-    name !== undefined && name.startsWith(`${host}/`) && safeRepository(name.slice(host.length + 1))
-  )
-}
-
-function triageOf(value: unknown): AttentionTriage | null {
-  if (!isPlainObject(value)) return null
-  const { action, until } = value
-  const marks = marksOf(value['marks'])
-  if (marks === null) return null
-  if (action === 'reviewed' && until === null) return { action, until, marks }
-  if (action === 'snoozed' && typeof until === 'string' && !Number.isNaN(Date.parse(until)))
-    return { action, until, marks }
-  return null
-}
-
-/** One account's saved state; a damaged entry is dropped, a damaged triage entry too. */
-function accountStateOf(value: unknown): AccountState | null {
-  const saved = savedAccountOf(value)
-  if (saved === null || !isPlainObject(value)) return null
-  const { host, login, syncedAt, pages, triage } = saved
-  const { incoming } = value
-  const entries = Object.entries(triage).flatMap(([key, entry]) => {
-    const parsed = triageOf(entry)
-    return parsed === null || !itemKey(key, host) ? [] : [[key, parsed] as const]
-  })
-  // Pages kept by an earlier version are cut down to what this one keeps, and made safe again.
-  const kept = pages.map(keptPage)
-  const safe = kept.every((page) => page !== null) ? kept.filter((page) => page !== null) : null
+/** The account's tracking as reads take it: as saved, with a stop under way already in effect. */
+function trackingFor(account: GitHubAccount): Tracking {
+  const saved = trackings.get(accountKey(account)) ?? NO_TRACKING
+  const pending = stopping.get(accountKey(account))
+  if (pending === undefined || pending.size === 0) return saved
+  const named = [...pending]
   return {
-    account: { host, login },
-    syncedAt: safe === null ? null : syncedAt,
-    pages: safe ?? [],
-    triage: Object.fromEntries(entries),
-    incoming: incomingStateOf(incoming)
+    tracked: saved.tracked.filter((each) => !pending.has(each.toLowerCase())),
+    stopped: [...saved.stopped, ...named.filter((each) => !isStopped(saved, each))]
   }
-}
-
-const stateFor = (states: Map<string, AccountState>, account: GitHubAccount): AccountState =>
-  states.get(accountKey(account)) ?? {
-    account,
-    syncedAt: null,
-    pages: [],
-    triage: {},
-    incoming: NO_INCOMING
-  }
-
-const trackingFor = (account: GitHubAccount): Tracking =>
-  trackings.get(accountKey(account)) ?? NO_TRACKING
-
-/** Said for every failure to read the saved choices: what failed is never quoted. */
-const STATE_UNAVAILABLE =
-  'The GitHub view’s saved choices couldn’t be read; its file on this machine was left as it is.'
-
-class GitHubStateUnavailable extends Error {
-  constructor() {
-    super(STATE_UNAVAILABLE)
-  }
-}
-
-const isMissing = (error: unknown): boolean =>
-  isPlainObject(error) && (error['code'] === 'ENOENT' || error['code'] === 'ENOTDIR')
-
-/**
- * The saved accounts, and each one's tracking. What was read for an account is a cache: a damaged
- * part of it is dropped. Its tracking holds the user's opt-outs: a file that can't be read, isn't
- * this version, names an account twice, or holds tracking not as written, is refused whole, left
- * as it is and never written over, so nothing stopped is read again.
- */
-function loaded(text: string | null): {
-  states: Map<string, AccountState>
-  tracking: Map<string, Tracking>
-} {
-  const states = new Map<string, AccountState>()
-  const tracking = new Map<string, Tracking>()
-  // Empty only as a failed first write leaves it.
-  if (text === null || text === '') return { states, tracking }
-  let data: unknown
-  try {
-    data = JSON.parse(text)
-  } catch {
-    throw new GitHubStateUnavailable()
-  }
-  if (!isPlainObject(data) || data['version'] !== FILE_VERSION || !Array.isArray(data['accounts']))
-    throw new GitHubStateUnavailable()
-  for (const entry of data['accounts']) {
-    if (!isPlainObject(entry)) throw new GitHubStateUnavailable()
-    const { host, login } = entry
-    const chosen = trackingOf(entry)
-    if (
-      typeof host !== 'string' ||
-      !knownHost(host) ||
-      typeof login !== 'string' ||
-      !knownLogin(login)
-    ) {
-      // An entry for no account this app reads, holding no choice, is a cache to drop.
-      if (chosen === null || chosen.tracked.length > 0 || chosen.stopped.length > 0)
-        throw new GitHubStateUnavailable()
-      continue
-    }
-    const account = { host, login }
-    const key = accountKey(account)
-    if (chosen === null || tracking.has(key)) throw new GitHubStateUnavailable()
-    tracking.set(key, chosen)
-    states.set(key, accountStateOf(entry) ?? stateFor(new Map(), account))
-  }
-  return { states, tracking }
 }
 
 function load(): Promise<Map<string, AccountState>> {
   if (accounts) return Promise.resolve(accounts)
   loading ??= readFile(file(), 'utf8')
     .catch((error: unknown) => {
-      if (isMissing(error)) return null
+      // Only a file that isn't there holds no choices; one that can't be read may hold them.
+      if (isPlainObject(error) && error['code'] === 'ENOENT') return null
       throw new GitHubStateUnavailable()
     })
     .then((text) => {
@@ -270,9 +148,10 @@ function load(): Promise<Map<string, AccountState>> {
 /**
  * Writes every account's state and tracking as they are when its turn comes, never as they were
  * asked: a write queued before a repository was stopped doesn't bring it back. Writes run one after
- * another, so the newest lands last.
+ * another, so the newest lands last. A `staged` tracking change is written with it and set only once
+ * written, so no other write, and no read, takes it before it lasts.
  */
-function save(): Promise<void> {
+function save(staged?: { key: string; tracking: Tracking }): Promise<void> {
   writing = writing
     .catch(() => undefined)
     .then(async () => {
@@ -280,32 +159,18 @@ function save(): Promise<void> {
       // nothing here is written over it.
       await taskProjectsMigrated()
       const states = accounts
-      if (states === null) return
-      const keys = new Set([...states.keys(), ...trackings.keys()])
-      const saved = [...keys].flatMap((key) => {
-        const state = states.get(key)
-        const tracking = trackings.get(key) ?? NO_TRACKING
-        const account = state?.account ?? accountOfKey(key)
-        if (account === null) return []
-        const { account: _account, ...rest } = state ?? stateFor(new Map(), account)
-        return [{ ...account, ...rest, ...tracking }]
-      })
-      const contents = `${JSON.stringify({ version: FILE_VERSION, accounts: saved })}\n`
-      // Titles and comments of private repositories: readable by the user only, from the first
-      // write on (an atomic write keeps the mode of the file it replaces).
-      await mkdir(app.getPath('userData'), { recursive: true })
-      await writeFile(file(), '', { flag: 'wx', mode: 0o600 }).catch((error: unknown) => {
-        if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
-      })
-      await writeFileAtomic(file(), contents)
+      // A change is never taken as made without being written.
+      if (states === null) {
+        if (staged !== undefined) throw new GitHubStateUnavailable()
+        return
+      }
+      const saved =
+        staged === undefined ? trackings : new Map(trackings).set(staged.key, staged.tracking)
+      // Titles and comments of private repositories: readable by the user only, written whole.
+      await writeFileAtomic(file(), fileContents(states, saved), { mode: 0o600 })
+      if (staged !== undefined) trackings.set(staged.key, staged.tracking)
     })
   return writing
-}
-
-/** The account a key names; null for none (keys are only made from accounts). */
-function accountOfKey(key: string): GitHubAccount | null {
-  const [host, login] = key.split(' ')
-  return host === undefined || login === undefined ? null : { host, login }
 }
 
 /** A request's account, when it names one on a host this app reads. */
@@ -395,10 +260,10 @@ async function workspaceWorkflowFields(host: string): Promise<Map<string, string
     const repositories = projectRepositories(project).map((repository) => repository.folder)
     return repositories.length > 0 ? repositories : [project.folder]
   })
-  const sources = await mapWithConcurrency(folders, 4, async (folder) => {
-    const own = await taskWorkflowSource(folder, '').catch(() => null)
-    return own === null ? null : taskWorkflowSource(folder).catch(() => null)
-  })
+  // The folder's own settings only: the user's never stand in for a folder that names none.
+  const sources = await mapWithConcurrency(folders, 4, (folder) =>
+    taskWorkflowSource(folder, '').catch(() => null)
+  )
   const fields = new Map<string, string[]>()
   for (const source of sources) {
     if (source === null || source.host !== host) continue
@@ -447,7 +312,9 @@ async function refreshIssues(gh: string, account: GitHubAccount): Promise<void> 
       before.incoming,
       trackingFor(account),
       classify,
-      new Date().toISOString()
+      new Date().toISOString(),
+      // GitHub isn't asked about a repository once stopped, or changed, after this read began.
+      (repository) => !changedSince(account, repository, ticket)
     )
     // Turned off meanwhile, GitHub keeps what it had.
     featureBoundary()
@@ -670,19 +537,13 @@ export async function triageAttention(request: unknown): Promise<TriageResult> {
 /** Said for a name this app doesn't track: never one shaped like a credential, or with a dot segment. */
 const TRACK_NAME = 'Name the repository as owner/repo.'
 
-const refused = (message: string): TrackingResult => ({
-  status: 'invalid',
-  message
-})
-
 /** Tracking changes, one after another: each is checked against what the one before left. */
 let changing: Promise<unknown> = Promise.resolve()
 
 /**
  * Tracks a typed repository for the account, stops tracking one it reads now, or restores one
- * stopped; on this machine only, and never a Tasks project. The account must be the one gh
- * confirms now. A stop forgets everything read of the repository before it answers, so nothing of
- * it shows again until it is tracked and read again. Nothing changes when it can't be saved.
+ * stopped; on this machine only, and never a Tasks project. Changes run one after another, each
+ * checked when its turn comes against the account gh confirms then and what is tracked then.
  */
 export async function changeTracking(request: unknown): Promise<TrackingResult> {
   const account = requestAccount(request)
@@ -695,7 +556,24 @@ export async function changeTracking(request: unknown): Promise<TrackingResult> 
     throw new Error('Invalid tracking request.')
   const { repository } = request
   if (!trackableName(repository)) return refused(TRACK_NAME)
+  const run = changing.then(() => changedNow(account, repository, change))
+  changing = run.catch(() => undefined)
+  return run
+}
+
+/**
+ * One tracking change in its turn. Whatever was read of the repository is forgotten first, and a
+ * read under way keeps nothing of it, so neither a restore nor a failure brings an earlier read
+ * back. A stop is in effect for reads from then on; the change is set only once written, so
+ * nothing changes when it can't be saved, and no write or read takes it before.
+ */
+async function changedNow(
+  account: GitHubAccount,
+  repository: string,
+  change: 'track' | 'stop' | 'restore'
+): Promise<TrackingResult> {
   if ((await confirmedGh(account)) === null) return { status: 'unavailable' }
+  featureBoundary()
   // Pins become Tasks projects once, before anything retires them.
   const migrated = await taskProjectsMigrated().then(
     () => true,
@@ -703,39 +581,33 @@ export async function changeTracking(request: unknown): Promise<TrackingResult> 
   )
   featureBoundary()
   if (!migrated) return refused(PROJECTS_UNAVAILABLE)
-  const run = changing.then(async (): Promise<TrackingResult> => {
-    const states = await load().catch(() => null)
+  const states = await load().catch(() => null)
+  featureBoundary()
+  if (states === null) return refused(STATE_UNAVAILABLE)
+  const key = accountKey(account)
+  const next = changedTracking(
+    trackingFor(account),
+    ownedKnown(stateFor(states, account).incoming),
+    repository,
+    change
+  )
+  if ('refused' in next) return refused(next.refused)
+  const name = repository.toLowerCase()
+  const pending = stopping.get(key) ?? new Set<string>()
+  if (change === 'stop') stopping.set(key, pending.add(name))
+  try {
+    const state = stateFor(states, account)
+    states.set(key, { ...state, incoming: withoutRepository(state.incoming, repository) })
+    await trackingChanged(account, repository)
     featureBoundary()
-    if (states === null) return refused(STATE_UNAVAILABLE)
-    const key = accountKey(account)
-    const before = trackingFor(account)
-    const next = changedTracking(
-      before,
-      ownedKnown(stateFor(states, account).incoming),
-      repository,
-      change
-    )
-    if ('refused' in next) return refused(next.refused)
-    trackings.set(key, next)
-    if (change === 'stop') {
-      const state = stateFor(states, account)
-      states.set(key, {
-        ...state,
-        incoming: withoutRepository(state.incoming, repository)
-      })
-    }
-    try {
-      // Reads under way keep nothing of it; a stop has every cache forget it, or nothing changes.
-      await trackingChanged(account, repository, change)
-      await save()
-    } catch {
-      if (trackings.get(key) === next) trackings.set(key, before)
-      return refused('Tracking couldn’t be saved on this machine, so nothing changed.')
-    }
-    return { status: 'done' }
-  })
-  changing = run.catch(() => undefined)
-  return run
+    await save({ key, tracking: next })
+  } catch {
+    return refused('Tracking couldn’t be saved on this machine, so nothing changed.')
+  } finally {
+    pending.delete(name)
+    if (pending.size === 0 && stopping.get(key) === pending) stopping.delete(key)
+  }
+  return { status: 'done' }
 }
 
 /** The repositories whose default branches an account's Repositories view reads, and `gh`. */
@@ -924,14 +796,20 @@ export async function readIssueDetails(request: unknown): Promise<IssueDetailsRe
   const gh = await confirmedGh(account)
   featureBoundary()
   if (gh === null) return lose()
-  // The saved choices unreadable: no incoming issue is listed, the account's own still are.
-  const state = (await load().catch(() => null))?.get(accountKey(account))
-  const listed = state === undefined ? undefined : listedItem(state, key)
+  // An incoming issue as listed now; none while the saved choices can't be read (own ones still are).
+  const incomingItem = async (): Promise<AttentionItem | undefined> => {
+    const state = (await load().catch(() => null))?.get(accountKey(account))
+    const found = state === undefined ? undefined : listedItem(state, key)
+    return found?.kind === 'issue' ? found : undefined
+  }
+  const ticket = trackingTicket(account)
+  const listed = await incomingItem()
+  featureBoundary()
   const ownNow = (): boolean =>
     own !== undefined &&
     authored.get(accountKey(account))?.listing === listing &&
     authoredItem(account, key) !== undefined
-  const item = listed?.kind === 'issue' ? listed : ownNow() ? own : undefined
+  const item = listed ?? (ownNow() ? own : undefined)
   if (item === undefined) return { status: 'unavailable' }
   const [owner = '', name = ''] = item.repository.split('/')
   const run = await runGh(gh, homedir(), [
@@ -966,6 +844,13 @@ export async function readIssueDetails(request: unknown): Promise<IssueDetailsRe
   }
   // GitHub answered for someone else: the account's own listing goes with it.
   if (item === own && answeredLogin(run.stdout) !== account.login) return lose()
+  // An incoming one stopped or restored while it read, or no longer listed: nothing of it is handed back.
+  if (item !== own) {
+    const still = await incomingItem()
+    featureBoundary()
+    if (changedSince(account, item.repository, ticket) || still?.key !== item.key)
+      return { status: 'unavailable' }
+  }
   const details = issueDetails(run.stdout, account)
   return details === null
     ? { status: 'failed', message: UNKNOWN_ANSWER }

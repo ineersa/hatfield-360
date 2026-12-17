@@ -4,7 +4,7 @@ import {
   changedSince,
   changedTracking,
   NO_TRACKING,
-  onTrackingStopped,
+  onTrackingChanged,
   pinsOf,
   STOPPED_LIMIT,
   trackableName,
@@ -152,21 +152,22 @@ describe('changedTracking', () => {
 })
 
 describe('tracking revisions', () => {
-  it('tells a read under way that a repository was stopped and restored meanwhile, and has caches forget it once stopped', async () => {
+  it('tells a read under way that a repository was stopped and restored meanwhile, and has caches forget it at each change', async () => {
     const account = { host: 'github.com', login: 'revision-test' }
     const forgotten: string[] = []
-    onTrackingStopped(async (whose, repository) => {
+    onTrackingChanged(async (whose, repository) => {
       if (whose.login === account.login) forgotten.push(repository)
     })
     const ticket = trackingTicket(account)
-    await trackingChanged(account, 'acme/widgets', 'stop')
-    await trackingChanged(account, 'ACME/widgets', 'restore')
+    await trackingChanged(account, 'acme/widgets')
+    await trackingChanged(account, 'ACME/widgets')
     expect(changedSince(account, 'acme/Widgets', ticket)).toBe(true)
     expect(changedSince(account, 'acme/gears', ticket)).toBe(false)
     // Another account's reads are told nothing.
     expect(changedSince({ host: 'github.com', login: 'other' }, 'acme/widgets', ticket)).toBe(false)
     // A read started after the change keeps its answer.
     expect(changedSince(account, 'acme/widgets', trackingTicket(account))).toBe(false)
-    expect(forgotten).toEqual(['acme/widgets'])
+    // Restoring forgets again: nothing read before the stop can come back with it.
+    expect(forgotten).toEqual(['acme/widgets', 'ACME/widgets'])
   })
 })

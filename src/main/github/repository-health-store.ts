@@ -10,7 +10,7 @@ import { featureBoundary, featureRun, ofThisRun } from '../settings/feature-cont
 import { healthTargets, healthTargetsNow } from './attention-store'
 import { HEALTH_BATCH, healthAnswer, healthQuery } from './default-branch-health'
 import { problemOf, problemText } from './incoming-sources'
-import { changedSince, onTrackingStopped, trackingTicket } from './repository-tracking'
+import { changedSince, onTrackingChanged, trackingTicket } from './repository-tracking'
 import {
   accountKey,
   entryRead,
@@ -78,7 +78,7 @@ function save(): Promise<void> {
 }
 
 // A repository stopped is forgotten, read or not, before it can be tracked again.
-onTrackingStopped(async (account, repository) => {
+onTrackingChanged(async (account, repository) => {
   const saved = await load()
   const state = saved.get(accountKey(account))
   const key = repository.toLowerCase()
@@ -117,6 +117,8 @@ async function refreshAccount(
   repositories: readonly string[]
 ): Promise<void> {
   const ticket = trackingTicket(account)
+  // Only those still read once the ticket is taken: one stopped since the targets were found isn't asked about.
+  const targets = new Set((await healthTargetsNow(account))?.map((each) => each.toLowerCase()))
   const saved = await load()
   const before = healthPruned(saved.get(accountKey(account)) ?? NO_HEALTH, repositories)
   const entries = { ...before.entries }
@@ -124,7 +126,14 @@ async function refreshAccount(
   const toRead = repositories.slice(0, HEALTH_READ_LIMIT)
   let problem: HealthState['problem'] = null
   for (let start = 0; start < toRead.length; start += HEALTH_BATCH) {
-    const batch = toRead.slice(start, start + HEALTH_BATCH)
+    // GitHub isn't asked about a repository whose tracking changed since the read began.
+    const batch = toRead
+      .slice(start, start + HEALTH_BATCH)
+      .filter(
+        (repository) =>
+          targets.has(repository.toLowerCase()) && !changedSince(account, repository, ticket)
+      )
+    if (batch.length === 0) continue
     const run: GhRun | null =
       problem === null
         ? await runGh(gh, homedir(), [

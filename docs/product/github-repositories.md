@@ -10,7 +10,7 @@ Per account `gh` confirms now (host and login), one row per repository. Reposito
 - **Tracked**: the repositories tracked besides the account's own under [Manage repositories](github-attention.md#manage-repositories). An archived one shows as Archived too.
 - **Contribution**: a repository the user has an open pull request in that isn't tracked, including one whose tracking was stopped.
 
-A repository whose tracking was stopped has no row of its own, owned or not.
+A repository whose tracking was stopped has no row of its own, owned or not. One the account owns that discovery, stopping short, didn't list this time but was read before stays Owned (whether a fork isn't known, so not marked).
 
 A repository that is tracked and holds the user's pull requests is one row, judged on its default branch; the pull requests and their own checks are listed in its details, labelled as theirs, never as the default branch's.
 

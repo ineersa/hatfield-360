@@ -5,7 +5,7 @@ import {
   repositoryIdentity,
   staleRead
 } from './github-attention'
-import { stoppedIn } from './tracked-repositories'
+import { issuesState, stoppedIn } from './tracked-repositories'
 import type {
   AttentionSource,
   AttentionView,
@@ -36,7 +36,8 @@ export type OverviewRow = {
   /** `owner/repo`. */
   repository: string
   role: 'owned' | 'tracked' | 'contribution'
-  fork: boolean
+  /** Null when not known: an owned repository kept from before discovery stopped short of it. */
+  fork: boolean | null
   archived: boolean
   /** Null when nothing read says. */
   issuesEnabled: boolean | null
@@ -192,6 +193,19 @@ export function overviewRows(
           fork: owned.fork,
           archived: owned.archived,
           issuesEnabled: owned.issuesEnabled
+        })
+      }
+      // Owned, kept from before a discovery stopping short: still the account's, though whether a
+      // fork isn't known.
+      for (const kept of source.incoming.repositories) {
+        if (!kept.owned || rows.has(kept.repository.toLowerCase())) continue
+        if (stoppedIn(source.incoming, kept.repository)) continue
+        const issues = issuesState(source.incoming, kept.repository)
+        add(kept.repository, {
+          role: 'owned',
+          fork: null,
+          archived: issues === 'archived',
+          issuesEnabled: issues === 'on' ? true : issues === 'off' ? false : null
         })
       }
       for (const tracked of source.incoming.repositories) {
