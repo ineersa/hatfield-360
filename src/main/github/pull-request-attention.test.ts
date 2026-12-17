@@ -391,6 +391,56 @@ describe('keptPage', () => {
   })
 })
 
+/** Not a secret: stands where a credential's value would be. */
+const MARKER = 'H360FICTIONALMARKER'
+/** Credentials written as a header, a variable and a quoted setting, around {@link MARKER}. */
+const WRITTEN = [
+  `Authorization: Basic ${MARKER}`,
+  `GH_TOKEN=${MARKER}`,
+  `password="left ${MARKER}"`
+]
+
+describe('credentials written as settings, variables or headers', () => {
+  it('are redacted with their whole value before a text is cut, so no part of one is kept', () => {
+    for (const text of WRITTEN) expect(redactedText(text)).not.toContain(MARKER)
+    expect(redactedText(`GH_TOKEN=${MARKER}`, 12)).toBe('GH_TOKEN=[re')
+  })
+
+  it('never reach a kept page, written or read back: titles and responses are made safe', () => {
+    const raw = page(
+      WRITTEN.map((text, index) => ({
+        ...pullRequest({
+          number: index + 1,
+          reviews: [review(30, person('lin'), 'COMMENTED', '2026-12-12T08:00:00Z', text)]
+        }),
+        title: `Deploy ${text}`
+      }))
+    )
+    const kept = keptPage(raw)
+    expect(kept).not.toBe(null)
+    expect(kept).not.toContain(MARKER)
+    // A page an earlier version stored is kept again on reading, to the same result.
+    expect(keptPage(kept ?? '')).toBe(kept)
+    expect(attentionItems([kept ?? ''], account)?.items.map((item) => item.title)).toEqual([
+      'Deploy Authorization: [redacted]',
+      'Deploy GH_TOKEN=[redacted]',
+      'Deploy password=[redacted]'
+    ])
+  })
+
+  it('drop, never rewrite, a link that holds one: the page reads as unknown, not as another link', () => {
+    const kept = keptPage(
+      page([
+        pullRequest({ number: 1, url: `https://github.com/acme/widgets/pull/1?token=${MARKER}` }),
+        pullRequest({ number: 2 })
+      ])
+    )
+    expect(kept).not.toBe(null)
+    expect(kept).not.toContain(MARKER)
+    expect(attentionItems([kept ?? ''], account)).toBe(null)
+  })
+})
+
 describe('a repository named like a credential', () => {
   const unsafe = `acme/${TOKEN}`
 
