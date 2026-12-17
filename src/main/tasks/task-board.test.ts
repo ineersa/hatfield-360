@@ -65,6 +65,27 @@ const issue = (number: number, values: object, extra: object = {}) => ({
 
 const empty = { totalCount: 0, nodes: [] }
 
+/** A list answer read by `login`, with one TODO task assigned to a managed user. */
+const managedAnswer = (login: string): string =>
+  JSON.stringify({
+    data: {
+      viewer: { login },
+      repository: {
+        nameWithOwner: 'ineersa/hatfield-360',
+        todo: {
+          totalCount: 1,
+          nodes: [
+            issue(7, status('IFSSO_todo', 'TODO'), {
+              assignees: { nodes: [{ login: 'demo_acme' }] }
+            })
+          ]
+        },
+        inProgress: empty,
+        codeReview: empty
+      }
+    }
+  })
+
 describe('parseTasks', () => {
   it('puts each issue in its stage by the field, a closed one in review included', () => {
     const answer = {
@@ -214,6 +235,15 @@ describe('parseTasks', () => {
       }
     }
     expect(parseTasks(JSON.stringify(answer), FIELD, SOURCE, 'active')).toBe(null)
+  })
+
+  it('reads a managed user’s answer, and refuses a viewer shaped like a credential', () => {
+    const read = parseTasks(managedAnswer('demo_acme'), FIELD, SOURCE, 'active')
+    expect(read?.viewer).toBe('demo_acme')
+    expect(read?.stages.TODO?.tasks.map((each) => each.assignees)).toEqual([['demo_acme']])
+    expect(
+      parseTasks(managedAnswer(`ghp_${'Zz9Yy8Xx7W'.repeat(4)}`), FIELD, SOURCE, 'active')
+    ).toBe(null)
   })
 })
 

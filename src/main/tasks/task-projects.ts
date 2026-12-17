@@ -16,7 +16,6 @@ import { featureBoundary } from '../settings/feature-context'
 import { type AddedTaskSource, repositoryId, type SourcesNow } from './task-board'
 import {
   keptField,
-  keptLogin,
   PROJECTS_UNAVAILABLE,
   restoredProjects,
   TASK_PROJECT_LIMIT,
@@ -26,6 +25,7 @@ import {
 import {
   detectWorkflowField,
   resolveWorkflowField,
+  safeLogin,
   type TaskRepositoryName,
   taskWorkflowSource
 } from './task-workflow'
@@ -45,7 +45,7 @@ export async function addedTaskSources(): Promise<Pick<SourcesNow, 'added' | 'ad
     await store.migrated()
     const gh = await findGh(homedir())
     const listed = gh === null ? [] : await signedInAccounts(gh)
-    const signedIn = Array.isArray(listed) ? listed.filter((each) => keptLogin(each.login)) : []
+    const signedIn = Array.isArray(listed) ? listed.filter((each) => safeLogin(each.login)) : []
     // An Undo never outlives its account being the signed-in one.
     const held = undoable
     if (held !== null && !signedIn.some((each) => sameAccount(each, held.account))) undoable = null
@@ -139,7 +139,7 @@ export async function checkTaskProject(
       : await resolveWorkflowField(gh, homedir(), { ...typed, field: workspaceField })
   if ('problem' in resolved) return problem(resolved.message)
   const { viewer, field } = resolved
-  if (!keptLogin(viewer) || !keptField(field.name))
+  if (!safeLogin(viewer) || !keptField(field.name))
     return problem('GitHub answered in a form this app does not know.')
   // Only an account gh confirms signed in now has its projects looked at.
   if ((await confirmedGh({ host: typed.host, login: viewer })) === null) return problem(UNCONFIRMED)
@@ -175,7 +175,7 @@ export async function addTaskProject(
   if (!isPlainObject(request)) throw new Error('Invalid task project request.')
   const { repository, field, account } = request
   const typed = typedRepository(repository)
-  if (typed === null || typeof field !== 'string' || !keptLogin(account))
+  if (typed === null || typeof field !== 'string' || !safeLogin(account))
     throw new Error('Invalid task project request.')
   if ((await confirmedGh({ host: typed.host, login: account })) === null)
     return problem(UNCONFIRMED)
@@ -205,7 +205,7 @@ function removalRequest(
   if (!isPlainObject(request)) return null
   const repository = typedRepository(request['id'])
   const login = request['account']
-  return repository === null || !keptLogin(login)
+  return repository === null || !safeLogin(login)
     ? null
     : { account: { host: repository.host, login }, repository }
 }

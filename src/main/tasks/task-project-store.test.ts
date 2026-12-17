@@ -91,6 +91,10 @@ const attentionWith = (entry: unknown, version: unknown = 1): string =>
     accounts: [{ ...ADA, ...SHAPE, pins: [{ repository: 'acme/app', field: 'Workflow' }] }, entry]
   })
 
+/** A projects file as this app writes it, holding `accounts`. */
+const savedFile = (accounts: unknown[]): string =>
+  JSON.stringify({ version: 1, legacyPins: 'imported', accounts })
+
 const names = (projects: readonly { owner: string; repo: string; origin: string }[]) =>
   projects.map((each) => `${each.owner}/${each.repo}:${each.origin}`)
 
@@ -192,6 +196,34 @@ describe('taskProjectStore', () => {
     expect(readFileSync(join(folder, TASK_PROJECTS_FILE), 'utf8')).toBe(damaged)
   })
 
+  it('refuses a projects file naming one account, or one repository of it, twice', async () => {
+    const app = { owner: 'acme', repo: 'app', field: 'Workflow', origin: 'added' }
+    for (const text of [
+      savedFile([
+        { ...ADA, projects: [app] },
+        { ...ADA, projects: [] }
+      ]),
+      savedFile([{ ...ADA, projects: [app, { ...app, repo: 'APP', origin: 'imported' }] }])
+    ]) {
+      const folder = userData(ATTENTION)
+      writeFileSync(join(folder, TASK_PROJECTS_FILE), text)
+      const store = taskProjectStore(() => folder)
+      await expect(store.projects(ADA)).rejects.toThrow(PROJECTS_UNAVAILABLE)
+      await expect(store.change(ADA, () => [])).rejects.toThrow(PROJECTS_UNAVAILABLE)
+      expect(readFileSync(join(folder, TASK_PROJECTS_FILE), 'utf8')).toBe(text)
+    }
+    // Each account once, each with its own projects, is as written.
+    const folder = userData(ATTENTION)
+    writeFileSync(
+      join(folder, TASK_PROJECTS_FILE),
+      savedFile([
+        { ...ADA, projects: [app] },
+        { ...LIN, projects: [app] }
+      ])
+    )
+    expect(names(await taskProjectStore(() => folder).projects(LIN))).toEqual(['acme/app:added'])
+  })
+
   it('refuses an empty or cut-short projects file, never importing again over it', async () => {
     for (const text of ['', '{"version":1,"legacyPins":"imported","accounts":[']) {
       const folder = userData(ATTENTION)
@@ -226,7 +258,10 @@ describe('taskProjectStore', () => {
       attentionWith({ ...LIN, ...SHAPE, pins: { repository: 'team/api', field: 'Stage' } }),
       attentionWith({ ...LIN, ...SHAPE, pins: ['team/api'] }),
       attentionWith({ ...LIN, ...SHAPE, pins: [{ repository: 'team/api', field: 7 }] }),
-      attentionWith('github.com lin')
+      attentionWith('github.com lin'),
+      // The same account again, as the GitHub view keeps it: it reads the later, pinless entry.
+      attentionWith({ ...ADA, ...SHAPE }),
+      attentionWith({ ...ADA, ...SHAPE, pins: [{ repository: 'acme/other', field: 'Workflow' }] })
     ]
     for (const text of damaged) {
       const folder = userData(text)

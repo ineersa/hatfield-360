@@ -266,6 +266,9 @@ describe('parseIssueFieldPage', () => {
     )
     expect(credential).toContain('ghp_')
     expect(parseIssueFieldPage(credential)).toBe(null)
+    // A managed user's login, as gh and the GitHub view accept it, is read as any other.
+    const managed = page([priority]).replace('"login":"ineersa"', '"login":"demo_acme"')
+    expect(parseIssueFieldPage(managed)).toMatchObject({ viewer: 'demo_acme' })
   })
 
   it('says when the account cannot see the repository’s issue fields', () => {

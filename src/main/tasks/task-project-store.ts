@@ -6,7 +6,8 @@ import type { TaskProjectOrigin } from '../../shared/task-board-api'
 import { writeFileAtomic } from '../files/atomic-write'
 import { credentialFreeText, safeRepository } from '../github/github-text'
 import { pinsOf } from '../github/incoming-sources'
-import { knownHost, knownLogin, savedAccountOf } from '../github/pull-request-attention'
+import { knownHost, savedAccountOf } from '../github/pull-request-attention'
+import { safeLogin } from './task-workflow'
 
 /** A repository added to Tasks for one account, with the workflow field its tasks are read by. */
 export type TaskProject = { owner: string; repo: string; field: string; origin: TaskProjectOrigin }
@@ -43,15 +44,13 @@ export const keptField = (field: unknown): field is string =>
   field.trim() === field &&
   credentialFreeText(field) === field
 
-/** A login kept or passed on only as a login: nothing in it shaped like a credential. */
-export const keptLogin = (login: unknown): login is string =>
-  typeof login === 'string' && knownLogin(login) && credentialFreeText(login) === login
-
 const keptAccount = (host: unknown, login: unknown): GitHubAccount | null =>
-  typeof host === 'string' && knownHost(host) && keptLogin(login) ? { host, login } : null
+  typeof host === 'string' && knownHost(host) && safeLogin(login) ? { host, login } : null
 
 const sameRepository = (a: Pick<TaskProject, 'owner' | 'repo'>, b: typeof a): boolean =>
   a.owner.toLowerCase() === b.owner.toLowerCase() && a.repo.toLowerCase() === b.repo.toLowerCase()
+
+const accountKey = ({ host, login }: GitHubAccount): string => `${host} ${login}`
 
 /** One project as saved; null when anything in it isn't as this app writes it. */
 function projectOf(value: unknown): TaskProject | null {
@@ -81,7 +80,14 @@ function savedProjects(text: string): AccountProjects[] | null {
     const account = keptAccount(entry['host'], entry['login'])
     const projects = entry['projects'].map(projectOf)
     if (account === null || projects.some((each) => each === null)) return null
-    accounts.push({ account, projects: projects.filter((each) => each !== null) })
+    const kept = projects.filter((each) => each !== null)
+    // Written once per account and repository: a second one can't be told from the first.
+    if (accounts.some((each) => accountKey(each.account) === accountKey(account))) return null
+    if (
+      kept.some((each, index) => kept.findIndex((other) => sameRepository(each, other)) !== index)
+    )
+      return null
+    accounts.push({ account, projects: kept })
   }
   return accounts
 }
@@ -120,9 +126,15 @@ function legacyProjects(text: string): AccountProjects[] | null {
   if (!isPlainObject(value) || value['version'] !== LEGACY_VERSION) return null
   if (!Array.isArray(value['accounts'])) return null
   const accounts: AccountProjects[] = []
+  const seen = new Set<string>()
   for (const entry of value['accounts']) {
     if (!isPlainObject(entry) || !pinsWellFormed(entry['pins'])) return null
     const saved = savedAccountOf(entry)
+    // Two entries the GitHub view keeps for one account: which one it uses isn't for Tasks to guess.
+    if (saved !== null) {
+      if (seen.has(accountKey(saved))) return null
+      seen.add(accountKey(saved))
+    }
     const pinned = pinsOf(entry['pins']).filter((pin) => pin.field !== null)
     // The GitHub view drops an entry not in its form, and writes its file again without it.
     if (saved === null) {
@@ -161,8 +173,6 @@ export function restoredProjects(
     return { refused: `At most ${TASK_PROJECT_LIMIT} projects can be added for one account.` }
   return [...projects, project]
 }
-
-const accountKey = ({ host, login }: GitHubAccount): string => `${host} ${login}`
 
 /** A change of one account's projects: the projects it leaves, or null to leave them as they are. */
 type ProjectChange = (projects: readonly TaskProject[]) => TaskProject[] | null

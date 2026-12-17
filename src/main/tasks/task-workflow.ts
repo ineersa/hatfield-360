@@ -10,6 +10,7 @@ import {
   type WorkflowStage
 } from '../../shared/task-board-api'
 import { credentialFreeText } from '../github/github-text'
+import { knownLogin } from '../github/pull-request-attention'
 import { GH_TIMEOUT_MS, type GhRun, runGh, SIGNED_OUT_EXIT } from '../git/review'
 
 /** The repository whose issues are a project's tasks, and the issue field that holds their stage. */
@@ -165,11 +166,9 @@ const ISSUE_FIELDS_QUERY = `query($owner:String!,$name:String!,$cursor:String){v
 
 const text = (value: unknown): value is string => typeof value === 'string'
 
-/** A GitHub login as GitHub allows them, with nothing in it shaped like a credential. */
-const LOGIN = /^[A-Za-z\d][A-Za-z\d-]{0,38}$/
-
+/** A login as the GitHub view keeps it (managed users' underscore, never a credential's shape). */
 export const safeLogin = (value: unknown): value is string =>
-  text(value) && LOGIN.test(value) && credentialFreeText(value) === value
+  text(value) && value.length <= 100 && knownLogin(value)
 
 function option(value: unknown): { id: string; name: string } | null {
   return isPlainObject(value) && text(value['id']) && text(value['name'])
