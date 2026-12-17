@@ -89,7 +89,14 @@ const ICON = 'size-4'
 export function repositoryActions(
   row: OverviewRow,
   security: RepositoryGroup | undefined,
-  { open, showRuns }: { open: (() => void) | null; showRuns: () => void }
+  {
+    open,
+    showRuns
+  }: {
+    open: (() => void) | null
+    /** Shows its Actions part: `movesFocus` when it opens the page; null when Actions shows. */
+    showRuns: { run: () => void; movesFocus: boolean } | null
+  }
 ): RepositoryAction[] {
   const url = repositoryUrl(row)
   const alerts =
@@ -109,13 +116,12 @@ export function repositoryActions(
           movesFocus: true
         },
     // Runs are read only for repositories whose default branch is: tracked, not archived.
-    row.role === 'contribution' || row.archived
+    row.role === 'contribution' || row.archived || showRuns === null
       ? null
       : {
           label: 'Show Actions runs',
           icon: <CirclePlay className={ICON} aria-hidden />,
-          run: showRuns,
-          movesFocus: true
+          ...showRuns
         },
     {
       label: 'Show in Attention',

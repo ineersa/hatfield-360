@@ -371,7 +371,7 @@ function Row({
 }): React.JSX.Element {
   const actions = repositoryActions(row, security, {
     open: () => onOpen(row.key, 'overview'),
-    showRuns: () => onOpen(row.key, 'actions')
+    showRuns: { run: () => onOpen(row.key, 'actions'), movesFocus: true }
   })
   const header = useRef<HTMLButtonElement>(null)
   const expanded = useRepositoryHealthStore((state) => state.expanded === row.key)
@@ -619,7 +619,9 @@ function RepositoryPage({
   const setSection = useRepositoryHealthStore((state) => state.setSection)
   const actions = repositoryActions(row, security, {
     open: null,
-    showRuns: () => setSection('actions')
+    // On the page only the part changes: focus goes back to the menu's button, as for any choice
+    // that moves it nowhere, and there is nothing to show while Actions already does.
+    showRuns: section === 'actions' ? null : { run: () => setSection('actions'), movesFocus: false }
   })
   const back = useRef<HTMLButtonElement>(null)
   const closeDetail = useRepositoryHealthStore((state) => state.closeDetail)
