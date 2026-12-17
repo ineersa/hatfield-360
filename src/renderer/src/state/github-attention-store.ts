@@ -235,7 +235,10 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     },
     close: () => {
       session++
+      const { scope } = get()
       set({
+        // Nothing read confirms a repository picked before: the next opening doesn't name it.
+        scope: scope.kind === 'repository' ? { kind: 'all' } : scope,
         view: null,
         refreshing: false,
         error: null,

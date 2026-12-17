@@ -218,6 +218,8 @@ describe('overviewRows', () => {
   })
 })
 
+const pick = (repository: string) => ({ kind: 'repository', repository }) as const
+
 describe('failing repositories, as the side panel counts them', () => {
   const failingChecks = checks({ state: 'failing', failing: ['lint', 'test'], verdict: 'failing' })
   // Lin contributes to Ada's tool and to widgets, failing, and has a reply on docs that passes.
@@ -229,7 +231,7 @@ describe('failing repositories, as the side panel counts them', () => {
       pullRequest('ADA/Tool', 1, failingChecks),
       pullRequest('acme/widgets', 2, failingChecks),
       pullRequest('acme/widgets', 4, failingChecks),
-      { ...pullRequest('acme/docs', 5, checks()), reason: 'response' }
+      { ...pullRequest('acme/docs', 5, checks()), reason: 'new-reply' }
     ],
     incoming: { ...attention.incoming, owned: [], ownedTotal: 0, repositories: [] }
   }
@@ -264,26 +266,33 @@ describe('failing repositories, as the side panel counts them', () => {
     ).toBe(0)
   })
 
-  it('lists failing repositories and the one picked, each once, or every one when browsing', () => {
+  it('lists failing repositories, each once, or every one when browsing, and the one picked apart', () => {
     const names = overviewRows(sources, reads, NOW).map((row) => row.key)
-    const quiet = { kind: 'repository', repository: 'github.com/ADA/quiet' } as const
-    expect(listedRepositories(names, counts, { kind: 'all' }, false)).toEqual([
-      'github.com/acme/widgets',
-      'ghe.example/ada/tool',
-      'github.com/ada/tool'
-    ])
-    // Picked while quiet, it stays listed.
-    expect(listedRepositories(names, counts, quiet, false)).toContain('github.com/ada/quiet')
-    expect(listedRepositories(names, counts, { kind: 'all' }, true)).toEqual([
-      'github.com/acme/widgets',
-      'ghe.example/ada/tool',
-      'github.com/ada/tool',
-      'github.com/acme/gears',
-      'github.com/acme/docs',
-      'github.com/ada/quiet',
-      'github.com/acme/legacy',
-      'github.com/ada/old'
-    ])
+    const failing = ['github.com/acme/widgets', 'ghe.example/ada/tool', 'github.com/ada/tool']
+    expect(listedRepositories(names, counts, { kind: 'all' }, false)).toEqual({
+      listed: failing,
+      picked: null
+    })
+    // Picked while quiet, it lists apart, named as the overview names it; never under the failures.
+    expect(listedRepositories(names, counts, pick('github.com/ADA/quiet'), false)).toEqual({
+      listed: failing,
+      picked: 'github.com/ada/quiet'
+    })
+    // Picked while failing, or while browsing, it is listed once, among the others.
+    expect(listedRepositories(names, counts, pick('github.com/ADA/TOOL'), false).picked).toBeNull()
+    // Picked where nothing shows it, as from an account gh no longer confirms: not named.
+    expect(listedRepositories(names, counts, pick('github.com/ada/gone'), false).picked).toBeNull()
+    expect(listedRepositories(names, counts, pick('github.com/ada/quiet'), true)).toEqual({
+      listed: [
+        ...failing,
+        'github.com/acme/gears',
+        'github.com/acme/docs',
+        'github.com/ada/quiet',
+        'github.com/acme/legacy',
+        'github.com/ada/old'
+      ],
+      picked: null
+    })
   })
 
   it('counts no stale, failed or unread verdict, nor one of an account gh no longer confirms', () => {

@@ -39,13 +39,16 @@ function ScopeRow({
   label,
   count,
   unit,
-  icon
+  icon,
+  title
 }: {
   scope: QueueScope
   label: string
   count: number
   unit: CountUnit
   icon: ReactNode
+  /** The full name, when the label may be cut short. */
+  title?: string
 }): React.JSX.Element {
   const current = useGitHubAttentionStore((state) => state.scope)
   const setScope = useGitHubAttentionStore((state) => state.setScope)
@@ -57,6 +60,7 @@ function ScopeRow({
         type="button"
         aria-pressed={active}
         aria-description={count > 0 ? `${count} ${unit}` : undefined}
+        title={title}
         onClick={() => {
           setScope(scope)
           dismiss?.()
@@ -183,28 +187,28 @@ export function GitHubPanel(): React.JSX.Element {
   const label = (repository: string): string =>
     // The host only tells repositories apart when there is more than one.
     multipleHosts ? repository : repository.slice(repository.indexOf('/') + 1)
-  const listed = (repositories: readonly string[]): string[] =>
-    listedRepositories(repositories, counts, scope, browsing)
   const yours = overview.filter((row) => row.role !== 'contribution').map((row) => row.key)
   // A repository the account owns or pins lists there, even where another account contributes.
   const contributing = overview
     .filter((row) => row.role === 'contribution' && !inWorkspace(row.key, yours))
     .map((row) => row.key)
   const candidates = repositoriesShown ? overview.map((row) => row.key) : queued
-  const browsable = listedRepositories(candidates, counts, scope, true).length
-  const groups = !browsing
-    ? [
-        {
-          title: repositoriesShown ? 'Failing checks' : 'Needs you',
-          repositories: listed(candidates)
-        }
-      ]
-    : repositoriesShown
-      ? [
-          { title: 'Your repositories', repositories: listed(yours) },
-          { title: 'Contributing to', repositories: listed(contributing) }
-        ]
-      : [{ title: 'Repositories', repositories: listed(queued) }]
+  const every = (repositories: readonly string[]): string[] =>
+    listedRepositories(repositories, counts, scope, true).listed
+  const { listed, picked } = listedRepositories(candidates, counts, scope, browsing)
+  const browsable = every(candidates).length
+  const groups = [
+    // Picked with nothing counted: listed apart, not under a heading that would count it.
+    { title: 'Selected', repositories: picked === null ? [] : [picked] },
+    ...(!browsing
+      ? [{ title: repositoriesShown ? 'Failing checks' : 'Needs you', repositories: listed }]
+      : repositoriesShown
+        ? [
+            { title: 'Your repositories', repositories: every(yours) },
+            { title: 'Contributing to', repositories: every(contributing) }
+          ]
+        : [{ title: 'Repositories', repositories: listed }])
+  ]
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -256,6 +260,23 @@ export function GitHubPanel(): React.JSX.Element {
             icon={<FolderGit2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />}
           />
         </ul>
+        {browsable > 0 ? (
+          <button
+            type="button"
+            aria-expanded={browsing}
+            onClick={() => setBrowsing(!browsing)}
+            className="mt-1 flex h-tree-row w-full min-w-0 items-center gap-2 rounded-component px-2 text-left type-hint hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            {browsing ? (
+              <ChevronDown className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+            ) : (
+              <ChevronRight className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+            )}
+            <span className="min-w-0 flex-1 truncate">
+              {`Browse all ${browsable} ${browsable === 1 ? 'repository' : 'repositories'}`}
+            </span>
+          </button>
+        ) : null}
         {groups.map(({ title, repositories }) =>
           repositories.length === 0 ? null : (
             <div key={title}>
@@ -266,6 +287,7 @@ export function GitHubPanel(): React.JSX.Element {
                     key={repositoryIdentity(repository)}
                     scope={{ kind: 'repository', repository }}
                     label={label(repository)}
+                    title={repository}
                     count={countOf(counts, repository)}
                     unit={unit}
                     icon={
@@ -283,24 +305,6 @@ export function GitHubPanel(): React.JSX.Element {
             </div>
           )
         )}
-        {browsable > 0 ? (
-          <button
-            type="button"
-            onClick={() => setBrowsing(!browsing)}
-            className="mt-1 flex h-tree-row w-full min-w-0 items-center gap-2 rounded-component px-2 text-left type-hint hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          >
-            {browsing ? (
-              <ChevronDown className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
-            ) : (
-              <ChevronRight className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
-            )}
-            <span className="min-w-0 flex-1 truncate">
-              {browsing
-                ? 'Show active only'
-                : `Browse all ${browsable} ${browsable === 1 ? 'repository' : 'repositories'}`}
-            </span>
-          </button>
-        ) : null}
       </nav>
       {sources.length > 0 ? (
         <div className="flex shrink-0 flex-col gap-1 border-t border-separator px-4 py-2">

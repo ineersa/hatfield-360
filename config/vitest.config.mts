@@ -5,6 +5,7 @@ const root = resolve(import.meta.dirname, '..')
 
 export default defineConfig({
   root,
+  resolve: { alias: { '@': resolve(root, 'src/renderer/src') } },
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],

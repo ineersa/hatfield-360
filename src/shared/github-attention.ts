@@ -251,23 +251,23 @@ export function scopeCount(
 
 /**
  * The repositories a side panel lists, each once however it is spelled, in the order given: those
- * with something counted and the scope picked even with nothing, or all of them when browsing.
+ * with something counted, or all of them when browsing; and the one picked when it isn't listed.
  */
 export function listedRepositories(
   repositories: readonly string[],
   counts: ReadonlyMap<string, RepositoryCount>,
   scope: QueueScope,
   browsing: boolean
-): string[] {
+): { listed: string[]; picked: string | null } {
   const seen = new Set<string>()
-  return repositories.filter((repository) => {
+  const unique = repositories.filter((repository) => {
     const identity = repositoryIdentity(repository)
     if (seen.has(identity)) return false
     seen.add(identity)
-    return (
-      browsing ||
-      countOf(counts, repository) > 0 ||
-      sameScope(scope, { kind: 'repository', repository })
-    )
+    return true
   })
+  const listed = unique.filter((repository) => browsing || countOf(counts, repository) > 0)
+  const picked =
+    unique.find((repository) => sameScope(scope, { kind: 'repository', repository })) ?? null
+  return { listed, picked: picked === null || listed.includes(picked) ? null : picked }
 }
