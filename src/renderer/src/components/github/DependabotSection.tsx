@@ -244,7 +244,12 @@ function PackageRow({
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="xs" variant="outline" onClick={() => store().setDrafting(pkg.id)}>
+            <Button
+              size="xs"
+              variant="outline"
+              data-draft-for={pkg.id}
+              onClick={() => store().setDrafting(pkg.id)}
+            >
               <NotebookPen aria-hidden />
               {draft === undefined ? 'Draft task' : 'Edit draft'}
             </Button>
@@ -423,15 +428,49 @@ function DraftForm({ id, saved }: { id: string; saved: string | undefined }): Re
   )
 }
 
+/**
+ * Where focus goes back to as a package's draft closes: its Draft button, else its row, else
+ * another row or the section's toggle when the package is gone.
+ */
+function draftOpener(section: HTMLElement | null, id: string | null): HTMLElement | undefined {
+  const all = (selector: string): HTMLElement[] => [
+    ...(section?.querySelectorAll<HTMLElement>(selector) ?? [])
+  ]
+  return (
+    all('[data-draft-for]').find((each) => each.dataset['draftFor'] === id) ??
+    all('[data-dependabot-focus]').find((each) => each.dataset['dependabotFocus'] === id) ??
+    all('[data-row-header]:not(:disabled), h2 > button:not(:disabled)')[0]
+  )
+}
+
 /** A task title drafted for a package: only a title, on this screen only, never sent anywhere. */
-function DraftDialog({ packages }: { packages: readonly PackageGroup[] }): React.JSX.Element {
+function DraftDialog({
+  packages,
+  section
+}: {
+  packages: readonly PackageGroup[]
+  section: React.RefObject<HTMLElement | null>
+}): React.JSX.Element {
   const drafting = useDependabotStore((state) => state.drafting)
   const drafts = useDependabotStore((state) => state.drafts)
   const store = useDependabotStore.getState
   const open = drafting !== null && packages.some((each) => each.id === drafting)
+  // The package drafted, still known once the dialog has closed and the store forgot it.
+  const opened = useRef<string | null>(null)
+  useEffect(() => {
+    if (drafting !== null) opened.current = drafting
+  }, [drafting])
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : store().setDrafting(null))}>
-      <DialogContent>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          // It has no trigger of its own: without this, focus is left on the page's body.
+          const target = draftOpener(section.current, opened.current)
+          if (!target?.isConnected) return
+          event.preventDefault()
+          target.focus()
+        }}
+      >
         {drafting === null ? null : (
           <DraftForm key={drafting} id={drafting} saved={drafts[drafting]} />
         )}
@@ -724,7 +763,7 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
               ) : null}
             </div>
           ) : null}
-          <DraftDialog packages={groups.flatMap((each) => each.packages)} />
+          <DraftDialog packages={groups.flatMap((each) => each.packages)} section={list} />
         </>
       ) : null}
     </section>
