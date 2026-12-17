@@ -51,6 +51,7 @@ export function ActivityBar(): React.JSX.Element {
                 <button
                   type="button"
                   aria-label={view.label}
+                  data-view={view.id}
                   aria-pressed={active}
                   aria-expanded={active ? open : undefined}
                   aria-description={

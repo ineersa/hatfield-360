@@ -18,7 +18,8 @@ export function BriefButton({ onBrief }: { onBrief: () => void }): React.JSX.Ele
   return (
     <Button ref={briefButton} size="sm" variant="outline" disabled={busy} onClick={onBrief}>
       <ScrollText aria-hidden />
-      Brief me
+      {/* Its icon alone where the Attention header is narrow; the name stays. */}
+      <span className="sr-only @lg:not-sr-only">Brief me</span>
     </Button>
   )
 }
