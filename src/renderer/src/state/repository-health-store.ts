@@ -1,6 +1,10 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import { BROWSE_DEFAULTS, type RepositoryBrowse } from '../../../shared/repository-browser'
+import {
+  BROWSE_DEFAULTS,
+  changeBrowse,
+  type RepositoryBrowse
+} from '../../../shared/repository-browser'
 import type { RepositoryHealthView } from '../../../shared/repository-health-api'
 import { overviewReads } from '../../../shared/repository-overview'
 import { useDependabotStore } from './dependabot-store'
@@ -71,8 +75,9 @@ const FAILED = 'The repositories couldn’t be read.'
 /** Leaving Repositories forgets the search, the page open and where to return to. */
 const forgotten = (
   browse: RepositoryBrowse
-): Pick<RepositoryHealthState, 'browse' | 'detail' | 'returnTo'> => ({
+): Pick<RepositoryHealthState, 'browse' | 'detail' | 'returnTo' | 'expanded'> => ({
   browse: { ...browse, query: '' },
+  expanded: null,
   detail: null,
   returnTo: null
 })
@@ -87,7 +92,10 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
       applied = id
       const signature =
         view.status === 'ready'
-          ? view.sources.map(({ account }) => `${account.host} ${account.login}`).join(',')
+          ? view.sources
+              .map(({ account }) => `${account.host} ${account.login}`)
+              .toSorted()
+              .join(',')
           : view.status
       // The search and an open page were for accounts gh no longer confirms: neither outlives them.
       const changed = accounts !== null && accounts !== signature
@@ -95,7 +103,7 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
       set({
         view,
         error: null,
-        ...(changed ? { browse: { ...get().browse, query: '' }, detail: null, returnTo: null } : {})
+        ...(changed ? forgotten(get().browse) : {})
       })
       // The queue shows nothing gh no longer confirms either, whichever destination shows next.
       useGitHubAttentionStore.getState().reconcile(view)
@@ -163,7 +171,7 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
     tab: 'health',
     detail: null,
     returnTo: null,
-    setBrowse: (change) => set({ browse: { ...get().browse, ...change } }),
+    setBrowse: (change) => set({ browse: changeBrowse(get().browse, change) }),
     clearBrowse: () => set({ browse: { ...BROWSE_DEFAULTS, sort: get().browse.sort } }),
     setTab: (tab) => set({ tab }),
     openDetail: (key, scrollTop) =>

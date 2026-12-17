@@ -4,12 +4,14 @@ import {
   BROWSE_DEFAULTS,
   browseNarrowed,
   browseRows,
+  changeBrowse,
+  coverageGaps,
   type RepositoryBrowse,
   repositoryUrl,
   rowOf
 } from './repository-browser'
 import type { HealthEntry, HeadChecksState, RepositoryHealthSource } from './repository-health-api'
-import { inOverviewScope, overviewRows } from './repository-overview'
+import { failingRows, inOverviewScope, overviewRows } from './repository-overview'
 
 const NOW = Date.parse('2026-12-13T12:00:00Z')
 const ADA = { host: 'github.com', login: 'ada' }
@@ -141,14 +143,19 @@ describe('browseRows', () => {
       'ada/fork',
       'ada/old'
     ])
-    expect(names({ health: 'passing' })).toEqual(['acme/tool', 'ada/fork'])
+    // The fork's pass was read too long ago: it shows, marked, but isn't a pass.
+    expect(names({ health: 'passing' })).toEqual(['acme/tool'])
     expect(names({ health: 'no-checks' })).toEqual(['acme/docs', 'ada/bare'])
   })
 
   it('finds a repository by owner/repo or a fragment, ignoring case, identical short names apart', () => {
     expect(names({ query: '  TOOL ' })).toEqual(['ada/Tool', 'acme/tool'])
     expect(names({ query: 'Ada/tool' })).toEqual(['ada/Tool'])
-    expect(names({ query: 'github.com/acme/' })).toEqual(['acme/docs', 'acme/tool'])
+    // The host only when typed first with a slash: never a fragment of it.
+    expect(names({ query: 'GitHub.com/acme/' })).toEqual(['acme/docs', 'acme/tool'])
+    expect(names({ query: 'github.com/ADA/t' })).toEqual(['ada/Tool'])
+    expect(names({ query: 'example.com/acme/' })).toEqual([])
+    expect(names({ query: 'hub' })).toEqual([])
     expect(names({ query: 'nothing-like-it' })).toEqual([])
   })
 
@@ -158,7 +165,7 @@ describe('browseRows', () => {
     // Never read, and read too long ago, are not confirmed; archived isn't judged at all.
     expect(names({ health: 'unconfirmed' })).toEqual(['ada/new', 'ada/fork'])
     expect(names({ role: 'fork' })).toEqual(['ada/fork'])
-    expect(names({ role: 'pinned' })).toEqual(['acme/tool'])
+    expect(names({ role: 'other-tracked' })).toEqual(['acme/tool'])
     expect(names({ role: 'contribution' })).toEqual(['acme/docs'])
     expect(names({ hideNoChecks: true, role: 'owned' })).toEqual([
       'ada/Tool',
@@ -167,6 +174,71 @@ describe('browseRows', () => {
       'ada/fork',
       'ada/old'
     ])
+  })
+
+  it('counts only confirmed verdicts: stale and failed reads are Not confirmed, as the panel counts', () => {
+    const later = NOW + 10 * 60_000
+    const failed = (repository: string, state: HeadChecksState): HealthEntry => ({
+      ...entry(repository, state, '2026-12-12T08:00:00Z', new Date(later).toISOString()),
+      problem: 'GitHub could not be reached.'
+    })
+    // Ten minutes on, every read is stale; the running and no-checks reads failed outright. Two
+    // of Ada's three open pull requests were read: the failing contribution still counts.
+    const stale = overviewRows(
+      [
+        {
+          ...attention,
+          syncedAt: new Date(later - 60_000).toISOString(),
+          total: 3,
+          items: [
+            {
+              ...pullRequest('acme/docs', 4, '2026-12-13T10:00:00Z'),
+              checks: {
+                state: 'failing',
+                failing: ['lint'],
+                total: 1,
+                partial: false,
+                verdict: 'failing'
+              }
+            },
+            pullRequest('acme/wiki', 5, '2026-12-13T09:00:00Z')
+          ]
+        }
+      ],
+      [
+        {
+          ...health,
+          entries: [
+            ...health.entries.filter(
+              (each) => each.repository !== 'ada/busy' && each.repository !== 'ada/bare'
+            ),
+            failed('ada/busy', 'running'),
+            failed('ada/bare', 'none')
+          ]
+        }
+      ],
+      later
+    )
+    const shown = (browse: Partial<RepositoryBrowse>): string[] =>
+      browseRows(stale, { ...BROWSE_DEFAULTS, ...browse }).map((row) => row.repository)
+    expect(shown({ health: 'failing' })).toEqual(['acme/docs'])
+    expect(shown({ health: 'failing' })).toEqual(failingRows(stale).map((row) => row.repository))
+    expect(shown({ health: 'running' })).toEqual([])
+    expect(shown({ health: 'passing' })).toEqual([])
+    expect(shown({ health: 'no-checks' })).toEqual([])
+    expect(shown({ health: 'unconfirmed' })).toEqual([
+      'ada/Tool',
+      'ada/busy',
+      'ada/new',
+      'acme/wiki',
+      'ada/bare',
+      'acme/tool',
+      'ada/fork'
+    ])
+    // No checks from a failed read, or from a partial read of pull requests, may have checks:
+    // hiding the confirmed ones keeps them.
+    expect(shown({ hideNoChecks: true })).toEqual(shown({}))
+    expect(shown({})).toEqual(expect.arrayContaining(['ada/bare', 'acme/wiki']))
   })
 
   it('sorts by name or by latest activity, stable on ties, rows with none last', () => {
@@ -205,6 +277,25 @@ describe('browseRows', () => {
     expect(rowOf(scoped, null)).toBeNull()
   })
 
+  it('never shows only No checks while hiding them', () => {
+    const hiding = changeBrowse(BROWSE_DEFAULTS, { hideNoChecks: true })
+    expect(changeBrowse(hiding, { health: 'no-checks' })).toMatchObject({
+      health: 'no-checks',
+      hideNoChecks: false
+    })
+    const only = changeBrowse(BROWSE_DEFAULTS, { health: 'no-checks' })
+    expect(changeBrowse(only, { hideNoChecks: true })).toMatchObject({
+      health: 'any',
+      hideNoChecks: true
+    })
+    expect(changeBrowse(hiding, { health: 'failing', query: 'x' })).toEqual({
+      ...BROWSE_DEFAULTS,
+      health: 'failing',
+      hideNoChecks: true,
+      query: 'x'
+    })
+  })
+
   it('says when anything narrows the table; the order alone doesn’t', () => {
     expect(browseNarrowed(BROWSE_DEFAULTS)).toBe(false)
     expect(browseNarrowed({ ...BROWSE_DEFAULTS, sort: 'name', query: '  ' })).toBe(false)
@@ -231,5 +322,55 @@ describe('repositoryUrl', () => {
       ['localhost', 'ada/tool']
     ] as const)
       expect(repositoryUrl({ account: { host, login: 'ada' }, repository })).toBeNull()
+  })
+})
+
+describe('coverageGaps', () => {
+  it('has none when every listing and read is there', () => {
+    expect(coverageGaps([attention], [], [health])).toEqual([])
+  })
+
+  it('names each gap: unread and failed listings and reads, caps, partial reads, failed repositories', () => {
+    const lin = { host: 'github.com', login: 'lin' }
+    const gaps = coverageGaps(
+      [
+        {
+          ...attention,
+          syncedAt: null,
+          problem: { kind: 'offline' },
+          total: 3,
+          incoming: { ...attention.incoming, syncedAt: null, ownedTotal: 9 }
+        }
+      ],
+      [lin],
+      [
+        {
+          ...health,
+          unread: 2,
+          // A repository's own read failed though the account's latest refresh didn't.
+          entries: [{ ...entry('ada/Tool', 'failing', '2026-12-12T08:00:00Z'), problem: 'x' }]
+        }
+      ]
+    )
+    expect(gaps.map((gap) => `${gap.account.login} ${gap.kind}`)).toEqual([
+      'lin account-not-read',
+      'ada listing-not-read',
+      'ada owned-capped',
+      'ada pull-requests-not-read',
+      'ada pull-requests-failed',
+      'ada pull-requests-partial',
+      'ada branches-not-read',
+      'ada repositories-failed'
+    ])
+    expect(gaps).toContainEqual({ account: ADA, kind: 'owned-capped', listed: 6, total: 9 })
+    expect(gaps).toContainEqual({ account: ADA, kind: 'pull-requests-partial', read: 1, total: 3 })
+    expect(gaps).toContainEqual({ account: ADA, kind: 'repositories-failed', count: 1 })
+    expect(
+      coverageGaps(
+        [{ ...attention, incoming: { ...attention.incoming, problem: { kind: 'rate-limited' } } }],
+        [],
+        [{ ...health, problem: { kind: 'rate-limited' } }]
+      ).map((gap) => gap.kind)
+    ).toEqual(['listing-failed', 'branches-failed'])
   })
 })

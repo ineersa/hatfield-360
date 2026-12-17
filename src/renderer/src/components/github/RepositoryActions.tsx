@@ -1,5 +1,5 @@
 import { ExternalLink, Inbox, MoreHorizontal, PanelTop, ShieldAlert } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useRef } from 'react'
 import { useAfterMenu } from '@/components/tree/use-after-menu'
 import { Button } from '@/components/ui/button'
 import {
@@ -34,7 +34,10 @@ export type RepositoryAction = {
 export const openLink = (url: string): void =>
   void window.desktop.openWebLink(url).catch(() => console.error('Opening the link failed.'))
 
-/** Shows the repository's alerts on Attention, under Security, scoped to it and opened. */
+/**
+ * Shows the repository's alerts on Attention, under Security, scoped to it and opened, focused;
+ * with only snoozed ones, Security's list is focused, its snoozed packages listed below.
+ */
 export function showAlerts(row: OverviewRow, group: RepositoryGroup): void {
   const attention = useGitHubAttentionStore.getState()
   attention.setScope({ kind: 'repository', repository: row.key })
@@ -42,13 +45,19 @@ export function showAlerts(row: OverviewRow, group: RepositoryGroup): void {
   attention.setSecurity()
   useDependabotStore.getState().showRepository(group.key.toLowerCase())
   attention.setDestination('attention')
+  if (group.packages.length === 0) useGitHubAttentionStore.setState({ focus: { key: null } })
 }
 
-/** Attention scoped to the repository, with its own filter and search as they were. */
+/**
+ * Attention's queue scoped to the repository, never Security: its own filter and search as they
+ * were, Security's search emptied as on leaving it, and focus on the queue once it shows.
+ */
 function showInAttention(row: OverviewRow): void {
   const attention = useGitHubAttentionStore.getState()
   attention.setScope({ kind: 'repository', repository: row.key })
+  attention.setFilter(attention.filter)
   attention.setDestination('attention')
+  useGitHubAttentionStore.setState({ focus: { key: null } })
 }
 
 const ICON = 'size-4'
@@ -68,7 +77,7 @@ export function repositoryActions(
     row.role !== 'contribution' &&
     !row.archived &&
     security !== undefined &&
-    security.packages.length > 0
+    (security.packages.length > 0 || security.snoozedPackages.length > 0)
       ? security
       : null
   return [
@@ -136,19 +145,40 @@ export function RepositoryActionsButton({
   )
 }
 
-/** Right-click, or the context menu key, on a row: its actions instead of the text menu. */
+/**
+ * Right-click, or the context menu key, on a row: its actions instead of the text menu. Closed
+ * without one that moves focus (Escape, a click outside, Open on GitHub), focus goes back to the
+ * row, unless it is already somewhere else.
+ */
 export function RepositoryContextMenu({
   actions,
+  focusRow,
   children
 }: {
   actions: readonly RepositoryAction[]
+  focusRow: () => void
   children: ReactNode
 }): React.JSX.Element {
   const afterMenu = useAfterMenu()
+  const content = useRef<HTMLDivElement>(null)
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      <ContextMenuContent onCloseAutoFocus={afterMenu.onCloseAutoFocus}>
+      <ContextMenuContent
+        ref={content}
+        onCloseAutoFocus={(event) => {
+          afterMenu.onCloseAutoFocus(event)
+          if (event.defaultPrevented) return
+          event.preventDefault()
+          const active = document.activeElement
+          if (
+            active === null ||
+            active === document.body ||
+            (content.current?.contains(active) ?? false)
+          )
+            focusRow()
+        }}
+      >
         {actions.map((action) => (
           <ContextMenuItem
             key={action.label}
