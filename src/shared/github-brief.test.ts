@@ -135,6 +135,10 @@ describe('briefEntries', () => {
     expect(keys(sources, { repository: 'github.com/acme/other' })).toEqual([
       'github.com/acme/other#3'
     ])
+    // A repository scope picked as another view spells the name: GitHub names ignore case.
+    expect(keys(sources, { repository: 'github.com/Acme/Other' })).toEqual([
+      'github.com/acme/other#3'
+    ])
     expect(keys(sources, { filter: 'issues' })).toEqual(['github.com/acme/widgets#4'])
     expect(keys(sources, { filter: 'pull-requests' })).not.toContain('github.com/acme/widgets#4')
   })

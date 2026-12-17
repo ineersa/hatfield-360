@@ -14,9 +14,11 @@ import { refreshWithAlerts } from '@/state/dependabot-store'
 import { useRepositoryHealthStore } from '@/state/repository-health-store'
 import { ManageSourcesDialog } from './ManageSourcesDialog'
 import {
+  countOf,
   inWorkspace,
   needsYouByRepository,
-  type QueueScope
+  type QueueScope,
+  sameScope
 } from '../../../../shared/github-attention'
 import {
   failingRows,
@@ -24,10 +26,6 @@ import {
   overviewAccounts,
   overviewRows
 } from '../../../../shared/repository-overview'
-
-const sameScope = (a: QueueScope, b: QueueScope): boolean =>
-  a.kind === b.kind &&
-  (a.kind !== 'repository' || (b.kind === 'repository' && a.repository === b.repository))
 
 function ScopeRow({
   scope,
@@ -226,7 +224,7 @@ export function GitHubPanel(): React.JSX.Element {
                     key={row.key}
                     scope={{ kind: 'repository', repository: row.key }}
                     label={label(row.key)}
-                    count={counts.get(row.key) ?? 0}
+                    count={countOf(counts, row.key)}
                     icon={
                       <span
                         aria-hidden

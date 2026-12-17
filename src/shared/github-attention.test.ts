@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   attentionStale,
   compareAttention,
+  countOf,
   needsYouByRepository,
   queueGroups,
+  sameScope,
   setAside,
   snoozeUntil
 } from './github-attention'
@@ -213,6 +215,75 @@ describe('incoming issues in the queue', () => {
     expect(Object.values(issues).flatMap(numbers)).toEqual([20, 23, 21, 22])
     const pullRequests = queueGroups(sources, { kind: 'all' }, 'pull-requests', '', [], NOW)
     expect(Object.values(pullRequests).flatMap(numbers)).toEqual([1])
+  })
+})
+
+const pullRequestIn = (host: string, repository: string, number: number): PullRequestItem =>
+  item(number, { host, repository, key: `${host}/${repository}#${number}` })
+const repositoryScope = (repository: string) => ({ kind: 'repository', repository }) as const
+
+describe('repository scopes, however a name is cased', () => {
+  const ada = source([
+    pullRequestIn('github.com', 'Acme/Widget', 1),
+    pullRequestIn('ghe.example', 'acme/widget', 2)
+  ])
+  const lin: AttentionSource = {
+    ...source([
+      pullRequestIn('github.com', 'acme/widget', 3),
+      pullRequestIn('github.com', 'acme/widget-2', 4)
+    ]),
+    account: { host: 'github.com', login: 'lin' }
+  }
+  const sources = [ada, lin]
+  const shown = (repository: string) =>
+    Object.values(queueGroups(sources, { kind: 'repository', repository }, 'all', '', [], NOW))
+      .flat()
+      .map((entry) => `${entry.account.login} ${entry.item.key}`)
+
+  it('shows one repository whichever way its scope spells it, each item with its own account, never another host or name', () => {
+    const widget = ['ada github.com/Acme/Widget#1', 'lin github.com/acme/widget#3']
+    expect(shown('github.com/acme/widget')).toEqual(widget)
+    expect(shown('github.com/Acme/Widget')).toEqual(widget)
+    expect(shown('github.com/ACME/WIDGET')).toEqual(widget)
+    expect(shown('ghe.example/Acme/Widget')).toEqual(['ada ghe.example/acme/widget#2'])
+    expect(shown('github.com/acme/widget-2')).toEqual(['lin github.com/acme/widget-2#4'])
+    expect(shown('github.com/acme/widge')).toEqual([])
+  })
+
+  it('counts a repository once, named as its first item spells it, apart from the same name on another host', () => {
+    const counts = needsYouByRepository(sources, NOW)
+    expect([...counts]).toEqual([
+      ['github.com/Acme/Widget', 2],
+      ['ghe.example/acme/widget', 1],
+      ['github.com/acme/widget-2', 1]
+    ])
+    expect(countOf(counts, 'github.com/acme/WIDGET')).toBe(2)
+    expect(countOf(counts, 'GHE.example/Acme/Widget')).toBe(1)
+    expect(countOf(counts, 'github.com/acme/gears')).toBe(0)
+  })
+
+  it('selects the same repository scope whichever way it is spelled, never another host or kind', () => {
+    expect(
+      sameScope(
+        repositoryScope('github.com/Acme/Widget'),
+        repositoryScope('github.com/acme/widget')
+      )
+    ).toBe(true)
+    expect(
+      sameScope(
+        repositoryScope('github.com/acme/widget'),
+        repositoryScope('ghe.example/acme/widget')
+      )
+    ).toBe(false)
+    expect(
+      sameScope(
+        repositoryScope('github.com/acme/widget'),
+        repositoryScope('github.com/acme/widget-2')
+      )
+    ).toBe(false)
+    expect(sameScope({ kind: 'workspace' }, { kind: 'workspace' })).toBe(true)
+    expect(sameScope({ kind: 'all' }, { kind: 'workspace' })).toBe(false)
+    expect(sameScope({ kind: 'all' }, repositoryScope('github.com/acme/widget'))).toBe(false)
   })
 })
 

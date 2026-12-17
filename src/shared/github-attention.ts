@@ -112,8 +112,14 @@ function inScope(
 ): boolean {
   if (scope.kind === 'all') return true
   if (scope.kind === 'workspace') return inWorkspace(repositoryOf(item), workspaceRepositories)
-  return repositoryOf(item) === scope.repository
+  return inWorkspace(repositoryOf(item), [scope.repository])
 }
+
+/** Whether two scopes are the same: a repository however its name is cased. */
+export const sameScope = (a: QueueScope, b: QueueScope): boolean =>
+  a.kind === b.kind &&
+  (a.kind !== 'repository' ||
+    (b.kind === 'repository' && inWorkspace(a.repository, [b.repository])))
 
 /** Matches the title, the repository, `#number` or `repo#number`, ignoring case. */
 function matchesQuery(item: AttentionItem, query: string): boolean {
@@ -182,7 +188,10 @@ export const attentionStale = (sources: readonly AttentionSource[], now: number)
     [source.syncedAt, source.incoming.syncedAt].some((syncedAt) => staleRead(syncedAt, now))
   )
 
-/** How many items need the user, by `host/owner/repo`: what the side panel counts. */
+/**
+ * How many items need the user, by `host/owner/repo`: what the side panel counts. A repository
+ * whose items spell its name in different cases is one, named as its first item spells it.
+ */
 export function needsYouByRepository(
   sources: readonly AttentionSource[],
   now: number
@@ -190,7 +199,9 @@ export function needsYouByRepository(
   const counts = new Map<string, number>()
   for (const source of sources)
     for (const item of source.items) {
-      const repository = repositoryOf(item)
+      const repository =
+        [...counts.keys()].find((key) => inWorkspace(key, [repositoryOf(item)])) ??
+        repositoryOf(item)
       const needed =
         attentionGroup(item, now) === 'needs-you' &&
         counted(item) &&
@@ -201,3 +212,7 @@ export function needsYouByRepository(
     }
   return counts
 }
+
+/** The count of `host/owner/repo` in counts by repository, however either spells its name. */
+export const countOf = (counts: ReadonlyMap<string, number>, repository: string): number =>
+  [...counts].find(([key]) => inWorkspace(key, [repository]))?.[1] ?? 0
