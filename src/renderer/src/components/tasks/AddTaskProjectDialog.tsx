@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -41,11 +41,47 @@ function PreviewText({ preview }: { preview: TaskProjectPreview }): React.JSX.El
  */
 export function AddTaskProjectDialog({
   open,
-  onOpenChange
+  onOpenChange,
+  returnFocus
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Focuses what opened it as the user closes it: it has no trigger of its own to go back to. */
+  returnFocus: () => void
 }): React.JSX.Element {
+  // Closed by the user (Escape, Cancel, the close button or an add), not by the board it was
+  // opened beside going away: only then does focus go back.
+  const closing = useRef(false)
+  const close = (): void => {
+    closing.current = true
+    onOpenChange(false)
+  }
+  return (
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+      <DialogContent
+        className="sm:max-w-lg"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          if (!closing.current) return
+          closing.current = false
+          returnFocus()
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>Add project</DialogTitle>
+          <DialogDescription>
+            A project shows its repository’s workflow tasks in Tasks, on this machine only. GitHub
+            tracking, alerts and every project’s settings stay as they are.
+          </DialogDescription>
+        </DialogHeader>
+        {/* Its name, check and preview go with the dialog: none is kept for the next opening. */}
+        {open ? <AddProjectForm onDone={close} /> : null}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function AddProjectForm({ onDone }: { onDone: () => void }): React.JSX.Element {
   const checkProject = useTaskBoardStore((state) => state.checkProject)
   const addProject = useTaskBoardStore((state) => state.addProject)
   const [repository, setRepository] = useState('')
@@ -54,17 +90,13 @@ export function AddTaskProjectDialog({
   const [busy, setBusy] = useState(false)
   // Each check or add answers only while the name it was asked for is still the one typed.
   const asked = useRef(0)
-  const reset = (): void => {
-    asked.current++
-    setRepository('')
-    setPreview(null)
-    setMessage(null)
-    setBusy(false)
-  }
-  const change = (next: boolean): void => {
-    if (!next) reset()
-    onOpenChange(next)
-  }
+  // An answer arriving once the form is gone changes nothing.
+  useEffect(
+    () => () => {
+      asked.current++
+    },
+    []
+  )
   const check = async (): Promise<void> => {
     const request = ++asked.current
     setBusy(true)
@@ -85,8 +117,7 @@ export function AddTaskProjectDialog({
     })
     if (asked.current !== request) return
     if (result.status === 'done') {
-      reset()
-      onOpenChange(false)
+      onDone()
       return
     }
     setBusy(false)
@@ -94,62 +125,51 @@ export function AddTaskProjectDialog({
     setMessage(result.message)
   }
   return (
-    <Dialog open={open} onOpenChange={change}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Add project</DialogTitle>
-          <DialogDescription>
-            A project shows its repository’s workflow tasks in Tasks, on this machine only. GitHub
-            tracking, alerts and every project’s settings stay as they are.
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (busy) return
-            if (preview === null) void check()
-            else void add(preview)
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (busy) return
+        if (preview === null) void check()
+        else void add(preview)
+      }}
+    >
+      <label className="type-body flex flex-col gap-1">
+        Repository
+        <Input
+          value={repository}
+          placeholder="owner/repo"
+          autoComplete="off"
+          spellCheck={false}
+          aria-describedby="task-project-hint"
+          onChange={(event) => {
+            setRepository(event.target.value)
+            setPreview(null)
+            setMessage(null)
+            setBusy(false)
+            asked.current++
           }}
-        >
-          <label className="type-body flex flex-col gap-1">
-            Repository
-            <Input
-              value={repository}
-              placeholder="owner/repo"
-              autoComplete="off"
-              spellCheck={false}
-              aria-describedby="task-project-hint"
-              onChange={(event) => {
-                setRepository(event.target.value)
-                setPreview(null)
-                setMessage(null)
-                setBusy(false)
-                asked.current++
-              }}
-            />
-          </label>
-          <p id="task-project-hint" className="type-hint">
-            owner/repo, or host/owner/repo on a ghe.com tenant. The workflow field is found
-            automatically.
-          </p>
-          {preview === null ? null : <PreviewText preview={preview} />}
-          {message === null ? null : (
-            <p role="alert" className="type-hint text-warning">
-              {message}
-            </p>
-          )}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => change(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || repository.trim() === ''}>
-              {busy ? <Spinner /> : null}
-              {preview === null ? 'Check repository' : 'Add project'}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        />
+      </label>
+      <p id="task-project-hint" className="type-hint">
+        owner/repo, or host/owner/repo on a ghe.com tenant. The workflow field is found
+        automatically.
+      </p>
+      {preview === null ? null : <PreviewText preview={preview} />}
+      {message === null ? null : (
+        <p role="alert" className="type-hint text-warning">
+          {message}
+        </p>
+      )}
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={busy || repository.trim() === ''}>
+          {busy ? <Spinner /> : null}
+          {preview === null ? 'Check repository' : 'Add project'}
+        </Button>
+      </DialogFooter>
+    </form>
   )
 }

@@ -446,8 +446,18 @@ test('Tasks imports pins with a workflow field once as its own projects, and cha
       )
       await expect(dialog.getByRole('button', { name: 'Add project' })).toHaveCount(0)
       await saveScreenshot(page, 'tasks-add-project-no-gh')
+      // Closed, focus goes back to Add project, and nothing typed or answered is kept for the next.
+      const addButton = panel.getByRole('button', { name: 'Add project' })
       await dialog.getByRole('button', { name: 'Cancel' }).click()
       await expect(dialog).toHaveCount(0)
+      await expect(addButton).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(repository).toBeFocused()
+      await expect(repository).toHaveValue('')
+      await expect(dialog.getByRole('alert')).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await expect(addButton).toBeFocused()
       expect(await saved()).toEqual(withProject)
 
       // With no account confirmed, nothing is removed, and the answer never tells whether the

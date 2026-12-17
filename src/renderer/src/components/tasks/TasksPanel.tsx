@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Boxes,
   Cloud,
@@ -238,6 +238,8 @@ export function TasksPanel(): React.JSX.Element {
   const opening = useTaskBoardStore((state) => `${state.key ?? ''} ${state.opening}`)
   const [addingFor, setAddingFor] = useState<string | null>(null)
   const adding = verified && addingFor === opening
+  const addButton = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
   const countIn = (kind: TaskScope): number | null =>
     verified
       ? repositories
@@ -251,7 +253,7 @@ export function TasksPanel(): React.JSX.Element {
         <h2 className="type-panel-title flex-1 truncate">Tasks</h2>
         <HidePanelButton view="tasks" />
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-2">
+      <div ref={panel} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-2">
         <div role="group" aria-labelledby="tasks-scope" className="flex flex-col gap-0.5">
           <h3 id="tasks-scope" className="type-group-label px-2 pb-1">
             Scope
@@ -295,6 +297,7 @@ export function TasksPanel(): React.JSX.Element {
             <p className="type-hint px-2 text-warning">{projectsProblem}</p>
           )}
           <Button
+            ref={addButton}
             variant="ghost"
             size="xs"
             className="justify-start text-muted-foreground"
@@ -353,14 +356,21 @@ export function TasksPanel(): React.JSX.Element {
         <Lock className="size-3.5" aria-hidden />
         Read-only workflow · projects are local
       </p>
-      {adding ? (
-        <AddTaskProjectDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setAddingFor(null)
-          }}
-        />
-      ) : null}
+      <AddTaskProjectDialog
+        open={adding}
+        onOpenChange={(open) => {
+          if (!open) setAddingFor(null)
+        }}
+        returnFocus={() => {
+          // Back to Add project, or, while a read disables it, the scope shown; never out of this
+          // panel once it has gone.
+          const target = [
+            addButton.current,
+            panel.current?.querySelector<HTMLElement>('button[aria-pressed="true"]')
+          ].find((each) => each?.isConnected === true && !each.matches(':disabled'))
+          target?.focus()
+        }}
+      />
     </>
   )
 }
