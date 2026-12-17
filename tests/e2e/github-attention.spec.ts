@@ -163,7 +163,7 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         const createdByMe = issues.getByRole('button', { name: 'Created by me' })
         await expect(incoming).toHaveAttribute('aria-pressed', 'true')
         await expect(issues).toHaveAccessibleDescription(
-          /^Opened by others in repositories you own or pin/
+          /^Opened by others in repositories you track/
         )
         await createdByMe.click()
         await expect(createdByMe).toHaveAttribute('aria-pressed', 'true')
@@ -208,10 +208,11 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await expect(incoming).toHaveAttribute('aria-pressed', 'true')
         await expect(queueSearch).toHaveValue('queue words')
 
-        // Sources are per account: with none signed in there is nothing to manage.
+        // There are no pins: what is tracked is managed in the main area.
         await expect(
-          sidePanel(page, 'GitHub').getByRole('button', { name: 'Manage sources…' })
-        ).toHaveCount(0)
+          sidePanel(page, 'GitHub').getByRole('button', { name: 'Manage repositories' })
+        ).toBeVisible()
+        await expect(page.getByRole('button', { name: /Pin|Manage sources/ })).toHaveCount(0)
         await saveScreenshot(page, 'github-attention-no-gh')
 
         // Repositories is the view's other destination: same scope, Attention's filter kept.
@@ -320,6 +321,127 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         }
       }
     })
+  } finally {
+    await cleanBin()
+    await cleanHome()
+    await cleanUserData()
+  }
+})
+
+test('Manage repositories opens in the main area over the destination and scope, Back and Escape return to them, and tracking without gh changes nothing', async () => {
+  const [userData, cleanUserData] = await makeTempDir('user-data')
+  const [home, cleanHome] = await makeTempDir('home')
+  // git, sh and the login shell, nothing else: no gh, so nothing is read or tracked.
+  const [bin, cleanBin] = await makeTempDir('bin')
+  for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  // The GitHub view's file as an earlier version left it: pins, one with a workflow field.
+  const legacy = `${JSON.stringify({
+    version: 1,
+    accounts: [
+      {
+        host: 'github.com',
+        login: 'ada',
+        syncedAt: null,
+        pages: [],
+        triage: {},
+        pins: [
+          { repository: 'acme/widgets', field: 'Workflow' },
+          { repository: 'acme/gears', field: null }
+        ]
+      }
+    ]
+  })}\n`
+  await writeFile(join(userData, 'github-attention.json'), legacy)
+  try {
+    await withApp(
+      async (app, page) => {
+        const github = viewButton(page, 'GitHub')
+        const panel = sidePanel(page, 'GitHub')
+        const main = page.getByRole('main', { name: 'GitHub' })
+        const manage = panel.getByRole('button', { name: 'Manage repositories' })
+        const destinations = panel.getByRole('list', { name: 'GitHub destinations' })
+        const heading = main.getByRole('heading', { name: 'Manage repositories', level: 1 })
+
+        await github.click()
+        await panel.getByRole('button', { name: 'Current workspace' }).click()
+        await destinations.getByRole('button', { name: 'Repositories' }).click()
+        await expect(main.getByRole('heading', { name: 'Repositories', level: 1 })).toBeVisible()
+
+        // Opened with the keyboard, it takes the main area; no destination shows as chosen.
+        await manage.focus()
+        await page.keyboard.press('Enter')
+        await expect(heading).toBeVisible()
+        await expect(manage).toHaveAttribute('aria-pressed', 'true')
+        await expect(destinations.getByRole('button', { name: 'Repositories' })).toHaveAttribute(
+          'aria-pressed',
+          'false'
+        )
+        await expect(main).toContainText('nothing can be tracked')
+        await saveScreenshot(page, 'github-manage-repositories-no-gh')
+
+        // Back shows the destination and scope it was opened over, and focuses what opened it.
+        await main.getByRole('button', { name: 'Back' }).click()
+        await expect(main.getByRole('heading', { name: 'Repositories', level: 1 })).toBeVisible()
+        await expect(manage).toBeFocused()
+        await expect(panel.getByRole('button', { name: 'Current workspace' })).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        )
+        // Escape in the view goes Back too.
+        await manage.click()
+        await expect(heading).toBeVisible()
+        await main.getByRole('button', { name: 'Back' }).focus()
+        await page.keyboard.press('Escape')
+        await expect(main.getByRole('heading', { name: 'Repositories', level: 1 })).toBeVisible()
+        await expect(manage).toBeFocused()
+        // Choosing a destination leaves it as well.
+        await manage.click()
+        await destinations.getByRole('button', { name: 'Attention' }).click()
+        await expect(main.getByRole('heading', { name: 'Attention', level: 1 })).toBeVisible()
+        await expect(manage).toHaveAttribute('aria-pressed', 'false')
+
+        // Main trusts nothing it is sent: an account gh doesn't confirm changes nothing, a name
+        // it doesn't track is refused in fixed words, and a malformed request is rejected.
+        expect(
+          await page.evaluate<unknown>(
+            "window.desktop.changeTracking({ account: { host: 'github.com', login: 'ada' }, repository: 'acme/gears', change: 'stop' })"
+          )
+        ).toEqual({ status: 'unavailable' })
+        expect(
+          await page.evaluate<unknown>(
+            "window.desktop.changeTracking({ account: { host: 'github.com', login: 'ada' }, repository: 'acme/..', change: 'track' })"
+          )
+        ).toEqual({ status: 'invalid', message: 'Name the repository as owner/repo.' })
+        await expect(
+          page.evaluate<unknown>(
+            "window.desktop.changeTracking({ account: { host: 'example.com', login: 'ada' }, repository: 'acme/gears', change: 'stop' })"
+          )
+        ).rejects.toThrow('Tracking couldn’t be changed.')
+        await expect(
+          page.evaluate<unknown>(
+            "window.desktop.changeTracking({ account: { host: 'github.com', login: 'ada' }, repository: 'acme/gears', change: 'pin' })"
+          )
+        ).rejects.toThrow('Tracking couldn’t be changed.')
+
+        // Over the queue in a small window, opening it hides the panel; Back focuses the view's
+        // button, as the panel that opened it is gone.
+        await app.evaluate(({ BrowserWindow }) => {
+          const window = BrowserWindow.getAllWindows()[0]
+          if (!window) throw new Error('no window')
+          window.setContentSize(600, 400)
+        })
+        await expect(page.locator('main[aria-label="GitHub"]')).toHaveAttribute('inert')
+        await manage.click()
+        await expect(panel).toHaveCount(0)
+        await expect(heading).toBeVisible()
+        await main.getByRole('button', { name: 'Back' }).click()
+        await expect(main.getByRole('heading', { name: 'Attention', level: 1 })).toBeVisible()
+        await expect(github).toBeFocused()
+      },
+      { userDataDir: userData, env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') } }
+    )
+    // Nothing was tracked, stopped or retired: the earlier file is as it was.
+    expect(await readFile(join(userData, 'github-attention.json'), 'utf8')).toBe(legacy)
   } finally {
     await cleanBin()
     await cleanHome()

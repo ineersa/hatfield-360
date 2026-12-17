@@ -430,8 +430,8 @@ function IssueDetailsView({
       </p>
       {item.workflow === 'uncertain' ? (
         <p className="type-description text-warning">
-          This may be a workflow task: its repository’s fields couldn’t tell. Name the repository’s
-          workflow field under Manage sources to sort its issues.
+          This may be a workflow task: its repository’s fields couldn’t tell, and no workspace
+          project or Tasks project names its workflow field for sure.
         </p>
       ) : null}
       {body.trim() === '' ? (

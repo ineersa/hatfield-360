@@ -1,4 +1,12 @@
-import { ChevronDown, ChevronRight, FolderGit2, Inbox, LayoutList, RefreshCw } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronRight,
+  FolderGit2,
+  Inbox,
+  LayoutList,
+  RefreshCw,
+  Settings2
+} from 'lucide-react'
 import { type ReactNode, useRef, useState } from 'react'
 import { HidePanelButton } from '@/components/shell/HidePanelButton'
 import { PanelHeaderButton } from '@/components/shell/PanelHeaderButton'
@@ -15,7 +23,6 @@ import {
 } from '@/state/github-attention-store'
 import { refreshAttention } from '@/state/dependabot-store'
 import { useRepositoryHealthStore } from '@/state/repository-health-store'
-import { ManageSourcesDialog } from './ManageSourcesDialog'
 import {
   countOf,
   inWorkspace,
@@ -32,6 +39,7 @@ import {
   overviewAccounts,
   overviewRows
 } from '../../../../shared/repository-overview'
+import { trackedIn } from '../../../../shared/tracked-repositories'
 
 /** What a destination's badges count. */
 type CountUnit = 'need you' | 'failing'
@@ -101,9 +109,10 @@ function DestinationRow({
   icon: ReactNode
 }): React.JSX.Element {
   const current = useGitHubAttentionStore((state) => state.destination)
+  const managing = useGitHubAttentionStore((state) => state.managing)
   const setDestination = useGitHubAttentionStore((state) => state.setDestination)
   const dismiss = usePanelOverlayDismiss()
-  const active = current === destination
+  const active = current === destination && !managing
   return (
     <li>
       <button
@@ -147,8 +156,9 @@ export function GitHubPanel(): React.JSX.Element {
   const health = useRepositoryHealthStore((state) => state.view)
   const refreshAll = useRepositoryHealthStore((state) => state.refreshAll)
   const healthRefreshing = useRepositoryHealthStore((state) => state.refreshing)
-  const [managing, setManaging] = useState(false)
-  const manageButton = useRef<HTMLButtonElement>(null)
+  const managing = useGitHubAttentionStore((state) => state.managing)
+  const setManaging = useGitHubAttentionStore((state) => state.setManaging)
+  const dismiss = usePanelOverlayDismiss()
   const destinations = useRef<HTMLUListElement>(null)
   const [browsing, setBrowsing] = useState(false)
   useAttentionView()
@@ -324,12 +334,43 @@ export function GitHubPanel(): React.JSX.Element {
           )
         )}
       </nav>
-      {sources.length > 0 ? (
-        <div className="flex shrink-0 flex-col gap-1 border-t border-separator px-4 py-2">
-          <ul className="type-hint">
-            {sources.map((source) => (
+      <div className="flex shrink-0 flex-col gap-1 border-t border-separator px-2 py-2">
+        <Button
+          data-manage-repositories
+          size="sm"
+          variant="ghost"
+          aria-pressed={managing}
+          className={cn('justify-start', managing && 'bg-selection-inactive')}
+          onClick={() => {
+            setManaging(true)
+            dismiss?.()
+          }}
+        >
+          <Settings2 aria-hidden />
+          Manage repositories
+        </Button>
+        <ul className="type-hint px-2">
+          {sources.map((source) => {
+            const tracked = trackedIn(source.incoming)
+            // Counted as read: archived and issues-off ones are tracked, but no issues are read.
+            const issuesOn = tracked.filter(({ repository }) => {
+              const key = repository.toLowerCase()
+              const owned = source.incoming.owned.find(
+                (each) => each.repository.toLowerCase() === key
+              )
+              const read = source.incoming.repositories.find(
+                (each) => each.repository.toLowerCase() === key
+              )
+              return (
+                owned?.archived !== true &&
+                owned?.issuesEnabled !== false &&
+                (read?.excluded ?? null) === null
+              )
+            }).length
+            return (
               <li key={`${source.account.host} ${source.account.login}`} className="break-words">
                 {source.account.login} · {source.account.host}
+                {` · ${tracked.length} tracked · ${issuesOn} with issues on`}
                 {/* Pull requests and issues are read, and fail, apart. */}
                 {source.syncedAt === null
                   ? ' · pull requests not read yet'
@@ -338,34 +379,11 @@ export function GitHubPanel(): React.JSX.Element {
                   ? ' · issues not read yet'
                   : ` · issues synced ${agoText(Date.parse(source.incoming.syncedAt), now)}`}
                 {source.incoming.problem === null ? '' : ' (latest read failed)'}
-                {` · issues tracked in ${source.incoming.repositories.length} ${source.incoming.repositories.length === 1 ? 'repository' : 'repositories'}`}
               </li>
-            ))}
-          </ul>
-          <Button
-            ref={manageButton}
-            size="sm"
-            variant="ghost"
-            className="self-start"
-            onClick={() => setManaging(true)}
-          >
-            Manage sources…
-          </Button>
-        </div>
-      ) : null}
-      <ManageSourcesDialog
-        open={managing}
-        onOpenChange={setManaging}
-        sources={sources}
-        workspace={workspace}
-        returnFocus={() =>
-          // Back to the button that opened it, or, when a read took it away, the destination shown.
-          (
-            manageButton.current ??
-            destinations.current?.querySelector<HTMLElement>('[aria-pressed="true"]')
-          )?.focus()
-        }
-      />
+            )
+          })}
+        </ul>
+      </div>
     </div>
   )
 }

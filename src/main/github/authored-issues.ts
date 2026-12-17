@@ -88,8 +88,11 @@ export function authoredPage(
   json: string,
   account: GitHubAccount,
   state: AuthoredState,
-  /** The workflow fields named for `owner/repo` in lower case, as Incoming names them. */
-  fields: ReadonlyMap<string, readonly string[]>
+  /** How each repository's tasks are told apart, as Incoming tells them (see `classification`). */
+  classify: (repository: string) => {
+    fields: readonly string[]
+    fieldsProblem: string | null
+  }
 ): AuthoredPage | 'other-viewer' | null {
   let value: unknown
   try {
@@ -142,6 +145,7 @@ export function authoredPage(
       continue
     }
     seen.add(key.toLowerCase())
+    const { fields, fieldsProblem } = classify(name)
     items.push({
       key,
       host: account.host,
@@ -154,11 +158,7 @@ export function authoredPage(
       // Made safe whole, then cut to its first paragraph.
       excerpt: taskExcerpt(redactedText(node['body'], BODY_LIMIT)),
       comments: total,
-      workflow: issueWorkflow(
-        repository,
-        node['issueFieldValues'],
-        fields.get(name.toLowerCase()) ?? []
-      )
+      workflow: issueWorkflow(repository, node['issueFieldValues'], fields, fieldsProblem)
     })
   }
   return {

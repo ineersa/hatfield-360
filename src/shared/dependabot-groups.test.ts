@@ -113,7 +113,7 @@ const readAs = (
     NOW
   )
 
-/** The queue's read for `login`: what it owns and pins; names are made up. */
+/** The queue's read for `login`: what it owns and tracks; names are made up. */
 const queue = (login: string, pins: string[], owned: { repository: string; archived: boolean }[]) =>
   ({
     account: { host: 'github.com', login },
@@ -127,11 +127,11 @@ const queue = (login: string, pins: string[], owned: { repository: string; archi
       problem: null,
       owned: owned.map((each) => ({ ...each, fork: false, issuesEnabled: true, openIssues: 0 })),
       ownedTotal: owned.length,
+      stopped: [],
       repositories: pins.map((repository) => ({
         repository,
         owned: false,
-        pinned: true,
-        pinnedField: null,
+        tracked: true,
         readAt: null,
         baselineAt: null,
         evidence: null,
@@ -384,19 +384,19 @@ describe('what the screen keeps of a package after a read', () => {
   })
 })
 
-describe('catch-up after unpinning and pinning again', () => {
+describe('catch-up after stopping and tracking again', () => {
   it('reads a repository tracked again in the same opening, once', () => {
     const unread: DependabotSource = {
       ...source([]),
       repositories: [{ repository: 'acme/gears', coverage: 'unread', total: null, alerts: [] }]
     }
-    // Read once while pinned.
+    // Read once while tracked.
     const asked = new Set(['github.com ada acme/gears'])
     expect(catchUpDue([unread], asked)).toEqual([])
-    // Unpinned: what was asked of it is forgotten with it.
+    // Stopped: what was asked of it is forgotten with it.
     const kept = stillAsked(asked, [queue('ada', [], [])])
     expect(kept.size).toBe(0)
-    // Pinned again, unread: due once more.
+    // Tracked again, unread: due once more.
     expect(trackedKeys([queue('ada', ['Acme/Gears'], [])]).has('github.com ada acme/gears')).toBe(
       true
     )
@@ -543,6 +543,16 @@ describe('what the scope’s coverage can say', () => {
       archived: 1
     })
     expect(confirmedZero(inScope(checked, owned))).toBe(true)
+  })
+
+  it('reads no alerts of a repository stopped, owned or archived, nor counts it as left out', () => {
+    const base = discovered('ada', ['ada/tool', 'ada/lib'], { archived: ['ada/old'] })
+    const stopped = [{ ...base, incoming: { ...base.incoming, stopped: ['Ada/Tool', 'ada/old'] } }]
+    expect([...trackedKeys(stopped)]).toEqual(['github.com ada ada/lib'])
+    expect(phase([], stopped, false, false, one('ada/old'))).toMatchObject({
+      phase: 'untracked',
+      archived: 0
+    })
   })
 
   it('says when only the most recently updated owned repositories were listed', () => {

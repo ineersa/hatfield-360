@@ -5,7 +5,7 @@ import { isPlainObject } from '../../shared/plain-object'
 import type { TaskProjectOrigin } from '../../shared/task-board-api'
 import { writeFileAtomic } from '../files/atomic-write'
 import { credentialFreeText, safeRepository } from '../github/github-text'
-import { pinsOf } from '../github/incoming-sources'
+import { pinsOf } from '../github/repository-tracking'
 import { knownHost, savedAccountOf } from '../github/pull-request-attention'
 import { safeLogin } from './task-workflow'
 

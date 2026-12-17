@@ -2,14 +2,16 @@ import { describe, expect, it } from 'vitest'
 import type { OwnedRepository } from '../../shared/github-attention-api'
 import { issuesAnswer } from './incoming-issues'
 import {
+  classification,
   incomingPlan,
   incomingStateOf,
   incomingView,
   type IncomingState,
   NO_INCOMING,
   repositoryRead,
-  withoutPin
+  withoutRepository
 } from './incoming-sources'
+import { NO_TRACKING, type Tracking } from './repository-tracking'
 
 const ACCOUNT = { host: 'github.com', login: 'ada' }
 const NOW = '2026-12-13T12:00:00Z'
@@ -61,9 +63,9 @@ function answered(
 /** A state as the app saves it, read back as it is on start. */
 const saved = (state: unknown): IncomingState => incomingStateOf(JSON.parse(JSON.stringify(state)))
 
-/** A state with one repository read at EARLIER: `acme/widgets`, owned or only pinned. */
+/** A state with one repository read at EARLIER: `acme/widgets`, owned or only tracked. */
 function withWidgets(owns: boolean): IncomingState {
-  const entry = { repository: 'acme/widgets', owned: owns, fields: [] }
+  const entry = { repository: 'acme/widgets', owned: owns, fields: [], fieldsProblem: null }
   return saved({
     ...NO_INCOMING,
     syncedAt: EARLIER,
@@ -82,44 +84,73 @@ function withWidgets(owns: boolean): IncomingState {
   })
 }
 
-const workflows = (
-  state: IncomingState,
-  pins: { repository: string; field: string | null }[] = []
-) => incomingView(ACCOUNT, state, pins).items.map((item) => `${item.key}:${item.confirmed}`)
+/** Tracking `acme/widgets` besides what is owned, as the user chose. */
+const WIDGETS: Tracking = { tracked: ['acme/widgets'], stopped: [] }
+
+const workflows = (state: IncomingState, tracking: Tracking = WIDGETS) =>
+  incomingView(ACCOUNT, state, tracking).items.map((item) => `${item.key}:${item.confirmed}`)
+
+/** Workspace settings name `Hatfield Status` for ada/busy; Tasks has `Workflow` for acme/upstream. */
+const classify = (repository: string) =>
+  classification(
+    repository,
+    new Map([['ada/busy', ['Hatfield Status']]]),
+    new Map([['acme/upstream', 'Workflow']])
+  )
 
 describe('incomingPlan', () => {
-  it('settles archived, issues-off and zero-issue repositories without asking GitHub, pinned or not', () => {
+  it('settles archived, issues-off and zero-issue repositories without asking GitHub, tracked or not', () => {
     const plan = incomingPlan({
       owned: [
         owned('ada/busy'),
         owned('ada/quiet', { openIssues: 0 }),
-        owned('ada/pinned-quiet', { openIssues: 0 }),
+        owned('ada/tracked-quiet', { openIssues: 0 }),
         owned('ada/old', { archived: true }),
-        owned('ada/pinned-old', { archived: true }),
+        owned('ada/tracked-old', { archived: true }),
         owned('ada/no-issues', { issuesEnabled: false })
       ],
       total: 6,
       previous: NO_INCOMING,
-      pins: [
-        { repository: 'ada/pinned-quiet', field: null },
-        { repository: 'ada/pinned-old', field: null },
-        { repository: 'acme/upstream', field: 'Workflow' }
-      ],
-      workspaceFields: new Map([['ada/busy', 'Hatfield Status']]),
+      tracking: {
+        tracked: ['ada/tracked-quiet', 'ada/tracked-old', 'acme/upstream'],
+        stopped: []
+      },
+      classify,
       now: NOW
     })
     expect(plan.toRead).toEqual([
-      { repository: 'ada/busy', owned: true, fields: ['Hatfield Status'] },
-      { repository: 'acme/upstream', owned: false, fields: ['Workflow'] }
+      { repository: 'ada/busy', owned: true, fields: ['Hatfield Status'], fieldsProblem: null },
+      { repository: 'acme/upstream', owned: false, fields: ['Workflow'], fieldsProblem: null }
     ])
     expect(
       Object.values(plan.repositories).map(
         (each) => `${each.repository}:${each.excluded ?? (each.read === null ? 'unread' : 'zero')}`
       )
-    ).toEqual(['ada/quiet:zero', 'ada/pinned-quiet:zero', 'ada/pinned-old:archived'])
+    ).toEqual(['ada/quiet:zero', 'ada/tracked-quiet:zero', 'ada/tracked-old:archived'])
   })
 
-  it('keeps owned repositories a discovery stopping short didn’t reach as unconfirmed, and still reads pinned ones', () => {
+  it('reads and keeps nothing of a repository stopped, owned or tracked, whatever discovery finds', () => {
+    const previous = saved({
+      ...withWidgets(true),
+      owned: [owned('acme/widgets'), owned('ada/busy')],
+      ownedTotal: 2
+    })
+    const plan = incomingPlan({
+      owned: [owned('ACME/widgets'), owned('ada/busy'), owned('ada/quiet', { openIssues: 0 })],
+      total: 150,
+      previous,
+      tracking: {
+        tracked: ['acme/upstream'],
+        stopped: ['acme/Widgets', 'ada/quiet', 'Acme/Upstream']
+      },
+      classify,
+      now: NOW
+    })
+    expect(plan.toRead.map((each) => each.repository)).toEqual(['ada/busy'])
+    expect(Object.keys(plan.repositories)).toEqual([])
+  })
+
+  it('keeps owned repositories a discovery stopping short didn’t reach as unconfirmed, and still reads tracked ones', () => {
     const previous = saved({
       ...withWidgets(true),
       repositories: {
@@ -134,8 +165,8 @@ describe('incomingPlan', () => {
       owned: [owned('ada/busy')],
       total: 150,
       previous,
-      pins: [{ repository: 'acme/gears', field: null }],
-      workspaceFields: new Map(),
+      tracking: { tracked: ['acme/gears'], stopped: [] },
+      classify,
       now: NOW
     })
     expect(plan.toRead.map((each) => `${each.repository}:${each.owned}`)).toEqual([
@@ -143,12 +174,50 @@ describe('incomingPlan', () => {
       'acme/gears:true'
     ])
     const kept = { ...previous, repositories: plan.repositories }
-    expect(workflows(kept)).toEqual(['github.com/acme/widgets#7:false'])
+    expect(workflows(kept, NO_TRACKING)).toEqual(['github.com/acme/widgets#7:false'])
+  })
+})
+
+describe('classification', () => {
+  const workspace = new Map([
+    ['acme/one', ['Workflow']],
+    ['acme/two', ['Workflow', 'Hatfield Status']]
+  ])
+  const projects = new Map([
+    ['acme/one', 'Stage'],
+    ['acme/three', 'Stage']
+  ])
+
+  it('prefers the workspace’s field, else the one added to Tasks, else none', () => {
+    expect(classification('Acme/One', workspace, projects)).toEqual({
+      fields: ['Workflow'],
+      fieldsProblem: null
+    })
+    expect(classification('acme/three', workspace, projects)).toEqual({
+      fields: ['Stage'],
+      fieldsProblem: null
+    })
+    expect(classification('acme/four', workspace, projects)).toEqual({
+      fields: [],
+      fieldsProblem: null
+    })
+  })
+
+  it('never picks one of conflicting settings, nor takes unreadable Tasks projects for none', () => {
+    expect(classification('acme/two', workspace, projects).fieldsProblem).toBe(
+      'Workspace projects name different workflow fields for it.'
+    )
+    expect(classification('acme/four', workspace, null)).toEqual({
+      fields: [],
+      fieldsProblem: 'Projects added to Tasks couldn’t be read, so its workflow field isn’t known.'
+    })
+    // The workspace's settings still say, whatever Tasks can't.
+    expect(classification('acme/one', workspace, null).fields).toEqual(['Workflow'])
   })
 })
 
 describe('repositoryRead', () => {
-  const entry = { repository: 'acme/widgets', owned: false, fields: [] }
+  const entry = { repository: 'acme/widgets', owned: false, fields: [], fieldsProblem: null }
   const before = withWidgets(false).repositories['acme/widgets']
 
   it('keeps what was read before, unconfirmed, when the batch failed or the repository can’t be read', () => {
@@ -166,7 +235,7 @@ describe('repositoryRead', () => {
     }
   })
 
-  it('reads nothing of a repository found archived or with issues off, even pinned', () => {
+  it('reads nothing of a repository found archived or with issues off, even tracked', () => {
     const archived = repositoryRead({
       account: ACCOUNT,
       entry,
@@ -178,10 +247,10 @@ describe('repositoryRead', () => {
     const view = incomingView(
       ACCOUNT,
       saved({ ...NO_INCOMING, repositories: { 'acme/widgets': archived } }),
-      [{ repository: 'acme/widgets', field: null }]
+      WIDGETS
     )
     expect(view.items).toEqual([])
-    expect(view.overview.repositories.map((each) => [each.excluded, each.pinned])).toEqual([
+    expect(view.overview.repositories.map((each) => [each.excluded, each.tracked])).toEqual([
       ['archived', true]
     ])
   })
@@ -210,10 +279,26 @@ describe('incoming state across reads and restarts', () => {
     expect(Object.keys(tainted.repositories)).toEqual(['acme/widgets'])
   })
 
-  it('takes an unpinned repository’s issues off at once, but not an owned one’s', () => {
-    expect(workflows(withoutPin(withWidgets(false), 'ACME/widgets'))).toEqual([])
-    expect(workflows(withoutPin(withWidgets(true), 'acme/widgets'))).toEqual([
-      'github.com/acme/widgets#7:true'
+  it('forgets a stopped repository’s issues at once, owned or not', () => {
+    expect(workflows(withoutRepository(withWidgets(false), 'ACME/widgets'))).toEqual([])
+    expect(workflows(withoutRepository(withWidgets(true), 'acme/widgets'), NO_TRACKING)).toEqual([])
+  })
+
+  it('shows nothing kept of a repository stopped or no longer tracked, and one tracked unread as unread', () => {
+    expect(workflows(withWidgets(true), { tracked: [], stopped: ['Acme/Widgets'] })).toEqual([])
+    expect(workflows(withWidgets(false), NO_TRACKING)).toEqual([])
+    const fresh = incomingView(ACCOUNT, NO_INCOMING, { tracked: ['acme/new'], stopped: [] })
+    expect(fresh.items).toEqual([])
+    expect(fresh.overview.repositories).toEqual([
+      expect.objectContaining({
+        repository: 'acme/new',
+        tracked: true,
+        readAt: null,
+        evidence: null
+      })
     ])
+    expect(
+      incomingView(ACCOUNT, NO_INCOMING, { tracked: [], stopped: ['acme/old'] }).overview.stopped
+    ).toEqual(['acme/old'])
   })
 })

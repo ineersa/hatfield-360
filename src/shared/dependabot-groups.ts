@@ -8,6 +8,7 @@ import {
 } from './dependabot-api'
 import { inWorkspace, type QueueScope } from './github-attention'
 import type { AttentionSource, GitHubAccount } from './github-attention-api'
+import { stoppedIn, trackedIn } from './tracked-repositories'
 
 const ECOSYSTEMS: Record<string, string> = {
   ACTIONS: 'GitHub Actions',
@@ -259,7 +260,7 @@ export type OwnedListing = 'done' | 'running' | 'failed' | 'capped'
  * What the scope's alerts can say now:
  * - `discovering`: none tracked in scope while the owned repositories are listed for the first time;
  * - `unlisted`: none tracked in scope, and the owned repositories were never listed: not known;
- * - `untracked`: no repository in scope is owned or pinned (`archived` counts those left out);
+ * - `untracked`: no repository in scope is tracked (`archived` counts those left out);
  * - `reading`: one tracked in scope isn't read yet, or isn't in main's answer yet, and a read or
  *   refresh runs: an earlier read, of other repositories, isn't its answer;
  * - `read`: every one has an answer, or waits for Refresh.
@@ -269,15 +270,15 @@ export type DependabotPhase = {
   /** Tracked in scope, but not in main's answer yet: not read, never a zero. */
   unanswered: number
   listing: OwnedListing
-  /** Archived repositories in scope, owned or pinned: never read. */
+  /** Archived repositories in scope, tracked: never read. */
   archived: number
 }
 
-/** The archived repositories the queue knows of the account, owned or pinned; `owner/repo`, lower case. */
+/** The archived repositories the queue knows of the account, tracked; `owner/repo`, lower case. */
 const archivedOf = (source: AttentionSource): Set<string> =>
   new Set([
     ...source.incoming.owned
-      .filter((each) => each.archived)
+      .filter((each) => each.archived && !stoppedIn(source.incoming, each.repository))
       .map((each) => each.repository.toLowerCase()),
     ...source.incoming.repositories
       .filter((each) => each.excluded === 'archived')
@@ -328,24 +329,21 @@ export function dependabotPhase(
 
 /**
  * The repositories alerts are read for, as main picks them from the queue's own read: those the
- * account pins and those it owns, archived ones left out; `owner/repo` in lower case.
+ * account tracks, owned or not, none stopped and archived ones left out; `owner/repo` in lower case.
  */
 function alertTargets(source: AttentionSource): Set<string> {
   const { incoming } = source
   const archived = archivedOf(source)
   return new Set(
-    [
-      ...incoming.repositories.filter((each) => each.pinned).map((each) => each.repository),
-      ...incoming.owned.map((each) => each.repository)
-    ]
-      .map((each) => each.toLowerCase())
+    trackedIn(incoming)
+      .map((each) => each.repository.toLowerCase())
       .filter((each) => !archived.has(each))
   )
 }
 
 /**
  * The alerts read that the queue's view still covers: only of accounts it confirms, and only of
- * repositories they own or pin now, snoozes included. A repository unpinned, or no longer the
+ * repositories they track now, snoozes included. A repository stopped, or no longer the
  * account's, goes at once, before main is asked again.
  */
 export function visibleDependabot(
@@ -440,7 +438,7 @@ export function liveUndo(
   })
 }
 
-/** What this opening asked for that is still tracked: one unpinned, or of an account gone, is forgotten. */
+/** What this opening asked for that is still tracked: one stopped, or of an account gone, is forgotten. */
 export function stillAsked(
   asked: ReadonlySet<string>,
   attention: readonly AttentionSource[]

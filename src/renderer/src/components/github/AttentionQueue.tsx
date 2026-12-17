@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef } from 'react'
 import { CopyableCommand } from '@/components/git/CopyableCommand'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
@@ -36,7 +36,6 @@ import { briefBasis, briefEntries } from '../../../../shared/github-brief'
 import { AttentionBrief, BriefButton } from './AttentionBrief'
 import { AttentionRow } from './AttentionRow'
 import { AuthoredIssues } from './AuthoredIssues'
-import { ManageSourcesDialog } from './ManageSourcesDialog'
 import { Notice } from './Notice'
 import { keyKeptByControl } from './row-list-keys'
 import { DependabotSection } from './DependabotSection'
@@ -376,7 +375,7 @@ function IssuesBar({
       <p id="issues-scope" className="type-description sr-only basis-full @lg:not-sr-only">
         {mine
           ? `Issues you opened in any repository ${accounts === '' ? 'your account' : accounts} can see, other people’s included, most recently updated first, up to ${AUTHORED_LIMIT}; pull requests aren’t listed. ${scope.kind === 'all' ? 'All repositories.' : `Narrowed to ${scopeLabel}.`} Read from GitHub when shown and kept only while it shows.`
-          : 'Opened by others in repositories you own or pin: the newest 20 open issues of each. Your own issues and identified workflow tasks aren’t listed here.'}
+          : 'Opened by others in repositories you track: the newest 20 open issues of each. Your own issues and identified workflow tasks aren’t listed here.'}
       </p>
     </div>
   )
@@ -401,8 +400,7 @@ export function AttentionQueue(): React.JSX.Element {
   const securityQuery = useGitHubAttentionStore((state) => state.securityQuery)
   const issues = useGitHubAttentionStore((state) => state.issues)
   const authoredQuery = useGitHubAttentionStore((state) => state.authoredQuery)
-  const [managing, setManaging] = useState(false)
-  const manageButton = useRef<HTMLButtonElement>(null)
+  const setManaging = useGitHubAttentionStore((state) => state.setManaging)
   const selected = useGitHubAttentionStore((state) => state.selected)
   const expanded = useGitHubAttentionStore((state) => state.expanded)
   const collapsed = useGitHubAttentionStore((state) => state.collapsed)
@@ -719,13 +717,9 @@ export function AttentionQueue(): React.JSX.Element {
                 <Button size="sm" variant="outline" onClick={() => store().setIssues('authored')}>
                   Show issues created by me
                 </Button>
-                <Button
-                  ref={manageButton}
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setManaging(true)}
-                >
-                  Manage sources…
+                {/* In the main area over this queue; Back brings focus here again. */}
+                <Button size="sm" variant="outline" onClick={() => setManaging(true)}>
+                  Manage repositories
                 </Button>
               </div>
             ) : null}
@@ -763,7 +757,8 @@ export function AttentionQueue(): React.JSX.Element {
                       <p className="type-description mt-1">
                         Their repositories have a field holding the task workflow’s stages that
                         isn’t named as one, or fields that couldn’t all be read. They aren’t
-                        counted. Name the workflow field under Manage sources to sort them.
+                        counted. They are sorted once a workspace project’s settings, or the
+                        repository’s project in Tasks, name its workflow field.
                       </p>
                     ) : null}
                     {shown ? (
@@ -810,14 +805,6 @@ export function AttentionQueue(): React.JSX.Element {
           </>
         )}
       </div>
-      <ManageSourcesDialog
-        open={managing}
-        onOpenChange={setManaging}
-        // Back to the button that opened it, or the list when a read took the button away.
-        returnFocus={() => (manageButton.current ?? list.current)?.focus()}
-        sources={sources}
-        workspace={workspace}
-      />
     </div>
   )
 }

@@ -111,7 +111,14 @@ const source = (
   total: items.length,
   items,
   triage,
-  incoming: { syncedAt: null, problem: null, owned: [], ownedTotal: 0, repositories: [] }
+  incoming: {
+    syncedAt: null,
+    problem: null,
+    owned: [],
+    ownedTotal: 0,
+    stopped: [],
+    repositories: []
+  }
 })
 const numbers = (entries: { item: AttentionItem }[]) => entries.map((entry) => entry.item.number)
 

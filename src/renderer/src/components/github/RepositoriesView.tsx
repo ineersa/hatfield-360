@@ -349,7 +349,7 @@ function RepositoryName({ row }: { row: OverviewRow }): React.JSX.Element {
   const [owner] = row.repository.split('/')
   const name = row.repository.slice(row.repository.indexOf('/') + 1)
   const marks = [
-    row.role === 'pinned' ? 'pinned' : row.role === 'contribution' ? 'contribution' : null,
+    row.role === 'tracked' ? 'tracked' : row.role === 'contribution' ? 'contribution' : null,
     row.fork ? 'fork' : null
   ].filter((mark) => mark !== null)
   return (
@@ -504,7 +504,7 @@ function gapWords(gap: CoverageGap): string {
     case 'branches-failed':
       return `The latest read of ${login}’s default branches failed: ${problemWords(gap.problem)} What shows was read before and isn’t confirmed.`
     case 'branches-not-read':
-      return `${plural(gap.count, 'repository', 'repositories')} of ${login} aren’t read: a refresh reads at most ${HEALTH_READ_LIMIT}, pinned ones first.`
+      return `${plural(gap.count, 'repository', 'repositories')} of ${login} aren’t read: a refresh reads at most ${HEALTH_READ_LIMIT}, those you track besides your own first.`
     default:
       return `The latest read of ${plural(gap.count, 'repository', 'repositories')} of ${login} failed: each shows its earlier read, if any, not confirmed.`
   }
@@ -522,7 +522,7 @@ const HEALTH_FILTERS: readonly { value: HealthFilter; label: string }[] = [
 const ROLE_FILTERS: readonly { value: RoleFilter; label: string }[] = [
   { value: 'any', label: 'All types' },
   { value: 'owned', label: 'Owned' },
-  // Tracked though not owned; named apart from pins until tracking (#246) replaces them.
+  // Tracked besides the account's own.
   { value: 'other-tracked', label: 'Other tracked' },
   { value: 'contribution', label: 'Contributions' },
   { value: 'fork', label: 'Forks' }
@@ -721,7 +721,7 @@ function RepositoryPage({
 }
 
 /**
- * The GitHub view's Repositories destination: each owned and pinned repository's default branch
+ * The GitHub view's Repositories destination: each owned and tracked repository's default branch
  * and each contribution's own pull requests, failures first, with the latest stable releases.
  * Healthy repositories show too; nothing here is added to Attention. The search, filters and
  * order only change what the table shows: nothing is read for them.
@@ -887,8 +887,8 @@ export function RepositoriesView(): React.JSX.Element {
           className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-3 focus-visible:outline-none"
         >
           <p className="type-description">
-            Your repositories and pinned ones by their default branch’s latest checks; repositories
-            you only contribute to by your own pull requests’ checks.
+            Tracked repositories by their default branch’s latest checks; repositories you only
+            contribute to by your own pull requests’ checks.
           </p>
           {attention === null ||
           (attention.status === 'ready' && view === null && error === null) ? (
@@ -1060,8 +1060,8 @@ export function RepositoriesView(): React.JSX.Element {
             <section aria-label="Recent releases" className="flex flex-col gap-1">
               <h2 className="type-section-title">Recent releases</h2>
               <p className="type-hint">
-                The latest stable release of each repository you own or pin, when published in the
-                last {RECENT_RELEASE_DAYS} days.
+                The latest stable release of each tracked repository, when published in the last{' '}
+                {RECENT_RELEASE_DAYS} days.
               </p>
               {sources.length === 0 ? null : searching && matched.length === 0 ? (
                 <p className="type-description">No repositories match the search.</p>

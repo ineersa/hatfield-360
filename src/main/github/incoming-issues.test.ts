@@ -8,7 +8,6 @@ import {
   ownedPage,
   storedRepository
 } from './incoming-issues'
-import { pinProblem } from './incoming-sources'
 
 const ACCOUNT = { host: 'github.com', login: 'ada' }
 const BASELINE = '2026-12-13T12:00:00Z'
@@ -83,7 +82,12 @@ function read(
 
 const shown = (
   repository: Record<string, unknown>,
-  options: { fields?: string[]; baselineAt?: string; carried?: unknown[] } = {}
+  options: {
+    fields?: string[]
+    fieldsProblem?: string
+    baselineAt?: string
+    carried?: unknown[]
+  } = {}
 ) =>
   incomingIssues({
     account: ACCOUNT,
@@ -91,6 +95,7 @@ const shown = (
     read: repository,
     carried: options.carried ?? [],
     fields: options.fields ?? [],
+    fieldsProblem: options.fieldsProblem ?? null,
     baselineAt: options.baselineAt ?? BASELINE,
     confirmed: true
   })
@@ -174,6 +179,24 @@ describe('incomingIssues', () => {
       fields: [field('F1', 'Workflow')]
     })
     expect(summary(unread, ['Workflow'])).toEqual(['1:recent-issue:uncertain'])
+  })
+
+  it('leaves every issue that may be a task uncertain, never ordinary, while its workflow field isn’t known for sure', () => {
+    const fields = [field('F1', 'Hatfield Status')]
+    const repository = read(
+      [
+        { number: 5, createdAt: '2026-12-12T08:00:00Z', values: [value('F1', 'IN-PROGRESS')] },
+        { number: 4, createdAt: '2026-12-12T07:00:00Z' }
+      ],
+      { fields }
+    )
+    const problem = 'Workspace projects name different workflow fields for it.'
+    const unsure = shown(repository, { fieldsProblem: problem })
+    expect(unsure?.evidence).toEqual({ kind: 'uncertain', message: problem })
+    expect(unsure?.items.map((item) => `${item.number}:${item.workflow}`)).toEqual([
+      '5:uncertain',
+      '4:uncertain'
+    ])
   })
 
   it('never takes missing, malformed or unknown field evidence for an ordinary issue', () => {
@@ -416,21 +439,5 @@ describe('issueDetails', () => {
     const details = issueDetails(json, ACCOUNT)
     expect(details?.body).toBe(`${'a'.repeat(5000)} https://example.com/file`)
     expect(issueDetails(json, { host: 'github.com', login: 'kim' })).toBeNull()
-  })
-})
-
-describe('pinProblem', () => {
-  it('takes owner/repo and an exact field name, nothing shaped like a credential', () => {
-    expect(pinProblem('acme/widgets', null)).toBeNull()
-    expect(pinProblem('acme/widgets', 'Hatfield Status')).toBeNull()
-    expect(pinProblem('https://github.com/acme/widgets', null)).toBe(
-      'Name the repository as owner/repo.'
-    )
-    expect(pinProblem('acme/widgets', ' Status')).toBe(
-      'Name the workflow field exactly, or leave it empty.'
-    )
-    expect(pinProblem(`acme/ghp_${'x'.repeat(36)}`, null)).toBe(
-      'That repository name looks like a credential.'
-    )
   })
 })

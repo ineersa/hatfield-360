@@ -14,8 +14,8 @@ import {
   type AuthoredResult,
   type GitHubAccount,
   type IssueDetailsResult,
-  type PinResult,
   type PullRequestItem,
+  type TrackingResult,
   type TriageAction,
   type TriageResult
 } from '../../shared/github-attention-api'
@@ -27,7 +27,7 @@ import { findGh, originOnGitHub, runGh, SIGNED_OUT_EXIT } from '../git/review'
 import { featureBoundary, featureRun, ofThisRun } from '../settings/feature-context'
 import { worktreeStore } from '../git/worktree-store'
 import { PROJECTS_UNAVAILABLE } from '../tasks/task-project-store'
-import { taskProjectsMigrated } from '../tasks/task-projects'
+import { taskProjectFields, taskProjectsMigrated } from '../tasks/task-projects'
 import { taskWorkflowSource } from '../tasks/task-workflow'
 import {
   answeredLogin,
@@ -39,23 +39,32 @@ import {
   continuedListing,
   listingView
 } from './authored-issues'
-import { githubText, safeRepository } from './github-text'
+import { credentialFreeText, githubText, safeRepository } from './github-text'
 import { ISSUE_DETAILS_QUERY, issueDetails } from './incoming-issues'
 import {
+  classification,
   incomingComplete,
   type IncomingState,
   incomingStateOf,
   incomingView,
   NO_INCOMING,
-  type Pin,
-  PIN_LIMIT,
-  pinProblem,
-  pinsOf,
   problemOf,
   problemText,
   refreshIncoming,
-  withoutPin
+  withoutRepository
 } from './incoming-sources'
+import {
+  changedSince,
+  changedTracking,
+  isStopped,
+  NO_TRACKING,
+  type Tracking,
+  trackableName,
+  trackedRepositories,
+  trackingChanged,
+  trackingOf,
+  trackingTicket
+} from './repository-tracking'
 import {
   ATTENTION_MAX_PAGES,
   ATTENTION_QUERY,
@@ -84,13 +93,13 @@ type AccountState = {
   pages: string[]
   triage: Record<string, AttentionTriage>
   incoming: IncomingState
-  /** Repositories tracked for new issues besides the account's own. */
-  pins: Pin[]
 }
 
 const accountKey = (account: GitHubAccount): string => `${account.host} ${account.login}`
 
 let accounts: Map<string, AccountState> | null = null
+/** Each account's tracking, apart from what is read for it: a read never carries an old copy back. */
+const trackings = new Map<string, Tracking>()
 let loading: Promise<Map<string, AccountState>> | null = null
 /** Why each account's latest pull request read failed; not kept across restarts (issues keep theirs). */
 const problems = new Map<string, AttentionProblem>()
@@ -148,7 +157,7 @@ function accountStateOf(value: unknown): AccountState | null {
   const saved = savedAccountOf(value)
   if (saved === null || !isPlainObject(value)) return null
   const { host, login, syncedAt, pages, triage } = saved
-  const { incoming, pins } = value
+  const { incoming } = value
   const entries = Object.entries(triage).flatMap(([key, entry]) => {
     const parsed = triageOf(entry)
     return parsed === null || !itemKey(key, host) ? [] : [[key, parsed] as const]
@@ -161,8 +170,7 @@ function accountStateOf(value: unknown): AccountState | null {
     syncedAt: safe === null ? null : syncedAt,
     pages: safe ?? [],
     triage: Object.fromEntries(entries),
-    incoming: incomingStateOf(incoming),
-    pins: pinsOf(pins)
+    incoming: incomingStateOf(incoming)
   }
 }
 
@@ -172,34 +180,116 @@ const stateFor = (states: Map<string, AccountState>, account: GitHubAccount): Ac
     syncedAt: null,
     pages: [],
     triage: {},
-    incoming: NO_INCOMING,
-    pins: []
+    incoming: NO_INCOMING
   }
+
+const trackingFor = (account: GitHubAccount): Tracking =>
+  trackings.get(accountKey(account)) ?? NO_TRACKING
+
+/** Said for every failure to read the saved choices: what failed is never quoted. */
+const STATE_UNAVAILABLE =
+  'The GitHub view’s saved choices couldn’t be read; its file on this machine was left as it is.'
+
+class GitHubStateUnavailable extends Error {
+  constructor() {
+    super(STATE_UNAVAILABLE)
+  }
+}
+
+const isMissing = (error: unknown): boolean =>
+  isPlainObject(error) && (error['code'] === 'ENOENT' || error['code'] === 'ENOTDIR')
+
+/**
+ * The saved accounts, and each one's tracking. What was read for an account is a cache: a damaged
+ * part of it is dropped. Its tracking holds the user's opt-outs: a file that can't be read, isn't
+ * this version, names an account twice, or holds tracking not as written, is refused whole, left
+ * as it is and never written over, so nothing stopped is read again.
+ */
+function loaded(text: string | null): {
+  states: Map<string, AccountState>
+  tracking: Map<string, Tracking>
+} {
+  const states = new Map<string, AccountState>()
+  const tracking = new Map<string, Tracking>()
+  // Empty only as a failed first write leaves it.
+  if (text === null || text === '') return { states, tracking }
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    throw new GitHubStateUnavailable()
+  }
+  if (!isPlainObject(data) || data['version'] !== FILE_VERSION || !Array.isArray(data['accounts']))
+    throw new GitHubStateUnavailable()
+  for (const entry of data['accounts']) {
+    if (!isPlainObject(entry)) throw new GitHubStateUnavailable()
+    const { host, login } = entry
+    const chosen = trackingOf(entry)
+    if (
+      typeof host !== 'string' ||
+      !knownHost(host) ||
+      typeof login !== 'string' ||
+      !knownLogin(login)
+    ) {
+      // An entry for no account this app reads, holding no choice, is a cache to drop.
+      if (chosen === null || chosen.tracked.length > 0 || chosen.stopped.length > 0)
+        throw new GitHubStateUnavailable()
+      continue
+    }
+    const account = { host, login }
+    const key = accountKey(account)
+    if (chosen === null || tracking.has(key)) throw new GitHubStateUnavailable()
+    tracking.set(key, chosen)
+    states.set(key, accountStateOf(entry) ?? stateFor(new Map(), account))
+  }
+  return { states, tracking }
+}
 
 function load(): Promise<Map<string, AccountState>> {
   if (accounts) return Promise.resolve(accounts)
   loading ??= readFile(file(), 'utf8')
-    .then((text) => {
-      const data: unknown = JSON.parse(text)
-      const saved = isPlainObject(data) && Array.isArray(data['accounts']) ? data['accounts'] : []
-      const states = saved.map(accountStateOf).filter((state) => state !== null)
-      return new Map(states.map((state) => [accountKey(state.account), state]))
+    .catch((error: unknown) => {
+      if (isMissing(error)) return null
+      throw new GitHubStateUnavailable()
     })
-    .catch(() => new Map<string, AccountState>())
-    .then((loaded) => (accounts = loaded))
+    .then((text) => {
+      const read = loaded(text)
+      for (const [key, each] of read.tracking) trackings.set(key, each)
+      accounts = read.states
+      return read.states
+    })
+    .catch((error: unknown) => {
+      // Tried again at the next call.
+      loading = null
+      throw error
+    })
   return loading
 }
 
-/** Writes every account's state; writes run one after another, so the newest lands last. */
-function save(states: Map<string, AccountState>): Promise<void> {
-  const saved = [...states.values()].map(({ account, ...state }) => ({ ...account, ...state }))
-  const contents = `${JSON.stringify({ version: FILE_VERSION, accounts: saved })}\n`
+/**
+ * Writes every account's state and tracking as they are when its turn comes, never as they were
+ * asked: a write queued before a repository was stopped doesn't bring it back. Writes run one after
+ * another, so the newest lands last.
+ */
+function save(): Promise<void> {
   writing = writing
     .catch(() => undefined)
     .then(async () => {
       // Its pins become Tasks projects first, once, from the file as it was: until they have,
       // nothing here is written over it.
       await taskProjectsMigrated()
+      const states = accounts
+      if (states === null) return
+      const keys = new Set([...states.keys(), ...trackings.keys()])
+      const saved = [...keys].flatMap((key) => {
+        const state = states.get(key)
+        const tracking = trackings.get(key) ?? NO_TRACKING
+        const account = state?.account ?? accountOfKey(key)
+        if (account === null) return []
+        const { account: _account, ...rest } = state ?? stateFor(new Map(), account)
+        return [{ ...account, ...rest, ...tracking }]
+      })
+      const contents = `${JSON.stringify({ version: FILE_VERSION, accounts: saved })}\n`
       // Titles and comments of private repositories: readable by the user only, from the first
       // write on (an atomic write keeps the mode of the file it replaces).
       await mkdir(app.getPath('userData'), { recursive: true })
@@ -209,6 +299,12 @@ function save(states: Map<string, AccountState>): Promise<void> {
       await writeFileAtomic(file(), contents)
     })
   return writing
+}
+
+/** The account a key names; null for none (keys are only made from accounts). */
+function accountOfKey(key: string): GitHubAccount | null {
+  const [host, login] = key.split(' ')
+  return host === undefined || login === undefined ? null : { host, login }
 }
 
 /** A request's account, when it names one on a host this app reads. */
@@ -255,7 +351,7 @@ function itemsOf(state: AccountState): {
   const { account } = state
   return {
     pullRequests: attentionItems(state.pages, account),
-    incoming: incomingView(account, state.incoming, state.pins)
+    incoming: incomingView(account, state.incoming, trackingFor(account))
   }
 }
 
@@ -287,59 +383,74 @@ function pruneTriage(state: AccountState): void {
   state.triage = Object.fromEntries(Object.entries(state.triage).filter(([key]) => keys.has(key)))
 }
 
-/** The workflow field each workspace project's task workflow settings name, by `host/owner/repo` in lower case. */
-async function workspaceWorkflowFields(): Promise<Map<string, string>> {
+/**
+ * The workflow fields the workspace's projects name in their own `.hatfield/settings.yaml`, by
+ * `owner/repo` in lower case, for repositories on `host`: every distinct one, so settings naming
+ * different fields are never settled by which was read last. A folder whose own settings name no
+ * task workflow says nothing, whatever the user's settings name.
+ */
+async function workspaceWorkflowFields(host: string): Promise<Map<string, string[]>> {
   const folders = worktreeStore.view().flatMap((project) => {
     const repositories = projectRepositories(project).map((repository) => repository.folder)
     return repositories.length > 0 ? repositories : [project.folder]
   })
-  const sources = await mapWithConcurrency(folders, 4, (folder) =>
-    taskWorkflowSource(folder).catch(() => null)
-  )
-  return new Map(
-    sources.flatMap((source) =>
-      source === null ||
-      !safeRepository(`${source.owner}/${source.repo}`) ||
-      githubText(source.field) !== source.field
-        ? []
-        : [[`${source.host}/${source.owner}/${source.repo}`.toLowerCase(), source.field]]
-    )
-  )
+  const sources = await mapWithConcurrency(folders, 4, async (folder) => {
+    const own = await taskWorkflowSource(folder, '').catch(() => null)
+    return own === null ? null : taskWorkflowSource(folder).catch(() => null)
+  })
+  const fields = new Map<string, string[]>()
+  for (const source of sources) {
+    if (source === null || source.host !== host) continue
+    const name = `${source.owner}/${source.repo}`
+    if (!safeRepository(name) || credentialFreeText(source.field) !== source.field) continue
+    const key = name.toLowerCase()
+    const named = fields.get(key) ?? []
+    if (!named.includes(source.field)) fields.set(key, [...named, source.field])
+  }
+  return fields
 }
 
-/** How often an issues read starts over for pins changed while it ran, before it settles for what it read. */
-const PIN_RETRIES = 3
+/**
+ * How each repository of the account's tasks are told from its issues: by its workspace project's
+ * settings, else by its project added to Tasks for this account, read on this machine only (never
+ * a Tasks read of GitHub). Unreadable Tasks projects leave every other repository's field unknown.
+ */
+async function workflowFieldsFor(
+  account: GitHubAccount
+): Promise<(repository: string) => ReturnType<typeof classification>> {
+  const [workspace, projects] = await Promise.all([
+    workspaceWorkflowFields(account.host),
+    taskProjectFields(account).catch(() => null)
+  ])
+  return (repository) => classification(repository, workspace, projects)
+}
 
-const samePins = (a: readonly Pin[], b: readonly Pin[]): boolean =>
-  a.length === b.length &&
-  a.every((pin, index) => pin.repository === b[index]?.repository && pin.field === b[index]?.field)
+/** How often an issues read starts over for tracking changed while it ran, before it settles for what it read. */
+const TRACKING_RETRIES = 3
 
 /**
- * Reads the account's incoming issues and keeps them; a failure keeps what was read before. Pins
- * changed while it read (a refresh started for them joins this one) make it read again.
+ * Reads the account's incoming issues and keeps them; a failure keeps what was read before.
+ * Nothing it read of a repository whose tracking changed meanwhile is kept (stopped, or stopped and
+ * restored, it shows unread), and it reads again for them.
  */
 async function refreshIssues(gh: string, account: GitHubAccount): Promise<void> {
-  const [states, fields] = await Promise.all([load(), workspaceWorkflowFields()])
-  const prefix = `${account.host}/`
-  const workspaceFields = new Map(
-    [...fields].flatMap(([name, field]) =>
-      name.startsWith(prefix) ? [[name.slice(prefix.length), field] as const] : []
-    )
-  )
-  for (let attempt = 0; attempt < PIN_RETRIES; attempt++) {
+  const [states, classify] = await Promise.all([load(), workflowFieldsFor(account)])
+  featureBoundary()
+  for (let attempt = 0; attempt < TRACKING_RETRIES; attempt++) {
+    const ticket = trackingTicket(account)
     const before = stateFor(states, account)
     const read = await refreshIncoming(
       gh,
       homedir(),
       account,
       before.incoming,
-      before.pins,
-      workspaceFields,
+      trackingFor(account),
+      classify,
       new Date().toISOString()
     )
     // Turned off meanwhile, GitHub keeps what it had.
     featureBoundary()
-    // Pins may have changed while it read: the state is taken again.
+    // Tracking may have changed while it read: the state is taken again.
     const state = stateFor(states, account)
     if ('failed' in read) {
       // Kept with what was read before, so it still says so after a restart.
@@ -349,15 +460,25 @@ async function refreshIssues(gh: string, account: GitHubAccount): Promise<void> 
       })
       return
     }
-    // A repository unpinned meanwhile went with its pin: this read doesn't bring it back.
-    const pinned = new Set(state.pins.map((pin) => pin.repository.toLowerCase()))
+    const tracking = trackingFor(account)
+    const explicit = new Set(tracking.tracked.map((name) => name.toLowerCase()))
+    const changed = (key: string): boolean => changedSince(account, key, ticket)
     const repositories = Object.fromEntries(
       Object.entries(read.repositories).filter(
-        ([key, each]) => (each.owned && each.excluded === null) || pinned.has(key)
+        ([key, each]) =>
+          !changed(key) &&
+          !isStopped(tracking, each.repository) &&
+          ((each.owned && each.excluded === null) || explicit.has(key))
       )
     )
-    states.set(accountKey(account), { ...state, incoming: { ...read, repositories } })
-    if (samePins(before.pins, state.pins)) return
+    // A repository changed meanwhile keeps what is kept of it now: nothing, once stopped.
+    for (const [key, each] of Object.entries(state.incoming.repositories))
+      if (changed(key) && !isStopped(tracking, each.repository)) repositories[key] = each
+    states.set(accountKey(account), {
+      ...state,
+      incoming: { ...read, repositories }
+    })
+    if (trackingTicket(account) === ticket) return
   }
 }
 
@@ -384,7 +505,10 @@ async function refreshPullRequests(gh: string, account: GitHubAccount): Promise<
     }
     const page = keptPage(run.stdout)
     if (page === null) {
-      problems.set(accountKey(account), { kind: 'failed', message: UNKNOWN_ANSWER })
+      problems.set(accountKey(account), {
+        kind: 'failed',
+        message: UNKNOWN_ANSWER
+      })
       return
     }
     pages.push(page)
@@ -392,7 +516,10 @@ async function refreshPullRequests(gh: string, account: GitHubAccount): Promise<
   } while (after !== null && pages.length < ATTENTION_MAX_PAGES)
   const read = attentionItems(pages, account)
   if (read === null) {
-    problems.set(accountKey(account), { kind: 'failed', message: UNKNOWN_ANSWER })
+    problems.set(accountKey(account), {
+      kind: 'failed',
+      message: UNKNOWN_ANSWER
+    })
     return
   }
   const states = await load()
@@ -414,7 +541,7 @@ async function refreshAccount(gh: string, account: GitHubAccount): Promise<void>
   const state = states.get(accountKey(account))
   if (state === undefined) return
   pruneTriage(state)
-  await save(states)
+  await save()
 }
 
 /**
@@ -438,7 +565,12 @@ export async function readAttention(): Promise<AttentionView> {
   for (const key of new Set([...authored.keys(), ...authoredLatest.keys()]))
     if (!signedIn.some((account) => accountKey(account) === key)) forgetAuthored(key)
   if (signedIn.length === 0) return { status: 'signed-out' }
-  const [states, repositories] = await Promise.all([load(), workspaceRepositories()])
+  const [states, repositories] = await Promise.all([
+    load().catch(() => null),
+    workspaceRepositories()
+  ])
+  // Without the saved choices nothing shows: what was stopped could show again.
+  if (states === null) return { status: 'failed', message: STATE_UNAVAILABLE }
   return {
     status: 'ready',
     // Only accounts gh reports now: a cached queue never shows for another login.
@@ -451,7 +583,12 @@ export async function readAttention(): Promise<AttentionView> {
 export async function refreshAttention(): Promise<AttentionView> {
   const gh = await findGh(homedir())
   const signedIn = gh === null ? [] : await signedInAccounts(gh)
-  if (gh !== null && Array.isArray(signedIn))
+  // Without the saved choices nothing is read: what was stopped could be read again.
+  const choices = await load().then(
+    () => true,
+    () => false
+  )
+  if (gh !== null && Array.isArray(signedIn) && choices)
     await Promise.all(
       signedIn.map((account) => {
         // Only a refresh of this same GitHub run is joined: not one begun before GitHub was turned off.
@@ -507,9 +644,9 @@ export async function triageAttention(request: unknown): Promise<TriageResult> {
   )
   featureBoundary()
   if (!migrated) return { status: 'unavailable' }
-  const states = await load()
+  const states = await load().catch(() => null)
   featureBoundary()
-  const state = states.get(accountKey(account))
+  const state = states?.get(accountKey(account))
   const item = state === undefined ? undefined : listedItem(state, key)
   if (!state || !item) return { status: 'unavailable' }
   if (seen !== null && !sameMarks(seen, item.marks)) return { status: 'changed' }
@@ -525,49 +662,79 @@ export async function triageAttention(request: unknown): Promise<TriageResult> {
             marks: item.marks
           }
   state.triage = triage
-  await save(states)
+  await save()
   return { status: 'done', triage }
 }
 
+/** Said for a name this app doesn't track: never one shaped like a credential, or with a dot segment. */
+const TRACK_NAME = 'Name the repository as owner/repo.'
+
+const refused = (message: string): TrackingResult => ({
+  status: 'invalid',
+  message
+})
+
+/** Tracking changes, one after another: each is checked against what the one before left. */
+let changing: Promise<unknown> = Promise.resolve()
+
 /**
- * Tracks a repository's new issues for the account, or stops; on this machine only. Its issues are
- * read with the next refresh. The account must be the one gh confirms now.
+ * Tracks a typed repository for the account, stops tracking one it reads now, or restores one
+ * stopped; on this machine only, and never a Tasks project. The account must be the one gh
+ * confirms now. A stop forgets everything read of the repository before it answers, so nothing of
+ * it shows again until it is tracked and read again. Nothing changes when it can't be saved.
  */
-export async function pinRepository(request: unknown, pinned: boolean): Promise<PinResult> {
+export async function changeTracking(request: unknown): Promise<TrackingResult> {
   const account = requestAccount(request)
-  if (account === null || !isPlainObject(request)) throw new Error('Invalid pin request.')
+  const change = isPlainObject(request) ? request['change'] : null
+  if (
+    account === null ||
+    !isPlainObject(request) ||
+    (change !== 'track' && change !== 'stop' && change !== 'restore')
+  )
+    throw new Error('Invalid tracking request.')
   const { repository } = request
-  const field = pinned ? (request['field'] ?? null) : null
-  const problem = pinProblem(repository, field)
-  if (problem !== null || typeof repository !== 'string')
-    return { status: 'invalid', message: problem ?? 'Name the repository as owner/repo.' }
+  if (!trackableName(repository)) return refused(TRACK_NAME)
   if ((await confirmedGh(account)) === null) return { status: 'unavailable' }
-  // A pin changed now never reaches Tasks: its pins are imported, once, before any is changed.
+  // Pins become Tasks projects once, before anything retires them.
   const migrated = await taskProjectsMigrated().then(
     () => true,
     () => false
   )
   featureBoundary()
-  if (!migrated) return { status: 'invalid', message: PROJECTS_UNAVAILABLE }
-  const states = await load()
-  featureBoundary()
-  const state = stateFor(states, account)
-  const others = state.pins.filter(
-    (pin) => pin.repository.toLowerCase() !== repository.toLowerCase()
-  )
-  if (pinned && others.length >= PIN_LIMIT)
-    return { status: 'invalid', message: `At most ${PIN_LIMIT} repositories can be pinned.` }
-  const pins = pinned
-    ? [...others, { repository, field: typeof field === 'string' ? field : null }]
-    : others
-  states.set(accountKey(account), {
-    ...state,
-    pins,
-    // An unpinned repository's issues go now, even if no read follows.
-    incoming: pinned ? state.incoming : withoutPin(state.incoming, repository)
+  if (!migrated) return refused(PROJECTS_UNAVAILABLE)
+  const run = changing.then(async (): Promise<TrackingResult> => {
+    const states = await load().catch(() => null)
+    featureBoundary()
+    if (states === null) return refused(STATE_UNAVAILABLE)
+    const key = accountKey(account)
+    const before = trackingFor(account)
+    const next = changedTracking(
+      before,
+      stateFor(states, account).incoming.owned,
+      repository,
+      change
+    )
+    if ('refused' in next) return refused(next.refused)
+    trackings.set(key, next)
+    if (change === 'stop') {
+      const state = stateFor(states, account)
+      states.set(key, {
+        ...state,
+        incoming: withoutRepository(state.incoming, repository)
+      })
+    }
+    // Reads under way keep nothing of it; a stop has every cache forget it.
+    await trackingChanged(account, repository, change)
+    try {
+      await save()
+    } catch {
+      if (trackings.get(key) === next) trackings.set(key, before)
+      return refused('Tracking couldn’t be saved on this machine, so nothing changed.')
+    }
+    return { status: 'done' }
   })
-  await save(states)
-  return { status: 'done' }
+  changing = run.catch(() => undefined)
+  return run
 }
 
 /** The repositories whose default branches an account's Repositories view reads, and `gh`. */
@@ -582,9 +749,10 @@ export type HealthTargets =
     }
 
 /**
- * For each account gh confirms now, the repositories it pins, then those it owns (most recently
- * updated first), each once: archived ones have no default branch to judge. Asks GitHub only who
- * is signed in; what discovery last found is reused.
+ * For each account gh confirms now, the repositories it tracks besides its own, then those it owns
+ * (most recently updated first), each once, none it stopped: archived ones have no default branch
+ * to judge. The one list health, security and releases read. Asks GitHub only who is signed in;
+ * what discovery last found is reused.
  */
 export async function healthTargets(): Promise<HealthTargets> {
   // Only this run's refreshes: one begun before GitHub was turned off is never waited on.
@@ -594,36 +762,45 @@ export async function healthTargets(): Promise<HealthTargets> {
   const signedIn = await signedInAccounts(gh)
   if ('failed' in signedIn) return { status: 'failed', message: signedIn.failed }
   if (signedIn.length === 0) return { status: 'signed-out' }
-  const states = await load()
+  const states = await load().catch(() => null)
+  // Without the saved choices nothing is read: what was stopped could be read again.
+  if (states === null) return { status: 'failed', message: STATE_UNAVAILABLE }
   return {
     status: 'ready',
     gh,
-    accounts: signedIn.map((account) => {
-      const state = stateFor(states, account)
-      const archived = new Set([
-        ...state.incoming.owned
-          .filter((each) => each.archived)
-          .map((each) => each.repository.toLowerCase()),
-        ...Object.entries(state.incoming.repositories)
-          .filter(([, each]) => each.excluded === 'archived')
-          .map(([key]) => key)
-      ])
-      const names = [
-        ...state.pins.map((pin) => pin.repository),
-        ...state.incoming.owned.map((each) => each.repository)
-      ].filter((name) => safeRepository(name) && !archived.has(name.toLowerCase()))
-      const seen = new Set<string>()
-      return {
-        account,
-        repositories: names.filter((name) => {
-          const key = name.toLowerCase()
-          if (seen.has(key)) return false
-          seen.add(key)
-          return true
-        })
-      }
-    })
+    accounts: signedIn.map((account) => ({
+      account,
+      repositories: targetsOf(stateFor(states, account), trackingFor(account))
+    }))
   }
+}
+
+/**
+ * The repositories the account reads now for health, security and releases, from what is kept
+ * (asking gh nothing); null when the saved choices can't be read. For a read ending: it keeps
+ * nothing of a repository not among them.
+ */
+export async function healthTargetsNow(account: GitHubAccount): Promise<string[] | null> {
+  const states = await load().catch(() => null)
+  return states === null ? null : targetsOf(stateFor(states, account), trackingFor(account))
+}
+
+/** {@link healthTargets} of one account, from its state and tracking. */
+function targetsOf(state: AccountState, tracking: Tracking): string[] {
+  const archived = new Set([
+    ...state.incoming.owned
+      .filter((each) => each.archived)
+      .map((each) => each.repository.toLowerCase()),
+    ...Object.entries(state.incoming.repositories)
+      .filter(([, each]) => each.excluded === 'archived')
+      .map(([key]) => key)
+  ])
+  const tracked = trackedRepositories(state.incoming.owned, tracking)
+  const names = [
+    ...tracked.filter((each) => each.reason === 'tracked'),
+    ...tracked.filter((each) => each.reason === 'owned')
+  ].map((each) => each.repository)
+  return names.filter((name) => safeRepository(name) && !archived.has(name.toLowerCase()))
 }
 
 function forgetAuthored(key: string): void {
@@ -675,20 +852,10 @@ export async function readAuthoredIssues(request: unknown): Promise<AuthoredResu
     forgetAuthored(key)
     return { status: 'unavailable' }
   }
-  const [states, workspaceFields] = await Promise.all([load(), workspaceWorkflowFields()])
+  // Tasks are told apart as in Incoming: never by whether this listing can read tracking.
+  const classify = await workflowFieldsFor(account)
   featureBoundary()
   if (!current()) return { status: 'stale' }
-  // The workflow fields named for each repository on this host: its pin's, the workspace's.
-  const fields = new Map<string, string[]>()
-  const name = (repository: string, field: string): void => {
-    const each = repository.toLowerCase()
-    fields.set(each, [...new Set([...(fields.get(each) ?? []), field])])
-  }
-  for (const pin of stateFor(states, account).pins)
-    if (pin.field !== null) name(pin.repository, pin.field)
-  const prefix = `${account.host}/`
-  for (const [repository, field] of workspaceFields)
-    if (repository.startsWith(prefix)) name(repository.slice(prefix.length), field)
   const run = await runGh(gh, homedir(), [
     'api',
     'graphql',
@@ -709,7 +876,7 @@ export async function readAuthoredIssues(request: unknown): Promise<AuthoredResu
   const page =
     run.timedOut || run.stdout.trim() === ''
       ? null
-      : authoredPage(run.stdout, account, state, fields)
+      : authoredPage(run.stdout, account, state, classify)
   const answered = run.exitCode === 0 && !run.timedOut
   if (page === 'other-viewer' || run.exitCode === SIGNED_OUT_EXIT) {
     // GitHub answered for someone else, or gh was signed out: nothing read for this account stays.
@@ -756,7 +923,8 @@ export async function readIssueDetails(request: unknown): Promise<IssueDetailsRe
   const gh = await confirmedGh(account)
   featureBoundary()
   if (gh === null) return lose()
-  const state = (await load()).get(accountKey(account))
+  // The saved choices unreadable: no incoming issue is listed, the account's own still are.
+  const state = (await load().catch(() => null))?.get(accountKey(account))
   const listed = state === undefined ? undefined : listedItem(state, key)
   const ownNow = (): boolean =>
     own !== undefined &&

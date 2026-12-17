@@ -7,9 +7,10 @@ import { HEALTH_READ_LIMIT, type RepositoryHealthView } from '../../shared/repos
 import { writeFileAtomic } from '../files/atomic-write'
 import { type GhRun, runGh } from '../git/review'
 import { featureBoundary, featureRun, ofThisRun } from '../settings/feature-context'
-import { healthTargets } from './attention-store'
+import { healthTargets, healthTargetsNow } from './attention-store'
 import { HEALTH_BATCH, healthAnswer, healthQuery } from './default-branch-health'
 import { problemOf, problemText } from './incoming-sources'
+import { changedSince, onTrackingStopped, trackingTicket } from './repository-tracking'
 import {
   accountKey,
   entryRead,
@@ -45,7 +46,10 @@ function load(): Promise<Map<string, HealthState>> {
   loading ??= readFile(file(), 'utf8')
     .then((contents) => {
       const loaded = healthStatesOf(contents)
-      if (healthFile(loaded) !== contents) void save(loaded).catch(() => undefined)
+      if (healthFile(loaded) !== contents) {
+        states = loaded
+        void save().catch(() => undefined)
+      }
       return loaded
     })
     .catch(() => new Map<string, HealthState>())
@@ -53,11 +57,16 @@ function load(): Promise<Map<string, HealthState>> {
   return loading
 }
 
-function save(saved: Map<string, HealthState>): Promise<void> {
-  const contents = healthFile(saved)
+/**
+ * Writes the states as they are when its turn comes, never as they were asked: a write queued
+ * before a repository was stopped doesn't bring it back after a restart.
+ */
+function save(): Promise<void> {
   writing = writing
     .catch(() => undefined)
     .then(async () => {
+      if (states === null) return
+      const contents = healthFile(states)
       // Names and releases of private repositories: readable by the user only, from the first write.
       await mkdir(app.getPath('userData'), { recursive: true })
       await writeFile(file(), '', { flag: 'wx', mode: 0o600 }).catch((error: unknown) => {
@@ -67,6 +76,17 @@ function save(saved: Map<string, HealthState>): Promise<void> {
     })
   return writing
 }
+
+// A repository stopped is forgotten, read or not, before it can be tracked again.
+onTrackingStopped(async (account, repository) => {
+  const saved = await load()
+  const state = saved.get(accountKey(account))
+  const key = repository.toLowerCase()
+  if (state?.entries[key] === undefined) return
+  const { [key]: _gone, ...entries } = state.entries
+  saved.set(accountKey(account), { ...state, entries })
+  await save()
+})
 
 /**
  * The default branches as last read, for the accounts gh confirms now and the repositories each
@@ -96,6 +116,7 @@ async function refreshAccount(
   account: GitHubAccount,
   repositories: readonly string[]
 ): Promise<void> {
+  const ticket = trackingTicket(account)
   const saved = await load()
   const before = healthPruned(saved.get(accountKey(account)) ?? NO_HEALTH, repositories)
   const entries = { ...before.entries }
@@ -141,15 +162,28 @@ async function refreshAccount(
       })
     })
   }
+  const still = await healthTargetsNow(account)
   const latest = await load()
   // Turned off meanwhile, GitHub keeps what it had.
   featureBoundary()
+  // The saved choices unreadable meanwhile: nothing is kept that a stop may have retired.
+  if (still === null) return
+  // Only what the account reads now; a repository whose tracking changed meanwhile keeps what is
+  // kept of it now (nothing, once stopped), never this read's answer.
+  const current = latest.get(accountKey(account))?.entries ?? {}
+  const kept = healthPruned({ ...before, entries }, still).entries
+  for (const key of Object.keys(kept))
+    if (changedSince(account, key, ticket)) {
+      const held = current[key]
+      if (held === undefined) delete kept[key]
+      else kept[key] = held
+    }
   latest.set(accountKey(account), {
     syncedAt: problem === null ? now : before.syncedAt,
     problem,
-    entries
+    entries: kept
   })
-  await save(latest)
+  await save()
 }
 
 /** Reads every confirmed account's default branches from GitHub; a refresh already running is joined. */

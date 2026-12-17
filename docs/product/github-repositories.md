@@ -1,20 +1,22 @@
 # GitHub Repositories
 
-**Repositories** is the GitHub view's second destination, beside [Attention](github-attention.md), picked at the top of its side panel; there is no separate activity icon. Attention is the queue of what needs the user; Repositories is a stable overview of every repository they own, pin or contribute to, healthy ones included, with the latest stable releases. Nothing here is added to Attention, and nothing is written to GitHub.
+**Repositories** is the GitHub view's second destination, beside [Attention](github-attention.md), picked at the top of its side panel; there is no separate activity icon. Attention is the queue of what needs the user; Repositories is a stable overview of every repository they track or contribute to, healthy ones included, with the latest stable releases. Nothing here is added to Attention, and nothing is written to GitHub.
 
 ## Rows
 
 Per account `gh` confirms now (host and login), one row per repository. Repositories shows only accounts this opening's read of the default branches confirms and whose pull requests were read: until that read answers, no row, repository name, scope label, count, account line or source shows, in the view or the side panel. When that read finds `gh` signed out, a host gone or another account signed in, the GitHub view drops what was the earlier account's (its queue, scope, selection and details) at once, Attention included, and reads its view again; the new account's pull requests are read next. A scope of a repository not shown says only that it isn't listed.
 
 - **Owned**: every repository discovery listed for the account in its last issues read ([incoming issues](github-attention.md#incoming-issues)), forks included, those with issues off too (shown as _issues off_, not as zero issues). Archived ones show as **Archived** after every active row, with no verdict.
-- **Pinned**: the repositories pinned under Manage sources. An archived pin shows as Archived too.
-- **Contribution**: a repository the user has an open pull request in that is neither owned nor pinned.
+- **Tracked**: the repositories tracked besides the account's own under [Manage repositories](github-attention.md#manage-repositories). An archived one shows as Archived too.
+- **Contribution**: a repository the user has an open pull request in that isn't tracked, including one whose tracking was stopped.
 
-A repository that is owned or pinned and holds the user's pull requests is one row, judged on its default branch; the pull requests and their own checks are listed in its details, labelled as theirs, never as the default branch's.
+A repository whose tracking was stopped has no row of its own, owned or not.
+
+A repository that is tracked and holds the user's pull requests is one row, judged on its default branch; the pull requests and their own checks are listed in its details, labelled as theirs, never as the default branch's.
 
 ## What a row is judged on
 
-- **Owned and pinned: the default branch's HEAD.** GitHub's check rollup for the HEAD commit as it is now (`statusCheckRollup`), and up to 50 of its checks. Runs on earlier commits never count, so a superseded failure doesn't alert.
+- **Tracked: the default branch's HEAD.** GitHub's check rollup for the HEAD commit as it is now (`statusCheckRollup`), and up to 50 of its checks. Runs on earlier commits never count, so a superseded failure doesn't alert.
 - **Contributions: the user's own pull requests.** Each pull request's head commit, from the same read as Attention. With several pull requests the most pressing verdict leads. The row says _Your PR #n_ or _N PRs of yours_, never the default branch.
 - Both are judged by the same rules (`src/main/github/check-evidence.ts`), on the rollup and the checks read:
   - **Failing**: a check read failed (failure, timeout, startup failure, or a status in failure or error).
@@ -30,7 +32,7 @@ A repository that is owned or pinned and holds the user's pull requests is one r
 
 ## Security
 
-A **Security** column shows each owned or pinned repository's open [Dependabot alerts](github-attention.md#dependabot-alerts), from the same read as Attention's: the count of packages at its most severe level and how many packages have alerts, or why there's nothing to count (_No open alerts_, _Partly read_, _Not enabled_, _No access_, _Unavailable_, _Not read yet_, or _Reading…_ while a read for it runs). Contributions say _Not tracked_; archived repositories aren't read. The count opens Attention under Security, scoped to that repository with Security's own search empty (Attention's search is kept for later), with its alerts expanded. It never changes the checks verdict, and isn't counted in the side panel.
+A **Security** column shows each tracked repository's open [Dependabot alerts](github-attention.md#dependabot-alerts), from the same read as Attention's: the count of packages at its most severe level and how many packages have alerts, or why there's nothing to count (_No open alerts_, _Partly read_, _Not enabled_, _No access_, _Unavailable_, _Not read yet_, or _Reading…_ while a read for it runs). Contributions say _Not tracked_; archived repositories aren't read. The count opens Attention under Security, scoped to that repository with Security's own search empty (Attention's search is kept for later), with its alerts expanded. It never changes the checks verdict, and isn't counted in the side panel.
 
 ## Freshness and confirmed counts
 
@@ -42,14 +44,14 @@ A **Security** column shows each owned or pinned repository's open [Dependabot a
 
 ## Reads
 
-- Nothing is read for Repositories at startup or while only Attention shows. While Repositories shows, what isn't current is read once an opening: first the pull requests, when an account's are over 5 minutes old or weren't read; then the default branches, when one of those a refresh reads was never read (a new pin, a newly listed repository) or is over 5 minutes old. A repository that still can't be read isn't asked for again until Refresh, so a failure never loops; leaving Repositories stops it. Refresh reads the pull requests (Attention's read), then the default branches.
-- Default branches are read with `gh api graphql --hostname <host>`, 10 repositories a request (aliases, names passed as `-f` variables), one request after another, pinned repositories first, then owned ones most recently updated first, at most 100 a refresh; past that, the view says how many aren't read. Per repository: archived and issues flags, open pull request and issue counts, HEAD's oid, commit time, rollup state and up to 50 checks (name, status, conclusion, Actions run id), and the latest release. No run history, logs, check suites or per-repository commands.
+- Nothing is read for Repositories at startup or while only Attention shows. While Repositories shows, what isn't current is read once an opening: first the pull requests, when an account's are over 5 minutes old or weren't read; then the default branches, when one of those a refresh reads was never read (one newly tracked or listed) or is over 5 minutes old. A repository that still can't be read isn't asked for again until Refresh, so a failure never loops; leaving Repositories stops it. Refresh reads the pull requests (Attention's read), then the default branches.
+- Default branches are read with `gh api graphql --hostname <host>`, 10 repositories a request (aliases, names passed as `-f` variables), one request after another, those tracked besides the account's own first, then owned ones most recently updated first, at most 100 a refresh; past that, the view says how many aren't read. Per repository: archived and issues flags, open pull request and issue counts, HEAD's oid, commit time, rollup state and up to 50 checks (name, status, conclusion, Actions run id), and the latest release. No run history, logs, check suites or per-repository commands.
 - A repository GitHub doesn't answer for (no access, renamed, deleted) keeps its earlier read, unconfirmed, with why; an answer for another login, or a failed request, stops the refresh and keeps the rest likewise.
-- The reads are kept in `userData/github-repositories.json` (readable by the user only), by host and login (a login read back must be one `gh` confirms, managed users' underscore included, and nothing shaped like a credential): each answer rebuilt from what was validated of it, never GitHub's own. A release dropped as unsafe isn't kept, a release link only when it is the expected one, check states in their known forms, problems only in the app's own words. The file is checked the same way when read back, and written again when that leaves anything out. Only repositories owned or pinned now are shown, and only for an account `gh` confirms now.
+- The reads are kept in `userData/github-repositories.json` (readable by the user only), by host and login (a login read back must be one `gh` confirms, managed users' underscore included, and nothing shaped like a credential): each answer rebuilt from what was validated of it, never GitHub's own. A release dropped as unsafe isn't kept, a release link only when it is the expected one, check states in their known forms, problems only in the app's own words. The file is checked the same way when read back, and written again when that leaves anything out. Only repositories tracked now are shown, and only for an account `gh` confirms now. Stopping a repository forgets what was read of it at once, so restoring it shows it unread until it is read again; a read under way when it was stopped or restored keeps nothing of it.
 
 ## Releases
 
-**Recent releases** lists, for owned and pinned repositories in scope, GitHub's latest release (`latestRelease`: published, not a draft, not a prerelease) when published in the last 30 days, newest first. It is the latest stable release of each repository, not a release feed: earlier releases aren't listed. One from a read that isn't confirmed is marked so, and with none, the view says whether repositories not read lately may still have one. A release whose tag isn't a plain version-like name (no `..`, nothing shaped like a credential) is left out; its link shows only when it is the release's own page on the account's host.
+**Recent releases** lists, for tracked repositories in scope, GitHub's latest release (`latestRelease`: published, not a draft, not a prerelease) when published in the last 30 days, newest first. It is the latest stable release of each repository, not a release feed: earlier releases aren't listed. One from a read that isn't confirmed is marked so, and with none, the view says whether repositories not read lately may still have one. A release whose tag isn't a plain version-like name (no `..`, nothing shaped like a credential) is left out; its link shows only when it is the release's own page on the account's host.
 
 ## Scope and navigation
 

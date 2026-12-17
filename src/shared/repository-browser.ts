@@ -11,7 +11,7 @@ export type RoleFilter = 'any' | 'owned' | 'other-tracked' | 'contribution' | 'f
 
 /**
  * `failures`: the overview's own order, most pressing verdict first. `updated`: most recent
- * activity first, as {@link OverviewRow.changedAt} defines it (HEAD's commit for owned and pinned
+ * activity first, as {@link OverviewRow.changedAt} defines it (HEAD's commit for owned and tracked
  * repositories, the latest activity of the user's pull requests for contributions); rows with
  * none last. `name`: by owner/repo. Ties always fall back to owner/repo, then host.
  */
@@ -93,7 +93,7 @@ const roleMatches = (row: OverviewRow, role: RoleFilter): boolean =>
     : role === 'fork'
       ? row.fork
       : role === 'other-tracked'
-        ? row.role === 'pinned'
+        ? row.role === 'tracked'
         : row.role === role
 
 const byName = (a: OverviewRow, b: OverviewRow): number =>

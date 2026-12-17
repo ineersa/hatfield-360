@@ -18,7 +18,8 @@ import type {
   AuthoredState,
   GitHubAccount,
   IssueDetailsResult,
-  PinResult,
+  TrackingRequest,
+  TrackingResult,
   TriageAction
 } from '../../../shared/github-attention-api'
 import type { RepositoryHealthView } from '../../../shared/repository-health-api'
@@ -60,6 +61,11 @@ type GitHubAttentionState = {
   /** Why the last Reviewed, Snooze or Undo didn't happen. */
   notice: string | null
   destination: GitHubDestination
+  /**
+   * Manage repositories shows in the main area, over the destination, which Back shows again as it
+   * was: not a destination of its own. Ends with the view.
+   */
+  managing: boolean
   /** Shared by both destinations; the filter, search and selection are Attention's own. */
   scope: QueueScope
   filter: ItemFilter
@@ -125,13 +131,16 @@ type GitHubAttentionState = {
   focused: (key: string | null) => void
   /** Reads an issue's whole body and comments, once per opening. */
   readDetails: (account: GitHubAccount, key: string) => Promise<void>
-  /** Tracks a repository for the account, or stops; refreshes when it did. */
-  pin: (
+  /**
+   * Tracks a repository for the account, stops or restores it, then reads main's view again; null
+   * when the view closed meanwhile.
+   */
+  changeTracking: (
     account: GitHubAccount,
     repository: string,
-    field: string | null,
-    pinned: boolean
-  ) => Promise<PinResult | null>
+    change: TrackingRequest['change']
+  ) => Promise<TrackingResult | null>
+  setManaging: (managing: boolean) => void
   tick: (now: number) => void
   setDestination: (destination: GitHubDestination) => void
   setScope: (scope: QueueScope) => void
@@ -468,6 +477,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
     error: null,
     notice: null,
     destination: 'attention',
+    managing: false,
     scope: { kind: 'all' },
     filter: 'all',
     security: false,
@@ -520,6 +530,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
         undo: null,
         focus: null,
         details: {},
+        managing: false,
         generation: get().generation + 1
       })
     },
@@ -640,27 +651,27 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       )
         void readAuthored(account, false)
     },
-    pin: async (account, repository, field, pinned) => {
+    changeTracking: async (account, repository, change) => {
       const opened = session
-      let result: PinResult
+      let result: TrackingResult
       try {
-        result = await (pinned
-          ? window.desktop.pinRepository({ account, repository, field })
-          : window.desktop.unpinRepository({ account, repository }))
+        result = await window.desktop.changeTracking({ account, repository, change })
       } catch {
-        result = { status: 'invalid', message: 'The repository couldn’t be changed.' }
+        result = { status: 'invalid', message: 'Tracking couldn’t be changed.' }
       }
       if (opened !== session) return null
-      if (result.status === 'done') {
-        // An unpinned repository's issues are gone from what main keeps: show that before reading.
-        await request(() => window.desktop.readAttention())
-        if (opened === session) void get().refresh()
-      }
+      // Main's view says what is tracked now, done or not: a stopped repository's issues are gone.
+      await request(() => window.desktop.readAttention())
+      if (opened !== session) return null
+      // One tracked again is read, as the user asked for it; it shows unread until then.
+      if (result.status === 'done' && change !== 'stop') void get().refresh()
       return result
     },
+    setManaging: (managing) => set({ managing }),
     tick: (now) => set({ now }),
-    setDestination: (destination) => set({ ...leftAuthored(), destination, securityQuery: '' }),
-    setScope: (scope) => set({ scope }),
+    setDestination: (destination) =>
+      set({ ...leftAuthored(), destination, managing: false, securityQuery: '' }),
+    setScope: (scope) => set({ scope, managing: false }),
     setFilter: (filter) =>
       set({
         ...(filter === 'issues' && get().filter === 'issues' ? {} : leftAuthored()),

@@ -1,7 +1,7 @@
 import { GITHUB_ATTENTION_CHANNELS } from '../../shared/github-attention-api'
 import {
+  changeTracking,
   forgetAuthoredIssues,
-  pinRepository,
   readAttention,
   readAuthoredIssues,
   readIssueDetails,
@@ -38,11 +38,8 @@ export function registerGitHubAttentionIpc(): void {
   handleTrusted(GITHUB_ATTENTION_CHANNELS.triage, (_event, request) =>
     fixedFailure(() => triageAttention(request), 'The item couldn’t be set aside.')()
   )
-  handleTrusted(GITHUB_ATTENTION_CHANNELS.pin, (_event, request) =>
-    fixedFailure(() => pinRepository(request, true), 'The repository couldn’t be pinned.')()
-  )
-  handleTrusted(GITHUB_ATTENTION_CHANNELS.unpin, (_event, request) =>
-    fixedFailure(() => pinRepository(request, false), 'The repository couldn’t be unpinned.')()
+  handleTrusted(GITHUB_ATTENTION_CHANNELS.tracking, (_event, request) =>
+    fixedFailure(() => changeTracking(request), 'Tracking couldn’t be changed.')()
   )
   handleTrusted(GITHUB_ATTENTION_CHANNELS.issueDetails, (_event, request) =>
     fixedFailure(() => readIssueDetails(request), 'The issue couldn’t be read.')()

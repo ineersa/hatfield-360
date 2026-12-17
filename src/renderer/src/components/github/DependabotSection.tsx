@@ -96,7 +96,7 @@ const GAP_NOTE: Record<Gap, (count: number, reading: boolean) => string> = {
     `GitHub refused this account the alerts of ${repositoryCount(count)}: check its access on GitHub.`,
   unavailable: (count) => `${repositoryCount(count)} couldn’t be read: Refresh to try again.`,
   skipped: (count) =>
-    `${repositoryCount(count)} past the most a refresh reads: review them under Manage sources.`,
+    `${repositoryCount(count)} past the most a refresh reads: review them under Manage repositories.`,
   unread: (count, reading) =>
     reading
       ? `Reading ${repositoryCount(count)}…`
@@ -109,7 +109,7 @@ const COVERAGE_NEXT: Record<Gap, (reading: boolean) => string> = {
   'not-enabled': () => 'alerts are off on GitHub',
   'no-access': () => 'check this account’s access on GitHub',
   unavailable: () => 'Refresh to try again',
-  skipped: () => 'review Manage sources',
+  skipped: () => 'review Manage repositories',
   unread: (reading) => (reading ? 'reading…' : 'Refresh to read')
 }
 
@@ -125,7 +125,7 @@ const LISTING: Record<Exclude<OwnedListing, 'done'>, { short: string; note: stri
   },
   capped: {
     short: 'not every owned repository listed',
-    note: 'Only your most recently updated repositories are listed, as Manage sources says.'
+    note: 'Only your most recently updated repositories are listed, as Manage repositories says.'
   }
 }
 
@@ -647,7 +647,7 @@ function Coverage({
 }
 
 /**
- * Open Dependabot alerts of the owned and pinned repositories, between Needs you and Waiting under
+ * Open Dependabot alerts of the tracked repositories, between Needs you and Waiting under
  * All, alone under Security: by repository, then ecosystem and package, most severe first. Nothing
  * here is briefed, posted or kept on disk.
  */
@@ -720,12 +720,12 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
           : repositoryScope
             ? {
                 heading: 'not tracked',
-                body: 'Not tracked: Dependabot alerts are read only for repositories you own or track under Manage sources.'
+                body: 'Not tracked: Dependabot alerts are read only for repositories tracked under Manage repositories.'
               }
             : {
                 heading: 'no tracked repositories',
                 body: [
-                  'No repositories you own or track under Manage sources in this scope.',
+                  'No repositories tracked under Manage repositories in this scope.',
                   archived > 0 ? `${repositoryCount(archived)} archived, not read.` : null,
                   listing === 'done' ? null : LISTING[listing].note
                 ]

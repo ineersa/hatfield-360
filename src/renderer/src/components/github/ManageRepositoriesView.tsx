@@ -1,0 +1,585 @@
+import { ArrowLeft, Plus } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
+import { agoText } from '@/lib/elapsed-time'
+import { useDependabotStore } from '@/state/dependabot-store'
+import { useGitHubAttentionStore } from '@/state/github-attention-store'
+import { useRepositoryHealthStore } from '@/state/repository-health-store'
+import type {
+  AttentionProblem,
+  AttentionSource,
+  GitHubAccount,
+  IncomingRepository,
+  TrackingRequest,
+  TrackingResult
+} from '../../../../shared/github-attention-api'
+import { stoppedIn, trackedIn } from '../../../../shared/tracked-repositories'
+import { Notice } from './Notice'
+
+type Status = 'all' | 'tracked' | 'suggestions' | 'stopped'
+
+const STATUSES: { status: Status; label: string }[] = [
+  { status: 'all', label: 'All repositories' },
+  { status: 'tracked', label: 'Tracked' },
+  { status: 'suggestions', label: 'Suggestions' },
+  { status: 'stopped', label: 'Stopped' }
+]
+
+const keyOf = (account: GitHubAccount): string => `${account.host} ${account.login}`
+
+const problemLine = (problem: AttentionProblem): string =>
+  problem.kind === 'rate-limited'
+    ? 'GitHub’s rate limit is used up.'
+    : problem.kind === 'offline'
+      ? 'GitHub could not be reached.'
+      : problem.message
+
+const resultMessage = (result: TrackingResult): string | null =>
+  result.status === 'done'
+    ? null
+    : result.status === 'invalid'
+      ? result.message
+      : 'gh doesn’t confirm this account now; refresh, then try again.'
+
+/** Back to what opened Manage repositories: its button in the side panel, else the GitHub view's. */
+function focusOpener(): void {
+  const opener =
+    document.querySelector<HTMLElement>('[data-manage-repositories]') ??
+    document.querySelector<HTMLElement>('[data-view="github"]')
+  opener?.focus()
+}
+
+/** What tracking reads, said plainly, by what is known of the repository. */
+function readsLine(
+  name: string,
+  source: AttentionSource,
+  tracked: IncomingRepository | undefined
+): string {
+  const owned = source.incoming.owned.find(
+    (each) => each.repository.toLowerCase() === name.toLowerCase()
+  )
+  if (owned?.archived === true || tracked?.excluded === 'archived')
+    return 'Archived: nothing of it is read'
+  if (owned?.issuesEnabled === false || tracked?.excluded === 'issues-off')
+    return 'Issues off · health, security and releases are still read'
+  const read =
+    tracked?.readAt === null || tracked?.readAt === undefined
+      ? owned !== undefined && owned.openIssues === 0
+        ? 'no open issues'
+        : 'issues not read yet'
+      : `issues read ${agoText(Date.parse(tracked.readAt), Date.now())}`
+  return `Issues on · ${read}`
+}
+
+/** How its tasks are told from its issues, when that was read: never a field to name. */
+function tasksLine(tracked: IncomingRepository | undefined): string | null {
+  const evidence = tracked?.evidence ?? null
+  if (evidence === null || evidence.kind === 'none') return null
+  if (evidence.kind === 'fields' && evidence.unmapped.length === 0)
+    return 'Workflow tasks are recognized and kept out of incoming issues.'
+  return 'Some issues may be workflow tasks: they show apart, uncounted.'
+}
+
+function Row({
+  name,
+  details,
+  problem,
+  action,
+  busy,
+  onAction
+}: {
+  name: string
+  details: (string | null)[]
+  problem?: string | null
+  action: 'Stop tracking' | 'Track' | 'Restore'
+  busy: boolean
+  onAction: () => void
+}): React.JSX.Element {
+  return (
+    <li className="flex items-center gap-3 border-b border-separator py-2">
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate" title={name}>
+          {name}
+        </span>
+        <span className="type-description">
+          {details.filter((each) => each !== null).join(' · ')}
+        </span>
+        {problem === null || problem === undefined ? null : (
+          <span className="type-description text-error">{problem}</span>
+        )}
+      </span>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={busy}
+        aria-label={`${action} ${name}`}
+        onClick={onAction}
+      >
+        {action}
+      </Button>
+    </li>
+  )
+}
+
+function Section({
+  title,
+  count,
+  children
+}: {
+  title: string
+  count: number
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <section aria-label={title} className="flex flex-col">
+      <h2 className="type-section-title flex items-center gap-2 py-1">
+        {title}
+        <span className="type-hint">{count}</span>
+      </h2>
+      <ul className="flex flex-col border-t border-separator">{children}</ul>
+    </section>
+  )
+}
+
+/**
+ * One confirmed account's repositories: tracked ones (exceptions first), suggestions from the
+ * workspace and the account's pull requests, and those stopped. Mounted per account: another
+ * account, or none, leaves nothing typed, searched or asked of this one.
+ */
+function AccountRepositories({
+  source,
+  workspace,
+  accounts
+}: {
+  source: AttentionSource
+  workspace: readonly string[]
+  accounts: React.ReactNode
+}): React.JSX.Element {
+  const changeTracking = useGitHubAttentionStore((state) => state.changeTracking)
+  const [query, setQuery] = useState('')
+  const [status, setStatus] = useState<Status>('all')
+  const [adding, setAdding] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [message, setMessage] = useState<string | null>(null)
+  const [done, setDone] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [stopping, setStopping] = useState<string | null>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const typedInput = useRef<HTMLInputElement>(null)
+  const { account, incoming } = source
+
+  useEffect(() => search.current?.focus(), [])
+  useEffect(() => {
+    if (adding) typedInput.current?.focus()
+  }, [adding])
+
+  const change = async (repository: string, kind: TrackingRequest['change']): Promise<boolean> => {
+    setBusy(true)
+    setMessage(null)
+    setDone(null)
+    const result = await changeTracking(account, repository, kind)
+    setBusy(false)
+    // The view closed meanwhile: nothing here is shown any more.
+    if (result === null) return false
+    setMessage(resultMessage(result))
+    if (result.status !== 'done') return false
+    setDone(
+      kind === 'stop'
+        ? `Stopped tracking ${repository}. Tasks projects are unchanged.`
+        : `Tracking ${repository}: it is read now. Tasks projects are unchanged.`
+    )
+    // What health and security show is main's again: nothing of a repository stopped stays.
+    void useDependabotStore.getState().read()
+    if (useRepositoryHealthStore.getState().view !== null)
+      void useRepositoryHealthStore.getState().read()
+    return true
+  }
+
+  const matches = (name: string): boolean => name.toLowerCase().includes(query.trim().toLowerCase())
+  const known = new Map(incoming.repositories.map((each) => [each.repository.toLowerCase(), each]))
+  const prefix = `${account.host}/`
+  const inWorkspace = (name: string): boolean =>
+    workspace.some((each) => each.toLowerCase() === `${prefix}${name}`.toLowerCase())
+  const tracked = trackedIn(incoming)
+  const trackedKeys = new Set(tracked.map((each) => each.repository.toLowerCase()))
+  const exceptions = tracked.filter(
+    (each) => (known.get(each.repository.toLowerCase())?.problem ?? null) !== null
+  )
+  const healthy = tracked.filter((each) => !exceptions.includes(each))
+  // Where the workspace and the account's open pull requests are, once each, neither tracked nor stopped.
+  const suggested = new Map<string, { repository: string; workspace: boolean; pr: boolean }>()
+  const suggest = (repository: string, from: 'workspace' | 'pr'): void => {
+    const key = repository.toLowerCase()
+    if (trackedKeys.has(key) || stoppedIn(incoming, repository)) return
+    const before = suggested.get(key) ?? { repository, workspace: false, pr: false }
+    suggested.set(key, { ...before, [from === 'workspace' ? 'workspace' : 'pr']: true })
+  }
+  for (const name of workspace)
+    if (name.toLowerCase().startsWith(prefix)) suggest(name.slice(prefix.length), 'workspace')
+  for (const item of source.items) if (item.kind === 'pull-request') suggest(item.repository, 'pr')
+  const suggestions = [...suggested.values()].toSorted((a, b) =>
+    a.repository.localeCompare(b.repository)
+  )
+  const owns = (name: string): boolean =>
+    incoming.owned.some((each) => each.repository.toLowerCase() === name.toLowerCase())
+  // Exceptions grouped by why, before the rest.
+  const reasons = new Map<string, string[]>()
+  for (const each of exceptions) {
+    const why = known.get(each.repository.toLowerCase())?.problem ?? ''
+    reasons.set(why, [...(reasons.get(why) ?? []), each.repository])
+  }
+  const shows = (section: Status): boolean => status === 'all' || status === section
+  const trackedRow = ({ repository, reason }: { repository: string; reason: string }) => {
+    const read = known.get(repository.toLowerCase())
+    return (
+      <Row
+        key={repository}
+        name={repository}
+        details={[
+          reason === 'owned' ? 'Owned' : 'Tracked',
+          inWorkspace(repository) ? 'Workspace' : null,
+          readsLine(repository, source, read),
+          tasksLine(read)
+        ]}
+        problem={read?.problem ?? null}
+        action="Stop tracking"
+        busy={busy}
+        onAction={() => setStopping(repository)}
+      />
+    )
+  }
+  const shownHealthy = healthy.filter((each) => matches(each.repository))
+  const shownSuggestions = suggestions.filter((each) => matches(each.repository))
+  const shownStopped = incoming.stopped.filter(matches)
+  const shownExceptions = [...reasons].flatMap(([why, names]) => {
+    const kept = names.filter(matches)
+    return kept.length === 0 ? [] : [[why, kept] as const]
+  })
+  const nothing =
+    (!shows('tracked') || shownHealthy.length + shownExceptions.length === 0) &&
+    (!shows('suggestions') || shownSuggestions.length === 0) &&
+    (!shows('stopped') || shownStopped.length === 0)
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 border-b border-separator px-5 py-2">
+        <Input
+          ref={search}
+          value={query}
+          placeholder="Find a repository…"
+          aria-label="Find a repository"
+          spellCheck={false}
+          className="h-control w-56 min-w-0 flex-auto @lg:flex-none"
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            // Escape clears the search before it leaves the view.
+            if (event.key === 'Escape' && query !== '') {
+              event.preventDefault()
+              event.stopPropagation()
+              setQuery('')
+            }
+          }}
+        />
+        <Select
+          value={status}
+          onValueChange={(value) => {
+            const picked = STATUSES.find((each) => each.status === value)
+            if (picked) setStatus(picked.status)
+          }}
+        >
+          <SelectTrigger size="sm" aria-label="Tracking status" className="shrink-0">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" align="start">
+            {STATUSES.map((each) => (
+              <SelectItem key={each.status} value={each.status}>
+                {each.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {accounts}
+        <Button
+          size="sm"
+          className="ml-auto shrink-0"
+          aria-expanded={adding}
+          onClick={() => {
+            setAdding(!adding)
+            setTyped('')
+            setMessage(null)
+          }}
+        >
+          <Plus aria-hidden />
+          Track repository
+        </Button>
+      </div>
+      {adding ? (
+        <form
+          aria-label="Track a repository"
+          className="flex flex-wrap items-center gap-2 border-b border-separator px-5 py-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void change(typed.trim(), 'track').then((tracking) => {
+              if (!tracking) return
+              setAdding(false)
+              setTyped('')
+            })
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return
+            event.preventDefault()
+            event.stopPropagation()
+            setAdding(false)
+            setTyped('')
+            setMessage(null)
+          }}
+        >
+          <Input
+            ref={typedInput}
+            value={typed}
+            placeholder="owner/repo"
+            aria-label="Repository to track"
+            spellCheck={false}
+            className="h-control w-56 min-w-0 flex-auto @lg:flex-none"
+            onChange={(event) => setTyped(event.target.value)}
+          />
+          <Button type="submit" size="sm" disabled={busy || typed.trim() === ''}>
+            Track
+          </Button>
+          <span className="type-hint min-w-0 flex-1">
+            Its issues, checks, security alerts and releases are read on this machine. No project is
+            added to Tasks.
+          </span>
+        </form>
+      ) : null}
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-3">
+        <p className="type-description">
+          {account.login} on {account.host} · Only tracked repositories are monitored. Your own pull
+          requests can still appear in Attention.
+        </p>
+        {message === null ? null : (
+          <p role="alert" className="type-description text-error">
+            {message}
+          </p>
+        )}
+        {done === null ? null : (
+          <p role="status" className="type-description">
+            {done}
+          </p>
+        )}
+        {shows('tracked') &&
+        (incoming.problem !== null || incoming.ownedTotal > incoming.owned.length) ? (
+          <Notice tone="warning">
+            {incoming.problem === null ? null : (
+              <p>
+                The latest read of incoming issues failed: {problemLine(incoming.problem)} What is
+                shown was read before.
+              </p>
+            )}
+            {incoming.ownedTotal > incoming.owned.length ? (
+              <p>
+                Only the {incoming.owned.length} most recently updated of your {incoming.ownedTotal}{' '}
+                repositories were listed: others aren’t tracked unless you track them by name.
+              </p>
+            ) : null}
+          </Notice>
+        ) : null}
+        {shows('tracked') && shownExceptions.length > 0 ? (
+          <Section
+            title="Needs attention"
+            count={shownExceptions.reduce((sum, [, names]) => sum + names.length, 0)}
+          >
+            {shownExceptions.flatMap(([, names]) =>
+              names.map((name) =>
+                trackedRow({
+                  repository: name,
+                  reason: tracked.find((each) => each.repository === name)?.reason ?? 'tracked'
+                })
+              )
+            )}
+          </Section>
+        ) : null}
+        {shows('tracked') && shownHealthy.length > 0 ? (
+          <Section title="Tracked" count={shownHealthy.length}>
+            {shownHealthy.map(trackedRow)}
+          </Section>
+        ) : null}
+        {shows('suggestions') && shownSuggestions.length > 0 ? (
+          <Section title="Suggestions" count={shownSuggestions.length}>
+            {shownSuggestions.map((each) => (
+              <Row
+                key={each.repository}
+                name={each.repository}
+                details={[
+                  each.workspace ? 'In this workspace' : null,
+                  each.pr ? 'Your pull request' : null,
+                  'Not tracked'
+                ]}
+                action="Track"
+                busy={busy}
+                onAction={() => void change(each.repository, 'track')}
+              />
+            ))}
+          </Section>
+        ) : null}
+        {shows('stopped') && shownStopped.length > 0 ? (
+          <Section title="Stopped" count={shownStopped.length}>
+            {shownStopped.map((name) => (
+              <Row
+                key={name}
+                name={name}
+                details={[
+                  owns(name) ? 'Owned' : null,
+                  'Not read',
+                  'Your own pull requests can still appear in Attention'
+                ]}
+                action="Restore"
+                busy={busy}
+                onAction={() => void change(name, 'restore')}
+              />
+            ))}
+          </Section>
+        ) : null}
+        {nothing ? (
+          <p className="type-description">
+            {query.trim() === ''
+              ? 'Nothing here yet: track a repository by its full name.'
+              : 'No repositories match. Track one by its full name.'}
+          </p>
+        ) : null}
+      </div>
+      <AlertDialog
+        open={stopping !== null}
+        onOpenChange={(open) => {
+          if (!open) setStopping(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>Stop tracking {stopping}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Its incoming issues, default-branch health, security alerts and releases stop being
+            read, and what was read of them is forgotten on this machine. Your own pull requests
+            there can still appear in Attention. Tasks projects don’t change, and nothing changes on
+            GitHub. Restore it under Stopped at any time.
+          </AlertDialogDescription>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              primary
+              onClick={() => {
+                const name = stopping
+                setStopping(null)
+                if (name !== null) void change(name, 'stop')
+              }}
+            >
+              Stop tracking
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
+/**
+ * Manage repositories, in the GitHub view's main area over the destination it was opened from:
+ * why each repository is read, what is read of it, and Track, Stop tracking and Restore. Back
+ * shows the destination again as it was. Nothing here changes Tasks or anything on GitHub.
+ */
+export function ManageRepositoriesView(): React.JSX.Element {
+  const view = useGitHubAttentionStore((state) => state.view)
+  const setManaging = useGitHubAttentionStore((state) => state.setManaging)
+  const [chosen, setChosen] = useState<string | null>(null)
+  const sources = view?.status === 'ready' ? view.sources : []
+  const workspace = view?.status === 'ready' ? view.workspaceRepositories : []
+  // Only an account main's latest read confirms: none chosen before shows once it's gone.
+  const source = sources.find((each) => keyOf(each.account) === chosen) ?? sources[0]
+  const back = (): void => {
+    setManaging(false)
+    focusOpener()
+  }
+  const accounts =
+    sources.length > 1 && source !== undefined ? (
+      <Select value={keyOf(source.account)} onValueChange={setChosen}>
+        <SelectTrigger size="sm" aria-label="Account" className="max-w-full shrink-0">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent position="popper" align="start">
+          {sources.map((each) => (
+            <SelectItem key={keyOf(each.account)} value={keyOf(each.account)}>
+              {each.account.login} · {each.account.host}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    ) : null
+
+  return (
+    <div
+      className="@container flex min-w-0 flex-1 flex-col"
+      onKeyDown={(event) => {
+        // Escape a menu or confirmation handled is theirs; one shown over the view isn't in it.
+        if (
+          event.key !== 'Escape' ||
+          event.defaultPrevented ||
+          !(event.target instanceof Node) ||
+          !event.currentTarget.contains(event.target)
+        )
+          return
+        event.preventDefault()
+        back()
+      }}
+    >
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-separator px-5 py-3">
+        <h1 className="type-page-title min-w-0 flex-1 truncate">Manage repositories</h1>
+        <Button size="sm" variant="outline" onClick={back}>
+          <ArrowLeft aria-hidden />
+          Back
+        </Button>
+      </header>
+      {source === undefined ? (
+        <div className="px-5 py-3">
+          {view === null ? (
+            <p className="type-description">Reading which accounts gh is signed in to…</p>
+          ) : (
+            <Notice tone="warning">
+              <p>
+                {view.status === 'no-gh'
+                  ? 'gh, the GitHub CLI, isn’t on your shell’s PATH: nothing can be tracked.'
+                  : view.status === 'signed-out'
+                    ? 'Sign in to GitHub with gh to track repositories.'
+                    : view.status === 'failed'
+                      ? view.message
+                      : 'No account is signed in.'}
+              </p>
+            </Notice>
+          )}
+        </div>
+      ) : (
+        <AccountRepositories
+          key={keyOf(source.account)}
+          source={source}
+          workspace={workspace}
+          accounts={accounts}
+        />
+      )}
+    </div>
+  )
+}

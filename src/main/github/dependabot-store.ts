@@ -27,6 +27,7 @@ import {
 import { safeRepository } from './github-text'
 import { problemOf } from './incoming-sources'
 import { knownHost, knownLogin } from './pull-request-attention'
+import { changedSince, onTrackingStopped, trackingTicket } from './repository-tracking'
 
 /**
  * Open Dependabot alerts per account (host and login), in memory only: nothing of them is written
@@ -68,6 +69,26 @@ function pruneAccount(
   return kept
 }
 
+// A repository stopped is forgotten, with its snoozes, before it can be tracked again.
+onTrackingStopped(async (account, repository) => {
+  const key = accountKey(account)
+  const name = repository.toLowerCase()
+  const state = states.get(key)
+  if (state !== undefined)
+    states.set(key, {
+      ...state,
+      repositories: new Map([...state.repositories].filter(([each]) => each !== name))
+    })
+  const held = snoozes.get(key)
+  if (held !== undefined)
+    snoozes.set(
+      key,
+      Object.fromEntries(
+        Object.entries(held).filter(([each]) => each.slice(0, each.lastIndexOf('#')) !== name)
+      )
+    )
+})
+
 /**
  * The alerts read since the app started, for the accounts gh confirms now and the repositories
  * each owns or pins now. Asks GitHub only who is signed in.
@@ -103,6 +124,7 @@ async function refreshAccount(
   account: GitHubAccount,
   repositories: readonly string[]
 ): Promise<void> {
+  const ticket = trackingTicket(account)
   const read = new Map<string, DependabotRepository>()
   let problem: AttentionProblem | null = null
   const toRead = repositories.slice(0, HEALTH_READ_LIMIT)
@@ -155,6 +177,14 @@ async function refreshAccount(
     snoozes.delete(accountKey(account))
     return
   }
+  // A repository whose tracking changed meanwhile keeps what is kept of it now: nothing, once stopped.
+  const held = states.get(accountKey(account))?.repositories
+  for (const key of read.keys())
+    if (changedSince(account, key, ticket)) {
+      const now = held?.get(key)
+      if (now === undefined) read.delete(key)
+      else read.set(key, now)
+    }
   states.set(accountKey(account), {
     syncedAt: new Date().toISOString(),
     problem,
