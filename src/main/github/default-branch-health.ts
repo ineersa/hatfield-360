@@ -116,11 +116,25 @@ const text = (value: unknown): value is string => typeof value === 'string'
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
-/** A date as GitHub gives it, in one form; null when it isn't one. */
+/** A date as GitHub gives it: day, time and `Z` or an offset. */
+const DATE =
+  /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|([+-])(\d{2}):(\d{2}))$/
+
+/**
+ * A date as GitHub gives it, in one form; null when it isn't one, or isn't a real moment:
+ * `Date.parse` rolls an impossible day or hour over (February 30 reads as March 2).
+ */
 function dateOf(value: unknown): string | null {
-  if (!text(value) || !/^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:\d{2})$/.test(value)) return null
-  const time = Date.parse(value)
-  return Number.isNaN(time) ? null : new Date(time).toISOString()
+  const match = text(value) ? DATE.exec(value) : null
+  const time = text(value) ? Date.parse(value) : Number.NaN
+  if (match === null || Number.isNaN(time)) return null
+  const [, day, hours, minutes, seconds = '00', sign, offsetHours = '0', offsetMinutes = '0'] =
+    match
+  const offset = (sign === '-' ? -1 : 1) * (Number(offsetHours) * 60 + Number(offsetMinutes))
+  const written = new Date(time + offset * 60_000).toISOString()
+  return written.startsWith(`${day}T${hours}:${minutes}:${seconds}`)
+    ? new Date(time).toISOString()
+    : null
 }
 
 /** Most pressing first: the order the checks that didn't pass are listed in. */

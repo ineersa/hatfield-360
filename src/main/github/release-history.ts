@@ -8,7 +8,8 @@ import {
   type ReleaseHistory
 } from '../../shared/release-history-api'
 import { publishedRelease } from './default-branch-health'
-import { githubText, safeRepository } from './github-text'
+import { safeCursor } from './authored-issues'
+import { safeRepository } from './github-text'
 import { kept, redactedText, type Shape } from './pull-request-attention'
 
 const REPOSITORY = 'databaseId nameWithOwner isArchived'
@@ -63,14 +64,6 @@ export type ReleaseListing = {
 const positive = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 
-/** A page cursor as GitHub gives them: short, opaque, nothing shaped like a credential. */
-const cursorOf = (value: unknown): string | null =>
-  typeof value === 'string' &&
-  /^[A-Za-z0-9+/=_-]{1,256}$/.test(value) &&
-  githubText(value) === value
-    ? value
-    : null
-
 /** A release's fields as kept to be judged: names made safe, nothing else of it. */
 const RELEASE: Shape = {
   databaseId: 'value',
@@ -100,7 +93,10 @@ function repositoryOf(
   if (viewer['login'] !== read.account.login) return { refused: 'account' }
   const repository = data['repository']
   if (repository === null) return { refused: 'inaccessible' }
-  if (!isPlainObject(repository)) return { refused: 'unknown-form' }
+  // GitHub's errors beside its data leave that data partial: it is never taken as the whole.
+  const errors = isPlainObject(value) ? value['errors'] : undefined
+  if (!isPlainObject(repository) || !(errors === undefined || errors === null))
+    return { refused: 'unknown-form' }
   const { databaseId, nameWithOwner, isArchived } = repository
   if (!positive(databaseId) || !safeRepository(nameWithOwner) || typeof isArchived !== 'boolean')
     return { refused: 'unknown-form' }
@@ -113,11 +109,17 @@ function repositoryOf(
   return { repository, id: databaseId, page: `https://${read.account.host}/${nameWithOwner}` }
 }
 
-/** A release of an answer, or why it isn't shown: a draft or undated one is skipped unsaid. */
+/**
+ * A release of an answer, or why it isn't shown: a draft or undated one is skipped unsaid; one
+ * whose flags, ID, tag or date aren't in a form this app knows is unreadable.
+ */
 function listedRelease(node: unknown, page: string): PublishedRelease | 'skipped' | 'unreadable' {
+  if (!isPlainObject(node)) return 'unreadable'
+  // Only a release GitHub says is a draft, or published without a date, goes unsaid.
+  const { isDraft, publishedAt } = node
+  if (isDraft === true || (isDraft === false && publishedAt === null)) return 'skipped'
   const release = kept(node, RELEASE)
   if (!isPlainObject(release)) return 'unreadable'
-  if (release['isDraft'] !== false || release['publishedAt'] === null) return 'skipped'
   const published = publishedRelease(release, page)
   const id = release['databaseId']
   return published === null || !positive(id) ? 'unreadable' : { ...published, id }
@@ -133,7 +135,8 @@ export function releasesPage(json: string, read: ReleaseRead): ReleasesPage | Re
   if (
     !isPlainObject(pageInfo) ||
     typeof pageInfo['hasNextPage'] !== 'boolean' ||
-    !Array.isArray(nodes)
+    !Array.isArray(nodes) ||
+    nodes.length > RELEASE_PAGE_SIZE
   )
     return { refused: 'unknown-form' }
   const releases: PublishedRelease[] = []
@@ -144,16 +147,16 @@ export function releasesPage(json: string, read: ReleaseRead): ReleasesPage | Re
     if (release === 'unreadable') unreadable++
     else if (release !== 'skipped') releases.push(release)
   }
-  const cursor = cursorOf(pageInfo['endCursor'])
+  const cursor = pageInfo['endCursor']
   return {
     repositoryId: answer.id,
     releases,
     unreadable,
     next: !pageInfo['hasNextPage']
       ? { kind: 'end' }
-      : cursor === null
-        ? { kind: 'stalled' }
-        : { kind: 'cursor', cursor }
+      : safeCursor(cursor)
+        ? { kind: 'cursor', cursor }
+        : { kind: 'stalled' }
   }
 }
 

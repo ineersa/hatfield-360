@@ -51,7 +51,7 @@ export function instant(value: unknown): string | null {
 const CURSOR = /^[A-Za-z0-9+/=_-]{1,200}$/
 
 /** A cursor fit to keep and pass back to `gh`: nothing else is ever sent on. */
-const safeCursor = (value: unknown): value is string =>
+export const safeCursor = (value: unknown): value is string =>
   text(value) && CURSOR.test(value) && credentialFreeText(value) === value
 
 /** One page of the user's own issues, as {@link authoredPage} reads it. */

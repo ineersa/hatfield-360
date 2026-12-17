@@ -155,6 +155,14 @@ describe('repositoryHealth', () => {
     expect(release({ tagName: `ghp_${'x'.repeat(36)}` })).toBeNull()
   })
 
+  it('reads a release’s date only when it is a real moment, whatever its offset', () => {
+    expect(release({ publishedAt: '2026-12-01T12:30:00+02:30' })?.publishedAt).toBe(
+      '2026-12-01T10:00:00.000Z'
+    )
+    expect(release({ publishedAt: '2026-02-30T01:00:00Z' })).toBeNull()
+    expect(release({ publishedAt: '2026-12-01T24:00:00Z' })).toBeNull()
+  })
+
   it('reads an empty repository, issues off, and refuses another repository or an unknown form', () => {
     expect(read(answered(null, { defaultBranchRef: null, hasIssuesEnabled: false }))).toMatchObject(
       {

@@ -28,14 +28,17 @@ function answer({
   nodes = [],
   next = null,
   repository = {},
-  viewer = 'ada'
+  viewer = 'ada',
+  errors
 }: {
   nodes?: unknown[]
   next?: string | null
   repository?: Record<string, unknown> | null
   viewer?: string
+  errors?: unknown[]
 }): string {
   return JSON.stringify({
+    errors,
     data: {
       viewer: { login: viewer },
       repository:
@@ -131,6 +134,39 @@ describe('releasesPage', () => {
       nodes: [node('v1.0.0', { name: 'Rotate GH_TOKEN=abc123secret' })]
     }).releases
     expect(release?.name).toBe('Rotate GH_TOKEN=[redacted]')
+  })
+
+  it('keeps a page’s releases but never a cursor shaped like a credential', () => {
+    const refused = page({ nodes: [node('v1.0.0')], next: 'GH_TOKEN=FICTIONAL_MARKER_123' })
+    expect(refused.releases.map((each) => each.tag)).toEqual(['v1.0.0'])
+    expect(refused.next).toEqual({ kind: 'stalled' })
+    const listing = listingAfter(null, refused)
+    expect(listing.cursor).toBeNull()
+    expect(listing.history.end).toBe('stalled')
+    expect(JSON.stringify(listing)).not.toContain('FICTIONAL_MARKER')
+    expect(page({ next: 'Y3Vyc29yOnYyOpK5MjAyNi0xMi0wMQ==' }).next).toEqual({
+      kind: 'cursor',
+      cursor: 'Y3Vyc29yOnYyOpK5MjAyNi0xMi0wMQ=='
+    })
+  })
+
+  it('counts a release without a draft flag or with an impossible date as not shown, never as none', () => {
+    const { isDraft: _, ...unflagged } = node('v2.0.0', { databaseId: 2 })
+    const read = page({
+      nodes: [unflagged, node('v1.0.0', { databaseId: 1, publishedAt: '2026-02-30T01:00:00Z' })]
+    })
+    expect(read.releases).toEqual([])
+    expect(read.unreadable).toBe(2)
+  })
+
+  it('refuses data GitHub answered with errors beside it, and a page longer than asked for', () => {
+    expect(
+      releasesPage(answer({ nodes: [node('v1.0.0')], errors: [{ message: 'partial' }] }), READ)
+    ).toEqual({ refused: 'unknown-form' })
+    const eleven = Array.from({ length: 11 }, (_, index) =>
+      node(`v1.0.${index}`, { databaseId: index + 1 })
+    )
+    expect(releasesPage(answer({ nodes: eleven }), READ)).toEqual({ refused: 'unknown-form' })
   })
 
   it('reads paging that says there is more without a usable cursor as stalled', () => {
