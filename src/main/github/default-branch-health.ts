@@ -248,8 +248,14 @@ const safeTag = (tag: string): boolean =>
   !tag.includes('..') &&
   githubText(tag) === tag
 
-/** GitHub's latest release, when it is published, not a draft nor a prerelease, and its tag safe. */
-function releaseOf(value: unknown, page: string): LatestRelease | null {
+/**
+ * A release of the repository whose page is `page`, when it is published (not a draft, with a
+ * date), its prerelease status given and its tag safe; its link only when it is the one expected.
+ */
+export function publishedRelease(
+  value: unknown,
+  page: string
+): (LatestRelease & { prerelease: boolean }) | null {
   if (!isPlainObject(value)) return null
   const { tagName, name, url, isDraft, isPrerelease } = value
   const publishedAt = dateOf(value['publishedAt'])
@@ -257,7 +263,7 @@ function releaseOf(value: unknown, page: string): LatestRelease | null {
     !text(tagName) ||
     !safeTag(tagName) ||
     isDraft !== false ||
-    isPrerelease !== false ||
+    typeof isPrerelease !== 'boolean' ||
     publishedAt === null
   )
     return null
@@ -266,7 +272,20 @@ function releaseOf(value: unknown, page: string): LatestRelease | null {
     tag: tagName,
     name: text(name) && name.trim() !== '' ? name.slice(0, 200) : tagName,
     publishedAt,
-    url: url === expected ? expected : null
+    url: url === expected ? expected : null,
+    prerelease: isPrerelease
+  }
+}
+
+/** GitHub's latest release, when it is published, not a draft nor a prerelease, and its tag safe. */
+function releaseOf(value: unknown, page: string): LatestRelease | null {
+  const release = publishedRelease(value, page)
+  if (release === null || release.prerelease) return null
+  return {
+    tag: release.tag,
+    name: release.name,
+    publishedAt: release.publishedAt,
+    url: release.url
   }
 }
 
