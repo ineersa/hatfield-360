@@ -269,10 +269,10 @@ export function TaskBoard(): React.JSX.Element {
   const state = useTaskBoardStore()
   const { open, follow, close, refresh, query, hideDone, groupByProject } = state
   const workspaceEmpty = useWorkspaceStore((each) => each.workspace?.folders.length === 0)
-  // With no workspace folders, the pinned repositories are all there is to show.
+  // With no workspace folders, the projects added to Tasks are all there is to show.
   const stored = state.scope
   const scope: TaskScope = useMemo(
-    () => (workspaceEmpty && stored.kind === 'workspace' ? { kind: 'tracked' } : stored),
+    () => (workspaceEmpty && stored.kind === 'workspace' ? { kind: 'all' } : stored),
     [workspaceEmpty, stored]
   )
   // Tasks show once the signed-in account has been confirmed since the view opened, for this scope.
@@ -350,8 +350,7 @@ export function TaskBoard(): React.JSX.Element {
     setOpener(task)
     setSelection(selectionOf(repository, task))
   })
-  const scopeLabel =
-    scoped?.name ?? (scope.kind === 'tracked' ? 'All tracked' : 'Current workspace')
+  const scopeLabel = scoped?.name ?? (scope.kind === 'all' ? 'All projects' : 'Current workspace')
 
   let content: React.ReactNode
   if (workspaceEmpty && verified && repositories.length === 0) return <WelcomeScreen />
@@ -386,15 +385,15 @@ export function TaskBoard(): React.JSX.Element {
     content = (
       <EmptyState
         title={
-          scope.kind === 'tracked'
-            ? 'No tracked repository has a task workflow'
+          scope.kind === 'all'
+            ? 'No project has a task workflow'
             : 'No project in this workspace has a task workflow'
         }
       >
         <p className="type-description max-w-md">
           A project’s tasks show here when its .hatfield/settings.yaml names a task repository under
-          extensions.settings.task_workflow. A repository pinned in the GitHub view with its
-          workflow field shows under All tracked.
+          extensions.settings.task_workflow. A repository added with Add project in the side panel
+          shows under All projects.
         </p>
       </EmptyState>
     )

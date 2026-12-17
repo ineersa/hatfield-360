@@ -12,7 +12,7 @@ export const HISTORY_QUERY_MAX = 256
 /** Which repositories History reads, as the board's scope names them. */
 export type HistoryScope =
   | { kind: 'workspace' }
-  | { kind: 'tracked' }
+  | { kind: 'all' }
   | { kind: 'repository'; id: string }
 
 /** A completed task and the repository (its id) it belongs to. */

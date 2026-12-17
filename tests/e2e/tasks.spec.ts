@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 import { accessSync, constants } from 'node:fs'
-import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { git } from './git-repository'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
@@ -244,12 +244,12 @@ test('History opens beside the board with a search of its own, and main reads no
         const answers: unknown = await page.evaluate(`(async () => {
           const opened = await window.desktop.readTaskHistory({
             kind: 'open',
-            scope: { kind: 'tracked' },
+            scope: { kind: 'all' },
             repositories: [{ id: 'acme/app', confirmation: '0123456789abcdef0123456789abcdef' }]
           })
           const empty = await window.desktop.readTaskHistory({
             kind: 'open',
-            scope: { kind: 'tracked' },
+            scope: { kind: 'all' },
             repositories: []
           })
           return {
@@ -360,6 +360,125 @@ test('History says why a project with a task workflow wasn’t read, rather than
       },
       { userDataDir: userData, env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') } }
     )
+  } finally {
+    await cleanUserData()
+    await cleanup()
+  }
+})
+
+/** Opens Tasks and waits for its board's read, which sets up the projects added to Tasks. */
+const openTasks = async (page: Page): Promise<void> => {
+  await page
+    .getByRole('navigation', { name: 'Views' })
+    .getByRole('button', { name: 'Tasks', exact: true })
+    .click()
+  await expect(page.getByRole('main', { name: 'Tasks' })).toContainText(
+    'No project in this workspace has a task workflow'
+  )
+}
+
+test('Tasks imports pins with a workflow field once as its own projects, and removing one changes only Tasks', async () => {
+  const [dir, cleanup] = await makeTempDir('tasks-projects')
+  const root = await realpath(dir)
+  const plain = join(root, 'plain-project')
+  const home = join(root, 'home')
+  const bin = join(root, 'bin')
+  await mkdir(plain)
+  await mkdir(home)
+  await mkdir(bin)
+  // git, sh and the login shell, nothing else: no gh, so no account is confirmed or asked.
+  for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  const [userData, cleanUserData] = await seedWorkspace([{ path: plain, kind: 'project' }])
+  // The GitHub view's file as an earlier version left it: a pin with a workflow field, one without.
+  const attention = `${JSON.stringify({
+    version: 1,
+    accounts: [
+      {
+        host: 'github.com',
+        login: 'ada',
+        syncedAt: null,
+        pages: [],
+        triage: {},
+        pins: [
+          { repository: 'acme/app', field: 'Workflow' },
+          { repository: 'acme/issues-only', field: null }
+        ]
+      }
+    ]
+  })}\n`
+  await writeFile(join(userData, 'github-attention.json'), attention)
+  const projectsFile = join(userData, 'task-projects.json')
+  const saved = async (): Promise<unknown> => JSON.parse(await readFile(projectsFile, 'utf8'))
+  const imported = { owner: 'acme', repo: 'app', field: 'Workflow', origin: 'imported' }
+  const withProject = {
+    version: 1,
+    legacyPins: 'imported',
+    accounts: [{ host: 'github.com', login: 'ada', projects: [imported] }]
+  }
+  const withNone = { version: 1, legacyPins: 'imported', accounts: [] }
+  const options = {
+    userDataDir: userData,
+    env: { PATH: bin, HOME: home, SHELL: join(bin, 'bash') }
+  }
+  try {
+    await withApp(async (_app, page) => {
+      await openTasks(page)
+      const panel = page.getByRole('complementary', { name: 'Tasks panel' })
+      await expect(panel.getByRole('button', { name: /^All projects/ })).toBeVisible()
+      await expect(panel.getByRole('group', { name: 'Projects' })).toContainText('No project yet')
+      await expect(panel).not.toContainText('Pinned')
+      // Imported once, for the account it was pinned for; the GitHub view's file is untouched.
+      expect(await saved()).toEqual(withProject)
+      expect(await readFile(join(userData, 'github-attention.json'), 'utf8')).toBe(attention)
+
+      // Adding asks for a repository only; its field is found, never asked for.
+      await panel.getByRole('button', { name: 'Add project' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Add project' })
+      const repository = dialog.getByRole('textbox', { name: 'Repository' })
+      await repository.fill('not a repository')
+      await dialog.getByRole('button', { name: 'Check repository' }).click()
+      await expect(dialog.getByRole('alert')).toHaveText(
+        'Name the repository as owner/repo, or host/owner/repo on a ghe.com tenant.'
+      )
+      await repository.fill('acme/tools')
+      await dialog.getByRole('button', { name: 'Check repository' }).click()
+      await expect(dialog.getByRole('alert')).toHaveText(
+        'gh, the GitHub CLI, is not on your shell’s PATH.'
+      )
+      await expect(dialog.getByRole('button', { name: 'Add project' })).toHaveCount(0)
+      await saveScreenshot(page, 'tasks-add-project-no-gh')
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(dialog).toHaveCount(0)
+      expect(await saved()).toEqual(withProject)
+
+      // Removed and restored on this machine only; the renderer can't name anything else.
+      const asked = { id: 'acme/app', account: 'ada' }
+      // Evaluated as text: the malformed request is deliberately outside DesktopApi's types.
+      const answers: unknown = await page.evaluate(`(async () => ({
+        removed: await window.desktop.removeTaskProject(${JSON.stringify(asked)}),
+        again: await window.desktop.removeTaskProject(${JSON.stringify(asked)}),
+        restored: await window.desktop.restoreTaskProject(${JSON.stringify(asked)}),
+        malformed: await window.desktop
+          .removeTaskProject({ id: '../acme/app', account: 'ada' })
+          .then(() => 'done', () => 'refused')
+      }))()`)
+      expect(answers).toEqual({
+        removed: { status: 'done' },
+        again: { status: 'problem', message: 'It isn’t added to Tasks any more.' },
+        restored: { status: 'done' },
+        malformed: 'refused'
+      })
+      expect(await saved()).toEqual(withProject)
+      await page.evaluate(`window.desktop.removeTaskProject(${JSON.stringify(asked)})`)
+      expect(await saved()).toEqual(withNone)
+    }, options)
+
+    // After a restart the pin is still in the GitHub view's file, and still not a project again.
+    await withApp(async (_app, page) => {
+      await openTasks(page)
+      expect(await saved()).toEqual(withNone)
+      expect(await readFile(join(userData, 'github-attention.json'), 'utf8')).toBe(attention)
+    }, options)
   } finally {
     await cleanUserData()
     await cleanup()

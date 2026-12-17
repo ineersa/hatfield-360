@@ -10,7 +10,7 @@ import {
 const CONFIRMATION: ListConfirmation = {
   root: '/work/app',
   source: { host: 'github.com', owner: 'Acme', repo: 'App', field: 'Workflow' },
-  pinViewer: null,
+  addedViewer: null,
   viewer: 'ada',
   field: { id: 'IFSS_1', name: 'Workflow', options: [{ id: 'o1', name: 'TODO' }] }
 }
@@ -39,7 +39,7 @@ describe('listUse', () => {
       { ...CONFIRMATION, root: '/work/other' },
       { ...CONFIRMATION, source: { ...CONFIRMATION.source, field: 'Status' } },
       { ...CONFIRMATION, source: { ...CONFIRMATION.source, host: 'acme.ghe.com' } },
-      { ...CONFIRMATION, pinViewer: 'ada' },
+      { ...CONFIRMATION, addedViewer: 'ada' },
       { ...CONFIRMATION, viewer: 'lin' },
       { ...CONFIRMATION, field: { ...CONFIRMATION.field, id: 'IFSS_2' } },
       { ...CONFIRMATION, field: { ...CONFIRMATION.field, options: [] } }

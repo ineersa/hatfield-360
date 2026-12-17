@@ -10,12 +10,9 @@ export type BoardTask = { key: string; repository: string; task: Task }
 
 /**
  * Which repositories the board shows: those the workspace's projects name, those and the ones
- * pinned in the GitHub view, or one of them.
+ * added to Tasks, or one of them.
  */
-export type TaskScope =
-  | { kind: 'workspace' }
-  | { kind: 'tracked' }
-  | { kind: 'repository'; id: string }
+export type TaskScope = { kind: 'workspace' } | { kind: 'all' } | { kind: 'repository'; id: string }
 
 export type TaskFilter = { scope: TaskScope; query: string; hideDone: boolean }
 
@@ -24,7 +21,7 @@ export const inTaskScope = (
   repository: Pick<TaskRepository, 'id' | 'projects'>,
   scope: TaskScope
 ): boolean =>
-  scope.kind === 'tracked' ||
+  scope.kind === 'all' ||
   (scope.kind === 'workspace' ? repository.projects.length > 0 : scope.id === repository.id)
 
 /** A task's key on the board: numbers repeat across repositories. */

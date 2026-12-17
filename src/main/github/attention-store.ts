@@ -24,7 +24,8 @@ import { writeFileAtomic } from '../files/atomic-write'
 import { findGh, originOnGitHub, runGh } from '../git/review'
 import { featureBoundary, featureRun, ofThisRun } from '../settings/feature-context'
 import { worktreeStore } from '../git/worktree-store'
-import type { PinnedTaskSource } from '../tasks/task-board'
+import { PROJECTS_UNAVAILABLE } from '../tasks/task-project-store'
+import { taskProjectsMigrated } from '../tasks/task-projects'
 import { taskWorkflowSource } from '../tasks/task-workflow'
 import { githubText, safeRepository } from './github-text'
 import { ISSUE_DETAILS_QUERY, issueDetails } from './incoming-issues'
@@ -48,10 +49,10 @@ import {
   ATTENTION_SEARCH,
   attentionItems,
   attentionPage,
-  confirmedAccounts,
   keptPage,
   knownHost,
-  knownLogin
+  knownLogin,
+  signedInAccounts
 } from './pull-request-attention'
 
 /**
@@ -182,6 +183,9 @@ function save(states: Map<string, AccountState>): Promise<void> {
   writing = writing
     .catch(() => undefined)
     .then(async () => {
+      // Its pins become Tasks projects first, once, from the file as it was: until they have,
+      // nothing here is written over it.
+      await taskProjectsMigrated()
       // Titles and comments of private repositories: readable by the user only, from the first
       // write on (an atomic write keeps the mode of the file it replaces).
       await mkdir(app.getPath('userData'), { recursive: true })
@@ -191,18 +195,6 @@ function save(states: Map<string, AccountState>): Promise<void> {
       await writeFileAtomic(file(), contents)
     })
   return writing
-}
-
-/**
- * The accounts `gh` is signed in to as active, on hosts this app reads, that GitHub confirmed just
- * now (see {@link confirmedAccounts}).
- */
-async function signedInAccounts(gh: string): Promise<GitHubAccount[] | { failed: string }> {
-  const run = await runGh(gh, homedir(), ['auth', 'status', '--json', 'hosts'])
-  if (run.exitCode !== 0 && run.exitCode !== 1)
-    // gh's own output is never passed on: it can hold anything gh knows.
-    return { failed: `gh auth status exited with ${run.exitCode ?? 'no code'}.` }
-  return confirmedAccounts(run.stdout)
 }
 
 const sameAccount = (a: GitHubAccount, b: GitHubAccount): boolean =>
@@ -534,6 +526,12 @@ export async function pinRepository(request: unknown, pinned: boolean): Promise<
   if (problem !== null || typeof repository !== 'string')
     return { status: 'invalid', message: problem ?? 'Name the repository as owner/repo.' }
   if ((await confirmedGh(account)) === null) return { status: 'unavailable' }
+  // A pin changed now never reaches Tasks: its pins are imported, once, before any is changed.
+  const migrated = await taskProjectsMigrated().then(
+    () => true,
+    () => false
+  )
+  if (!migrated) return { status: 'invalid', message: PROJECTS_UNAVAILABLE }
   const states = await load()
   featureBoundary()
   const state = stateFor(states, account)
@@ -553,25 +551,6 @@ export async function pinRepository(request: unknown, pinned: boolean): Promise<
   })
   await save(states)
   return { status: 'done' }
-}
-
-/**
- * The workflow task sources pinned with a field, for the Tasks view's All tracked, each with the
- * login it was pinned for: read under another account, it shows nothing.
- */
-export async function trackedTaskSources(): Promise<PinnedTaskSource[]> {
-  const gh = await findGh(homedir())
-  const signedIn = gh === null ? [] : await signedInAccounts(gh)
-  if (!Array.isArray(signedIn)) return []
-  const states = await load()
-  return signedIn.flatMap((account) =>
-    stateFor(states, account).pins.flatMap((pin) => {
-      const [owner, repo] = pin.repository.split('/')
-      return pin.field === null || owner === undefined || repo === undefined
-        ? []
-        : [{ source: { host: account.host, owner, repo, field: pin.field }, viewer: account.login }]
-    })
-  )
 }
 
 /** The repositories whose default branches an account's Repositories view reads, and `gh`. */

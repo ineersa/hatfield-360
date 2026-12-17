@@ -74,6 +74,12 @@ export type TaskSourceProblem =
   | 'account-changed'
   | 'failed'
 
+/**
+ * How a repository came to Tasks besides a workspace project: added there, or imported once from a
+ * repository pinned with a workflow field in the GitHub view before projects were Tasks' own.
+ */
+export type TaskProjectOrigin = 'added' | 'imported'
+
 /** A task repository named by the workspace's projects, and its tasks or why there are none. */
 export type TaskRepository = {
   /** `owner/repo`, with its host first when it isn't github.com: the repository's identity. */
@@ -85,8 +91,11 @@ export type TaskRepository = {
   field: string
   /** The workspace projects that name it: a linked worktree names its repository's. */
   projects: string[]
-  /** Pinned in the GitHub view with this workflow field; none of the workspace's may name it. */
-  pinned: boolean
+  /**
+   * Added to Tasks for the signed-in account `account`, which alone may read it when no workspace
+   * project names it; null when only the workspace does.
+   */
+  added: { origin: TaskProjectOrigin; account: string } | null
 } & (
   | {
       status: 'listed'
@@ -94,7 +103,7 @@ export type TaskRepository = {
       viewer: string
       /**
        * What they were read under, as an opaque token: the same only for the same folder, settings,
-       * pin account, signed-in account and field. Task details are asked for under it.
+       * account it was added for, signed-in account and field. Task details are asked for under it.
        */
       confirmation: string
       stages: Record<WorkflowStage, StageTasks>
@@ -126,6 +135,8 @@ export type UnconfiguredProject = {
 export type TaskBoard = {
   repositories: TaskRepository[]
   unconfigured: UnconfiguredProject[]
+  /** Why the projects added to Tasks couldn't be read: the board shows the workspace's alone. */
+  projectsProblem: string | null
   /** ISO time it was read. */
   readAt: string
 }
@@ -167,16 +178,63 @@ export type TaskDetailsResult =
 
 export const TASK_BOARD_CHANNELS = {
   read: 'task-board:read',
-  details: 'task-board:details'
+  details: 'task-board:details',
+  checkProject: 'task-board:check-project',
+  addProject: 'task-board:add-project',
+  removeProject: 'task-board:remove-project',
+  restoreProject: 'task-board:restore-project'
 } as const
+
+/** A repository to add to Tasks, as typed: `owner/repo`, or `host/owner/repo` for a ghe.com tenant. */
+type TaskProjectCheckRequest = { repository: string }
+
+/** What adding a repository would show, as GitHub confirmed it read-only. */
+export type TaskProjectPreview = {
+  /** Its identity on the board (TaskRepository's `id`). */
+  id: string
+  host: string
+  /** `owner/repo` as typed. */
+  name: string
+  /** The workflow field found: the workspace's, or the repository's only one that can hold the stages. */
+  field: string
+  /** Where the field was found: a workspace project's settings, or the repository's issue fields. */
+  fieldFrom: 'workspace' | 'repository'
+  /** The signed-in account it would be read as, and the only one it is added for. */
+  account: string
+  /** Workspace projects that already name it: their settings keep applying while they are open. */
+  workspace: string[]
+}
+
+export type TaskProjectCheck =
+  | { status: 'ready'; preview: TaskProjectPreview }
+  | { status: 'problem'; message: string }
+
+/** Adds what a check previewed; main checks it again, and adds it only when it is the same. */
+export type TaskProjectAddRequest = { repository: string; field: string; account: string }
+
+export type TaskProjectChange = { status: 'done' } | { status: 'problem'; message: string }
+
+/** An added project to remove from Tasks, or to restore right after (Undo): local only. */
+type TaskProjectRemoveRequest = { id: string; account: string }
 
 export type TaskBoardApi = {
   /**
-   * Reads the workflow tasks of the open workspace's projects, and of repositories pinned with a
-   * workflow field, from GitHub, read-only. Each repository's account, access and field are
+   * Reads the workflow tasks of the open workspace's projects, and of the repositories added to
+   * Tasks for the signed-in accounts, from GitHub, read-only. Each repository's account, access and field are
    * confirmed first; lists read within TASK_LIST_FRESH_MS for the same confirmation are reused.
    */
   readTaskBoard: (request: TaskBoardRequest) => Promise<TaskBoard>
   /** Reads one task's issue body, for the account and field the board last confirmed. */
   readTaskDetails: (request: TaskDetailsRequest) => Promise<TaskDetailsResult>
+  /**
+   * Finds a repository's workflow field read-only, for adding it to Tasks: the workspace's, else
+   * its one issue field that can hold the stages. Nothing is written anywhere.
+   */
+  checkTaskProject: (request: TaskProjectCheckRequest) => Promise<TaskProjectCheck>
+  /** Adds a repository to Tasks on this machine, for the account that read it; GitHub is unchanged. */
+  addTaskProject: (request: TaskProjectAddRequest) => Promise<TaskProjectChange>
+  /** Removes an added repository from Tasks on this machine; workspace projects naming it stay. */
+  removeTaskProject: (request: TaskProjectRemoveRequest) => Promise<TaskProjectChange>
+  /** Undoes the latest removal of that project in this session. */
+  restoreTaskProject: (request: TaskProjectRemoveRequest) => Promise<TaskProjectChange>
 }

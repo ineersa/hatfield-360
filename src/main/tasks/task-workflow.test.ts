@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
+  detectedWorkflowField,
   pageMismatch,
   parseIssueFieldPage,
   taskWorkflowSettings,
@@ -192,6 +193,32 @@ describe('workflowField', () => {
     expect(workflowField([partial], 'Hatfield Status')).toEqual({
       problem: 'unsupported-field',
       message: 'Hatfield Status has no CODE-REVIEW option.'
+    })
+  })
+})
+
+describe('detectedWorkflowField', () => {
+  it('finds the one field that can hold the stages, by no name given', () => {
+    const date = { type: 'IssueFieldDate', id: 'd', name: 'Due', options: [] }
+    expect(detectedWorkflowField([PRIORITY, date, STATUS], 'acme/app')).toEqual({
+      id: 'IFSS_status',
+      name: 'Hatfield Status',
+      options: STATUS.options
+    })
+  })
+
+  it('picks none when no field, or more than one, could hold the stages', () => {
+    expect(detectedWorkflowField([PRIORITY], 'acme/app')).toMatchObject({ problem: 'no-field' })
+    // Two fields with one name can't be told apart: neither holds the workflow.
+    expect(detectedWorkflowField([STATUS, { ...STATUS, id: 'twin' }], 'acme/app')).toMatchObject({
+      problem: 'no-field'
+    })
+    expect(
+      detectedWorkflowField([STATUS, { ...STATUS, id: 'IFSS_other', name: 'Stage' }], 'acme/app')
+    ).toEqual({
+      problem: 'ambiguous-field',
+      message:
+        '2 of acme/app’s issue fields can hold the workflow’s stages. Name one in a project’s task workflow settings instead.'
     })
   })
 })

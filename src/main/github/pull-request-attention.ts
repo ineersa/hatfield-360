@@ -1,3 +1,4 @@
+import { homedir } from 'node:os'
 import { compareAttention } from '../../shared/github-attention'
 import {
   RESPONSE_BODY_LIMIT,
@@ -9,6 +10,7 @@ import {
   type GitHubAccount
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
+import { runGh } from '../git/review'
 import { type CheckState, checksVerdict, runState, statusState } from './check-evidence'
 import { credentialFreeText, safeRepository } from './github-text'
 
@@ -60,6 +62,18 @@ export function confirmedAccounts(json: string): GitHubAccount[] | { failed: str
           'GitHub may be out of reach, or the sign-in no longer works, so nothing read before is shown.'
       }
     : confirmed
+}
+
+/**
+ * The accounts `gh` is signed in to as active, on hosts this app reads, that GitHub confirmed just
+ * now (see {@link confirmedAccounts}).
+ */
+export async function signedInAccounts(gh: string): Promise<GitHubAccount[] | { failed: string }> {
+  const run = await runGh(gh, homedir(), ['auth', 'status', '--json', 'hosts'])
+  if (run.exitCode !== 0 && run.exitCode !== 1)
+    // gh's own output is never passed on: it can hold anything gh knows.
+    return { failed: `gh auth status exited with ${run.exitCode ?? 'no code'}.` }
+  return confirmedAccounts(run.stdout)
 }
 
 /** The signed-in user's open pull requests in every repository, most recently updated first. */

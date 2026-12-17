@@ -12,6 +12,7 @@ import {
   type TaskBoardRequest,
   type TaskDetailsRequest,
   type TaskDetailsResult,
+  type TaskProjectOrigin,
   type TaskPullRequest,
   type TaskRepository,
   type UnconfiguredProject,
@@ -311,15 +312,19 @@ export function settledStages(
 export const repositoryId = (source: TaskWorkflowSource): string =>
   `${source.host === 'github.com' ? '' : `${source.host}/`}${source.owner}/${source.repo}`
 
-/** A repository pinned in the GitHub view with its workflow field, for the account (`viewer`) that pinned it. */
-export type PinnedTaskSource = { source: TaskWorkflowSource; viewer: string }
+/** A repository added to Tasks with its workflow field, for the account (`viewer`) it was added for. */
+export type AddedTaskSource = {
+  source: TaskWorkflowSource
+  viewer: string
+  origin: TaskProjectOrigin
+}
 
 type Configured = {
   source: TaskWorkflowSource
   root: string
   projects: string[]
-  pinned: boolean
-  /** The only account its tasks may be read as: a pinned-only repository's. */
+  added: TaskRepository['added']
+  /** The only account its tasks may be read as: a repository's added for one, no workspace naming it. */
   viewer: string | null
 }
 
@@ -433,9 +438,9 @@ async function readRepository(
   name: string,
   request: TaskBoardRequest
 ): Promise<RepositoryRead> {
-  const { source, root, projects, pinned } = configured
+  const { source, root, projects, added } = configured
   const id = repositoryId(source)
-  const base = { id, name, url: repositoryUrl(source), field: source.field, projects, pinned }
+  const base = { id, name, url: repositoryUrl(source), field: source.field, projects, added }
   const problem = (
     found: WorkflowProblem,
     viewer: string | null,
@@ -470,7 +475,7 @@ async function readRepository(
     return problem(
       {
         problem: 'account-changed',
-        message: 'It was pinned for another gh account than the one signed in now.'
+        message: 'It was added for another gh account than the one signed in now.'
       },
       null
     )
@@ -478,7 +483,7 @@ async function readRepository(
   const confirmation: ListConfirmation = {
     root,
     source,
-    pinViewer: configured.viewer,
+    addedViewer: configured.viewer,
     viewer,
     field: resolved.field
   }
@@ -519,33 +524,37 @@ async function readRepository(
   }
 }
 
-/** A pin's identity on the board: the repository, its field and the account it was pinned for. */
-const pinKey = (id: string, field: string, viewer: string): string =>
-  `${id.toLowerCase()} ${field} ${viewer}`
+/** An added project's identity on the board: the repository and the account it was added for. */
+const addedKey = (id: string, viewer: string): string => `${id.toLowerCase()} ${viewer}`
 
 /**
- * The board with only what the pins still current (`current`, gh's signed-in accounts asked again
- * once the board was read) let it show: a repository read only for a pin is dropped, name and all,
- * unless the account that pinned it still does and the read confirmed that account. An unconfirmed
- * read (another account, a switch midway, a failure before the account was known) says nothing of
- * whose repository it is. Workspace repositories stay as read.
+ * The board with only what the projects added now (`current`, for gh's signed-in accounts asked
+ * again once the board was read) let it show: a repository read only as added is dropped, name and
+ * all, unless it is still added, with that field, for the account the read confirmed. An
+ * unconfirmed read (another account, a switch midway, a failure before the account was known) says
+ * nothing of whose repository it is. Workspace repositories stay as read, saying they are added
+ * too while they are, for the account read, whatever field the workspace names.
  */
-export function pinnedChecked(board: TaskBoard, current: readonly PinnedTaskSource[]): TaskBoard {
-  const pins = new Set(
-    current.map(({ source, viewer }) => pinKey(repositoryId(source), source.field, viewer))
+export function addedChecked(board: TaskBoard, current: readonly AddedTaskSource[]): TaskBoard {
+  const added = new Map(
+    current.map((each) => [addedKey(repositoryId(each.source), each.viewer), each] as const)
   )
-  const pinnedFor = (repository: TaskRepository): boolean =>
-    repository.viewer !== null &&
-    pins.has(pinKey(repository.id, repository.field, repository.viewer))
   return {
     ...board,
-    repositories: board.repositories.flatMap((repository) =>
-      repository.projects.length === 0
-        ? pinnedFor(repository)
-          ? [repository]
-          : []
-        : [{ ...repository, pinned: repository.pinned && pinnedFor(repository) }]
-    )
+    repositories: board.repositories.flatMap((repository) => {
+      const now =
+        repository.viewer === null
+          ? undefined
+          : added.get(addedKey(repository.id, repository.viewer))
+      const still =
+        now === undefined || repository.added === null
+          ? null
+          : { origin: now.origin, account: repository.added.account }
+      if (repository.projects.length > 0) return [{ ...repository, added: still }]
+      return still === null || now?.source.field !== repository.field
+        ? []
+        : [{ ...repository, added: still }]
+    })
   }
 }
 
@@ -553,14 +562,14 @@ export function pinnedChecked(board: TaskBoard, current: readonly PinnedTaskSour
 const REPOSITORY_READS = 4
 
 /**
- * The tasks of the repositories the folders' task workflow settings name, and of those pinned with
- * a workflow field, read-only through the user's `gh`. Folders naming the same repository (a linked
- * worktree and its repository) share it; a pinned one the workspace names is read with the
- * workspace's settings.
+ * The tasks of the repositories the folders' task workflow settings name, and of those added to
+ * Tasks, read-only through the user's `gh`. Folders naming the same repository (a linked worktree
+ * and its repository) share it; an added one the workspace names is read with the workspace's
+ * settings.
  */
 export async function readTaskBoard(
   folders: readonly string[],
-  pins: readonly PinnedTaskSource[] = [],
+  added: readonly AddedTaskSource[] = [],
   request: TaskBoardRequest = { done: false, reread: 'none' },
   home?: string
 ): Promise<{ board: TaskBoard; confirmations: Map<string, ListConfirmation> }> {
@@ -587,18 +596,24 @@ export async function readTaskBoard(
         source,
         root: folder,
         projects: [project],
-        pinned: false,
+        added: null,
         viewer: null
       })
     else if (!known.projects.includes(project)) known.projects.push(project)
   }
-  for (const { source, viewer } of pins) {
+  for (const { source, viewer, origin } of added) {
     const key = repositoryId(source).toLowerCase()
     const known = repositories.get(key)
     // A workspace project's repository is read as the workspace reads it.
     if (known === undefined)
-      repositories.set(key, { source, root: home ?? homedir(), projects: [], pinned: true, viewer })
-    else known.pinned = true
+      repositories.set(key, {
+        source,
+        root: home ?? homedir(),
+        projects: [],
+        added: { origin, account: viewer },
+        viewer
+      })
+    else known.added ??= { origin, account: viewer }
   }
   const configured = [...repositories.values()]
   const names = configured.map(({ source }) => source.repo.toLowerCase())
@@ -617,7 +632,7 @@ export async function readTaskBoard(
           url: repositoryUrl(each.source),
           field: each.source.field,
           projects: each.projects,
-          pinned: each.pinned,
+          added: each.added,
           status: 'problem',
           problem: 'failed',
           message: 'The tasks couldn’t be read.',
@@ -635,6 +650,7 @@ export async function readTaskBoard(
     board: {
       repositories: read.map((each) => each.repository),
       unconfigured,
+      projectsProblem: null,
       readAt: new Date().toISOString()
     },
     confirmations
@@ -699,19 +715,26 @@ export function rememberConfirmed(
 /** The repositories the latest board read showed listed, as confirmed: History reads only these. */
 export const confirmedListings = (): ReadonlyMap<string, Readonly<Listed>> => confirmed
 
-/** The open workspace's folders and the pins held, at one moment. */
-type SourcesNow = { folders: readonly string[]; pins: readonly PinnedTaskSource[] }
+/**
+ * The open workspace's folders and the projects added for gh's signed-in accounts, at one moment;
+ * why the added ones couldn't be read, when they couldn't.
+ */
+export type SourcesNow = {
+  folders: readonly string[]
+  added: readonly AddedTaskSource[]
+  addedProblem: string | null
+}
 
 /** Where the board reads from now, asked anew each time. */
 export type TaskSources = () => Promise<SourcesNow>
 
 /**
- * Whether a confirmation's source is still one the board reads, by the sources at one moment: its
- * pin, or its folder and that folder's settings as they are now.
+ * Whether a confirmation's source is still one the board reads, by the sources at one moment: the
+ * project added for its account, or its folder and that folder's settings as they are now.
  */
 export async function stillEligible(
   confirmation: ListConfirmation,
-  { folders, pins }: SourcesNow,
+  { folders, added }: Pick<SourcesNow, 'folders' | 'added'>,
   home?: string
 ): Promise<boolean> {
   const { source } = confirmation
@@ -720,8 +743,8 @@ export async function stillEligible(
     other.owner.toLowerCase() === source.owner.toLowerCase() &&
     other.repo.toLowerCase() === source.repo.toLowerCase() &&
     other.field === source.field
-  if (confirmation.pinViewer !== null)
-    return pins.some((pin) => pin.viewer === confirmation.pinViewer && same(pin.source))
+  if (confirmation.addedViewer !== null)
+    return added.some((each) => each.viewer === confirmation.addedViewer && same(each.source))
   if (!folders.includes(confirmation.root)) return false
   try {
     const now = await taskWorkflowSource(confirmation.root, home)
@@ -732,31 +755,31 @@ export async function stillEligible(
 }
 
 /**
- * The board with only the repositories the sources at one moment still name: pins as
- * {@link pinnedChecked} keeps them, and each confirmed repository's pin, or folder and settings as
- * they are now. One no longer named goes whole, its lists and confirmation with it.
+ * The board with only the repositories the sources at one moment still name: added ones as
+ * {@link addedChecked} keeps them, and each confirmed repository's added project, or folder and
+ * settings as they are now. One no longer named goes whole, its lists and confirmation with it.
  */
 export async function stillNamed(
   board: TaskBoard,
   confirmations: Map<string, ListConfirmation>,
-  now: SourcesNow,
+  now: Pick<SourcesNow, 'folders' | 'added'>,
   home?: string
 ): Promise<TaskBoard> {
-  const pinned = pinnedChecked(board, now.pins)
+  const checked = addedChecked(board, now.added)
   const kept = await Promise.all(
-    pinned.repositories.map(async (repository) => {
+    checked.repositories.map(async (repository) => {
       const confirmation = confirmations.get(repository.id.toLowerCase())
       return confirmation === undefined || (await stillEligible(confirmation, now, home))
     })
   )
-  const repositories = pinned.repositories.filter((_repository, index) => kept[index] === true)
+  const repositories = checked.repositories.filter((_repository, index) => kept[index] === true)
   const named = new Set(repositories.map((repository) => repository.id.toLowerCase()))
   for (const repository of board.repositories)
     if (!named.has(repository.id.toLowerCase())) {
       cache.drop(repository.id)
       confirmations.delete(repository.id.toLowerCase())
     }
-  return { ...pinned, repositories }
+  return { ...checked, repositories }
 }
 
 let boardsBegun = 0
@@ -764,7 +787,7 @@ let boardRemembered = 0
 
 /**
  * The board as {@link readTaskBoard} reads it from the sources as they are, then checked against
- * them as they are once it was read: a repository no longer named (a pin gone, its folder left or
+ * them as they are once it was read: a repository no longer named (a project removed, its folder left or
  * its settings changed meanwhile) goes, name, tasks and all, with its lists. Only the latest board
  * read begun sets what details may be read for and which repositories' lists are kept.
  */
@@ -774,10 +797,14 @@ export async function readCheckedTaskBoard(
   home?: string
 ): Promise<TaskBoard> {
   const begun = ++boardsBegun
-  const { folders, pins } = await sources()
-  const { board, confirmations } = await readTaskBoard(folders, pins, request, home)
+  const { folders, added } = await sources()
+  const { board, confirmations } = await readTaskBoard(folders, added, request, home)
   // One moment's sources for the whole board; each folder's settings are read again.
-  const checked = await stillNamed(board, confirmations, await sources(), home)
+  const now = await sources()
+  const checked = {
+    ...(await stillNamed(board, confirmations, now, home)),
+    projectsProblem: now.addedProblem
+  }
   // Turned off meanwhile, Tasks keeps nothing of it.
   featureBoundary()
   const { repositories } = checked
@@ -882,7 +909,7 @@ function listedFor(asked: TaskDetailsRequest): Listed | null {
 
 /**
  * A listed task's issue body, read-only, under `confirmation`, while `holds` (its listing) and the
- * confirmation's folder or pin hold, both when it is asked and once GitHub has answered. Every
+ * confirmation's folder or added project hold, both when it is asked and once GitHub has answered. Every
  * failure is said in the app's words.
  */
 export async function readListedBody(
@@ -916,7 +943,7 @@ export async function readListedBody(
   ])
   if (run.exitCode !== 0) return { status: 'failed', message: ghProblem(run, source.host).message }
   const details = parseTaskDetails(run.stdout, confirmation, task)
-  // A board read, a folder or pin gone or settings changed meanwhile: the answer is no longer the card's.
+  // A board read, a folder or added project gone or settings changed meanwhile: the answer is no longer the card's.
   if (!holds()) return unavailable
   if (!(await stillEligible(confirmation, await sources(), home))) return unavailable
   return holds() ? details : unavailable
@@ -924,7 +951,7 @@ export async function readListedBody(
 
 /**
  * One listed task's issue body, read-only: only a task the latest board read listed, under the
- * confirmation it was listed with, while its folder or pin still names it, both when it is asked
+ * confirmation it was listed with, while its folder or added project still names it, both when it is asked
  * and when GitHub has answered. Every failure is said in the app's words.
  */
 export async function readTaskDetails(

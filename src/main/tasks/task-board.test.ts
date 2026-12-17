@@ -8,7 +8,8 @@ import { featureRevisions, runForFeature } from '../settings/feature-context'
 import {
   parseTaskDetails,
   parseTasks,
-  pinnedChecked,
+  addedChecked,
+  type AddedTaskSource,
   readCheckedTaskBoard,
   readTaskBoard,
   readTaskDetails,
@@ -283,7 +284,7 @@ const row = (
   url: `https://github.com/${id}`,
   field: 'Workflow',
   projects,
-  pinned: true,
+  added: { origin: 'added', account: 'ada' },
   ...('problem' in read
     ? {
         status: 'problem',
@@ -307,12 +308,16 @@ const row = (
         otherOptions: []
       })
 })
-const pin = (id: string, viewer: string) => {
+const addedFor = (id: string, viewer: string): AddedTaskSource => {
   const [owner = '', repo = ''] = id.split('/')
-  return { source: { host: 'github.com', owner, repo, field: 'Workflow' }, viewer }
+  return {
+    source: { host: 'github.com', owner, repo, field: 'Workflow' },
+    viewer,
+    origin: 'imported'
+  }
 }
 
-describe('pinnedChecked', () => {
+describe('addedChecked', () => {
   const board = {
     repositories: [
       row('acme/private', [], { viewer: 'ada' }),
@@ -322,29 +327,48 @@ describe('pinnedChecked', () => {
       row('ada/app', ['app'], { problem: 'unavailable', viewer: null })
     ],
     unconfigured: [],
+    projectsProblem: null,
     readAt: '2026-12-13T12:00:00Z'
   }
-  const shown = (current: ReturnType<typeof pin>[]) =>
-    pinnedChecked(board, current).repositories.map((each) => `${each.id}:${each.pinned}`)
+  const shown = (current: AddedTaskSource[]) =>
+    addedChecked(board, current).repositories.map(
+      (each) => `${each.id}:${each.added?.origin ?? 'workspace'}`
+    )
 
-  it('shows a pinned repository only as read by the account that still pins it', () => {
+  it('shows an added repository only as read by the account it is still added for', () => {
     const all = ['acme/private', 'acme/flaky', 'acme/switched', 'acme/unknown', 'ada/app']
     // Same account: its tasks and its own errors; never an unconfirmed read, which may be anyone's.
-    expect(shown(all.map((id) => pin(id, 'ada')))).toEqual([
-      'acme/private:true',
-      'acme/flaky:true',
-      'ada/app:false'
+    expect(shown(all.map((id) => addedFor(id, 'ada')))).toEqual([
+      'acme/private:imported',
+      'acme/flaky:imported',
+      'ada/app:workspace'
     ])
-    // Another account signed in by the end of the read, even one pinning the same repositories.
-    expect(shown(all.map((id) => pin(id, 'lin')))).toEqual(['ada/app:false'])
-    expect(shown([])).toEqual(['ada/app:false'])
+    // Another account signed in by the end of the read, even one with the same repositories added.
+    expect(shown(all.map((id) => addedFor(id, 'lin')))).toEqual(['ada/app:workspace'])
+    expect(shown([])).toEqual(['ada/app:workspace'])
+  })
+
+  it('keeps one row for a workspace repository also added, saying so only for the account read', () => {
+    const workspace = { ...board, repositories: [row('acme/app', ['app'], { viewer: 'ada' })] }
+    const other = {
+      ...addedFor('acme/app', 'ada'),
+      source: { ...addedFor('acme/app', 'ada').source, field: 'Stage' }
+    }
+    const origins = (current: AddedTaskSource[]) =>
+      addedChecked(workspace, current).repositories.map((each) => each.added)
+    // Whatever field the workspace names, the added project shows, so it can be removed.
+    expect(origins([other])).toEqual([{ origin: 'imported', account: 'ada' }])
+    expect(origins([addedFor('acme/app', 'lin')])).toEqual([null])
+    // An added-only repository is shown only with the field it was added with.
+    const alone = { ...board, repositories: [row('acme/app', [], { viewer: 'ada' })] }
+    expect(addedChecked(alone, [other]).repositories).toEqual([])
   })
 })
 
 const CONFIRMATION: ListConfirmation = {
   root: '/work/hatfield-360',
   source: SOURCE,
-  pinViewer: null,
+  addedViewer: null,
   viewer: 'octo',
   field: FIELD
 }
@@ -464,14 +488,16 @@ describe('readTaskDetails', () => {
     stage: 'CODE-REVIEW',
     updatedAt: '2026-12-13T04:27:16Z'
   }
-  const read = (
-    request: unknown,
-    folders: string[] = [folder],
-    pins: { source: typeof SOURCE; viewer: string }[] = []
-  ) => readTaskDetails(request, () => Promise.resolve({ folders, pins }), home)
+  const read = (request: unknown, folders: string[] = [folder], added: AddedTaskSource[] = []) =>
+    readTaskDetails(request, () => Promise.resolve({ folders, added, addedProblem: null }), home)
   const confirm = (repository: TaskRepository, kept = confirmation) =>
     rememberConfirmed(
-      { repositories: [repository], unconfigured: [], readAt: '2026-12-13T12:00:00Z' },
+      {
+        repositories: [repository],
+        unconfigured: [],
+        projectsProblem: null,
+        readAt: '2026-12-13T12:00:00Z'
+      },
       new Map([['ineersa/hatfield-360', kept]])
     )
 
@@ -521,20 +547,22 @@ describe('readTaskDetails', () => {
     await expect(read(asked)).resolves.toMatchObject({ status: 'unavailable' })
   })
 
-  it('reads nothing for a pin no longer held, nor after a read that didn’t confirm the account', async () => {
-    const pinned = { ...confirmation, pinViewer: 'octo' }
+  it('reads nothing for a project no longer added, nor after a read that didn’t confirm the account', async () => {
+    const addedOnly = { ...confirmation, addedViewer: 'octo' }
     confirm(
       row(
         'ineersa/hatfield-360',
         [],
         { viewer: 'octo' },
-        { confirmation: confirmationToken(pinned), review: [task] }
+        { confirmation: confirmationToken(addedOnly), review: [task] }
       ),
-      pinned
+      addedOnly
     )
-    const pinnedAsk = { ...asked, confirmation: confirmationToken(pinned) }
-    await expect(read(pinnedAsk, [], [])).resolves.toMatchObject({ status: 'unavailable' })
-    await expect(read(pinnedAsk, [], [{ source: SOURCE, viewer: 'lin' }])).resolves.toMatchObject({
+    const addedAsk = { ...asked, confirmation: confirmationToken(addedOnly) }
+    await expect(read(addedAsk, [], [])).resolves.toMatchObject({ status: 'unavailable' })
+    await expect(
+      read(addedAsk, [], [{ source: SOURCE, viewer: 'lin', origin: 'added' }])
+    ).resolves.toMatchObject({
       status: 'unavailable'
     })
     settings('ineersa/hatfield-360')
@@ -556,39 +584,49 @@ describe('readTaskDetails', () => {
     await expect(read(asked)).resolves.toMatchObject({ status: 'unavailable' })
   })
 
+  const shown = async (
+    repository: TaskRepository,
+    kept: ListConfirmation,
+    now: { folders: string[]; added: AddedTaskSource[] }
+  ) => {
+    const confirmations = new Map([['ineersa/hatfield-360', kept]])
+    const board = await stillNamed(
+      {
+        repositories: [repository],
+        unconfigured: [],
+        projectsProblem: null,
+        readAt: '2026-12-13T12:00:00Z'
+      },
+      confirmations,
+      now,
+      home
+    )
+    return { serialized: JSON.stringify(board), confirmed: confirmations.size }
+  }
+
   it('leaves out, whole, a listed repository no longer named once the board was read', async () => {
-    const pinned = { ...confirmation, pinViewer: 'octo' }
-    const shown = async (
-      repository: TaskRepository,
-      kept: ListConfirmation,
-      now: { folders: string[]; pins: { source: typeof SOURCE; viewer: string }[] }
-    ) => {
-      const confirmations = new Map([['ineersa/hatfield-360', kept]])
-      const board = await stillNamed(
-        { repositories: [repository], unconfigured: [], readAt: '2026-12-13T12:00:00Z' },
-        confirmations,
-        now,
-        home
-      )
-      return { serialized: JSON.stringify(board), confirmed: confirmations.size }
-    }
+    const addedOnly = { ...confirmation, addedViewer: 'octo' }
     settings('ineersa/hatfield-360')
     // Still named: shown with its tasks.
     expect(
-      (await shown(listed, confirmation, { folders: [folder], pins: [] })).serialized
+      (await shown(listed, confirmation, { folders: [folder], added: [] })).serialized
     ).toContain('Issue 212')
     const gone = [
       // Its folder left the workspace.
-      await shown(listed, confirmation, { folders: [], pins: [] }),
-      // Its pin is no longer held, or held for another account.
-      await shown(row('ineersa/hatfield-360', [], { viewer: 'octo' }, { review: [task] }), pinned, {
-        folders: [],
-        pins: [{ source: SOURCE, viewer: 'lin' }]
-      })
+      await shown(listed, confirmation, { folders: [], added: [] }),
+      // It is no longer added, or added for another account only.
+      await shown(
+        row('ineersa/hatfield-360', [], { viewer: 'octo' }, { review: [task] }),
+        addedOnly,
+        {
+          folders: [],
+          added: [{ source: SOURCE, viewer: 'lin', origin: 'added' }]
+        }
+      )
     ]
     // Its settings now name another field.
     settings('ineersa/hatfield-360', 'Workflow')
-    gone.push(await shown(listed, confirmation, { folders: [folder], pins: [] }))
+    gone.push(await shown(listed, confirmation, { folders: [folder], added: [] }))
     for (const { serialized, confirmed } of gone) {
       expect(serialized).not.toContain('Issue 212')
       expect(serialized).not.toContain('hatfield-360')
@@ -605,9 +643,14 @@ describe('readTaskDetails', () => {
     const late = runForFeature('tasks', async () => {
       await paused
       return stillNamed(
-        { repositories: [listed], unconfigured: [], readAt: '2026-12-13T12:00:00Z' },
+        {
+          repositories: [listed],
+          unconfigured: [],
+          projectsProblem: null,
+          readAt: '2026-12-13T12:00:00Z'
+        },
         new Map([['ineersa/hatfield-360', confirmation]]),
-        { folders: [], pins: [] },
+        { folders: [], added: [] },
         home
       )
     })
@@ -621,7 +664,7 @@ describe('readTaskDetails', () => {
     settings('ineersa/hatfield-360')
     confirm(listed)
     const board = await readCheckedTaskBoard(
-      () => Promise.resolve({ folders: [], pins: [] }),
+      () => Promise.resolve({ folders: [], added: [], addedProblem: null }),
       { done: false, reread: 'none' },
       home
     )

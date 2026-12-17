@@ -14,14 +14,14 @@ export type Reread = TaskBoardRequest['reread']
 
 /**
  * What a read was confirmed against, all of which a reuse must match: the folder whose settings
- * named the repository, the configured source, the account a pin binds it to, and the signed-in
+ * named the repository, the configured source, the account an added project binds it to, and the signed-in
  * account, repository and workflow field GitHub confirmed.
  */
 export type ListConfirmation = {
   root: string
   source: TaskWorkflowSource
-  /** The account it was pinned for, when only a pin names it. */
-  pinViewer: string | null
+  /** The account it was added to Tasks for, when only that names it. */
+  addedViewer: string | null
   viewer: string
   field: WorkflowField
 }
@@ -33,7 +33,7 @@ export const confirmationKey = (confirmation: ListConfirmation): string =>
     confirmation.source.owner.toLowerCase(),
     confirmation.source.repo.toLowerCase(),
     confirmation.source.field,
-    confirmation.pinViewer,
+    confirmation.addedViewer,
     confirmation.viewer,
     confirmation.field.id,
     confirmation.field.name,

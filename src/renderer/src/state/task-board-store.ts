@@ -1,7 +1,14 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { TaskScope } from '@/components/tasks/visible-tasks'
-import type { Task, TaskBoard, TaskBoardRequest } from '../../../shared/task-board-api'
+import type {
+  Task,
+  TaskBoard,
+  TaskBoardRequest,
+  TaskProjectAddRequest,
+  TaskProjectChange,
+  TaskProjectCheck
+} from '../../../shared/task-board-api'
 import {
   type BoardRepository,
   type DetailsState,
@@ -20,6 +27,12 @@ type TaskBoardState = {
   key: string | null
   repositories: BoardRepository[]
   unconfigured: TaskBoard['unconfigured']
+  /** Why the projects added to Tasks couldn't be read, as the last read said. */
+  projectsProblem: string | null
+  /** The project removed last, while its Undo is offered. */
+  removed: RemovedProject | null
+  /** Why the latest remove or Undo didn't happen. */
+  projectError: string | null
   /** The tasks shown were confirmed for the signed-in account since the view opened. */
   verified: boolean
   loading: boolean
@@ -47,7 +60,21 @@ type TaskBoardState = {
   setQuery: (query: string) => void
   setHideDone: (hideDone: boolean) => void
   setGroupByProject: (groupByProject: boolean) => void
+  /** Asks main what adding the typed repository would show; nothing changes. */
+  checkProject: (repository: string) => Promise<TaskProjectCheck>
+  /** Adds a checked repository, then shows every project with it. */
+  addProject: (request: TaskProjectAddRequest) => Promise<TaskProjectChange>
+  /** Removes an added project from Tasks, offering Undo; the board drops it at once. */
+  removeProject: (repository: BoardRepository) => void
+  /** Puts back the project removed last. */
+  undoRemove: () => void
+  dismissRemoved: () => void
 }
+
+/** An added project just removed, and the workspace projects that still name its repository. */
+type RemovedProject = { id: string; name: string; account: string; workspace: string[] }
+
+const PROJECT_FAILED = 'Tasks couldn’t change its projects.'
 
 let reading = 0
 let asking = 0
@@ -69,6 +96,7 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
           ...(kept ? {} : { query: '' }),
           repositories,
           unconfigured: board.unconfigured,
+          projectsProblem: board.projectsProblem,
           verified: true,
           loading: false,
           error: null,
@@ -96,6 +124,9 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
       key,
       repositories: [],
       unconfigured: [],
+      projectsProblem: null,
+      removed: null,
+      projectError: null,
       verified: false,
       loading: false,
       error: null,
@@ -104,10 +135,18 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
       query: ''
     })
   }
+  /** The board read again for its scope as it is now, after a project changed. */
+  const reread = (): void => {
+    const { key } = get()
+    if (key !== null) read(key, 'none')
+  }
   return {
     key: null,
     repositories: [],
     unconfigured: [],
+    projectsProblem: null,
+    removed: null,
+    projectError: null,
     verified: false,
     loading: false,
     error: null,
@@ -173,7 +212,81 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
       )
         read(key, 'none')
     },
-    setGroupByProject: (groupByProject) => set({ groupByProject })
+    setGroupByProject: (groupByProject) => set({ groupByProject }),
+    checkProject: (repository) =>
+      window.desktop
+        .checkTaskProject({ repository })
+        .catch(() => ({ status: 'problem', message: PROJECT_FAILED }) as const),
+    addProject: async (request) => {
+      const key = get().key
+      const result = await window.desktop
+        .addTaskProject(request)
+        .catch(() => ({ status: 'problem', message: PROJECT_FAILED }) as const)
+      // Shown under All projects, where an added project always is.
+      if (result.status === 'done' && get().key === key) {
+        set({ scope: { kind: 'all' }, removed: null, projectError: null })
+        reread()
+      }
+      return result
+    },
+    removeProject: (repository) => {
+      const { key } = get()
+      if (repository.added === null) return
+      const removed: RemovedProject = {
+        id: repository.id,
+        name: repository.name,
+        account: repository.added.account,
+        workspace: repository.projects
+      }
+      // Gone from the board at once, unless a workspace project still names it; read again after.
+      const workspace = repository.projects.length > 0
+      const { scope } = get()
+      set({
+        repositories: workspace
+          ? get().repositories.map((each) =>
+              each.id === removed.id ? { ...each, added: null } : each
+            )
+          : get().repositories.filter((each) => each.id !== removed.id),
+        details: workspace
+          ? get().details
+          : keptDetails(
+              get().details,
+              get().repositories.filter((each) => each.id !== removed.id)
+            ),
+        scope:
+          !workspace && scope.kind === 'repository' && scope.id === removed.id
+            ? { kind: 'all' }
+            : scope,
+        projectError: null,
+        removed: null
+      })
+      void window.desktop
+        .removeTaskProject({ id: removed.id, account: removed.account })
+        .catch(() => ({ status: 'problem', message: PROJECT_FAILED }) as const)
+        .then((result) => {
+          if (get().key !== key) return
+          set(
+            result.status === 'done'
+              ? { removed, projectError: null }
+              : { removed: null, projectError: result.message }
+          )
+          reread()
+        })
+    },
+    undoRemove: () => {
+      const { key, removed } = get()
+      if (removed === null) return
+      set({ removed: null })
+      void window.desktop
+        .restoreTaskProject({ id: removed.id, account: removed.account })
+        .catch(() => ({ status: 'problem', message: PROJECT_FAILED }) as const)
+        .then((result) => {
+          if (get().key !== key) return
+          set({ projectError: result.status === 'done' ? null : result.message })
+          reread()
+        })
+    },
+    dismissRemoved: () => set({ removed: null, projectError: null })
   }
 })
 
