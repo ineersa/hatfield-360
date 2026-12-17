@@ -288,7 +288,8 @@ function SecurityCell({
   row: OverviewRow
   group: RepositoryGroup | undefined
 }): React.JSX.Element {
-  const reading = useDependabotStore((state) => state.refreshing)
+  // As Attention's section judges it: a read or refresh of this opening and accounts runs.
+  const reading = useDependabotStore((state) => state.refreshing || state.asking)
   if (row.role === 'contribution') return hint('Not tracked')
   if (row.archived) return hint('Not read: archived')
   // Not read yet while a read runs is being read now: an earlier read isn't its answer.

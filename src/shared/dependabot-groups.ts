@@ -246,21 +246,43 @@ export const coverageTally = (
   })
 
 /**
+ * How far the queue listed the accounts' owned repositories, as far as the scope needs it:
+ * - `done`: every account's owned repositories are listed, or the scope is one repository known;
+ * - `running`: an account's were never listed and the queue is listing them now;
+ * - `failed`: an account's were never listed and nothing is listing them;
+ * - `capped`: only an account's most recently updated ones are listed.
+ * Short of `done`, the scope may hold owned repositories none of whose alerts is tracked.
+ */
+export type OwnedListing = 'done' | 'running' | 'failed' | 'capped'
+
+/**
  * What the scope's alerts can say now:
- * - `discovering`: the queue tracks none in scope yet while it still lists an account's
- *   repositories for the first time, so no answer, not none tracked;
- * - `untracked`: no repository in scope is owned or pinned;
- * - `reading`: one the queue tracks in scope isn't read yet, or isn't in main's answer yet, and a
- *   read or refresh runs: an earlier read, of other repositories, isn't its answer;
+ * - `discovering`: none tracked in scope while the owned repositories are listed for the first time;
+ * - `unlisted`: none tracked in scope, and the owned repositories were never listed: not known;
+ * - `untracked`: no repository in scope is owned or pinned (`archived` counts those left out);
+ * - `reading`: one tracked in scope isn't read yet, or isn't in main's answer yet, and a read or
+ *   refresh runs: an earlier read, of other repositories, isn't its answer;
  * - `read`: every one has an answer, or waits for Refresh.
- *
- * `unanswered` counts repositories the queue tracks in scope that main's answer doesn't name yet:
- * not read, never a zero.
  */
 export type DependabotPhase = {
-  phase: 'discovering' | 'untracked' | 'reading' | 'read'
+  phase: 'discovering' | 'unlisted' | 'untracked' | 'reading' | 'read'
+  /** Tracked in scope, but not in main's answer yet: not read, never a zero. */
   unanswered: number
+  listing: OwnedListing
+  /** Archived repositories in scope, owned or pinned: never read. */
+  archived: number
 }
+
+/** The archived repositories the queue knows of the account, owned or pinned; `owner/repo`, lower case. */
+const archivedOf = (source: AttentionSource): Set<string> =>
+  new Set([
+    ...source.incoming.owned
+      .filter((each) => each.archived)
+      .map((each) => each.repository.toLowerCase()),
+    ...source.incoming.repositories
+      .filter((each) => each.excluded === 'archived')
+      .map((each) => each.repository.toLowerCase())
+  ])
 
 export function dependabotPhase(
   groups: readonly RepositoryGroup[],
@@ -270,22 +292,38 @@ export function dependabotPhase(
   queueRefreshing: boolean,
   busy: boolean
 ): DependabotPhase {
-  const answered = new Set(groups.map((each) => each.key.toLowerCase()))
-  const targets = attention.flatMap((source) =>
-    [...alertTargets(source)]
-      .map((repository) => `${source.account.host}/${repository}`)
-      .filter((key) => inScope(key, scope, workspaceRepositories))
-  )
-  const unanswered = new Set(targets.filter((key) => !answered.has(key))).size
+  const scoped = (source: AttentionSource, repositories: Iterable<string>): string[] =>
+    [...repositories]
+      .filter((repository) =>
+        inScope(`${source.account.host}/${repository}`, scope, workspaceRepositories)
+      )
+      .map((repository) => repositoryKey(source.account, repository))
+  const targets = new Set(attention.flatMap((source) => scoped(source, alertTargets(source))))
+  const archived = new Set(attention.flatMap((source) => scoped(source, archivedOf(source))))
+  const answered = new Set(groups.map((each) => repositoryKey(each.account, each.repository)))
+  const unanswered = [...targets].filter((key) => !answered.has(key)).length
+  // One repository known to the queue needs no other listing; anything wider may hold unlisted ones.
+  const known = scope.kind === 'repository' && targets.size + archived.size > 0
+  const listing: OwnedListing = known
+    ? 'done'
+    : attention.some((source) => source.incoming.syncedAt === null)
+      ? queueRefreshing
+        ? 'running'
+        : 'failed'
+      : attention.some((source) => source.incoming.ownedTotal > source.incoming.owned.length)
+        ? 'capped'
+        : 'done'
   const phase =
     busy && (unanswered > 0 || groups.some((each) => each.coverage === 'unread'))
       ? 'reading'
-      : groups.length > 0 || targets.length > 0
+      : groups.length > 0 || targets.size > 0
         ? 'read'
-        : queueRefreshing && attention.some((source) => source.incoming.syncedAt === null)
+        : listing === 'running'
           ? 'discovering'
-          : 'untracked'
-  return { phase, unanswered }
+          : listing === 'failed'
+            ? 'unlisted'
+            : 'untracked'
+  return { phase, unanswered, listing, archived: archived.size }
 }
 
 /**
@@ -294,12 +332,7 @@ export function dependabotPhase(
  */
 function alertTargets(source: AttentionSource): Set<string> {
   const { incoming } = source
-  const archived = new Set([
-    ...incoming.owned.filter((each) => each.archived).map((each) => each.repository.toLowerCase()),
-    ...incoming.repositories
-      .filter((each) => each.excluded === 'archived')
-      .map((each) => each.repository.toLowerCase())
-  ])
+  const archived = archivedOf(source)
   return new Set(
     [
       ...incoming.repositories.filter((each) => each.pinned).map((each) => each.repository),
