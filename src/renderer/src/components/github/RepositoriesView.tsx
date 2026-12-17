@@ -1,4 +1,5 @@
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronRight,
   CircleCheck,
@@ -11,18 +12,40 @@ import {
   Archive,
   ExternalLink,
   RefreshCw,
+  Search,
   Tag
 } from 'lucide-react'
+import { useCallback, useLayoutEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
+import { ButtonGroup } from '@/components/ui/button-group'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
 import { useDependabotStore } from '@/state/dependabot-store'
 import { useGitHubAttentionStore } from '@/state/github-attention-store'
-import { useRepositoryHealth, useRepositoryHealthStore } from '@/state/repository-health-store'
+import {
+  type RepositorySection,
+  useRepositoryHealth,
+  useRepositoryHealthStore
+} from '@/state/repository-health-store'
 import { COVERAGE, SEVERITY, useDependabotSources } from './DependabotSection'
 import { Notice } from './Notice'
-import { onRowListKeyDown } from './row-list-keys'
+import {
+  openLink,
+  RepositoryActionsButton,
+  RepositoryContextMenu,
+  repositoryActions,
+  showAlerts
+} from './RepositoryActions'
+import { keyKeptByControl, onRowListKeyDown } from './row-list-keys'
 import { inWorkspace, staleRead } from '../../../../shared/github-attention'
 import type { AttentionSource, PullRequestItem } from '../../../../shared/github-attention-api'
 import {
@@ -32,6 +55,15 @@ import {
   type RepositoryHealthSource
 } from '../../../../shared/repository-health-api'
 import { dependabotGroups, type RepositoryGroup } from '../../../../shared/dependabot-groups'
+import {
+  browseNarrowed,
+  browseRows,
+  type HealthFilter,
+  matchesQuery,
+  type RepositorySort,
+  type RoleFilter,
+  rowOf
+} from '../../../../shared/repository-browser'
 import {
   inOverviewScope,
   overviewAccounts,
@@ -70,12 +102,9 @@ const CHECK_STATE: Record<HeadCheck['state'], string> = {
 const plural = (count: number, one: string, many = `${one}s`): string =>
   `${count} ${count === 1 ? one : many}`
 
-const open = (url: string): void =>
-  void window.desktop.openWebLink(url).catch(() => console.error('Opening the link failed.'))
-
 function LinkButton({ url, children }: { url: string; children: string }): React.JSX.Element {
   return (
-    <Button size="xs" variant="ghost" onClick={() => open(url)}>
+    <Button size="xs" variant="ghost" onClick={() => openLink(url)}>
       {children}
       <ExternalLink aria-hidden />
     </Button>
@@ -267,16 +296,6 @@ const hint = (text: string): React.JSX.Element => (
   <span className="type-hint px-3 py-2 @2xl:px-0">{text}</span>
 )
 
-/** Shows the repository's alerts on Attention, under Security, scoped to it and opened. */
-function showAlerts(row: OverviewRow, group: RepositoryGroup): void {
-  const attention = useGitHubAttentionStore.getState()
-  attention.setScope({ kind: 'repository', repository: row.key })
-  // Security opens with its search empty, even from Security: the queue's own search is kept.
-  attention.setSecurity()
-  useDependabotStore.getState().showRepository(group.key.toLowerCase())
-  attention.setDestination('attention')
-}
-
 /**
  * The row's Dependabot alerts, from the same read as Attention's: packages by their most severe
  * alert, or why there is nothing to count. The checks verdict is never changed by it.
@@ -323,19 +342,8 @@ function SecurityCell({
   )
 }
 
-function Row({
-  row,
-  now,
-  pullRequestsMissing,
-  security
-}: {
-  row: OverviewRow
-  now: number
-  pullRequestsMissing: number
-  security: RepositoryGroup | undefined
-}): React.JSX.Element {
-  const expanded = useRepositoryHealthStore((state) => state.expanded === row.key)
-  const setExpanded = useRepositoryHealthStore((state) => state.setExpanded)
+/** The repository's name, and its owner with what kind of row it is. */
+function RepositoryName({ row }: { row: OverviewRow }): React.JSX.Element {
   const [owner] = row.repository.split('/')
   const name = row.repository.slice(row.repository.indexOf('/') + 1)
   const marks = [
@@ -343,41 +351,71 @@ function Row({
     row.fork ? 'fork' : null
   ].filter((mark) => mark !== null)
   return (
+    <span className="flex min-w-0 flex-col">
+      <span className="truncate">{name}</span>
+      <span className="type-hint truncate">{[owner, ...marks].join(' · ')}</span>
+    </span>
+  )
+}
+
+function Row({
+  row,
+  now,
+  pullRequestsMissing,
+  security,
+  onOpen
+}: {
+  row: OverviewRow
+  now: number
+  pullRequestsMissing: number
+  security: RepositoryGroup | undefined
+  /** Opens a repository in the main pane, by its key. */
+  onOpen: (key: string) => void
+}): React.JSX.Element {
+  const actions = repositoryActions(row, security, () => onOpen(row.key))
+  const expanded = useRepositoryHealthStore((state) => state.expanded === row.key)
+  const setExpanded = useRepositoryHealthStore((state) => state.setExpanded)
+  return (
     <li
       data-row
       aria-label={row.repository}
       className={cn('rounded-component', expanded && 'bg-hover', row.archived && 'opacity-80')}
     >
-      <div className="flex flex-col @2xl:grid @2xl:grid-cols-[minmax(0,1fr)_9rem] @2xl:items-start">
-        <button
-          type="button"
-          data-row-header="repository"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(expanded ? null : row.key)}
-          className="grid w-full grid-cols-[auto_1fr] items-start gap-x-2 gap-y-1 rounded-component px-3 py-2 text-left hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @2xl:grid-cols-[auto_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.4fr)_6rem]"
-        >
-          {expanded ? (
-            <ChevronDown className="mt-0.5 size-4 text-muted-foreground" aria-hidden />
-          ) : (
-            <ChevronRight className="mt-0.5 size-4 text-muted-foreground" aria-hidden />
-          )}
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate">{name}</span>
-            <span className="type-hint truncate">{[owner, ...marks].join(' · ')}</span>
+      <RepositoryContextMenu actions={actions}>
+        <div className="flex items-start">
+          <div className="flex min-w-0 flex-1 flex-col @2xl:grid @2xl:grid-cols-[minmax(0,1fr)_9rem] @2xl:items-start">
+            <button
+              type="button"
+              data-row-header="repository"
+              data-key={row.key}
+              aria-expanded={expanded}
+              onClick={() => setExpanded(expanded ? null : row.key)}
+              className="grid w-full grid-cols-[auto_1fr] items-start gap-x-2 gap-y-1 rounded-component px-3 py-2 text-left hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @2xl:grid-cols-[auto_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.4fr)_6rem]"
+            >
+              {expanded ? (
+                <ChevronDown className="mt-0.5 size-4 text-muted-foreground" aria-hidden />
+              ) : (
+                <ChevronRight className="mt-0.5 size-4 text-muted-foreground" aria-hidden />
+              )}
+              <RepositoryName row={row} />
+              <span className="col-start-2 flex min-w-0 flex-col @2xl:col-start-auto">
+                <Verdict row={row} />
+                <span className="type-hint truncate">{targetLine(row)}</span>
+              </span>
+              <span className="type-description col-start-2 break-words @2xl:col-start-auto">
+                {workLine(row)}
+              </span>
+              <span className="type-hint col-start-2 @2xl:col-start-auto @2xl:text-right">
+                {row.changedAt === null ? '' : agoText(Date.parse(row.changedAt), now)}
+              </span>
+            </button>
+            <SecurityCell row={row} group={security} />
+          </div>
+          <span className="pt-1 pr-1">
+            <RepositoryActionsButton repository={row.repository} actions={actions} />
           </span>
-          <span className="col-start-2 flex min-w-0 flex-col @2xl:col-start-auto">
-            <Verdict row={row} />
-            <span className="type-hint truncate">{targetLine(row)}</span>
-          </span>
-          <span className="type-description col-start-2 break-words @2xl:col-start-auto">
-            {workLine(row)}
-          </span>
-          <span className="type-hint col-start-2 @2xl:col-start-auto @2xl:text-right">
-            {row.changedAt === null ? '' : agoText(Date.parse(row.changedAt), now)}
-          </span>
-        </button>
-        <SecurityCell row={row} group={security} />
-      </div>
+        </div>
+      </RepositoryContextMenu>
       {expanded ? (
         <RowDetails row={row} now={now} pullRequestsMissing={pullRequestsMissing} />
       ) : null}
@@ -430,10 +468,201 @@ const problemWords = (source: RepositoryHealthSource): string | null =>
         ? 'GitHub could not be reached.'
         : source.problem.message
 
+const HEALTH_FILTERS: readonly { value: HealthFilter; label: string }[] = [
+  { value: 'any', label: 'Any status' },
+  { value: 'failing', label: 'Failing' },
+  { value: 'running', label: 'Running' },
+  { value: 'passing', label: 'Passing' },
+  { value: 'no-checks', label: 'No checks' },
+  { value: 'unconfirmed', label: 'Not confirmed' }
+]
+
+const ROLE_FILTERS: readonly { value: RoleFilter; label: string }[] = [
+  { value: 'any', label: 'All types' },
+  { value: 'owned', label: 'Owned' },
+  { value: 'pinned', label: 'Pinned' },
+  { value: 'contribution', label: 'Contributions' },
+  { value: 'fork', label: 'Forks' }
+]
+
+const SORTS: readonly { value: RepositorySort; label: string }[] = [
+  { value: 'failures', label: 'Failures first' },
+  { value: 'updated', label: 'Recently updated' },
+  { value: 'name', label: 'Name' }
+]
+
+/** A repository's parts in the main pane, in order; a future lane adds its own here. */
+const SECTIONS: readonly { section: RepositorySection; label: string }[] = [
+  { section: 'overview', label: 'Overview' },
+  { section: 'releases', label: 'Releases' },
+  { section: 'security', label: 'Security' }
+]
+
+function Choice<T extends string>({
+  label,
+  value,
+  options,
+  onChange
+}: {
+  label: string
+  value: T
+  options: readonly { value: T; label: string }[]
+  onChange: (value: T) => void
+}): React.JSX.Element {
+  return (
+    <Select
+      value={value}
+      onValueChange={(next) => {
+        const picked = options.find((each) => each.value === next)
+        if (picked !== undefined) onChange(picked.value)
+      }}
+    >
+      <SelectTrigger size="sm" aria-label={label}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((each) => (
+          <SelectItem key={each.value} value={each.value}>
+            {each.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+/** The latest stable release main read with the default branch; no history or notes are read. */
+function LatestReleasePart({ row, now }: { row: OverviewRow; now: number }): React.JSX.Element {
+  const health = row.entry?.health ?? null
+  const release = health?.release ?? null
+  return (
+    <section aria-label="Latest stable release" className="flex flex-col gap-2">
+      <h3 className="type-group-label">Latest stable release</h3>
+      <p className="type-hint">
+        GitHub’s latest published release that isn’t a draft or prerelease, from the default
+        branch’s read. Earlier releases and their notes aren’t read here.
+      </p>
+      {row.role === 'contribution' ? (
+        <p className="type-description">
+          Releases aren’t read for repositories you only contribute to.
+        </p>
+      ) : row.archived ? (
+        <p className="type-description">Archived: not read.</p>
+      ) : health === null ? (
+        <p className="type-description">Not read yet.</p>
+      ) : release === null ? (
+        <p className="type-description">
+          None read: GitHub reported no stable release, or its tag isn’t a plain version name.
+        </p>
+      ) : (
+        <p className="type-description flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Tag className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0 flex-1">
+            {release.tag}
+            {release.name === release.tag ? '' : ` · ${release.name}`}
+          </span>
+          <span className="type-hint">
+            {agoText(Date.parse(release.publishedAt), now)}
+            {row.confirmed ? '' : ' (not confirmed)'}
+          </span>
+          {release.url === null ? null : <LinkButton url={release.url}>Open release</LinkButton>}
+        </p>
+      )}
+    </section>
+  )
+}
+
+/**
+ * A repository opened in the main pane: its verdict and every piece of evidence the row's details
+ * show, its latest stable release and its alerts. Back, or Escape, returns to the list as it was.
+ */
+function RepositoryPage({
+  row,
+  section,
+  now,
+  pullRequestsMissing,
+  security
+}: {
+  row: OverviewRow
+  section: RepositorySection
+  now: number
+  pullRequestsMissing: number
+  security: RepositoryGroup | undefined
+}): React.JSX.Element {
+  const actions = repositoryActions(row, security, null)
+  const back = useRef<HTMLButtonElement>(null)
+  const setSection = useRepositoryHealthStore((state) => state.setSection)
+  const closeDetail = useRepositoryHealthStore((state) => state.closeDetail)
+  useLayoutEffect(() => back.current?.focus(), [])
+  const label = SECTIONS.find((each) => each.section === section)?.label ?? ''
+  return (
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || keyKeptByControl(event)) return
+        event.preventDefault()
+        closeDetail()
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-separator px-5 py-2">
+        <Button ref={back} size="sm" variant="outline" onClick={closeDetail}>
+          <ArrowLeft aria-hidden />
+          Back
+        </Button>
+        <h2 className="type-section-title min-w-0 flex-1 truncate">{row.repository}</h2>
+        <ButtonGroup aria-label="Repository sections">
+          {SECTIONS.map((each) => (
+            <Button
+              key={each.section}
+              size="sm"
+              variant="outline"
+              aria-pressed={section === each.section}
+              onClick={() => setSection(each.section)}
+              className={cn(section === each.section && 'bg-selection-inactive')}
+            >
+              {each.label}
+            </Button>
+          ))}
+        </ButtonGroup>
+        <RepositoryActionsButton repository={row.repository} actions={actions} />
+      </div>
+      <div
+        aria-label={`${row.repository}: ${label}`}
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-3"
+      >
+        {section === 'overview' ? (
+          <>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <Verdict row={row} />
+              <span className="type-hint">{targetLine(row)}</span>
+              <span className="type-description">{workLine(row)}</span>
+              {row.changedAt === null ? null : (
+                <span className="type-hint">Updated {agoText(Date.parse(row.changedAt), now)}</span>
+              )}
+            </div>
+            <RowDetails row={row} now={now} pullRequestsMissing={pullRequestsMissing} />
+          </>
+        ) : section === 'releases' ? (
+          <LatestReleasePart row={row} now={now} />
+        ) : (
+          <section aria-label="Dependabot alerts" className="flex flex-col gap-2">
+            <h3 className="type-group-label">Dependabot alerts</h3>
+            <p className="type-hint">
+              From the same read as Attention’s Security; alerts never change the checks verdict.
+            </p>
+            <SecurityCell row={row} group={security} />
+          </section>
+        )}
+      </div>
+    </div>
+  )
+}
+
 /**
  * The GitHub view's Repositories destination: each owned and pinned repository's default branch
  * and each contribution's own pull requests, failures first, with the latest stable releases.
- * Healthy repositories show too; nothing here is added to Attention.
+ * Healthy repositories show too; nothing here is added to Attention. The search, filters and
+ * order only change what the table shows: nothing is read for them.
  */
 export function RepositoriesView(): React.JSX.Element {
   useRepositoryHealth()
@@ -445,6 +674,12 @@ export function RepositoriesView(): React.JSX.Element {
   const error = useRepositoryHealthStore((state) => state.error)
   const refreshing = useRepositoryHealthStore((state) => state.refreshing)
   const refreshAll = useRepositoryHealthStore((state) => state.refreshAll)
+  const browse = useRepositoryHealthStore((state) => state.browse)
+  const tab = useRepositoryHealthStore((state) => state.tab)
+  const detail = useRepositoryHealthStore((state) => state.detail)
+  const returnTo = useRepositoryHealthStore((state) => state.returnTo)
+  const list = useRef<HTMLDivElement>(null)
+  const store = useRepositoryHealthStore.getState
   const workspace = attention?.status === 'ready' ? attention.workspaceRepositories : []
   // Only what this opening's read confirms: nothing of an account gh no longer signs in as.
   const health = view?.status === 'ready' ? view.sources : []
@@ -460,7 +695,29 @@ export function RepositoriesView(): React.JSX.Element {
   )
   const all = overviewRows(sources, health, now)
   const rows = all.filter((row) => inOverviewScope(row, scope, workspace))
-  const releases = recentReleases(rows, now)
+  const shownRows = browseRows(rows, browse)
+  const releases = recentReleases(
+    rows.filter((row) => matchesQuery(row, browse.query)),
+    now
+  )
+  // A page stays open only while its repository is in scope, read for an account gh confirms.
+  const detailRow = rowOf(rows, detail?.key ?? null)
+  const shownHealth = health.filter((source) =>
+    sources.some(
+      (each) =>
+        each.account.login === source.account.login && each.account.host === source.account.host
+    )
+  )
+  // Anything not listed or not read: the totals are of what was read, not of every repository.
+  const incomplete =
+    unmatched.length > 0 ||
+    sources.some(
+      (source) =>
+        source.incoming.problem !== null ||
+        source.incoming.ownedTotal > source.incoming.owned.length ||
+        (missing.get(`${source.account.host} ${source.account.login}`) ?? 0) > 0
+    ) ||
+    shownHealth.some((source) => source.problem !== null || source.unread > 0)
   // Alerts come from the same read as Attention's, and only for accounts it confirms.
   const dependabot = useDependabotSources()
   const security = new Map(
@@ -469,6 +726,30 @@ export function RepositoriesView(): React.JSX.Element {
     )
   )
   const busy = refreshing || attentionRefreshing
+  const openPage = useCallback(
+    (key: string) =>
+      useRepositoryHealthStore.getState().openDetail(key, list.current?.scrollTop ?? 0),
+    []
+  )
+
+  useLayoutEffect(() => {
+    // The page's repository left the scope or the accounts read: back to the list, focus left
+    // where the change came from (another scope picked, say).
+    if (detail === null || detailRow !== null) return
+    useRepositoryHealthStore.getState().closeDetail()
+    useRepositoryHealthStore.getState().restored()
+  }, [detail, detailRow])
+  useLayoutEffect(() => {
+    const root = list.current
+    if (detail !== null || returnTo === null || root === null) return
+    root.scrollTop = returnTo.scrollTop
+    const header = [...root.querySelectorAll<HTMLElement>('[data-row-header]')].find(
+      (each) => each.dataset['key'] === returnTo.key
+    )
+    ;(header ?? root).focus()
+    useRepositoryHealthStore.getState().restored()
+  }, [detail, returnTo])
+
   // A repository is named only once this opening's read shows it: never one of an account gh no
   // longer confirms.
   const scopeLabel =
@@ -503,79 +784,85 @@ export function RepositoriesView(): React.JSX.Element {
           <RefreshCw aria-hidden />
         </Button>
       </header>
-      <div
-        aria-label="Repositories overview"
-        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-3"
-      >
-        <p className="type-description">
-          Your repositories and pinned ones by their default branch’s latest checks; repositories
-          you only contribute to by your own pull requests’ checks.
-        </p>
-        {attention === null || (attention.status === 'ready' && view === null && error === null) ? (
-          <p className="type-description flex items-center gap-2">
-            <Spinner className="size-4" aria-hidden /> Reading which accounts gh is signed in to…
+      {detail !== null && detailRow !== null ? (
+        <RepositoryPage
+          row={detailRow}
+          section={detail.section}
+          now={now}
+          pullRequestsMissing={
+            missing.get(`${detailRow.account.host} ${detailRow.account.login}`) ?? 0
+          }
+          security={security.get(detailRow.key.toLowerCase())}
+        />
+      ) : (
+        <div
+          ref={list}
+          tabIndex={-1}
+          aria-label="Repositories overview"
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-3 focus-visible:outline-none"
+        >
+          <p className="type-description">
+            Your repositories and pinned ones by their default branch’s latest checks; repositories
+            you only contribute to by your own pull requests’ checks.
           </p>
-        ) : attention.status !== 'ready' || (view !== null && view.status !== 'ready') ? (
-          <Notice tone="warning">
-            <p>
-              Repositories reads through the GitHub CLI, gh, signed in to github.com or a GitHub
-              Enterprise Cloud host. Attention says what is missing.
+          {attention === null ||
+          (attention.status === 'ready' && view === null && error === null) ? (
+            <p className="type-description flex items-center gap-2">
+              <Spinner className="size-4" aria-hidden /> Reading which accounts gh is signed in to…
             </p>
-          </Notice>
-        ) : null}
-        {unmatched.map((account) => (
-          <Notice key={`${account.host} ${account.login} unmatched`} tone="info">
-            <p>
-              gh is signed in as {account.login} on {account.host} now: its pull requests and
-              repositories show once they are read. Refresh reads them.
-            </p>
-          </Notice>
-        ))}
-        {sources.flatMap((source) => {
-          const { incoming, account } = source
-          const notices = [
-            incoming.problem === null ? null : (
-              <Notice key={`${account.login} discovery`} tone="warning">
-                <p>
-                  The latest listing of {account.login}’s repositories failed: those listed before
-                  show.
-                </p>
-              </Notice>
-            ),
-            incoming.ownedTotal > incoming.owned.length ? (
-              <Notice key={`${account.login} owned`} tone="info">
-                <p>
-                  {incoming.owned.length} of {incoming.ownedTotal} repositories {account.login} owns
-                  were listed: the others don’t show.
-                </p>
-              </Notice>
-            ) : null,
-            (missing.get(`${account.host} ${account.login}`) ?? 0) > 0 ? (
-              <Notice key={`${account.login} pull requests`} tone="info">
-                <p>
-                  {pullRequestsRead(source).read} of {pullRequestsRead(source).total} of{' '}
-                  {account.login}’s open pull requests were read: repositories of the others don’t
-                  show, and contributions aren’t confirmed unless failing.
-                </p>
-              </Notice>
-            ) : null
-          ]
-          return notices.filter((each) => each !== null)
-        })}
-        {error === null ? null : (
-          <Notice tone="error">
-            <p>{error}</p>
-          </Notice>
-        )}
-        {health
-          .filter((source) =>
-            sources.some(
-              (each) =>
-                each.account.login === source.account.login &&
-                each.account.host === source.account.host
-            )
-          )
-          .flatMap((source) => {
+          ) : attention.status !== 'ready' || (view !== null && view.status !== 'ready') ? (
+            <Notice tone="warning">
+              <p>
+                Repositories reads through the GitHub CLI, gh, signed in to github.com or a GitHub
+                Enterprise Cloud host. Attention says what is missing.
+              </p>
+            </Notice>
+          ) : null}
+          {unmatched.map((account) => (
+            <Notice key={`${account.host} ${account.login} unmatched`} tone="info">
+              <p>
+                gh is signed in as {account.login} on {account.host} now: its pull requests and
+                repositories show once they are read. Refresh reads them.
+              </p>
+            </Notice>
+          ))}
+          {sources.flatMap((source) => {
+            const { incoming, account } = source
+            const notices = [
+              incoming.problem === null ? null : (
+                <Notice key={`${account.login} discovery`} tone="warning">
+                  <p>
+                    The latest listing of {account.login}’s repositories failed: those listed before
+                    show.
+                  </p>
+                </Notice>
+              ),
+              incoming.ownedTotal > incoming.owned.length ? (
+                <Notice key={`${account.login} owned`} tone="info">
+                  <p>
+                    {incoming.owned.length} of {incoming.ownedTotal} repositories {account.login}{' '}
+                    owns were listed: the others don’t show.
+                  </p>
+                </Notice>
+              ) : null,
+              (missing.get(`${account.host} ${account.login}`) ?? 0) > 0 ? (
+                <Notice key={`${account.login} pull requests`} tone="info">
+                  <p>
+                    {pullRequestsRead(source).read} of {pullRequestsRead(source).total} of{' '}
+                    {account.login}’s open pull requests were read: repositories of the others don’t
+                    show, and contributions aren’t confirmed unless failing.
+                  </p>
+                </Notice>
+              ) : null
+            ]
+            return notices.filter((each) => each !== null)
+          })}
+          {error === null ? null : (
+            <Notice tone="error">
+              <p>{error}</p>
+            </Notice>
+          )}
+          {shownHealth.flatMap((source) => {
             const problem = problemWords(source)
             return [
               problem === null ? null : (
@@ -596,82 +883,203 @@ export function RepositoriesView(): React.JSX.Element {
               )
             ].filter((each) => each !== null)
           })}
-        {sources.length > 0 ? <Freshness sources={sources} health={health} now={now} /> : null}
-        <section
-          aria-label="Repository health"
-          className="flex flex-col gap-1"
-          onKeyDown={onRowListKeyDown}
-        >
-          <h2 className="type-section-title">Repository health</h2>
-          {rows.length === 0 ? null : (
-            <div className="hidden grid-cols-[minmax(0,1fr)_9rem] border-b border-separator pb-1 type-hint @2xl:grid">
-              <div className="grid grid-cols-[1rem_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.4fr)_6rem] gap-x-2 px-3">
-                <span />
-                <span>Repository</span>
-                <span>Latest checks</span>
-                <span>Active work</span>
-                <span className="text-right">Updated</span>
-              </div>
-              <span>Security</span>
-            </div>
-          )}
-          {rows.length === 0 && sources.length > 0 ? (
-            <p className="type-description px-3 py-2">No repositories in this scope.</p>
-          ) : (
-            <ul className="flex flex-col">
-              {rows.map((row) => (
-                <Row
-                  key={row.key}
-                  row={row}
-                  now={now}
-                  pullRequestsMissing={missing.get(`${row.account.host} ${row.account.login}`) ?? 0}
-                  security={security.get(row.key.toLowerCase())}
-                />
-              ))}
-            </ul>
-          )}
-        </section>
-        <section aria-label="Recent releases" className="flex flex-col gap-1">
-          <h2 className="type-section-title">Recent releases</h2>
-          <p className="type-hint">
-            The latest stable release of each repository you own or pin, when published in the last{' '}
-            {RECENT_RELEASE_DAYS} days.
-          </p>
-          {sources.length === 0 ? null : releases.length === 0 ? (
-            <p className="type-description">
-              {rows.some((row) => row.role !== 'contribution' && !row.archived && !row.confirmed)
-                ? `None among the default branches read recently; those not read, or not lately, may have one.`
-                : `No stable release in the last ${RECENT_RELEASE_DAYS} days in this scope.`}
-            </p>
-          ) : (
-            <ul className="flex flex-col">
-              {releases.map(({ row, release, confirmed }) => (
-                <li
-                  key={row.key}
-                  className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-separator py-2"
+          {sources.length > 0 ? <Freshness sources={sources} health={health} now={now} /> : null}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <ButtonGroup aria-label="Repositories list">
+              {(
+                [
+                  ['health', 'Health'],
+                  ['releases', 'Releases']
+                ] as const
+              ).map(([value, label]) => (
+                <Button
+                  key={value}
+                  size="sm"
+                  variant="outline"
+                  aria-pressed={tab === value}
+                  onClick={() => store().setTab(value)}
+                  className={cn(tab === value && 'bg-selection-inactive')}
                 >
-                  <Tag className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate">
-                      {row.repository.slice(row.repository.indexOf('/') + 1)} {release.tag}
-                    </span>
-                    {release.name === release.tag ? null : (
-                      <span className="type-hint truncate">{release.name}</span>
-                    )}
-                  </span>
-                  <span className="type-hint">
-                    {agoText(Date.parse(release.publishedAt), now)}
-                    {confirmed ? '' : ' (not confirmed)'}
-                  </span>
-                  {release.url === null ? null : (
-                    <LinkButton url={release.url}>Open release</LinkButton>
-                  )}
-                </li>
+                  {label}
+                </Button>
               ))}
-            </ul>
+            </ButtonGroup>
+            {/* Only over a listing this opening read: never a search of another account's. */}
+            {sources.length === 0 ? null : (
+              <label className="relative w-full @2xl:ml-auto @2xl:w-72">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden
+                />
+                <Input
+                  type="search"
+                  aria-label="Find a repository"
+                  placeholder="Find a repository…"
+                  value={browse.query}
+                  onChange={(event) => store().setBrowse({ query: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key !== 'Escape' ||
+                      event.nativeEvent.isComposing ||
+                      browse.query === ''
+                    )
+                      return
+                    event.preventDefault()
+                    store().setBrowse({ query: '' })
+                  }}
+                  className="pl-8"
+                />
+              </label>
+            )}
+          </div>
+          {tab === 'health' ? (
+            <section
+              aria-label="Repository health"
+              className="flex flex-col gap-1"
+              onKeyDown={onRowListKeyDown}
+            >
+              <h2 className="type-section-title">Repository health</h2>
+              {sources.length === 0 ? null : (
+                <div
+                  role="group"
+                  aria-label="Filters"
+                  className="flex flex-wrap items-center gap-2 pb-1"
+                >
+                  <Choice
+                    label="Status"
+                    value={browse.health}
+                    options={HEALTH_FILTERS}
+                    onChange={(value) => store().setBrowse({ health: value })}
+                  />
+                  <Choice
+                    label="Repository type"
+                    value={browse.role}
+                    options={ROLE_FILTERS}
+                    onChange={(value) => store().setBrowse({ role: value })}
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-pressed={browse.hideNoChecks}
+                    onClick={() => store().setBrowse({ hideNoChecks: !browse.hideNoChecks })}
+                    className={cn(browse.hideNoChecks && 'bg-selection-inactive')}
+                  >
+                    Hide “No checks”
+                  </Button>
+                  <Choice
+                    label="Sort"
+                    value={browse.sort}
+                    options={SORTS}
+                    onChange={(value) => store().setBrowse({ sort: value })}
+                  />
+                  {browseNarrowed(browse) ? (
+                    <Button size="sm" variant="ghost" onClick={() => store().clearBrowse()}>
+                      Clear
+                    </Button>
+                  ) : null}
+                </div>
+              )}
+              {rows.length === 0 ? null : (
+                <p className="type-hint">
+                  {shownRows.length === rows.length
+                    ? plural(rows.length, 'repository', 'repositories')
+                    : `${shownRows.length} of ${plural(rows.length, 'repository', 'repositories')}`}{' '}
+                  in this scope
+                  {browse.sort === 'updated'
+                    ? ' · by the latest commit on the default branch, or your pull requests’ latest activity'
+                    : ''}
+                  {incomplete ? ' · not every repository was listed or read, as noted above' : ''}
+                </p>
+              )}
+              {shownRows.length === 0 ? null : (
+                <div className="hidden items-start border-b border-separator pb-1 type-hint @2xl:flex">
+                  <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_9rem]">
+                    <div className="grid grid-cols-[1rem_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.4fr)_6rem] gap-x-2 px-3">
+                      <span />
+                      <span>Repository</span>
+                      <span>Latest checks</span>
+                      <span>Active work</span>
+                      <span className="text-right">Updated</span>
+                    </div>
+                    <span>Security</span>
+                  </div>
+                  <span className="size-icon-button shrink-0 pr-1" />
+                </div>
+              )}
+              {rows.length === 0 && sources.length > 0 ? (
+                <p className="type-description px-3 py-2">No repositories in this scope.</p>
+              ) : rows.length > 0 && shownRows.length === 0 ? (
+                <div className="flex flex-wrap items-center gap-3 px-3 py-2">
+                  <p className="type-description">No repositories match the search and filters.</p>
+                  <Button size="sm" variant="outline" onClick={() => store().clearBrowse()}>
+                    Clear filters
+                  </Button>
+                </div>
+              ) : (
+                <ul className="flex flex-col">
+                  {shownRows.map((row) => (
+                    <Row
+                      key={row.key}
+                      row={row}
+                      now={now}
+                      pullRequestsMissing={
+                        missing.get(`${row.account.host} ${row.account.login}`) ?? 0
+                      }
+                      security={security.get(row.key.toLowerCase())}
+                      onOpen={openPage}
+                    />
+                  ))}
+                </ul>
+              )}
+            </section>
+          ) : (
+            <section aria-label="Recent releases" className="flex flex-col gap-1">
+              <h2 className="type-section-title">Recent releases</h2>
+              <p className="type-hint">
+                The latest stable release of each repository you own or pin, when published in the
+                last {RECENT_RELEASE_DAYS} days.
+              </p>
+              {sources.length === 0 ? null : releases.length === 0 ? (
+                <p className="type-description">
+                  {browse.query.trim() !== ''
+                    ? 'None among the repositories that match the search.'
+                    : rows.some(
+                          (row) => row.role !== 'contribution' && !row.archived && !row.confirmed
+                        )
+                      ? `None among the default branches read recently; those not read, or not lately, may have one.`
+                      : `No stable release in the last ${RECENT_RELEASE_DAYS} days in this scope.`}
+                </p>
+              ) : (
+                <ul className="flex flex-col">
+                  {releases.map(({ row, release, confirmed }) => (
+                    <li
+                      key={row.key}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-separator py-2"
+                    >
+                      <Tag className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate">
+                          {row.repository} {release.tag}
+                        </span>
+                        {release.name === release.tag ? null : (
+                          <span className="type-hint truncate">{release.name}</span>
+                        )}
+                      </span>
+                      <span className="type-hint">
+                        {agoText(Date.parse(release.publishedAt), now)}
+                        {confirmed ? '' : ' (not confirmed)'}
+                      </span>
+                      {release.url === null ? null : (
+                        <LinkButton url={release.url}>Open release</LinkButton>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           )}
-        </section>
-      </div>
+        </div>
+      )}
     </div>
   )
 }

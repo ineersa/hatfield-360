@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
+import { BROWSE_DEFAULTS, type RepositoryBrowse } from '../../../shared/repository-browser'
 import type { RepositoryHealthView } from '../../../shared/repository-health-api'
 import { overviewReads } from '../../../shared/repository-overview'
 import { useDependabotStore } from './dependabot-store'
@@ -29,7 +30,29 @@ type RepositoryHealthState = {
   /** Reads pull requests, then default branches: the Repositories view's Refresh. */
   refreshAll: () => Promise<void>
   setExpanded: (key: string | null) => void
+  /** The table's search, filters and order: local, never a read or a tracking change. */
+  browse: RepositoryBrowse
+  /** What the list shows: the health table or the latest stable releases. */
+  tab: RepositoriesTab
+  /** The repository opened in the main pane, by `host/owner/repo`, and the part of it shown. */
+  detail: { key: string; section: RepositorySection } | null
+  /** Where Back returns to: the row opened from and how far the list was scrolled. */
+  returnTo: { key: string; scrollTop: number } | null
+  setBrowse: (change: Partial<RepositoryBrowse>) => void
+  /** Clears the search and filters; the order stays. */
+  clearBrowse: () => void
+  setTab: (tab: RepositoriesTab) => void
+  openDetail: (key: string, scrollTop: number) => void
+  setSection: (section: RepositorySection) => void
+  /** Back to the list as it was left; `returnTo` stays for the list to restore, then is dropped. */
+  closeDetail: () => void
+  restored: () => void
 }
+
+type RepositoriesTab = 'health' | 'releases'
+
+/** A repository's parts in the main pane; Actions and release history (#251, #252) join here. */
+export type RepositorySection = 'overview' | 'releases' | 'security'
 
 /** Each opening of the Repositories view; an answer for an earlier one is dropped. */
 let session = 0
@@ -39,9 +62,20 @@ let applied = 0
 let asked = new Set<string>()
 /** Whether the Repositories view shows: nothing is read from GitHub once it is left. */
 let active = false
+/** The accounts the last view applied was for: another set drops the search and the page open. */
+let accounts: string | null = null
 const PULL_REQUESTS = 'pull requests'
 
 const FAILED = 'The repositories couldn’t be read.'
+
+/** Leaving Repositories forgets the search, the page open and where to return to. */
+const forgotten = (
+  browse: RepositoryBrowse
+): Pick<RepositoryHealthState, 'browse' | 'detail' | 'returnTo'> => ({
+  browse: { ...browse, query: '' },
+  detail: null,
+  returnTo: null
+})
 
 export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get) => {
   const request = async (call: () => Promise<RepositoryHealthView>): Promise<void> => {
@@ -51,7 +85,18 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
       const view = await call()
       if (opened !== session || id < applied) return
       applied = id
-      set({ view, error: null })
+      const signature =
+        view.status === 'ready'
+          ? view.sources.map(({ account }) => `${account.host} ${account.login}`).join(',')
+          : view.status
+      // The search and an open page were for accounts gh no longer confirms: neither outlives them.
+      const changed = accounts !== null && accounts !== signature
+      accounts = signature
+      set({
+        view,
+        error: null,
+        ...(changed ? { browse: { ...get().browse, query: '' }, detail: null, returnTo: null } : {})
+      })
       // The queue shows nothing gh no longer confirms either, whichever destination shows next.
       useGitHubAttentionStore.getState().reconcile(view)
     } catch {
@@ -69,7 +114,8 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
       session++
       asked = new Set()
       active = true
-      set({ view: null, error: null, refreshing: false })
+      accounts = null
+      set({ view: null, error: null, refreshing: false, ...forgotten(get().browse) })
       const opened = session
       await request(() => window.desktop.readRepositoryHealth())
       if (opened === session) await get().catchUp()
@@ -78,7 +124,8 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
       session++
       asked = new Set()
       active = false
-      set({ view: null, error: null, refreshing: false })
+      accounts = null
+      set({ view: null, error: null, refreshing: false, ...forgotten(get().browse) })
     },
     read: () => request(() => window.desktop.readRepositoryHealth()),
     catchUp: async () => {
@@ -111,7 +158,22 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
       if (opened === session)
         await Promise.all([get().refresh(), useDependabotStore.getState().refresh()])
     },
-    setExpanded: (key) => set({ expanded: key })
+    setExpanded: (key) => set({ expanded: key }),
+    browse: BROWSE_DEFAULTS,
+    tab: 'health',
+    detail: null,
+    returnTo: null,
+    setBrowse: (change) => set({ browse: { ...get().browse, ...change } }),
+    clearBrowse: () => set({ browse: { ...BROWSE_DEFAULTS, sort: get().browse.sort } }),
+    setTab: (tab) => set({ tab }),
+    openDetail: (key, scrollTop) =>
+      set({ detail: { key, section: 'overview' }, returnTo: { key, scrollTop } }),
+    setSection: (section) => {
+      const { detail } = get()
+      if (detail !== null) set({ detail: { ...detail, section } })
+    },
+    closeDetail: () => set({ detail: null }),
+    restored: () => set({ returnTo: null })
   }
 })
 

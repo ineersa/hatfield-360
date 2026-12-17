@@ -189,6 +189,16 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await expect(panel.getByRole('button', { name: 'Current workspace' })).not.toHaveAttribute(
           'aria-description'
         )
+        // Nor a search, filter or row action over a listing this opening didn't read.
+        await expect(main.getByRole('searchbox', { name: 'Find a repository' })).toHaveCount(0)
+        await expect(main.getByRole('group', { name: 'Filters' })).toHaveCount(0)
+        await expect(main.getByRole('button', { name: /^Actions for / })).toHaveCount(0)
+        const lists = main.getByRole('group', { name: 'Repositories list' })
+        await lists.getByRole('button', { name: 'Releases' }).click()
+        await expect(main.getByRole('region', { name: 'Recent releases' })).toBeVisible()
+        await expect(main.getByRole('region', { name: 'Repository health' })).toHaveCount(0)
+        await lists.getByRole('button', { name: 'Health' }).click()
+        await expect(main.getByRole('region', { name: 'Repository health' })).toBeVisible()
         await saveScreenshot(page, 'github-repositories-no-gh')
         await destinations.getByRole('button', { name: 'Attention' }).click()
         await expect(main.getByRole('heading', { name: 'Attention', level: 1 })).toBeVisible()
