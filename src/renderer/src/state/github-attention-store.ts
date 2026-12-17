@@ -701,13 +701,18 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
       if (get().pending) return false
       const opened = session
       const { account } = change
+      // Nothing changed: focus stays on an item that is still there, else goes where asked.
+      const unchanged =
+        effect.focusAfter !== null && change.change === 'ignore'
+          ? { key: change.key }
+          : effect.focusAfter
       set({ pending: true })
       let result
       try {
         result = await window.desktop.changeVisibility(change)
       } catch {
         if (opened === session)
-          set({ pending: false, error: 'Attention couldn’t be changed.', focus: effect.focusAfter })
+          set({ pending: false, error: 'Attention couldn’t be changed.', focus: unchanged })
         return false
       }
       if (opened !== session) return false
@@ -730,7 +735,7 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
               : result.status === 'changed'
                 ? 'What GitHub listed under that name changed since it was shown, or was read before this version of the app; nothing changed. It shows as read now.'
                 : 'gh isn’t signed in to that account now; nothing changed.',
-          focus: effect.focusAfter
+          focus: unchanged
         })
         void readAgain()
         return false
@@ -739,6 +744,8 @@ export const useGitHubAttentionStore = create<GitHubAttentionState>((set, get) =
         sameAccount(source.account, account) ? { ...source, visibility: result.visibility } : source
       )
       const { undo } = effect
+      // A view main read before this change is older than it: its answer is dropped.
+      applied = ++issued
       set({
         pending: false,
         view: { ...view, sources },

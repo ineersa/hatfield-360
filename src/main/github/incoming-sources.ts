@@ -528,6 +528,8 @@ export function incomingView(
   const items: IssueItem[] = []
   const repositories: IncomingRepository[] = []
   const explicit = new Set(tracking.tracked.map((name) => name.toLowerCase()))
+  // A read that kept no id (none open, or from before ids were kept) is known by discovery's.
+  const ownedIds = new Map(state.owned.map((each) => [each.repository.toLowerCase(), each.id]))
   for (const [key, each] of Object.entries(state.repositories)) {
     // Stopped, or neither owned nor tracked any more: nothing of it shows, whatever was kept.
     if (isStopped(tracking, each.repository) || (!each.owned && !explicit.has(key))) continue
@@ -548,7 +550,7 @@ export function incomingView(
     const id = each.read?.['id']
     repositories.push({
       repository: each.repository,
-      id: safeNodeId(id) ? id : null,
+      id: safeNodeId(id) ? id : (ownedIds.get(key) ?? null),
       owned: each.owned,
       tracked: explicit.has(key),
       readAt: each.readAt,

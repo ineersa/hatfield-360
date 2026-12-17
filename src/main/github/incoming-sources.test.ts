@@ -349,3 +349,27 @@ describe('incoming state across reads and restarts', () => {
     ).toEqual(['acme/old'])
   })
 })
+
+describe('an owned repository’s id', () => {
+  it('is discovery’s when its read kept none: a confirmed zero names it like its pull requests do', () => {
+    const tool = owned('ada/tool', { id: 'R_kgDOtool', openIssues: 0 })
+    const { repositories } = incomingPlan({
+      owned: [tool],
+      total: 1,
+      previous: NO_INCOMING,
+      pins: [],
+      workspaceFields: new Map(),
+      now: NOW
+    })
+    const state = saved({
+      ...NO_INCOMING,
+      syncedAt: NOW,
+      owned: [tool],
+      ownedTotal: 1,
+      repositories
+    })
+    expect(incomingView(ACCOUNT, state, []).overview.repositories).toMatchObject([
+      { repository: 'ada/tool', id: 'R_kgDOtool' }
+    ])
+  })
+})
