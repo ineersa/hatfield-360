@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   attentionStale,
+  authoredPrivacy,
+  authoredShown,
   compareAttention,
   countOf,
   mergedCounts,
@@ -15,6 +17,8 @@ import type {
   AttentionMarks,
   AttentionSource,
   AttentionTriage,
+  AttentionView,
+  AuthoredIssue,
   IssueItem,
   PullRequestItem
 } from './github-attention-api'
@@ -317,5 +321,102 @@ describe('compareAttention', () => {
     expect(
       tied.toSorted(compareAttention).map((each) => `${each.repository}#${each.number}`)
     ).toEqual(['acme/Gears#2', 'acme/widgets#9', 'acme/widgets#10'])
+  })
+})
+
+const own = (repository: string, number: number, workflow: AuthoredIssue['workflow']) => ({
+  account: { host: 'github.com', login: 'ada' },
+  item: {
+    key: `github.com/${repository}#${number}`,
+    host: 'github.com',
+    repository,
+    number,
+    title: `Report ${number}`,
+    url: `https://github.com/${repository}/issues/${number}`,
+    state: 'open' as const,
+    updatedAt: `2026-12-1${number}T10:00:00Z`,
+    excerpt: '',
+    comments: 0,
+    workflow
+  }
+})
+const shownNumbers = (result: ReturnType<typeof authoredShown>) =>
+  result.shown.map((entry) => entry.item.number)
+
+describe('authoredShown', () => {
+  const entries = [
+    own('acme/widgets', 1, 'task'),
+    own('acme/widgets', 2, 'uncertain'),
+    own('lin/tool', 3, 'none'),
+    own('acme/widgets', 4, 'none')
+  ]
+  it('lists every repository newest first, and says what the scope, the task filter and the search hid', () => {
+    expect(shownNumbers(authoredShown(entries, { kind: 'all' }, false, '', []))).toEqual([
+      4, 3, 2, 1
+    ])
+    const narrowed = authoredShown(entries, { kind: 'workspace' }, true, '#4', [
+      'github.com/ACME/widgets'
+    ])
+    expect(shownNumbers(narrowed)).toEqual([4])
+    // Uncertain issues are never hidden as tasks: the search hid #2.
+    expect([narrowed.outOfScope, narrowed.tasks, narrowed.unmatched]).toEqual([1, 1, 1])
+  })
+})
+
+const viewing = (...logins: string[]): AttentionView => ({
+  status: 'ready',
+  sources: logins.map((login) => ({ ...source([]), account: { host: 'github.com', login } })),
+  workspaceRepositories: []
+})
+const kept = (result: ReturnType<typeof authoredPrivacy>) => [result.query, result.scope.kind]
+
+describe('authoredPrivacy', () => {
+  const ORDINARY = ['github.com/ada/tool']
+  // A repository only Created by me listed, and the search typed for it.
+  const PRIVATE = { kind: 'repository', repository: 'github.com/lin/fictional' } as const
+  const before = {
+    viewers: 'github.com ada\ngithub.com bob',
+    query: 'fictional',
+    scope: PRIVATE,
+    scopeBefore: PRIVATE
+  }
+
+  it('keeps the search and a private narrowing only under the exact same verified accounts', () => {
+    // Read again under the same accounts, in any order: kept while reading, and while still listed.
+    expect(kept(authoredPrivacy(before, viewing('bob', 'ada'), ORDINARY, [], false))).toEqual([
+      'fictional',
+      'repository'
+    ])
+    expect(
+      kept(authoredPrivacy(before, viewing('ada', 'bob'), ORDINARY, [PRIVATE.repository], true))
+    ).toEqual(['fictional', 'repository'])
+    expect(kept(authoredPrivacy(before, viewing('ada', 'bob'), ORDINARY, [], true))).toEqual([
+      'fictional',
+      'all'
+    ])
+  })
+
+  it('clears them on any loss or change of account, while a refresh is still reading too', () => {
+    for (const view of [
+      { status: 'signed-out' } as const,
+      { status: 'no-gh' } as const,
+      { status: 'failed', message: 'gh failed.' } as const,
+      null,
+      viewing(),
+      viewing('ada'),
+      viewing('ada', 'bob', 'cy'),
+      viewing('ada', 'cy')
+    ]) {
+      const result = authoredPrivacy(before, view, ORDINARY, [PRIVATE.repository], false)
+      expect([...kept(result), result.scopeBefore?.kind]).toEqual(['', 'all', 'all'])
+    }
+    // A narrowing the other views list is no secret: it stays.
+    const ordinary = {
+      ...before,
+      scope: { kind: 'repository', repository: ORDINARY[0] ?? '' }
+    } as const
+    expect(authoredPrivacy(ordinary, viewing('ada'), ORDINARY, [], false).scope).toEqual(
+      ordinary.scope
+    )
   })
 })

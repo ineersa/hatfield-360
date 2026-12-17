@@ -7,11 +7,13 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
 import {
+  attentionRefresh,
   type GitHubDestination,
+  showsAuthored,
   useAttentionView,
   useGitHubAttentionStore
 } from '@/state/github-attention-store'
-import { refreshWithAlerts } from '@/state/dependabot-store'
+import { refreshAttention } from '@/state/dependabot-store'
 import { useRepositoryHealthStore } from '@/state/repository-health-store'
 import { ManageSourcesDialog } from './ManageSourcesDialog'
 import {
@@ -167,9 +169,17 @@ export function GitHubPanel(): React.JSX.Element {
   const merged = mergedCounts([...accountCounts.values()])
   const total = scopeCount(merged, { kind: 'all' }, workspace)
   const scope = useGitHubAttentionStore((state) => state.scope)
-  // A repository picked on Repositories stays the scope on Attention, listed even with nothing to count.
+  // Created by me reads every repository the account can see: none of them is listed here.
+  const authoredShows = useGitHubAttentionStore(showsAuthored)
+  // On Attention, Refresh is the header's own: Created by me's while it shows.
+  const attentionBusy = useGitHubAttentionStore((state) => attentionRefresh(state).busy)
+  const attentionTip = useGitHubAttentionStore((state) => attentionRefresh(state).tip)
+  // A repository picked on Repositories stays the scope on Attention, listed even with nothing to
+  // count; one picked under Created by me isn't, as it may be one only that lists.
   const scoped =
-    scope.kind === 'repository' && !merged.has(repositoryIdentity(scope.repository))
+    scope.kind === 'repository' &&
+    !authoredShows &&
+    !merged.has(repositoryIdentity(scope.repository))
       ? [{ repository: scope.repository, count: 0 }]
       : []
   const queued = [...merged.values(), ...scoped]
@@ -216,9 +226,17 @@ export function GitHubPanel(): React.JSX.Element {
         <h2 className="type-panel-title min-w-0 flex-1 truncate">GitHub</h2>
         <PanelHeaderButton
           label="Refresh"
-          tip="Read your pull requests and incoming issues from GitHub again"
-          busy={refreshing || healthRefreshing}
-          onClick={() => void (destination === 'repositories' ? refreshAll() : refreshWithAlerts())}
+          tip={
+            destination === 'repositories'
+              ? 'Read your pull requests and incoming issues from GitHub again'
+              : attentionTip
+          }
+          busy={
+            destination === 'attention' && authoredShows
+              ? attentionBusy
+              : refreshing || healthRefreshing
+          }
+          onClick={() => void (destination === 'repositories' ? refreshAll() : refreshAttention())}
         >
           <RefreshCw className="size-4.5" strokeWidth={1.75} aria-hidden />
         </PanelHeaderButton>
@@ -247,7 +265,7 @@ export function GitHubPanel(): React.JSX.Element {
         <ul>
           <ScopeRow
             scope={{ kind: 'all' }}
-            label="All tracked"
+            label={authoredShows ? 'All repositories' : 'All tracked'}
             count={scopeCount(counts, { kind: 'all' }, workspace)}
             unit={unit}
             icon={<Inbox className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />}

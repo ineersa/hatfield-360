@@ -10,6 +10,8 @@ import {
   type AttentionSource,
   type AttentionTriage,
   type AttentionView,
+  type AuthoredIssue,
+  type AuthoredResult,
   type GitHubAccount,
   type IssueDetailsResult,
   type PinResult,
@@ -21,12 +23,22 @@ import { mapWithConcurrency } from '../../shared/limited-concurrency'
 import { isPlainObject } from '../../shared/plain-object'
 import { projectRepositories } from '../../shared/project-repositories'
 import { writeFileAtomic } from '../files/atomic-write'
-import { findGh, originOnGitHub, runGh } from '../git/review'
+import { findGh, originOnGitHub, runGh, SIGNED_OUT_EXIT } from '../git/review'
 import { featureBoundary, featureRun, ofThisRun } from '../settings/feature-context'
 import { worktreeStore } from '../git/worktree-store'
 import { PROJECTS_UNAVAILABLE } from '../tasks/task-project-store'
 import { taskProjectsMigrated } from '../tasks/task-projects'
 import { taskWorkflowSource } from '../tasks/task-workflow'
+import {
+  answeredLogin,
+  AUTHORED_QUERY,
+  authoredPage,
+  authoredSearch,
+  type AuthoredSession,
+  continuable,
+  continuedListing,
+  listingView
+} from './authored-issues'
 import { githubText, safeRepository } from './github-text'
 import { ISSUE_DETAILS_QUERY, issueDetails } from './incoming-issues'
 import {
@@ -40,6 +52,7 @@ import {
   pinProblem,
   pinsOf,
   problemOf,
+  problemText,
   refreshIncoming,
   withoutPin
 } from './incoming-sources'
@@ -81,6 +94,14 @@ let accounts: Map<string, AccountState> | null = null
 let loading: Promise<Map<string, AccountState>> | null = null
 /** Why each account's latest pull request read failed; not kept across restarts (issues keep theirs). */
 const problems = new Map<string, AttentionProblem>()
+/**
+ * Created by me's latest listing per account: in memory only, never saved or put in a brief. Gone
+ * when Created by me closes, GitHub is turned off, or gh no longer confirms the account.
+ */
+const authored = new Map<string, AuthoredSession>()
+/** The latest listing request per account: an answer to an earlier one is dropped. */
+const authoredLatest = new Map<string, number>()
+let authoredRequests = 0
 /** The refresh running for each account, which another one joins instead of reading again. */
 const refreshing = new Map<string, Promise<void>>()
 let writing: Promise<void> = Promise.resolve()
@@ -404,9 +425,18 @@ export async function readAttention(): Promise<AttentionView> {
   // Only this run's refreshes: one begun before GitHub was turned off is never waited on.
   await Promise.allSettled(ofThisRun(refreshing))
   const gh = await findGh(homedir())
-  if (gh === null) return { status: 'no-gh' }
+  if (gh === null) {
+    forgetAuthoredIssues()
+    return { status: 'no-gh' }
+  }
   const signedIn = await signedInAccounts(gh)
-  if ('failed' in signedIn) return { status: 'failed', message: signedIn.failed }
+  if ('failed' in signedIn) {
+    forgetAuthoredIssues()
+    return { status: 'failed', message: signedIn.failed }
+  }
+  // An account gh no longer confirms takes its own issues with it, a first listing under way too.
+  for (const key of new Set([...authored.keys(), ...authoredLatest.keys()]))
+    if (!signedIn.some((account) => accountKey(account) === key)) forgetAuthored(key)
   if (signedIn.length === 0) return { status: 'signed-out' }
   const [states, repositories] = await Promise.all([load(), workspaceRepositories()])
   return {
@@ -596,16 +626,144 @@ export async function healthTargets(): Promise<HealthTargets> {
   }
 }
 
-/** One listed issue's whole body and latest comments, read for the account gh confirms now. */
+function forgetAuthored(key: string): void {
+  authored.delete(key)
+  authoredLatest.delete(key)
+}
+
+/** Forgets every account's own issues; a listing under way is dropped when it answers. */
+export function forgetAuthoredIssues(): void {
+  authored.clear()
+  authoredLatest.clear()
+}
+
+const authoredItem = (account: GitHubAccount, key: string): AuthoredIssue | undefined =>
+  authored.get(accountKey(account))?.items.find((each) => each.key === key)
+
+/**
+ * Lists the issues the account opened, most recently updated first, a page at a time up to
+ * the listing's limit: from the start, or continuing the account's latest listing (`more`). The
+ * account must be the one gh confirms now and the one GitHub answers for, or its listing goes; an
+ * answer overtaken by a later request, or arriving after Created by me closed or GitHub was turned
+ * off, is dropped and changes nothing.
+ */
+export async function readAuthoredIssues(request: unknown): Promise<AuthoredResult> {
+  const account = requestAccount(request)
+  const state = isPlainObject(request) ? request['state'] : null
+  const more = isPlainObject(request) ? request['more'] : undefined
+  if (
+    account === null ||
+    (state !== 'open' && state !== 'closed') ||
+    (more !== null && (typeof more !== 'number' || !Number.isSafeInteger(more)))
+  )
+    throw new Error('Invalid issues request.')
+  const key = accountKey(account)
+  const before = more === null ? null : (authored.get(key) ?? null)
+  // A continuation of no current listing overtakes nothing: a listing under way still answers.
+  if (
+    more !== null &&
+    (before === null || before.listing !== more || before.state !== state || !continuable(before))
+  )
+    return { status: 'stale' }
+  const id = ++authoredRequests
+  authoredLatest.set(key, id)
+  const current = (): boolean => authoredLatest.get(key) === id
+  const gh = await confirmedGh(account)
+  featureBoundary()
+  if (!current()) return { status: 'stale' }
+  if (gh === null) {
+    forgetAuthored(key)
+    return { status: 'unavailable' }
+  }
+  const [states, workspaceFields] = await Promise.all([load(), workspaceWorkflowFields()])
+  featureBoundary()
+  if (!current()) return { status: 'stale' }
+  // The workflow fields named for each repository on this host: its pin's, the workspace's.
+  const fields = new Map<string, string[]>()
+  const name = (repository: string, field: string): void => {
+    const each = repository.toLowerCase()
+    fields.set(each, [...new Set([...(fields.get(each) ?? []), field])])
+  }
+  for (const pin of stateFor(states, account).pins)
+    if (pin.field !== null) name(pin.repository, pin.field)
+  const prefix = `${account.host}/`
+  for (const [repository, field] of workspaceFields)
+    if (repository.startsWith(prefix)) name(repository.slice(prefix.length), field)
+  const run = await runGh(gh, homedir(), [
+    'api',
+    'graphql',
+    '--hostname',
+    account.host,
+    '-f',
+    `query=${AUTHORED_QUERY}`,
+    '-f',
+    `q=${authoredSearch(state)}`,
+    ...(before?.next ? ['-f', `after=${before.next}`] : [])
+  ])
+  featureBoundary()
+  // Overtaken, or the listing continued was dropped meanwhile (access lost on a details read):
+  // a continuation never brings it back.
+  if (!current() || (before !== null && authored.get(key) !== before)) return { status: 'stale' }
+  // gh exits 1 when GitHub answers with errors beside its data (a result in an organization the
+  // account can't read through this sign-in): what it did answer is read, the rest left out.
+  const page =
+    run.timedOut || run.stdout.trim() === ''
+      ? null
+      : authoredPage(run.stdout, account, state, fields)
+  const answered = run.exitCode === 0 && !run.timedOut
+  if (page === 'other-viewer' || run.exitCode === SIGNED_OUT_EXIT) {
+    // GitHub answered for someone else, or gh was signed out: nothing read for this account stays.
+    forgetAuthored(key)
+    return { status: 'unavailable' }
+  }
+  if (page === null) {
+    // A failed listing from the start leaves nothing (its rows were already gone); a failed
+    // continuation keeps the pages read before, and Load more tries it again.
+    if (more === null) authored.delete(key)
+    return {
+      status: 'failed',
+      message: answered ? UNKNOWN_ANSWER : problemText(problemOf(run))
+    }
+  }
+  const session: AuthoredSession = continuedListing(
+    before,
+    page,
+    before?.listing ?? id,
+    state,
+    new Date().toISOString()
+  )
+  authored.set(key, session)
+  return { status: 'read', listing: listingView(session) }
+}
+
+/**
+ * One listed issue's whole body and latest comments, read for the account gh confirms now: an
+ * incoming one, or one of the account's latest own listing, still listed when the answer arrives.
+ */
 export async function readIssueDetails(request: unknown): Promise<IssueDetailsResult> {
   const account = requestAccount(request)
   const key = isPlainObject(request) ? request['key'] : null
   if (account === null || typeof key !== 'string') throw new Error('Invalid issue request.')
+  const own = authoredItem(account, key)
+  // The listing it is one of: an answer arriving for an earlier listing of the same key is dropped.
+  const listing = authored.get(accountKey(account))?.listing
+  // Access lost for an own issue drops the listing it was one of, not a newer one under way.
+  const lose = (): IssueDetailsResult => {
+    if (own !== undefined && authored.get(accountKey(account))?.listing === listing)
+      authored.delete(accountKey(account))
+    return { status: 'unavailable' }
+  }
   const gh = await confirmedGh(account)
-  if (gh === null) return { status: 'unavailable' }
+  featureBoundary()
+  if (gh === null) return lose()
   const state = (await load()).get(accountKey(account))
-  const item = state === undefined ? undefined : listedItem(state, key)
-  if (item?.kind !== 'issue') return { status: 'unavailable' }
+  const listed = state === undefined ? undefined : listedItem(state, key)
+  const ownNow = (): boolean =>
+    own !== undefined &&
+    authored.get(accountKey(account))?.listing === listing &&
+    authoredItem(account, key) !== undefined
+  const item = listed?.kind === 'issue' ? listed : ownNow() ? own : undefined
+  if (item === undefined) return { status: 'unavailable' }
   const [owner = '', name = ''] = item.repository.split('/')
   const run = await runGh(gh, homedir(), [
     'api',
@@ -621,6 +779,10 @@ export async function readIssueDetails(request: unknown): Promise<IssueDetailsRe
     '-F',
     `number=${item.number}`
   ])
+  featureBoundary()
+  // Created by me closed or listed again meanwhile: the answer belongs to no listing shown.
+  if (item === own && !ownNow()) return { status: 'unavailable' }
+  if (item === own && run.exitCode === SIGNED_OUT_EXIT) return lose()
   if (run.exitCode !== 0 || run.timedOut) {
     const problem = problemOf(run)
     return {
@@ -633,6 +795,8 @@ export async function readIssueDetails(request: unknown): Promise<IssueDetailsRe
             : 'GitHub’s rate limit is used up.'
     }
   }
+  // GitHub answered for someone else: the account's own listing goes with it.
+  if (item === own && answeredLogin(run.stdout) !== account.login) return lose()
   const details = issueDetails(run.stdout, account)
   return details === null
     ? { status: 'failed', message: UNKNOWN_ANSWER }

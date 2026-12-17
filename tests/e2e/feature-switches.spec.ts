@@ -98,6 +98,7 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
           'desktop.refreshAttention()',
           'desktop.readDependabot()',
           'desktop.readRepositoryHealth()',
+          "desktop.readAuthoredIssues({ account: { host: 'github.com', login: 'ada' }, state: 'open', more: null })",
           "desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '', basis: '' })"
         ]) {
           const answer = await outcome(page, call)

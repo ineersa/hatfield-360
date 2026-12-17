@@ -5,7 +5,10 @@ import {
   type AttentionMarks,
   type AttentionReason,
   type AttentionSource,
-  type AttentionTriage
+  type AttentionTriage,
+  type AttentionView,
+  type AuthoredIssue,
+  type GitHubAccount
 } from './github-attention-api'
 
 /**
@@ -96,8 +99,11 @@ const KINDS: Record<ItemFilter, readonly AttentionItem['kind'][]> = {
   issues: ['issue']
 }
 
+/** What scope and search go by: pull requests, incoming issues and the user's own alike. */
+type Listed = Pick<AttentionItem, 'host' | 'repository' | 'number' | 'title'>
+
 /** `host/owner/repo` of an item, as workspace repositories and repository filters name it. */
-export const repositoryOf = (item: AttentionItem): string => `${item.host}/${item.repository}`
+export const repositoryOf = (item: Listed): string => `${item.host}/${item.repository}`
 
 /** What tells `host/owner/repo` apart from other repositories: GitHub names ignore case. */
 export const repositoryIdentity = (repository: string): string => repository.toLowerCase()
@@ -109,7 +115,7 @@ export function inWorkspace(repository: string, workspaceRepositories: readonly 
 }
 
 function inScope(
-  item: AttentionItem,
+  item: Listed,
   scope: QueueScope,
   workspaceRepositories: readonly string[]
 ): boolean {
@@ -125,7 +131,7 @@ export const sameScope = (a: QueueScope, b: QueueScope): boolean =>
     (b.kind === 'repository' && inWorkspace(a.repository, [b.repository])))
 
 /** Matches the title, the repository, `#number` or `repo#number`, ignoring case. */
-function matchesQuery(item: AttentionItem, query: string): boolean {
+function matchesQuery(item: Listed, query: string): boolean {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const text =
     `${item.title} ${item.repository} #${item.number} ${item.repository.split('/')[1] ?? ''}#${item.number}`.toLowerCase()
@@ -270,4 +276,87 @@ export function listedRepositories(
   const picked =
     unique.find((repository) => sameScope(scope, { kind: 'repository', repository })) ?? null
   return { listed, picked: picked === null || listed.includes(picked) ? null : picked }
+}
+
+export type AuthoredEntry = { item: AuthoredIssue; account: GitHubAccount }
+
+/**
+ * Which of the user's own issues show in the scope, with workflow tasks hidden or not, that match
+ * the search; and how many each of those hid, in that order, so an empty list can say why.
+ */
+export function authoredShown(
+  entries: readonly AuthoredEntry[],
+  scope: QueueScope,
+  hideTasks: boolean,
+  query: string,
+  workspaceRepositories: readonly string[]
+): { shown: AuthoredEntry[]; outOfScope: number; tasks: number; unmatched: number } {
+  const shown: AuthoredEntry[] = []
+  let outOfScope = 0
+  let tasks = 0
+  let unmatched = 0
+  for (const entry of entries)
+    if (!inScope(entry.item, scope, workspaceRepositories)) outOfScope++
+    else if (hideTasks && entry.item.workflow === 'task') tasks++
+    else if (!matchesQuery(entry.item, query)) unmatched++
+    else shown.push(entry)
+  shown.sort(
+    (a, b) =>
+      b.item.updatedAt.localeCompare(a.item.updatedAt) ||
+      a.item.key.toLowerCase().localeCompare(b.item.key.toLowerCase())
+  )
+  return { shown, outOfScope, tasks, unmatched }
+}
+
+/** `scope`, unless it names a repository none of `repositories` is: then every repository. */
+export const keptScope = (scope: QueueScope, repositories: readonly string[]): QueueScope =>
+  scope.kind === 'repository' && !inWorkspace(scope.repository, repositories)
+    ? { kind: 'all' }
+    : scope
+
+/** The verified accounts a view was read for, as one key; null when it confirms none. */
+export const viewersOf = (view: AttentionView | null): string | null =>
+  view?.status === 'ready' && view.sources.length > 0
+    ? view.sources
+        .map(({ account }) => `${account.host} ${account.login}`)
+        .toSorted()
+        .join('\n')
+    : null
+
+/** What of Created by me is the user's own private choice: its search and its narrowing. */
+export type AuthoredPrivacy = {
+  /** The verified accounts its search and narrowing were made under; null before any. */
+  viewers: string | null
+  query: string
+  scope: QueueScope
+  /** The scope given back on leaving Created by me. */
+  scopeBefore: QueueScope | null
+}
+
+/**
+ * Created by me's search and narrowing once a view is applied. Kept only under the exact same
+ * verified accounts (host and login, all of them): any loss or change, a view confirming none
+ * included, clears the search and every narrowing to a repository the other views don't list.
+ * Under the same accounts, a narrowing to a repository only Created by me lists is kept while
+ * its listings are read again (`settled` false), and only while they still list it after.
+ */
+export function authoredPrivacy(
+  before: AuthoredPrivacy,
+  view: AttentionView | null,
+  /** `host/owner/repo` the other views list. */
+  ordinary: readonly string[],
+  /** `host/owner/repo` of the listings of Created by me as they are now. */
+  own: readonly string[],
+  settled: boolean
+): AuthoredPrivacy {
+  const viewers = viewersOf(view)
+  const scopeBefore = before.scopeBefore === null ? null : keptScope(before.scopeBefore, ordinary)
+  if (viewers === null || (before.viewers !== null && before.viewers !== viewers))
+    return { viewers, query: '', scope: keptScope(before.scope, ordinary), scopeBefore }
+  return {
+    viewers,
+    query: before.query,
+    scope: settled ? keptScope(before.scope, [...ordinary, ...own]) : before.scope,
+    scopeBefore
+  }
 }

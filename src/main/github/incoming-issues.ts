@@ -118,7 +118,7 @@ export function issuesQuery(repositories: number): string {
   const aliases = indexes
     .map((index) => `r${index}:repository(owner:$o${index},name:$n${index}){...incoming}`)
     .join('')
-  return `query(${variables}){viewer{login}${aliases}}fragment incoming on Repository{nameWithOwner isArchived hasIssuesEnabled viewerCanSeeIssueFields issueFields(first:100){pageInfo{hasNextPage}nodes{${ISSUE_FIELD_NODE}}}issues(states:OPEN,first:${ISSUES_READ},orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number title body createdAt author{__typename login}issueFieldValues(first:20){pageInfo{hasNextPage}nodes{...on IssueFieldSingleSelectValue{name optionId field{...on IssueFieldSingleSelect{id}}}}}comments(last:3){totalCount nodes{author{__typename login}createdAt}}}}}`
+  return `query(${variables}){viewer{login}${aliases}}fragment incoming on Repository{nameWithOwner isArchived hasIssuesEnabled ${REPOSITORY_FIELDS} issues(states:OPEN,first:${ISSUES_READ},orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number title body createdAt author{__typename login}issueFieldValues(first:20){${ISSUE_VALUES}}comments(last:3){totalCount nodes{author{__typename login}createdAt}}}}}`
 }
 
 const FIELDS: Shape = {
@@ -131,16 +131,25 @@ const FIELDS: Shape = {
   }
 }
 
+/** An issue's single-select field values, as {@link membership} reads them. */
+const FIELD_VALUES: Shape = {
+  pageInfo: { hasNextPage: 'value' },
+  nodes: { name: 'text', optionId: 'value', field: { id: 'value' } }
+}
+
+/** What an issue's field values are read with: `issueFieldValues{${ISSUE_VALUES}}`. */
+export const ISSUE_VALUES = `pageInfo{hasNextPage}nodes{...on IssueFieldSingleSelectValue{name optionId field{...on IssueFieldSingleSelect{id}}}}`
+
+/** What a repository's fields are read with, to tell its tasks apart. */
+export const REPOSITORY_FIELDS = `viewerCanSeeIssueFields issueFields(first:100){pageInfo{hasNextPage}nodes{${ISSUE_FIELD_NODE}}}`
+
 const issueShape = (content: 'body' | 'excerpt'): Shape => ({
   number: 'value',
   title: 'text',
   [content]: 'text',
   createdAt: 'value',
   author: AUTHOR,
-  issueFieldValues: {
-    pageInfo: { hasNextPage: 'value' },
-    nodes: { name: 'text', optionId: 'value', field: { id: 'value' } }
-  },
+  issueFieldValues: FIELD_VALUES,
   comments: { totalCount: 'value', nodes: { author: AUTHOR, createdAt: 'value' } }
 })
 
@@ -308,6 +317,21 @@ function membership(values: unknown, evidence: Evidence): 'task' | 'uncertain' |
   if (evidence.unmapped.some((field) => workflowStageOf(read.nodes, field) !== null))
     return 'uncertain'
   return read.more ? 'uncertain' : 'none'
+}
+
+/**
+ * Whether an issue of `repository` (answered with {@link REPOSITORY_FIELDS}) is a workflow task, may
+ * be one, or is ordinary, by the same evidence Incoming goes by; `values` answered with
+ * {@link ISSUE_VALUES}, `names` the workflow fields named for the repository.
+ */
+export function issueWorkflow(
+  repository: unknown,
+  values: unknown,
+  names: readonly string[]
+): 'task' | 'uncertain' | 'none' {
+  const read = kept(repository, { viewerCanSeeIssueFields: 'value', issueFields: FIELDS })
+  if (!isPlainObject(read)) return 'uncertain'
+  return membership(kept(values, FIELD_VALUES), evidenceOf(read, names))
 }
 
 /**

@@ -1,12 +1,14 @@
 import { GITHUB_ATTENTION_CHANNELS } from '../../shared/github-attention-api'
 import {
+  forgetAuthoredIssues,
   pinRepository,
   readAttention,
+  readAuthoredIssues,
   readIssueDetails,
   refreshAttention,
   triageAttention
 } from '../github/attention-store'
-import { whileFeatureOn } from '../settings/feature-switch'
+import { onFeatureOff, whileFeatureOn } from '../settings/feature-switch'
 import { handleTrusted } from './trusted-ipc'
 
 /**
@@ -23,6 +25,8 @@ const fixedFailure =
     )
 
 export function registerGitHubAttentionIpc(): void {
+  // The user's own issues are kept only while GitHub is on and Created by me is open.
+  onFeatureOff('github', forgetAuthoredIssues)
   handleTrusted(
     GITHUB_ATTENTION_CHANNELS.read,
     fixedFailure(readAttention, 'The pull requests couldn’t be read.')
@@ -43,4 +47,11 @@ export function registerGitHubAttentionIpc(): void {
   handleTrusted(GITHUB_ATTENTION_CHANNELS.issueDetails, (_event, request) =>
     fixedFailure(() => readIssueDetails(request), 'The issue couldn’t be read.')()
   )
+  handleTrusted(GITHUB_ATTENTION_CHANNELS.authoredIssues, (_event, request) =>
+    fixedFailure(() => readAuthoredIssues(request), 'Your issues couldn’t be read.')()
+  )
+  // Forgetting stays open with GitHub off: it only ever drops what was read.
+  handleTrusted(GITHUB_ATTENTION_CHANNELS.forgetAuthored, () => {
+    forgetAuthoredIssues()
+  })
 }

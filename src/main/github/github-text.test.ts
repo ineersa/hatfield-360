@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { credentialFreeText, githubText } from './github-text'
+import { credentialFreeText, githubText, safeRepository } from './github-text'
 
 // Synthetic values in the shapes real credentials take; none is or was a credential.
 const FAKE_PAT = `ghp_${'A1b2C3d4E5'.repeat(4)}`
@@ -97,5 +97,12 @@ describe('githubText', () => {
   it('leaves ordinary issue text, branch names and long text whole', () => {
     const text = `## Plan\n\nRename \`task/issue-210\`; see https://github.com/acme/app/pull/7?w=1.\n${'word '.repeat(2000)}`
     expect(githubText(text)).toBe(text)
+  })
+})
+
+describe('safeRepository', () => {
+  it('refuses dot segments, which would make a link point at another page', () => {
+    expect(['demo/..', '../x', 'demo/.', './x'].filter(safeRepository)).toEqual([])
+    expect(['demo/x.js', 'demo/..x', 'a.b/c'].every(safeRepository)).toBe(true)
   })
 })

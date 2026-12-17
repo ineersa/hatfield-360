@@ -15,7 +15,7 @@ import {
   visibleDependabot
 } from '../../../shared/dependabot-groups'
 import type { AttentionSource, GitHubAccount } from '../../../shared/github-attention-api'
-import { useGitHubAttentionStore } from './github-attention-store'
+import { showsAuthored, useGitHubAttentionStore } from './github-attention-store'
 
 /** The last snooze, which Undo takes back. */
 type SnoozeUndo = {
@@ -396,12 +396,18 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
   }
 })
 
-/** Reads the queue, then Dependabot alerts of the repositories it now tracks: Attention's Refresh. */
-export async function refreshWithAlerts(): Promise<void> {
+/** Reads the queue, then Dependabot alerts of the repositories it now tracks. */
+async function refreshWithAlerts(): Promise<void> {
   const opened = session
   await useGitHubAttentionStore.getState().refresh()
   // Closed meanwhile: nothing more is asked.
   if (opened === session) await useDependabotStore.getState().refresh()
+}
+
+/** Attention's Refresh, in its header and the side panel alike: Created by me's own while it shows. */
+export function refreshAttention(): Promise<void> {
+  const attention = useGitHubAttentionStore.getState()
+  return showsAuthored(attention) ? attention.refreshAuthored() : refreshWithAlerts()
 }
 
 /**
