@@ -1,7 +1,9 @@
 import { isPlainObject } from '../../shared/plain-object'
 import {
   ACTIONS_JOBS_READ,
+  ACTIONS_PAGES_READ,
   ACTIONS_RUNS_PAGE,
+  type ActionsGap,
   type ActionsJob,
   type ActionsRun,
   type ActionsState
@@ -184,6 +186,46 @@ export function runsPage(
     if (before === undefined || run.attempt > before.attempt) runs.set(run.id, run)
   }
   return { total, runs: [...runs.values()], malformed, duplicates }
+}
+
+/** What a listing knows of its pages: which runs at which attempt, and what it may have missed. */
+export type Paging = {
+  pages: number
+  /** GitHub's count by the latest page read; null before the first. */
+  total: number | null
+  /** Run id → the attempt last listed. */
+  listed: Map<number, number>
+  more: boolean
+  gaps: Set<ActionsGap>
+}
+
+/**
+ * Takes page `page` into `paging` and returns the runs to show from it: those listed for the first
+ * time or at a newer attempt. Pages shift as runs start, so a run met again, at any attempt, means
+ * drift; continuation counts every entry GitHub sent, a run sent twice too.
+ */
+export function pageListed(paging: Paging, answer: RunsPage, page: number): ActionsRun[] {
+  if (paging.total !== null && answer.total !== paging.total) paging.gaps.add('drift')
+  if (answer.duplicates > 0) paging.gaps.add('drift')
+  const runs: ActionsRun[] = []
+  for (const run of answer.runs) {
+    const before = paging.listed.get(run.id)
+    if (before !== undefined) paging.gaps.add('drift')
+    if (before !== undefined && run.attempt <= before) continue
+    paging.listed.set(run.id, run.attempt)
+    runs.push(run)
+  }
+  if (answer.malformed > 0) paging.gaps.add('malformed')
+  const entries = answer.runs.length + answer.malformed + answer.duplicates
+  paging.pages = page
+  paging.total = answer.total
+  const beyond = entries === ACTIONS_RUNS_PAGE && page * ACTIONS_RUNS_PAGE < answer.total
+  paging.more = beyond && page < ACTIONS_PAGES_READ
+  if (beyond && !paging.more) paging.gaps.add('limit')
+  // A short page where GitHub counts more: the count moved while it read.
+  if (entries < ACTIONS_RUNS_PAGE && (page - 1) * ACTIONS_RUNS_PAGE + entries < answer.total)
+    paging.gaps.add('drift')
+  return runs
 }
 
 export type JobsPage = { total: number; jobs: ActionsJob[]; malformed: number }

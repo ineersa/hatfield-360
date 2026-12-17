@@ -1,13 +1,6 @@
-import {
-  ACTIONS_PAGES_READ,
-  ACTIONS_RUNS_PAGE,
-  type ActionsGap,
-  type ActionsJobs,
-  type ActionsListing,
-  type ActionsRun
-} from '../../shared/repository-actions-api'
+import type { ActionsGap, ActionsJobs, ActionsListing } from '../../shared/repository-actions-api'
 import { featureBoundary, featureRun } from '../settings/feature-context'
-import { jobsPage, jobsPath, runsPage, runsPath } from './actions-runs'
+import { jobsPage, jobsPath, pageListed, runsPage, runsPath } from './actions-runs'
 import {
   type ReadRefusal,
   readIdentity,
@@ -117,30 +110,8 @@ async function readPage(listing: Listing, target: RepositoryTarget): Promise<Act
   const answer = runsPage(read.json, target.account.host, identity.identity)
   if (answer === 'foreign') return { status: 'problem', problem: 'moved' }
   if (answer === null) return { status: 'problem', problem: 'unknown-form' }
-  // Runs started since the first page shift the later ones: some come again, some are skipped.
-  if (listing.total !== null && answer.total !== listing.total) listing.gaps.add('drift')
-  if (answer.duplicates > 0) listing.gaps.add('drift')
-  const runs: ActionsRun[] = []
-  for (const run of answer.runs) {
-    const before = listing.listed.get(run.id)
-    if (before !== undefined && run.attempt <= before) {
-      listing.gaps.add('drift')
-      continue
-    }
-    listing.listed.set(run.id, run.attempt)
-    runs.push(run)
-  }
-  if (answer.malformed > 0) listing.gaps.add('malformed')
-  const entries = answer.runs.length + answer.malformed
+  const runs = pageListed(listing, answer, page)
   listing.identity = identity.identity
-  listing.pages = page
-  listing.total = answer.total
-  const beyond = entries === ACTIONS_RUNS_PAGE && page * ACTIONS_RUNS_PAGE < answer.total
-  listing.more = beyond && page < ACTIONS_PAGES_READ
-  if (beyond && !listing.more) listing.gaps.add('limit')
-  // A short page where GitHub counts more: the count moved while it read.
-  if (entries < ACTIONS_RUNS_PAGE && (page - 1) * ACTIONS_RUNS_PAGE + entries < answer.total)
-    listing.gaps.add('drift')
   return {
     status: 'ready',
     listing: listing.id,
@@ -198,7 +169,7 @@ function latest(owner: number, request: unknown): Listing | null {
     : null
 }
 
-/** Reads the listing's next page, at most {@link ACTIONS_PAGES_READ}. */
+/** Reads the listing's next page, while pageListed finds there may be one. */
 export async function moreActionsRuns(owner: number, request: unknown): Promise<ActionsListing> {
   const listing = latest(owner, request)
   if (listing === null) return CHANGED

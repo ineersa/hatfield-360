@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { jobsPage, runsPage } from './actions-runs'
+import { jobsPage, pageListed, type Paging, runsPage } from './actions-runs'
 
 const IDENTITY = { id: 1296269, repository: 'Ada/Tool' }
 const SHA = 'acb5820ced9479c074f688cc328bf03f341a511d'
@@ -144,6 +144,51 @@ describe('runsPage', () => {
     const title = answer !== null && answer !== 'foreign' ? answer.runs[0]?.title : undefined
     expect(title?.startsWith('Deploy with [redacted] https://cdn.example/a.zip xxx')).toBe(true)
     expect(title).toHaveLength(200)
+  })
+})
+
+const fresh = (): Paging => ({
+  pages: 0,
+  total: null,
+  listed: new Map(),
+  more: false,
+  gaps: new Set()
+})
+const read = (runs: Record<string, unknown>[], total: number) => {
+  const answer = runsPage(page(runs, total), 'github.com', IDENTITY)
+  if (answer === null || answer === 'foreign') throw new Error('not a page')
+  return answer
+}
+
+describe('pageListed', () => {
+  it('reads on after a full page that sent one run twice', () => {
+    const paging = fresh()
+    const runs = pageListed(
+      paging,
+      read(
+        [
+          run({ id: 1, run_attempt: 1 }),
+          run({ id: 1, run_attempt: 2 }),
+          ...Array.from({ length: 18 }, (_, index) => run({ id: 100 + index }))
+        ],
+        40
+      ),
+      1
+    )
+    expect(runs).toHaveLength(19)
+    expect(paging.more).toBe(true)
+    expect(paging.listed.get(1)).toBe(2)
+    expect([...paging.gaps]).toEqual(['drift'])
+  })
+
+  it('takes a newer attempt from a later page in place of the earlier one, as drift', () => {
+    const paging = fresh()
+    pageListed(paging, read([run({ id: 1, run_attempt: 1 })], 1), 1)
+    expect(paging.gaps.size).toBe(0)
+    const runs = pageListed(paging, read([run({ id: 1, run_attempt: 2 })], 1), 2)
+    expect(runs.map((each) => each.attempt)).toEqual([2])
+    expect(paging.listed.get(1)).toBe(2)
+    expect([...paging.gaps]).toEqual(['drift'])
   })
 })
 
