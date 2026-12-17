@@ -470,6 +470,13 @@ export async function triageAttention(request: unknown): Promise<TriageResult> {
     throw new Error('Invalid triage request.')
   const account = { host, login }
   if ((await confirmedGh(account)) === null) return { status: 'unavailable' }
+  // Nothing is set aside, even in memory, that the save after it would be refused.
+  const migrated = await taskProjectsMigrated().then(
+    () => true,
+    () => false
+  )
+  featureBoundary()
+  if (!migrated) return { status: 'unavailable' }
   const states = await load()
   featureBoundary()
   const state = states.get(accountKey(account))
@@ -510,6 +517,7 @@ export async function pinRepository(request: unknown, pinned: boolean): Promise<
     () => true,
     () => false
   )
+  featureBoundary()
   if (!migrated) return { status: 'invalid', message: PROJECTS_UNAVAILABLE }
   const states = await load()
   featureBoundary()
