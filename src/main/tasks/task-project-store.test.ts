@@ -19,6 +19,8 @@ function userData(attention?: string): string {
 const ADA = { host: 'github.com', login: 'ada' }
 const LIN = { host: 'acme.ghe.com', login: 'lin' }
 
+const SHAPE = { syncedAt: null, pages: [], triage: {} }
+
 /** The GitHub view's file as an earlier version wrote it: other state beside each account's pins. */
 const ATTENTION = JSON.stringify({
   version: 1,
@@ -36,10 +38,33 @@ const ATTENTION = JSON.stringify({
         { repository: 'acme/odd', field: 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789' }
       ]
     },
-    { ...LIN, pins: [{ repository: 'team/api', field: 'Stage' }] },
+    {
+      ...LIN,
+      syncedAt: null,
+      pages: [],
+      triage: {},
+      pins: [{ repository: 'team/api', field: 'Stage' }]
+    },
+    // Damaged as the GitHub view reads it (no pages): it shows none of its pins, so none is taken.
+    {
+      host: 'github.com',
+      login: 'lin',
+      triage: {},
+      pins: [{ repository: 'x/y', field: 'Workflow' }]
+    },
     // Neither a host this app reads nor a login: nothing of it is taken.
-    { host: 'gitlab.com', login: 'ada', pins: [{ repository: 'x/y', field: 'Workflow' }] },
-    { host: 'github.com', login: '../ada', pins: [{ repository: 'x/y', field: 'Workflow' }] }
+    {
+      host: 'gitlab.com',
+      login: 'ada',
+      ...SHAPE,
+      pins: [{ repository: 'x/y', field: 'Workflow' }]
+    },
+    {
+      host: 'github.com',
+      login: '../ada',
+      ...SHAPE,
+      pins: [{ repository: 'x/y', field: 'Workflow' }]
+    }
   ]
 })
 
@@ -113,9 +138,16 @@ describe('taskProjectStore', () => {
     expect(readFileSync(join(folder, TASK_PROJECTS_FILE), 'utf8')).toBe(damaged)
   })
 
-  it('takes the empty file a failed first write leaves as none yet', async () => {
+  it('takes the empty files a failed first write leaves as holding nothing yet', async () => {
     const folder = userData(ATTENTION)
     writeFileSync(join(folder, TASK_PROJECTS_FILE), '')
     expect(names(await taskProjectStore(() => folder).projects(ADA))).toEqual(['acme/app:imported'])
+    const empty = userData('')
+    await taskProjectStore(() => empty).migrated()
+    expect(JSON.parse(readFileSync(join(empty, TASK_PROJECTS_FILE), 'utf8'))).toEqual({
+      version: 1,
+      legacyPins: 'imported',
+      accounts: []
+    })
   })
 })

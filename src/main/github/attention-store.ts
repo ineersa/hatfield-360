@@ -52,6 +52,7 @@ import {
   keptPage,
   knownHost,
   knownLogin,
+  savedAccountOf,
   signedInAccounts
 } from './pull-request-attention'
 
@@ -122,19 +123,10 @@ function triageOf(value: unknown): AttentionTriage | null {
 
 /** One account's saved state; a damaged entry is dropped, a damaged triage entry too. */
 function accountStateOf(value: unknown): AccountState | null {
-  if (!isPlainObject(value)) return null
-  const { host, login, syncedAt, pages, triage, incoming, pins } = value
-  if (
-    typeof host !== 'string' ||
-    !knownHost(host) ||
-    typeof login !== 'string' ||
-    !knownLogin(login) ||
-    (syncedAt !== null && typeof syncedAt !== 'string') ||
-    !Array.isArray(pages) ||
-    !pages.every((page) => typeof page === 'string') ||
-    !isPlainObject(triage)
-  )
-    return null
+  const saved = savedAccountOf(value)
+  if (saved === null || !isPlainObject(value)) return null
+  const { host, login, syncedAt, pages, triage } = saved
+  const { incoming, pins } = value
   const entries = Object.entries(triage).flatMap(([key, entry]) => {
     const parsed = triageOf(entry)
     return parsed === null || !itemKey(key, host) ? [] : [[key, parsed] as const]

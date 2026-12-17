@@ -335,17 +335,22 @@ describe('addedChecked', () => {
       (each) => `${each.id}:${each.added?.origin ?? 'workspace'}`
     )
 
-  it('shows an added repository only as read by the account it is still added for', () => {
+  it('shows an added repository only for the account it is still added for, signed in now', () => {
     const all = ['acme/private', 'acme/flaky', 'acme/switched', 'acme/unknown', 'ada/app']
-    // Same account: its tasks and its own errors; never an unconfirmed read, which may be anyone's.
+    // Its tasks and errors; a read that failed before confirming an account shows why, to remove it.
     expect(shown(all.map((id) => addedFor(id, 'ada')))).toEqual([
       'acme/private:imported',
       'acme/flaky:imported',
-      'ada/app:workspace'
+      'acme/switched:imported',
+      'acme/unknown:imported',
+      'ada/app:imported'
     ])
     // Another account signed in by the end of the read, even one with the same repositories added.
     expect(shown(all.map((id) => addedFor(id, 'lin')))).toEqual(['ada/app:workspace'])
     expect(shown([])).toEqual(['ada/app:workspace'])
+    // A read that confirmed another account than the one it was added for shows nothing of it.
+    const other = { ...board, repositories: [row('acme/private', [], { viewer: 'lin' })] }
+    expect(addedChecked(other, [addedFor('acme/private', 'ada')]).repositories).toEqual([])
   })
 
   it('keeps one row for a workspace repository also added, saying so only for the account read', () => {

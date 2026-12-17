@@ -29,6 +29,33 @@ const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 export const knownLogin = (login: string): boolean =>
   LOGIN.test(login) && credentialFreeText(login) === login
 
+/**
+ * A saved account entry of the GitHub view's file in the shape it keeps, with what is read of it
+ * as such; null for an entry it drops as damaged.
+ */
+export function savedAccountOf(value: unknown): {
+  host: string
+  login: string
+  syncedAt: string | null
+  pages: string[]
+  triage: Record<string, unknown>
+} | null {
+  if (!isPlainObject(value)) return null
+  const { host, login, syncedAt, pages, triage } = value
+  if (
+    typeof host !== 'string' ||
+    !knownHost(host) ||
+    typeof login !== 'string' ||
+    !knownLogin(login) ||
+    (syncedAt !== null && typeof syncedAt !== 'string') ||
+    !Array.isArray(pages) ||
+    !pages.every((page) => typeof page === 'string') ||
+    !isPlainObject(triage)
+  )
+    return null
+  return { host, login, syncedAt, pages, triage }
+}
+
 const UNREADABLE_ACCOUNTS = 'gh reported its accounts in a form this app does not know.'
 
 /**

@@ -530,10 +530,11 @@ const addedKey = (id: string, viewer: string): string => `${id.toLowerCase()} ${
 /**
  * The board with only what the projects added now (`current`, for gh's signed-in accounts asked
  * again once the board was read) let it show: a repository read only as added is dropped, name and
- * all, unless it is still added, with that field, for the account the read confirmed. An
- * unconfirmed read (another account, a switch midway, a failure before the account was known) says
- * nothing of whose repository it is. Workspace repositories stay as read, saying they are added
- * too while they are, for the account read, whatever field the workspace names.
+ * all, unless it is still added, with that field, for the account the read confirmed, or, when its
+ * read failed before confirming any, for the account it was added for, which gh confirms as signed
+ * in now: its name is then the user's own choice, shown with why it couldn't be read so it can be
+ * removed. A read that confirmed another account says nothing of whose repository it is. Workspace
+ * repositories stay as read, saying they are added too while they are, whatever field they name.
  */
 export function addedChecked(board: TaskBoard, current: readonly AddedTaskSource[]): TaskBoard {
   const added = new Map(
@@ -542,10 +543,10 @@ export function addedChecked(board: TaskBoard, current: readonly AddedTaskSource
   return {
     ...board,
     repositories: board.repositories.flatMap((repository) => {
-      const now =
-        repository.viewer === null
-          ? undefined
-          : added.get(addedKey(repository.id, repository.viewer))
+      const account =
+        repository.viewer ??
+        (repository.status === 'problem' ? (repository.added?.account ?? null) : null)
+      const now = account === null ? undefined : added.get(addedKey(repository.id, account))
       const still =
         now === undefined || repository.added === null
           ? null

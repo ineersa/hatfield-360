@@ -6,7 +6,7 @@ import type { TaskProjectOrigin } from '../../shared/task-board-api'
 import { writeFileAtomic } from '../files/atomic-write'
 import { credentialFreeText, safeRepository } from '../github/github-text'
 import { pinsOf } from '../github/incoming-sources'
-import { knownHost, knownLogin } from '../github/pull-request-attention'
+import { knownHost, knownLogin, savedAccountOf } from '../github/pull-request-attention'
 
 /** A repository added to Tasks for one account, with the workflow field its tasks are read by. */
 export type TaskProject = { owner: string; repo: string; field: string; origin: TaskProjectOrigin }
@@ -98,8 +98,9 @@ function legacyProjects(text: string): AccountProjects[] | null {
   }
   if (!isPlainObject(value) || !Array.isArray(value['accounts'])) return null
   return value['accounts'].flatMap((entry) => {
-    if (!isPlainObject(entry)) return []
-    const account = keptAccount(entry['host'], entry['login'])
+    const saved = savedAccountOf(entry)
+    if (saved === null || !isPlainObject(entry)) return []
+    const account = keptAccount(saved.host, saved.login)
     if (account === null) return []
     const projects: TaskProject[] = []
     for (const pin of pinsOf(entry['pins'])) {
@@ -165,8 +166,9 @@ export function taskProjectStore(folder: () => string): TaskProjectStore {
       return new Map(saved.map((each) => [accountKey(each.account), each]))
     }
     // Read from the file as it is, before the GitHub view writes it again: its writes wait for this.
+    // Empty only as the GitHub view's own failed first write leaves it: no pins in it.
     const legacy = await readFile(join(folder(), LEGACY_PINS_FILE), 'utf8').then(
-      legacyProjects,
+      (legacyText) => (legacyText === '' ? [] : legacyProjects(legacyText)),
       (error: unknown) => (isMissing(error) ? [] : null)
     )
     if (legacy === null) throw new TaskProjectsUnavailable()
