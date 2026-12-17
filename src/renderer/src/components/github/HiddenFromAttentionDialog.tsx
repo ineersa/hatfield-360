@@ -148,7 +148,8 @@ function RestoreList({ sources }: { sources: readonly AttentionSource[] }): Reac
     )
 
   return (
-    <div ref={content} className="flex max-h-96 flex-col gap-4 overflow-y-auto">
+    // Shrinks with the window and scrolls on its own: the title, X and Close stay in reach.
+    <div ref={content} className="flex max-h-96 min-h-0 flex-col gap-4 overflow-y-auto">
       <p role="status" className="type-description text-warning empty:hidden">
         {notice}
       </p>
@@ -199,6 +200,7 @@ export function HiddenFromAttentionDialog({
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : closeList())}>
       <DialogContent
+        className="max-h-[90vh] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           const back = opener
