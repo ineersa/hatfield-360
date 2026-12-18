@@ -54,13 +54,6 @@ type DependabotState = {
   undo: SnoozeUndo | null
   /** Where focus goes once the section renders: a package or repository row, by id or key. */
   focus: string | null
-  /**
-   * Task titles drafted on this screen, by package id: never sent anywhere, dropped when the view
-   * closes or its accounts change.
-   */
-  drafts: Record<string, string>
-  /** The package whose draft is being edited. */
-  drafting: string | null
   open: () => void
   close: () => void
   /** Reads main's copy again: what is owned or pinned, or who is signed in, may have changed. */
@@ -70,8 +63,8 @@ type DependabotState = {
   /** Reads from GitHub repositories this opening hasn't read yet, once each. */
   catchUp: () => Promise<void>
   /**
-   * Drops what belongs to accounts the queue no longer confirms (everything, drafts included), or
-   * to repositories they no longer own or pin (only those: other drafts stay).
+   * Drops what belongs to accounts the queue no longer confirms (everything), or to repositories
+   * they no longer track (only those).
    */
   reconcile: (sources: readonly AttentionSource[]) => void
   snooze: (
@@ -93,11 +86,9 @@ type DependabotState = {
   toggleSnoozed: () => void
   /** Opens a repository's alerts, as Repositories' Security column asks. */
   showRepository: (key: string) => void
-  setDrafting: (id: string | null) => void
-  saveDraft: (id: string, title: string) => void
   /**
-   * Forgets what is shown of a repository whose tracking changed (alerts, snoozes, drafts) and every
-   * answer asked for before: none read before the change shows again, whatever it becomes.
+   * Forgets what is shown of a repository whose tracking changed (alerts, snoozes) and every answer
+   * asked for before: none read before the change shows again, whatever it becomes.
    */
   forget: (account: GitHubAccount, repository: string) => void
 }
@@ -148,9 +139,7 @@ const CLOSED = {
   coverageOpen: false,
   snoozedOpen: false,
   undo: null,
-  focus: null,
-  drafts: {},
-  drafting: null
+  focus: null
 } as const
 
 /**
@@ -174,12 +163,12 @@ function clearSecuritySearch(): void {
 
 export const useDependabotStore = create<DependabotState>((set, get) => {
   /**
-   * Keeps what the screen holds of a package (a draft, the one open, Undo) only while it may be
-   * shown: its alert still read, for a repository and account the queue tracks now, and for Undo
-   * still snoozed. Access lost, an alert gone, a snooze ended: it goes; other drafts stay.
+   * Keeps what the screen holds of a package (the one open, Undo) only while it may be shown: its
+   * alert still read, for a repository and account the queue tracks now, and for Undo still
+   * snoozed. Access lost, an alert gone, a snooze ended: it goes.
    */
   const settle = (): void => {
-    const { view, drafts, drafting, expandedPackage, undo } = get()
+    const { view, expandedPackage, undo } = get()
     const attention = useGitHubAttentionStore.getState().view
     const visible =
       view?.status === 'ready' && attention?.status === 'ready'
@@ -187,8 +176,6 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
         : []
     const live = livePackages(visible)
     set({
-      drafts: Object.fromEntries(Object.entries(drafts).filter(([id]) => live.has(id))),
-      drafting: drafting !== null && live.has(drafting) ? drafting : null,
       expandedPackage:
         expandedPackage !== null && live.has(expandedPackage) ? expandedPackage : null,
       undo: undo !== null && liveUndo(undo, visible, Date.now()) ? undo : null
@@ -299,7 +286,7 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
       targetsKey = nextTargets
       const { view, expanded, lower } = get()
       if (accountsChanged) {
-        // Another account, or one gone: nothing drafted, opened, searched or snoozed for the
+        // Another account, or one gone: nothing opened, searched or snoozed for the
         // earlier ones stays, and nothing asked for them is shown when it comes.
         epoch++
         inFlight = 0
@@ -402,9 +389,6 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
         expanded: { ...state.expanded, [key]: true },
         focus: key
       })),
-    setDrafting: (id) => set({ drafting: id }),
-    saveDraft: (id, title) =>
-      set((state) => ({ drafts: { ...state.drafts, [id]: title }, drafting: null })),
     forget: (account, repository) => {
       forgotten++
       asked.delete(repositoryKey(account, repository))
@@ -431,7 +415,7 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
             )
           }
         })
-      // Its drafts, open package and Undo go with what they were of.
+      // Its open package and Undo go with what they were of.
       settle()
     }
   }

@@ -1,23 +1,6 @@
-import {
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  ExternalLink,
-  Lock,
-  NotebookPen,
-  ShieldAlert
-} from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, Clock, ExternalLink, Lock, ShieldAlert } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { countedNoun } from '@/lib/counted-noun'
@@ -26,11 +9,12 @@ import { useDependabotStore } from '@/state/dependabot-store'
 import { useGitHubAttentionStore } from '@/state/github-attention-store'
 import { Notice } from './Notice'
 import { onRowListKeyDown } from './row-list-keys'
-import type {
-  DependabotAlert,
-  DependabotCoverage,
-  DependabotSeverity,
-  DependabotSource
+import {
+  DEPENDABOT_SEVERITIES,
+  type DependabotAlert,
+  type DependabotCoverage,
+  type DependabotSeverity,
+  type DependabotSource
 } from '../../../../shared/dependabot-api'
 import {
   confirmedZero,
@@ -44,6 +28,7 @@ import {
   type OwnedListing,
   type PackageGroup,
   patchesListed,
+  patchRanges,
   pressing,
   type RepositoryGroup,
   severityCounts
@@ -65,9 +50,6 @@ export const COVERAGE: Record<DependabotCoverage, string> = {
   skipped: 'Skipped: past the most a refresh reads',
   unread: 'Not read yet'
 }
-
-/** A task title that says nothing of the alert: nothing private is filled in for the user. */
-const NEUTRAL_TITLE = 'Review a Dependabot alert'
 
 const SNOOZE_NOTE = 'Snoozed until tomorrow on this machine, or until the app quits'
 
@@ -192,11 +174,17 @@ function Alert({ alert }: { alert: DependabotAlert }): React.JSX.Element {
         {[
           `Alert #${alert.number}`,
           alert.advisory,
-          alert.vulnerableRange === null ? null : `Vulnerable: ${alert.vulnerableRange}`,
-          alert.firstPatched === null
-            ? 'No patched version listed'
-            : `First patched: ${alert.firstPatched}`,
-          alert.manifest,
+          alert.vulnerableRange !== null
+            ? `Vulnerable: ${alert.vulnerableRange}`
+            : alert.unshown.includes('vulnerableRange')
+              ? 'Vulnerable range not shown'
+              : null,
+          alert.firstPatched !== null
+            ? `First patched: ${alert.firstPatched}`
+            : alert.unshown.includes('firstPatched')
+              ? 'Patched version listed, not shown'
+              : 'No patched version listed',
+          alert.manifest ?? (alert.unshown.includes('manifest') ? 'Manifest not shown' : null),
           alert.scope === null ? null : alert.scope === 'runtime' ? 'Runtime' : 'Development',
           alert.relationship === null
             ? null
@@ -222,7 +210,6 @@ function PackageRow({
   next: string
 }): React.JSX.Element {
   const expanded = useDependabotStore((state) => state.expandedPackage === pkg.id)
-  const draft = useDependabotStore((state) => state.drafts[pkg.id])
   const store = useDependabotStore.getState
   const severity = SEVERITY[pkg.severity]
   const listed = patchesListed(pkg)
@@ -279,53 +266,8 @@ function PackageRow({
       </button>
       {expanded ? (
         <div className="mx-3 mb-3 flex flex-col gap-2 rounded-component border border-separator px-4 py-3">
-          <p className="type-hint break-words">
-            {[
-              ecosystemLabel(pkg.ecosystem),
-              manifest,
-              scope,
-              'Versions are the advisories’, not the version installed'
-            ]
-              .filter((part) => part !== null)
-              .join(' · ')}
-          </p>
-          <ol aria-label={`Alerts for ${pkg.package}`} className="flex flex-col">
-            {pkg.alerts.map((alert) => (
-              <Alert key={alert.number} alert={alert} />
-            ))}
-          </ol>
-          {pkg.snoozed.length > 0 ? (
-            <p className="type-hint flex flex-wrap items-center gap-x-2">
-              {countedNoun(pkg.snoozed.length, 'alert')} of it snoozed until tomorrow.
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() =>
-                  void store().snooze(
-                    group.account,
-                    group.repository,
-                    pkg.id,
-                    label,
-                    pkg.snoozed,
-                    'restore',
-                    pkg.id
-                  )
-                }
-              >
-                Restore
-              </Button>
-            </p>
-          ) : null}
+          {/* What can be done comes first: a package's advisories can be a long list. */}
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="xs"
-              variant="outline"
-              data-draft-for={pkg.id}
-              onClick={() => store().setDrafting(pkg.id)}
-            >
-              <NotebookPen aria-hidden />
-              {draft === undefined ? 'Draft task' : 'Edit draft'}
-            </Button>
             <Button
               size="xs"
               variant="ghost"
@@ -344,13 +286,89 @@ function PackageRow({
               <Clock aria-hidden />
               Snooze until tomorrow
             </Button>
-            {draft === undefined ? null : (
-              <span className="type-hint min-w-0 truncate">Draft: {draft}</span>
-            )}
           </div>
+          <PatchRanges pkg={pkg} />
+          <p className="type-hint break-words">
+            {[
+              ecosystemLabel(pkg.ecosystem),
+              manifest,
+              scope,
+              'Versions are the advisories’, not the version installed'
+            ]
+              .filter((part) => part !== null)
+              .join(' · ')}
+          </p>
+          <ol aria-label={`Alerts for ${pkg.package}`} className="flex flex-col">
+            {pkg.alerts.map((alert) => (
+              <Alert key={alert.number} alert={alert} />
+            ))}
+          </ol>
+          {pkg.snoozed.length > 0 ? (
+            <p className="type-hint flex flex-wrap items-center gap-x-2">
+              <span className="min-w-0 flex-1">
+                {countedNoun(pkg.snoozed.length, 'alert')} of it snoozed until tomorrow.
+              </span>
+              <Button
+                size="xs"
+                variant="ghost"
+                className="ml-auto"
+                onClick={() =>
+                  void store().snooze(
+                    group.account,
+                    group.repository,
+                    pkg.id,
+                    label,
+                    pkg.snoozed,
+                    'restore',
+                    pkg.id
+                  )
+                }
+              >
+                Restore
+              </Button>
+            </p>
+          ) : null}
         </div>
       ) : null}
     </li>
+  )
+}
+
+/**
+ * Each vulnerable range the package's advisories state, with what they list as patched for it:
+ * never one version as fixing them all, as installed, or as compatible.
+ */
+function PatchRanges({ pkg }: { pkg: PackageGroup }): React.JSX.Element {
+  return (
+    <ul aria-label={`Fixes listed for ${pkg.package}`} className="type-description flex flex-col">
+      {patchRanges(pkg).map(({ range, rangeUnshown, alerts, patched, patchUnshown, unpatched }) => {
+        const listed = alerts - patchUnshown - unpatched
+        const parts = [
+          { count: listed, text: `first patched ${patched.join(', ')}` },
+          { count: patchUnshown, text: 'patch listed, not shown' },
+          { count: unpatched, text: 'no patch listed' }
+        ].filter((part) => part.count > 0)
+        return (
+          <li
+            key={range === null ? (rangeUnshown ? 'unshown' : 'none') : `range ${range}`}
+            className="break-words"
+          >
+            {range !== null
+              ? `Affected ${range}`
+              : rangeUnshown
+                ? 'Range not shown'
+                : 'Range not stated'}{' '}
+            ·{' '}
+            {parts
+              .map(({ count, text }) =>
+                parts.length > 1 ? `${text} for ${countedNoun(count, 'alert')}` : text
+              )
+              .join('; ')}
+            <span className="type-hint"> · {countedNoun(alerts, 'alert')}</span>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
@@ -458,100 +476,6 @@ function RepositoryRow({
   )
 }
 
-function DraftForm({ id, saved }: { id: string; saved: string | undefined }): React.JSX.Element {
-  const store = useDependabotStore.getState
-  const [title, setTitle] = useState(saved ?? NEUTRAL_TITLE)
-  return (
-    <form
-      className="flex flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (title.trim() === '') return
-        store().saveDraft(id, title.trim())
-        useDependabotStore.setState({
-          notice: 'Draft saved on this screen only, until you leave GitHub. Nothing was posted.'
-        })
-      }}
-    >
-      <DialogHeader>
-        <DialogTitle>Draft a task</DialogTitle>
-        <DialogDescription>
-          A title only, kept on this screen until you leave the GitHub view. Nothing is posted,
-          created or sent, and no alert details are filled in.
-        </DialogDescription>
-      </DialogHeader>
-      <label className="flex flex-col gap-1">
-        <span className="type-description">Task title</span>
-        <Input
-          value={title}
-          maxLength={120}
-          required
-          onChange={(event) => setTitle(event.target.value)}
-        />
-      </label>
-      <DialogFooter>
-        <Button type="button" variant="ghost" onClick={() => store().setDrafting(null)}>
-          Cancel
-        </Button>
-        <Button type="submit" disabled={title.trim() === ''}>
-          Save draft
-        </Button>
-      </DialogFooter>
-    </form>
-  )
-}
-
-/**
- * Where focus goes back to as a package's draft closes: its Draft button, else its row, else
- * another row or the section's toggle when the package is gone.
- */
-function draftOpener(section: HTMLElement | null, id: string | null): HTMLElement | undefined {
-  const all = (selector: string): HTMLElement[] => [
-    ...(section?.querySelectorAll<HTMLElement>(selector) ?? [])
-  ]
-  return (
-    all('[data-draft-for]').find((each) => each.dataset['draftFor'] === id) ??
-    all('[data-dependabot-focus]').find((each) => each.dataset['dependabotFocus'] === id) ??
-    all('[data-row-header]:not(:disabled), h2 > button:not(:disabled)')[0]
-  )
-}
-
-/** A task title drafted for a package: only a title, on this screen only, never sent anywhere. */
-function DraftDialog({
-  packages,
-  section
-}: {
-  packages: readonly PackageGroup[]
-  section: React.RefObject<HTMLElement | null>
-}): React.JSX.Element {
-  const drafting = useDependabotStore((state) => state.drafting)
-  const drafts = useDependabotStore((state) => state.drafts)
-  const store = useDependabotStore.getState
-  const open = drafting !== null && packages.some((each) => each.id === drafting)
-  // The package drafted, still known once the dialog has closed and the store forgot it.
-  const opened = useRef<string | null>(null)
-  useEffect(() => {
-    if (drafting !== null) opened.current = drafting
-  }, [drafting])
-  return (
-    <Dialog open={open} onOpenChange={(next) => (next ? undefined : store().setDrafting(null))}>
-      <DialogContent
-        onCloseAutoFocus={(event) => {
-          // It has no trigger of its own: without this, focus is left on the page's body.
-          const target = draftOpener(section.current, opened.current)
-          if (!target?.isConnected) return
-          event.preventDefault()
-          target.focus()
-        }}
-      >
-        {drafting === null ? null : (
-          <DraftForm key={drafting} id={drafting} saved={drafts[drafting]} />
-        )}
-      </DialogContent>
-    </Dialog>
-  )
-}
-
 /** Which repositories in scope were read, and what each read found. */
 function Coverage({
   sources,
@@ -647,15 +571,96 @@ function Coverage({
 }
 
 /**
- * Open Dependabot alerts of the tracked repositories, between Needs you and Waiting under
- * All, alone under Security: by repository, then ecosystem and package, most severe first. Nothing
- * here is briefed, posted or kept on disk.
+ * Under All, one line leading to Security while its alerts need a look: packages with open alerts,
+ * or repositories whose alerts aren't confirmed. Nothing of the alerts themselves is in the queue,
+ * its search or its counts. Never shown for a confirmed zero, and never as all clear.
  */
-export function DependabotSection({ only }: { only: boolean }): React.JSX.Element | null {
+export function SecurityLink(): React.JSX.Element | null {
   const attention = useGitHubAttentionStore((state) => state.view)
   const scope = useGitHubAttentionStore((state) => state.scope)
-  // Under All the queue's search finds alerts too; under Security only Security's own does.
-  const query = useGitHubAttentionStore((state) => (only ? state.securityQuery : state.query))
+  const now = useGitHubAttentionStore((state) => state.now)
+  const queueRefreshing = useGitHubAttentionStore((state) => state.refreshing)
+  const view = useDependabotStore((state) => state.view)
+  const refreshing = useDependabotStore((state) => state.refreshing)
+  const asking = useDependabotStore((state) => state.asking)
+  const error = useDependabotStore((state) => state.error)
+  const sources = useDependabotSources()
+  // gh missing or signed out: the queue's own notices say so.
+  if (
+    attention?.status !== 'ready' ||
+    view?.status === 'no-gh' ||
+    view?.status === 'signed-out' ||
+    view?.status === 'failed' ||
+    (error === null && sources.every((source) => source.syncedAt === null) && !refreshing)
+  )
+    return null
+  const workspace = attention.workspaceRepositories
+  const inScope = dependabotGroups(sources, scope, '', workspace, now)
+  const { phase, unanswered, listing } = dependabotPhase(
+    inScope,
+    attention.sources,
+    scope,
+    workspace,
+    queueRefreshing,
+    refreshing || asking
+  )
+  const tracked = phase === 'read' || phase === 'reading'
+  const gaps = tracked ? gapsOf(inScope, unanswered) : []
+  const packages = inScope.flatMap((each) => each.packages)
+  const top = packages
+    .map((each) => each.severity)
+    .toSorted((a, b) => DEPENDABOT_SEVERITIES.indexOf(a) - DEPENDABOT_SEVERITIES.indexOf(b))[0]
+  if (
+    error === null &&
+    (!tracked || (packages.length === 0 && gaps.length === 0 && listing === 'done'))
+  )
+    return null
+  const summary = [
+    error === null ? null : 'alerts couldn’t be read',
+    packages.length === 0 ? null : `${countedNoun(packages.length, 'package')} with open alerts`,
+    ...gaps.map(({ coverage, count }) => GAP_SHORT[coverage](count, phase === 'reading')),
+    !tracked || listing === 'done' ? null : LISTING[listing].short
+  ]
+    .filter((part) => part !== null)
+    .join(' · ')
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        useDependabotStore.setState({ collapsed: false, focus: 'section' })
+        useGitHubAttentionStore.getState().setSecurity()
+      }}
+      className="flex w-full min-w-0 items-center gap-3 rounded-component border border-separator px-3 py-2 text-left hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      <ShieldAlert
+        className={cn(
+          'size-4 shrink-0',
+          error !== null || gaps.length > 0
+            ? 'text-warning'
+            : top === undefined
+              ? 'text-muted-foreground'
+              : SEVERITY[top].tone
+        )}
+        strokeWidth={1.75}
+        aria-hidden
+      />
+      <span className="type-section-title">Security</span>
+      <span className="type-hint min-w-0 flex-1 truncate">{summary}</span>
+      <span className="type-hint hidden @lg:inline">Review</span>
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+    </button>
+  )
+}
+
+/**
+ * Open Dependabot alerts of the tracked repositories, under Security: by repository, then
+ * ecosystem and package, most severe first. Nothing here is briefed, posted or kept on disk.
+ */
+export function DependabotSection(): React.JSX.Element | null {
+  const attention = useGitHubAttentionStore((state) => state.view)
+  const scope = useGitHubAttentionStore((state) => state.scope)
+  // Security's own search, never the queue's.
+  const query = useGitHubAttentionStore((state) => state.securityQuery)
   const now = useGitHubAttentionStore((state) => state.now)
   const queueRefreshing = useGitHubAttentionStore((state) => state.refreshing)
   const view = useDependabotStore((state) => state.view)
@@ -750,15 +755,6 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
         : view?.status === 'failed'
           ? 'Dependabot alerts couldn’t be read: gh couldn’t say which account it is signed in to.'
           : null
-  // Nothing to say under All until something was read or failed: the queue's own notices say why.
-  if (
-    !only &&
-    unavailable === null &&
-    error === null &&
-    sources.every((source) => source.syncedAt === null) &&
-    !refreshing
-  )
-    return null
   const tracked = phase === 'read' || phase === 'reading'
   const empty =
     error !== null && view === null
@@ -780,8 +776,7 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
                     : checked > 0
                       ? `No open alerts in the ${repositoryCount(checked)} checked.`
                       : null,
-                gapNotes,
-                only || gapNotes === '' ? null : 'Security lists each repository.'
+                gapNotes
               ]
                 .filter((part) => part !== null && part !== '')
                 .join(' ') || 'Reading Dependabot alerts…'
@@ -819,6 +814,7 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
       <h2>
         <button
           type="button"
+          data-dependabot-focus="section"
           aria-expanded={open}
           disabled={searching}
           onClick={() => store().toggleCollapsed()}
@@ -834,18 +830,16 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
       </h2>
       {open ? (
         <>
-          {only ? (
-            <Coverage
-              sources={sources}
-              groups={inScope}
-              multipleHosts={multipleHosts}
-              reading={reading}
-              unanswered={unanswered}
-              listing={listing}
-              none={`${none.heading.charAt(0).toUpperCase()}${none.heading.slice(1)}`}
-              now={now}
-            />
-          ) : null}
+          <Coverage
+            sources={sources}
+            groups={inScope}
+            multipleHosts={multipleHosts}
+            reading={reading}
+            unanswered={unanswered}
+            listing={listing}
+            none={`${none.heading.charAt(0).toUpperCase()}${none.heading.slice(1)}`}
+            now={now}
+          />
           {error === null ? null : (
             <Notice tone="error">
               <p>{error}</p>
@@ -903,10 +897,7 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
             </ul>
           )}
           {listed.length > 0 && gapNotes !== '' ? (
-            <p className="type-hint px-3">
-              {gapNotes}
-              {only ? '' : ' Security lists each repository.'}
-            </p>
+            <p className="type-hint px-3">{gapNotes}</p>
           ) : null}
           {snoozedPackages.length > 0 ? (
             <div className="flex flex-col gap-1">
@@ -954,7 +945,6 @@ export function DependabotSection({ only }: { only: boolean }): React.JSX.Elemen
               ) : null}
             </div>
           ) : null}
-          <DraftDialog packages={groups.flatMap((each) => each.packages)} section={list} />
         </>
       ) : null}
     </section>

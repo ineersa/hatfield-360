@@ -5,6 +5,9 @@ export const DEPENDABOT_SEVERITIES = ['critical', 'high', 'moderate', 'low'] as 
 
 export type DependabotSeverity = (typeof DEPENDABOT_SEVERITIES)[number]
 
+/** A field of an alert that GitHub can state in a form this app doesn't show. */
+export type DependabotUnshownField = 'manifest' | 'vulnerableRange' | 'firstPatched'
+
 /** One open Dependabot alert, as far as GitHub confirmed it: a field it left out is null. */
 export type DependabotAlert = {
   /** The alert's number in its repository. */
@@ -26,6 +29,11 @@ export type DependabotAlert = {
   vulnerableRange: string | null
   /** The first version the advisory lists as patched; null when it lists none. */
   firstPatched: string | null
+  /**
+   * Fields GitHub stated in a form this app doesn't show: null here, but never "not stated", so a
+   * patch it listed is never taken for none.
+   */
+  unshown: DependabotUnshownField[]
   createdAt: string
   /** The alert's page on the account's host, built by the app. */
   url: string
