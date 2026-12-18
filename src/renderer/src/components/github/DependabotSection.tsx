@@ -21,6 +21,7 @@ import {
   coverageTally,
   dependabotPhase,
   liveUndo,
+  manifestText,
   statedText,
   visibleDependabot,
   dependabotGroups,
@@ -220,7 +221,7 @@ function PackageRow({
     'Direct and transitive',
     'Directness not stated'
   )
-  const manifest = statedText(pkg, (each) => each.manifest, String, 'Several manifests', null)
+  const manifest = manifestText(pkg)
   const scope = statedText(
     pkg,
     (each) => each.scope,
@@ -585,13 +586,14 @@ export function SecurityLink(): React.JSX.Element | null {
   const asking = useDependabotStore((state) => state.asking)
   const error = useDependabotStore((state) => state.error)
   const sources = useDependabotSources()
+  // gh couldn't say who is signed in for the alerts: said here, as the queue may not say it.
+  const failed = error !== null || view?.status === 'failed'
   // gh missing or signed out: the queue's own notices say so.
   if (
     attention?.status !== 'ready' ||
     view?.status === 'no-gh' ||
     view?.status === 'signed-out' ||
-    view?.status === 'failed' ||
-    (error === null && sources.every((source) => source.syncedAt === null) && !refreshing)
+    (!failed && sources.every((source) => source.syncedAt === null) && !refreshing)
   )
     return null
   const workspace = attention.workspaceRepositories
@@ -610,13 +612,10 @@ export function SecurityLink(): React.JSX.Element | null {
   const top = packages
     .map((each) => each.severity)
     .toSorted((a, b) => DEPENDABOT_SEVERITIES.indexOf(a) - DEPENDABOT_SEVERITIES.indexOf(b))[0]
-  if (
-    error === null &&
-    (!tracked || (packages.length === 0 && gaps.length === 0 && listing === 'done'))
-  )
+  if (!failed && (!tracked || (packages.length === 0 && gaps.length === 0 && listing === 'done')))
     return null
   const summary = [
-    error === null ? null : 'alerts couldn’t be read',
+    failed ? 'alerts couldn’t be read' : null,
     packages.length === 0 ? null : `${countedNoun(packages.length, 'package')} with open alerts`,
     ...gaps.map(({ coverage, count }) => GAP_SHORT[coverage](count, phase === 'reading')),
     !tracked || listing === 'done' ? null : LISTING[listing].short
@@ -635,7 +634,7 @@ export function SecurityLink(): React.JSX.Element | null {
       <ShieldAlert
         className={cn(
           'size-4 shrink-0',
-          error !== null || gaps.length > 0
+          failed || gaps.length > 0
             ? 'text-warning'
             : top === undefined
               ? 'text-muted-foreground'

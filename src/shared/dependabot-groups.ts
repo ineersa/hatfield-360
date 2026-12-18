@@ -266,6 +266,20 @@ export function statedText<T>(
 }
 
 /**
+ * What the package's alerts shown say of their manifest: one GitHub stated in a form not shown says
+ * so, never taken for one it left out.
+ */
+export const manifestText = (group: PackageGroup): string | null =>
+  statedText(
+    group,
+    // A manifest shown is never empty: this can't be one.
+    (each) => each.manifest ?? (each.unshown.includes('manifest') ? '' : null),
+    (value) => (value === '' ? 'Manifest not shown' : value),
+    'Several manifests',
+    null
+  )
+
+/**
  * Whether the repositories say, for certain, that nothing is open: every one read completely and
  * cleanly with GitHub counting no open alert. Snoozed, partial, failed or unread ones never do.
  */

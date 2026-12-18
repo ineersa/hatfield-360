@@ -19,6 +19,7 @@ import {
   patchesListed,
   patchRanges,
   severityCounts,
+  manifestText,
   statedText,
   stillAsked,
   trackedKeys,
@@ -97,6 +98,14 @@ function words(alerts: DependabotAlert[]): string | null {
     'mixed',
     'not stated'
   )
+}
+
+/** What a package's alerts say of their manifest, as the screen words it. */
+function manifest(alerts: DependabotAlert[]): string | null {
+  const pkg = dependabotGroups([source([{ repository: 'ada/tool', alerts }])], ALL, '', [], NOW)[0]
+    ?.packages[0]
+  if (pkg === undefined) throw new Error('no package')
+  return manifestText(pkg)
 }
 
 /** `ada/tool` read with `coverage`, its alerts and snoozes. */
@@ -347,6 +356,15 @@ describe('a package’s alerts', () => {
       words([alert(1, { relationship: 'direct' }), alert(2, { relationship: 'transitive' })])
     ).toBe('mixed')
     expect(words([alert(1, { relationship: null })])).toBe('not stated')
+  })
+
+  it('name a manifest stated in a form not shown as such, never as one GitHub left out', () => {
+    const unshown = { ...alert(2), manifest: null, unshown: ['manifest' as const] }
+    const left = { ...alert(3), manifest: null }
+    expect(manifest([unshown])).toBe('Manifest not shown')
+    expect(manifest([alert(1), unshown])).toBe('Several manifests')
+    expect(manifest([unshown, left])).toBe('Manifest not shown (not stated for all)')
+    expect(manifest([alert(1), left])).toBe('pnpm-lock.yaml (not stated for all)')
   })
 })
 
