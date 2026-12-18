@@ -6,7 +6,9 @@ import {
   forgetPageListing,
   moreActionsRuns,
   openActionsRuns,
-  readActionsJobs
+  readActionsJobs,
+  releaseActionsRuns,
+  reserveActionsRuns
 } from '../github/actions-store'
 import { onFeatureOff, whileFeatureOn } from '../settings/feature-switch'
 import { handleTrusted } from './trusted-ipc'
@@ -35,9 +37,16 @@ function ownerOf(sender: WebContents): number {
 
 export function registerRepositoryActionsIpc(): void {
   onFeatureOff('github', forgetActionsListings)
-  handleTrusted(REPOSITORY_ACTIONS_CHANNELS.open, ({ sender }, target) =>
-    fixedFailure(() => openActionsRuns(ownerOf(sender), target))
-  )
+  handleTrusted(REPOSITORY_ACTIONS_CHANNELS.open, ({ sender }, target, request) => {
+    // Reserved as it arrives, before Settings are read: the page's close or next open meanwhile
+    // ends it before it begins.
+    const listing = reserveActionsRuns(ownerOf(sender), target, request)
+    if (listing === null) return Promise.reject(new Error(FAILED))
+    return fixedFailure(() => openActionsRuns(listing)).catch((error: unknown) => {
+      releaseActionsRuns(listing)
+      throw error
+    })
+  })
   handleTrusted(REPOSITORY_ACTIONS_CHANNELS.more, ({ sender }, listing) =>
     fixedFailure(() => moreActionsRuns(ownerOf(sender), listing))
   )

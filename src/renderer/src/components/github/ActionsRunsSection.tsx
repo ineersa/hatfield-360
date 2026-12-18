@@ -282,7 +282,15 @@ export function ActionsRunsSection({
   const owner = actionsOwner(row.account, row.repository)
   // Only this account and repository's listing shows: never another's, even for a moment.
   const view = useRepositoryActionsStore((state) => (state.owner === owner ? state.view : null))
-  const loadingMore = useRepositoryActionsStore((state) => state.loadingMore)
+  const loadingMore = useRepositoryActionsStore(
+    (state) => state.owner === owner && state.loadingMore
+  )
+  const moreBusy = useRepositoryActionsStore((state) => state.owner === owner && state.moreBusy)
+  // Main reads one thing of a listing at a time: older runs wait for any jobs being read.
+  const jobsReading = useRepositoryActionsStore(
+    (state) =>
+      state.owner === owner && Object.values(state.jobs).some((jobs) => jobs.status === 'reading')
+  )
   const filter = useRepositoryActionsStore((state) =>
     state.owner === owner ? state.filter : 'all'
   )
@@ -384,6 +392,11 @@ export function ActionsRunsSection({
               GitHub listed no workflow runs. Actions may be unused, turned off, or its runs
               deleted: this doesn’t say which.
             </p>
+          ) : view.runs.length === 0 ? (
+            <p className="type-description text-warning">
+              GitHub counts {plural(view.total, 'run')}, but none read could be shown (see the notes
+              above): this listing is incomplete.
+            </p>
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-2">
@@ -447,12 +460,18 @@ export function ActionsRunsSection({
               )}
             </>
           )}
+          {moreBusy ? (
+            <p className="type-description">
+              Older runs weren’t read: another read of this repository was under way. Read them
+              again once it ends.
+            </p>
+          ) : null}
           {view.more ? (
             <Button
               size="sm"
               variant="outline"
               className="self-start"
-              disabled={loadingMore}
+              disabled={loadingMore || jobsReading}
               onClick={() => void store().more()}
             >
               {loadingMore ? <Spinner className="size-3.5" aria-hidden /> : null}

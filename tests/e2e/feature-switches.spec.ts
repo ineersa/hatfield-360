@@ -100,13 +100,18 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
           'desktop.readRepositoryHealth()',
           "desktop.readAuthoredIssues({ account: { host: 'github.com', login: 'ada' }, state: 'open', more: null })",
           "desktop.changeVisibility({ account: { host: 'github.com', login: 'ada' }, change: 'restore', id: 'PR_kwDOAAbc' })",
-          "desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '', basis: '' })"
+          "desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '', basis: '' })",
+          "desktop.openActionsRuns({ account: { host: 'github.com', login: 'ada' }, repository: 'ada/tool' }, 1)",
+          'desktop.moreActionsRuns(1)',
+          'desktop.readActionsJobs(1, 30433642, 1)'
         ]) {
           const answer = await outcome(page, call)
           expect(answer).toContain(githubOff)
           expect(answer).toContain('GitHub is turned off in Settings.')
         }
         expect(await outcome(page, 'desktop.cancelAttentionBrief()')).toBe('resolved null')
+        // Closing a listing only forgets: it stays open with GitHub off.
+        expect(await outcome(page, 'desktop.closeActionsRuns(1)')).toBe('resolved null')
         // Tasks still reads its own board with GitHub off.
         expect(
           await outcome(page, "desktop.readTaskBoard({ done: false, reread: 'none' })")

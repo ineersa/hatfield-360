@@ -41,6 +41,8 @@ type RepositoryActionsState = {
   owner: string | null
   view: ActionsView | null
   loadingMore: boolean
+  /** Read older runs found another read of the listing under way, and read nothing. */
+  moreBusy: boolean
   /** Jobs read by run id, of the attempt listed. */
   jobs: Record<number, JobsView>
   expanded: number | null
@@ -59,6 +61,8 @@ type RepositoryActionsState = {
 
 /** Each listing this page starts; an answer for an earlier one is dropped. */
 let opened = 0
+/** The page's number for the listing it holds now (sent with its open), or 0 for none. */
+let held = 0
 
 /** The account and repository a listing is for: what shows is only ever this owner's. */
 export const actionsOwner = (account: GitHubAccount, repository: string): string =>
@@ -68,6 +72,7 @@ const CLEARED = {
   owner: null,
   view: null,
   loadingMore: false,
+  moreBusy: false,
   jobs: {},
   expanded: null,
   filter: 'all',
@@ -75,9 +80,12 @@ const CLEARED = {
   ref: null
 } as const
 
-/** Tells main the listing is done with; it keeps nothing of one a newer listing replaced. */
-const forget = (listing: number): void =>
-  void window.desktop.closeActionsRuns(listing).catch(() => undefined)
+/**
+ * Tells main the listing the page's `request` started is done with, begun or not; main leaves a
+ * newer one alone.
+ */
+const forget = (request: number): void =>
+  void window.desktop.closeActionsRuns(request).catch(() => undefined)
 
 /** The runs listed, a run listed again (at a newer attempt) in place of its earlier one. */
 function merged(runs: readonly ActionsRun[], page: readonly ActionsRun[]): ActionsRun[] {
@@ -95,11 +103,12 @@ export const useRepositoryActionsStore = create<RepositoryActionsState>((set, ge
 
   const applyPage = (id: number, answer: ActionsListing): void => {
     if (id !== opened) {
-      // Late: main still holds what it listed for this page, unless a newer listing replaced it.
-      if (answer.status === 'ready') forget(answer.listing)
+      // Late: main may still hold this listing, unless a newer one replaced it.
+      forget(id)
       return
     }
-    if (answer.status === 'busy') return
+    // Another read of the listing was under way (jobs): nothing was read, and the page says so.
+    if (answer.status === 'busy') return set({ loadingMore: false, moreBusy: true })
     if (answer.status !== 'ready') return ended(answer)
     const { view, jobs, expanded, workflow, ref } = get()
     const before = view?.status === 'ready' && view.listing === answer.listing ? view.runs : []
@@ -133,9 +142,9 @@ export const useRepositoryActionsStore = create<RepositoryActionsState>((set, ge
   return {
     ...CLEARED,
     open: async (account, repository) => {
-      const { view } = get()
-      if (view?.status === 'ready') forget(view.listing)
+      if (held !== 0) forget(held)
       const id = ++opened
+      held = id
       const owner = actionsOwner(account, repository)
       // Filters stay for the same account and repository's Refresh; anything else starts afresh.
       set({
@@ -144,10 +153,11 @@ export const useRepositoryActionsStore = create<RepositoryActionsState>((set, ge
         view: { status: 'reading' },
         jobs: {},
         expanded: null,
-        loadingMore: false
+        loadingMore: false,
+        moreBusy: false
       })
       try {
-        applyPage(id, await window.desktop.openActionsRuns({ account, repository }))
+        applyPage(id, await window.desktop.openActionsRuns({ account, repository }, id))
       } catch {
         if (id === opened) ended({ status: 'error' })
       }
@@ -156,7 +166,7 @@ export const useRepositoryActionsStore = create<RepositoryActionsState>((set, ge
       const { view, loadingMore } = get()
       if (view?.status !== 'ready' || !view.more || loadingMore) return
       const id = opened
-      set({ loadingMore: true })
+      set({ loadingMore: true, moreBusy: false })
       try {
         applyPage(id, await window.desktop.moreActionsRuns(view.listing))
       } catch {
@@ -184,9 +194,10 @@ export const useRepositoryActionsStore = create<RepositoryActionsState>((set, ge
       }
     },
     close: () => {
-      const { view } = get()
+      // Main stops the listing even while its first page is read: it asks GitHub nothing more.
+      if (held !== 0) forget(held)
+      held = 0
       opened++
-      if (view?.status === 'ready') forget(view.listing)
       set(CLEARED)
     },
     setFilter: (change) => set(change)

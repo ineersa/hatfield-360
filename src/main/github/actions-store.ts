@@ -19,13 +19,17 @@ import { onTrackingChanged } from './repository-tracking'
  * A page's listing of one repository's recent runs, in memory only: which runs and attempts it
  * listed, never what they say. One per page (renderer), the latest replacing any earlier one.
  */
-type Listing = {
+export type Listing = {
   id: number
   owner: number
-  /** The GitHub feature run it began in: none outlives GitHub being turned off. */
-  run: string
+  /** The page's own number for the request that started it: what the page closes it by. */
+  request: number
+  /** The GitHub feature run it began in, once it begins: none outlives GitHub being turned off. */
+  run: string | null
   /** The account and repository asked for, as the renderer named them. */
   asked: { account: GitHubAccount; repository: string }
+  /** The account's tracking revision as the request arrived. */
+  ticket: number
   target: RepositoryTarget | null
   identity: RepositoryIdentity | null
   pages: number
@@ -142,21 +146,30 @@ async function readPage(listing: Listing, target: RepositoryTarget): Promise<Act
   }
 }
 
+/** The page's numbers for its requests: positive, and small enough to stay exact. */
+const pageRequest = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+
 /**
- * Starts the page's listing of the repository's runs and reads the first page. Main decides
- * whether the repository is read; the listing replaces any earlier one of the page at once.
+ * Reserves the page's listing for an open as the request arrives, before anything waits (Settings
+ * read included): it replaces any earlier one of the page at once, takes the account's tracking
+ * ticket, and the page's close by `request` ends it even before it begins. Null for a request that
+ * isn't one. Nothing is read or started.
  */
-export async function openActionsRuns(owner: number, request: unknown): Promise<ActionsListing> {
-  const asked = targetRequest(request)
-  if (asked === null) throw new Error('Invalid repository.')
-  // Taken before anything waits (an async function runs to its first await at once): an
-  // earlier listing's answers are already late, and a tracking change from now on ends this one.
-  const ticket = readTicket(asked.account)
+export function reserveActionsRuns(
+  owner: number,
+  target: unknown,
+  request: unknown
+): Listing | null {
+  const asked = targetRequest(target)
+  if (asked === null || !pageRequest(request)) return null
   const listing: Listing = {
     id: ++issued,
     owner,
-    run: featureRun(),
+    request,
+    run: null,
     asked,
+    ticket: readTicket(asked.account),
     target: null,
     identity: null,
     pages: 0,
@@ -167,6 +180,22 @@ export async function openActionsRuns(owner: number, request: unknown): Promise<
     busy: false
   }
   listings.set(owner, listing)
+  return listing
+}
+
+/** Forgets a reserved listing that never began (GitHub off, say), unless a newer one replaced it. */
+export function releaseActionsRuns(listing: Listing): void {
+  drop(listing)
+}
+
+/**
+ * Begins the reserved listing and reads its first page, for GitHub's run now: nothing when the page
+ * closed it or a newer one replaced it meanwhile. Main decides whether the repository is read.
+ */
+export async function openActionsRuns(listing: Listing): Promise<ActionsListing> {
+  if (listings.get(listing.owner) !== listing || listing.run !== null) return CHANGED
+  listing.run = featureRun()
+  const { asked, ticket } = listing
   return step(listing, async (): Promise<ActionsListing> => {
     const target = await repositoryTarget(asked.account, asked.repository, ticket)
     featureBoundary()
@@ -244,8 +273,9 @@ export async function readActionsJobs(
   })
 }
 
-/** Forgets the listing, unless the page has a newer one. */
+/** Forgets the listing the page's `request` started, begun or not, unless a newer one replaced it. */
 export function closeActionsRuns(owner: number, request: unknown): void {
   const listing = listings.get(owner)
-  if (listing !== undefined && listing.id === request) listings.delete(owner)
+  if (listing !== undefined && pageRequest(request) && listing.request === request)
+    listings.delete(owner)
 }

@@ -170,11 +170,12 @@ const desktopApi: DesktopApi = {
   listPullRequests: (root) => ipcRenderer.invoke(REVIEW_CHANNELS.pullRequests, root),
   readRepositoryHealth: () => ipcRenderer.invoke(REPOSITORY_HEALTH_CHANNELS.read),
   refreshRepositoryHealth: () => ipcRenderer.invoke(REPOSITORY_HEALTH_CHANNELS.refresh),
-  openActionsRuns: (target) => ipcRenderer.invoke(REPOSITORY_ACTIONS_CHANNELS.open, target),
+  openActionsRuns: (target, request) =>
+    ipcRenderer.invoke(REPOSITORY_ACTIONS_CHANNELS.open, target, request),
   moreActionsRuns: (listing) => ipcRenderer.invoke(REPOSITORY_ACTIONS_CHANNELS.more, listing),
   readActionsJobs: (listing, run, attempt) =>
     ipcRenderer.invoke(REPOSITORY_ACTIONS_CHANNELS.jobs, listing, run, attempt),
-  closeActionsRuns: (listing) => ipcRenderer.invoke(REPOSITORY_ACTIONS_CHANNELS.close, listing),
+  closeActionsRuns: (request) => ipcRenderer.invoke(REPOSITORY_ACTIONS_CHANNELS.close, request),
   readDependabot: () => ipcRenderer.invoke(DEPENDABOT_CHANNELS.read),
   refreshDependabot: () => ipcRenderer.invoke(DEPENDABOT_CHANNELS.refresh),
   snoozeDependabot: (request) => ipcRenderer.invoke(DEPENDABOT_CHANNELS.snooze, request),

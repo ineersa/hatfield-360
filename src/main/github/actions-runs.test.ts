@@ -101,12 +101,37 @@ describe('runsPage', () => {
         run({ created_at: '10 Dec 2026' }),
         run({ run_attempt: 0 }),
         run({ created_at: '2026-02-30T00:00:00Z' }),
+        run({ status: 'queued', conclusion: 'success' }),
         run({ conclusion: 'action_required' })
       ]),
       'github.com',
       IDENTITY
     )
-    expect(answer).toMatchObject({ malformed: 5, runs: [{ state: 'action-required' }] })
+    expect(answer).toMatchObject({ malformed: 6, runs: [{ state: 'action-required' }] })
+  })
+
+  it('keeps branch and tag names as given and leaves out a ref that is no ref', () => {
+    const marker = 'FICTIONAL_MARKER_X'
+    const answer = runsPage(
+      page([
+        run({ id: 1, head_branch: 'release/v1.2' }),
+        run({ id: 2, head_branch: 'v1.2.0' }),
+        run({ id: 3, head_branch: `https://example.invalid/path?expires=1234&hmac=${marker}` }),
+        run({ id: 4, head_branch: `https://example.invalid/download?X-Auth=${marker}` }),
+        run({ id: 5, head_branch: `feature ${marker}` }),
+        run({ id: 6, head_branch: `a:${marker}` })
+      ]),
+      'github.com',
+      IDENTITY
+    )
+    expect(answer).toMatchObject({
+      malformed: 4,
+      runs: [
+        { id: 1, ref: 'release/v1.2' },
+        { id: 2, ref: 'v1.2.0' }
+      ]
+    })
+    expect(JSON.stringify(answer)).not.toContain(marker)
   })
 
   it('leaves out a run whose event or ref is shaped like a credential, never rewriting it', () => {
@@ -160,6 +185,13 @@ const read = (runs: Record<string, unknown>[], total: number) => {
   return answer
 }
 
+/** A full page of 20 runs from id `from`, of 21 GitHub counts. */
+const pageOf = (from: number) =>
+  read(
+    Array.from({ length: 20 }, (_, index) => run({ id: from + index })),
+    21
+  )
+
 describe('pageListed', () => {
   it('reads on after a full page that sent one run twice', () => {
     const paging = fresh()
@@ -178,6 +210,16 @@ describe('pageListed', () => {
     expect(runs).toHaveLength(19)
     expect(paging.more).toBe(true)
     expect(paging.listed.get(1)).toBe(2)
+    expect([...paging.gaps]).toEqual(['drift'])
+  })
+
+  it('tells two full pages that GitHub counts as 21 runs apart as drift, not as complete', () => {
+    const paging = fresh()
+    pageListed(paging, pageOf(1), 1)
+    expect(paging.gaps.size).toBe(0)
+    expect(paging.more).toBe(true)
+    expect(pageListed(paging, pageOf(101), 2)).toHaveLength(20)
+    expect(paging.more).toBe(false)
     expect([...paging.gaps]).toEqual(['drift'])
   })
 
@@ -233,6 +275,28 @@ describe('jobsPage', () => {
     expect(
       jobsPage(JSON.stringify({ total_count: 1, jobs: [job(), job({ id: 2 })] }), 30433642, 2)
     ).toBeNull()
+  })
+
+  it('counts jobs without a real id as malformed and keeps the rest', () => {
+    expect(
+      jobsPage(
+        JSON.stringify({
+          total_count: 4,
+          jobs: [
+            job({ id: null }),
+            job({ id: 0 }),
+            job({ id: 7, status: 'queued', conclusion: 'success' }),
+            job()
+          ]
+        }),
+        30433642,
+        2
+      )
+    ).toEqual({
+      total: 4,
+      malformed: 3,
+      jobs: [{ id: 399444496, name: 'Test · Linux', state: 'failed' }]
+    })
   })
 
   it('takes nothing of an answer with a job of another attempt', () => {

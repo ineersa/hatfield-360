@@ -47,11 +47,14 @@ const CONCLUDED: Readonly<Record<string, ActionsState>> = {
   stale: 'stale'
 }
 
-/** A run's or job's state; null for a status or conclusion this app doesn't know. */
+/**
+ * A run's or job's state, only from a pair GitHub documents: a pending status without a
+ * conclusion, or `completed` with a known one. Null for anything else.
+ */
 function actionsState(status: unknown, conclusion: unknown): ActionsState | null {
   if (typeof status !== 'string') return null
   if (status !== 'completed')
-    return Object.hasOwn(PENDING, status) ? (PENDING[status] ?? null) : null
+    return Object.hasOwn(PENDING, status) && conclusion === null ? (PENDING[status] ?? null) : null
   return typeof conclusion === 'string' && Object.hasOwn(CONCLUDED, conclusion)
     ? (CONCLUDED[conclusion] ?? null)
     : null
@@ -72,6 +75,19 @@ const plainName = (value: unknown, limit: number): value is string =>
   value.length > 0 &&
   value.length <= limit &&
   credentialFreeText(value) === value
+
+/**
+ * A branch or tag name fit to show as given: letters, digits and the punctuation refs use, so no
+ * whitespace, control characters, `~^:?*[\\` or `@{`; no `..`; nothing a link or credential could
+ * hide in. A ref that isn't one is no ref: the run is left out, never shown with its ref rewritten.
+ */
+const usableRef = (value: unknown): value is string =>
+  plainName(value, REF_LIMIT) &&
+  /^[\p{L}\p{N}._/+@#%&=,!'()-]+$/u.test(value) &&
+  !value.includes('..') &&
+  !value.startsWith('/') &&
+  !value.endsWith('/') &&
+  redactedText(value) === value
 
 const NAME_LIMIT = 120
 const TITLE_LIMIT = 200
@@ -106,7 +122,7 @@ function runOf(value: unknown, host: string, identity: RepositoryIdentity): Acti
     typeof event !== 'string' ||
     !EVENT.test(event) ||
     !plainName(event, 40) ||
-    (ref !== null && !plainName(ref, REF_LIMIT)) ||
+    (ref !== null && !usableRef(ref)) ||
     typeof sha !== 'string' ||
     !SHA.test(sha) ||
     state === null ||
@@ -226,6 +242,9 @@ export function pageListed(paging: Paging, answer: RunsPage, page: number): Acti
   // A short page where GitHub counts more: the count moved while it read.
   if (entries < ACTIONS_RUNS_PAGE && (page - 1) * ACTIONS_RUNS_PAGE + entries < answer.total)
     paging.gaps.add('drift')
+  // More entries by this page than GitHub counts, or more runs listed: the window moved under it.
+  if ((page - 1) * ACTIONS_RUNS_PAGE + entries > answer.total || paging.listed.size > answer.total)
+    paging.gaps.add('drift')
   return runs
 }
 
@@ -250,16 +269,21 @@ export function jobsPage(json: string, run: number, attempt: number): JobsPage |
   )
     return null
   const jobs: ActionsJob[] = []
-  const ids = new Set<unknown>()
+  const ids = new Set<number>()
   let malformed = 0
   for (const entry of entries) {
     if (!isPlainObject(entry) || entry['run_id'] !== run || entry['run_attempt'] !== attempt)
       return null
     const { id, name, status, conclusion } = entry
+    // Only a real id can be listed twice: one missing or not positive is just a malformed job.
+    if (!positive(id)) {
+      malformed++
+      continue
+    }
     if (ids.has(id)) return null
     ids.add(id)
     const state = actionsState(status, conclusion)
-    if (!positive(id) || typeof name !== 'string' || state === null) malformed++
+    if (typeof name !== 'string' || state === null) malformed++
     else jobs.push({ id, name: shown(name, NAME_LIMIT), state })
   }
   return { total, jobs, malformed }

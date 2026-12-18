@@ -137,12 +137,16 @@ export const REPOSITORY_ACTIONS_CHANNELS = {
 } as const
 
 export type RepositoryActionsApi = {
-  /** Starts a listing of the repository's recent runs, replacing this page's earlier one, and reads its first page. */
-  openActionsRuns: (target: ActionsTarget) => Promise<ActionsListing>
+  /**
+   * Starts a listing of the repository's recent runs, replacing this page's earlier one, and reads
+   * its first page. `request` is the page's own number for it (positive, increasing), by which it
+   * closes the listing before main has answered.
+   */
+  openActionsRuns: (target: ActionsTarget, request: number) => Promise<ActionsListing>
   /** Reads the listing's next page; nothing for one that isn't the latest. */
   moreActionsRuns: (listing: number) => Promise<ActionsListing>
   /** Reads the jobs of a run at the attempt the listing shows. */
   readActionsJobs: (listing: number, run: number, attempt: number) => Promise<ActionsJobs>
-  /** Forgets the listing, unless a newer one replaced it. */
-  closeActionsRuns: (listing: number) => Promise<void>
+  /** Forgets the listing the page's `request` started, begun or not, unless a newer one replaced it. */
+  closeActionsRuns: (request: number) => Promise<void>
 }
