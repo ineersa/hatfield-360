@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, ExternalLink, RefreshCw } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import { NotificationMarkdown } from '@/components/notifications/NotificationMarkdown'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -14,6 +14,7 @@ import {
 } from '@/state/release-history-store'
 import { Notice } from './Notice'
 import { openLink } from './RepositoryActions'
+import { keyKeptByControl } from './row-list-keys'
 import {
   type PublishedRelease,
   RELEASE_NOTES_LIMIT,
@@ -107,24 +108,13 @@ function ReleaseRow({
   const expanded = useReleaseHistoryStore((state) => state.expanded === release.id)
   const notes = useReleaseHistoryStore((state) => state.notes[release.id])
   const toggle = useReleaseHistoryStore((state) => state.toggle)
-  const button = useRef<HTMLButtonElement>(null)
   const panel = `release-${release.id}`
   const { url } = release
   return (
-    <li
-      className="flex flex-col"
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape' || !expanded) return
-        // Escape folds the release first; the page's Back comes next.
-        event.preventDefault()
-        event.stopPropagation()
-        void toggle(release)
-        button.current?.focus()
-      }}
-    >
+    <li className="flex flex-col">
       <button
-        ref={button}
         type="button"
+        data-release={release.id}
         aria-expanded={expanded}
         aria-controls={expanded ? panel : undefined}
         onClick={() => void toggle(release)}
@@ -224,7 +214,23 @@ export function ReleaseHistorySection({
   const more = history !== null && history.end === null
 
   return (
-    <section aria-label="Release history" className="flex flex-col gap-2">
+    <section
+      aria-label="Release history"
+      className="flex flex-col gap-2"
+      onKeyDown={(event) => {
+        const { expanded, view: listed } = store()
+        if (event.key !== 'Escape' || keyKeptByControl(event) || expanded === null) return
+        // Escape folds the open release first, from anywhere in the part; the page's Back is next.
+        const open = (listed?.status === 'ready' ? listed.history.releases : []).find(
+          (each) => each.id === expanded
+        )
+        if (open === undefined) return
+        event.preventDefault()
+        event.stopPropagation()
+        void store().toggle(open)
+        event.currentTarget.querySelector<HTMLElement>(`[data-release="${open.id}"]`)?.focus()
+      }}
+    >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h3 className="type-group-label min-w-0 flex-1">Release history</h3>
         <Button

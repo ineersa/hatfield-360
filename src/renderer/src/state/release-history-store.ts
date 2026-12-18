@@ -140,9 +140,11 @@ export const useReleaseHistoryStore = create<ReleaseHistoryState>((set, get) => 
       set({ notes: { ...get().notes, [release.id]: { status: 'reading' } } })
       try {
         const answer = await window.desktop.readReleaseNotes(view.listing, release.id)
-        // Late: another listing, or its notes forgotten meanwhile (prereleases hidden, a close).
-        if (id !== opened || get().notes[release.id]?.status !== 'reading') return
+        if (id !== opened) return
+        // Main ended the listing: nothing of it stays, whatever was asked for since.
         if (answer.status === 'refused' || answer.status === 'problem') return ended(answer)
+        // Its notes forgotten meanwhile (prereleases hidden): a late answer doesn't bring them back.
+        if (get().notes[release.id]?.status !== 'reading') return
         set({ notes: { ...get().notes, [release.id]: answer } })
       } catch {
         if (id === opened) ended({ status: 'error' })
