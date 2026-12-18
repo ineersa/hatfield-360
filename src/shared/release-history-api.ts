@@ -21,6 +21,8 @@ export type ReleaseHistory = {
   end: 'all-read' | 'page-limit' | 'stalled' | null
   /** Published releases left out because GitHub described them in a form this app doesn't show. */
   unreadable: number
+  /** A release came again on a later page: GitHub's list moved between pages, some may be missing. */
+  repeated: boolean
 }
 
 /** Releases read a page. GitHub orders them by when they were created, not published. */
@@ -68,8 +70,6 @@ export type ReleasesListing =
       status: 'ready'
       /** The listing this answer belongs to; a newer one replaces it. */
       listing: number
-      /** `owner/repo` as GitHub names it. */
-      repository: string
       history: ReleaseHistory
       readAt: string
     }

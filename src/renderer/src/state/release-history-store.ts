@@ -19,7 +19,6 @@ export type ReleasesView =
   | {
       status: 'ready'
       listing: number
-      repository: string
       history: ReleaseHistory
       readAt: string
     }

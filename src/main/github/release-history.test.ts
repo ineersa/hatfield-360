@@ -3,8 +3,10 @@ import type { PublishedRelease } from '../../shared/release-history-api'
 import {
   listingAfter,
   NOTES_QUERY,
+  type ReleaseListing,
   releaseNotes,
   RELEASES_QUERY,
+  type ReleasesPage,
   releasesPage
 } from './release-history'
 
@@ -68,6 +70,22 @@ const page = (options: Parameters<typeof answer>[0]) => {
   return read
 }
 
+/** The listing after one more page, which must still hold. */
+const after = (listing: ReleaseListing | null, read: ReleasesPage): ReleaseListing => {
+  const next = listingAfter(listing, read)
+  if (next === 'changed') throw new Error('changed')
+  return next
+}
+
+/** Not a secret: stands where a signing value would be. */
+const MARKER = 'FICTIONAL_MARKER_X'
+/** Signed links whose paths and hosts end the old link match early, or that have no scheme. */
+const SIGNED_LINKS = [
+  `[file](https://example.invalid/Build_(Linux).zip?expires=123&hmac=${MARKER})`,
+  `[file](https://[::1]/path?expires=123&hmac=${MARKER})`,
+  `[file](//example.invalid/path?expires=123&hmac=${MARKER})`
+]
+
 describe('release queries', () => {
   it('list releases without their notes, assets or authors, and read notes as written only by tag', () => {
     expect(RELEASES_QUERY).not.toMatch(/description|asset|author/i)
@@ -110,6 +128,7 @@ describe('releasesPage', () => {
         }
       ],
       unreadable: 0,
+      withheld: [],
       next: { kind: 'cursor', cursor: 'Y3Vyc29yOjI=' }
     })
   })
@@ -129,6 +148,13 @@ describe('releasesPage', () => {
     expect(read.next).toEqual({ kind: 'end' })
   })
 
+  it('takes the query out of signed links in release names', () => {
+    for (const link of SIGNED_LINKS)
+      expect(page({ nodes: [node('v1.0.0', { name: link })] }).releases[0]?.name).not.toContain(
+        MARKER
+      )
+  })
+
   it('redacts credentials in release names', () => {
     const [release] = page({
       nodes: [node('v1.0.0', { name: 'Rotate GH_TOKEN=abc123secret' })]
@@ -140,7 +166,7 @@ describe('releasesPage', () => {
     const refused = page({ nodes: [node('v1.0.0')], next: 'GH_TOKEN=FICTIONAL_MARKER_123' })
     expect(refused.releases.map((each) => each.tag)).toEqual(['v1.0.0'])
     expect(refused.next).toEqual({ kind: 'stalled' })
-    const listing = listingAfter(null, refused)
+    const listing = after(null, refused)
     expect(listing.cursor).toBeNull()
     expect(listing.history.end).toBe('stalled')
     expect(JSON.stringify(listing)).not.toContain('FICTIONAL_MARKER')
@@ -191,14 +217,14 @@ describe('releasesPage', () => {
 
 describe('listingAfter', () => {
   it('orders releases by when they were published, not created, once each', () => {
-    const first = listingAfter(
+    const first = after(
       null,
       page({
         nodes: [at('v1.1.0', 11, '2026-11-01T00:00:00Z'), at('v2.0.0', 20, '2026-12-01T00:00:00Z')],
         next: 'Y3Vyc29yOjI='
       })
     )
-    const second = listingAfter(
+    const second = after(
       first,
       page({
         nodes: [at('v2.0.0', 20, '2026-12-01T00:00:00Z'), at('v1.2.0', 12, '2026-12-01T00:00:00Z')],
@@ -207,34 +233,75 @@ describe('listingAfter', () => {
     )
     expect(second.history.releases.map((each) => each.tag)).toEqual(['v2.0.0', 'v1.2.0', 'v1.1.0'])
     expect(second.history.pagesRead).toBe(2)
+    // v2.0.0 came again: GitHub's list moved between pages, so the listing doesn't claim all.
+    expect(second.history.repeated).toBe(true)
     expect(second.history.end).toBeNull()
     expect(second.cursor).toBe('Y3Vyc29yOjQ=')
   })
 
   it('goes on past a page with no release shown', () => {
-    const listing = listingAfter(
+    const listing = after(
       null,
       page({ nodes: [node('v1.0.0', { isDraft: true })], next: 'Y3Vyc29yOjI=' })
     )
-    expect(listing.history).toEqual({ releases: [], pagesRead: 1, end: null, unreadable: 0 })
+    expect(listing.history).toEqual({
+      releases: [],
+      pagesRead: 1,
+      end: null,
+      unreadable: 0,
+      repeated: false
+    })
     expect(listing.cursor).toBe('Y3Vyc29yOjI=')
   })
 
   it('ends when GitHub gives the same cursor again, keeping no cursor', () => {
-    const first = listingAfter(null, page({ next: 'Y3Vyc29yOjI=' }))
-    const again = listingAfter(first, page({ next: 'Y3Vyc29yOjI=' }))
+    const first = after(null, page({ next: 'Y3Vyc29yOjI=' }))
+    const again = after(first, page({ next: 'Y3Vyc29yOjI=' }))
     expect(again.history.end).toBe('stalled')
     expect(again.cursor).toBeNull()
   })
 
+  it('ends on any cursor GitHub gave before, not only the last one', () => {
+    const first = after(null, page({ next: 'QUFB' }))
+    const second = after(first, page({ next: 'QkJC' }))
+    const third = after(second, page({ nodes: [node('v1.0.0')], next: 'QUFB' }))
+    expect(third.history.end).toBe('stalled')
+    expect(third.cursor).toBeNull()
+    expect(third.history.releases.map((each) => each.tag)).toEqual(['v1.0.0'])
+  })
+
+  it('refuses a release listed before that comes back otherwise: a draft, a prerelease or another tag', () => {
+    const first = after(null, page({ nodes: [node('v1.0.0', { databaseId: 8 })], next: 'QUFB' }))
+    for (const changes of [
+      { isDraft: true },
+      { isPrerelease: true },
+      { tagName: 'v1.0.1' },
+      { publishedAt: null }
+    ])
+      expect(
+        listingAfter(first, page({ nodes: [node('v1.0.0', { databaseId: 8, ...changes })] }))
+      ).toBe('changed')
+    expect(
+      listingAfter(
+        null,
+        page({
+          nodes: [
+            node('v1.0.0', { databaseId: 8 }),
+            node('v1.0.0', { databaseId: 8, isDraft: true })
+          ]
+        })
+      )
+    ).toBe('changed')
+  })
+
   it('stops at the page limit, and says when everything was listed', () => {
-    let listing = listingAfter(null, page({ next: 'Y3Vyc29yOjE=' }))
+    let listing = after(null, page({ next: 'Y3Vyc29yOjE=' }))
     for (const cursor of ['Y3Vyc29yOjI=', 'Y3Vyc29yOjM=', 'Y3Vyc29yOjQ=', 'Y3Vyc29yOjU='])
-      listing = listingAfter(listing, page({ next: cursor }))
+      listing = after(listing, page({ next: cursor }))
     expect(listing.history.pagesRead).toBe(5)
     expect(listing.history.end).toBe('page-limit')
     expect(listing.cursor).toBeNull()
-    expect(listingAfter(null, page({})).history.end).toBe('all-read')
+    expect(after(null, page({})).history.end).toBe('all-read')
   })
 })
 
@@ -261,6 +328,14 @@ describe('releaseNotes', () => {
       )
     ).toEqual({
       notes: 'Fixed. password: [redacted] [build](https://example.com/a.zip)',
+      truncated: false
+    })
+  })
+
+  it('takes the query out of signed links whatever their path, host or parameters, keeping Markdown whole', () => {
+    expect(notes(node('v1.0.0', { description: SIGNED_LINKS.join('\n') }))).toEqual({
+      notes:
+        '[file](https://example.invalid/Build_(Linux).zip)\n[file](https://[::1]/path)\n[file](//example.invalid/path)',
       truncated: false
     })
   })

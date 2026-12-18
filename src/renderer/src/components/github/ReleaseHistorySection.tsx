@@ -56,10 +56,12 @@ const ERROR = 'The repository’s releases couldn’t be read.'
 const plural = (count: number, one: string, many = `${one}s`): string =>
   `${count} ${count === 1 ? one : many}`
 
-/** Why no more is read, when nothing more can be asked for. */
-const ENDS: Record<NonNullable<ReleaseHistory['end']>, string> = {
-  'all-read': 'Every release GitHub lists was read.',
-  'page-limit': `Only the ${RELEASE_PAGE_LIMIT * RELEASE_PAGE_SIZE} most recently created releases are read here: older ones are only on GitHub.`,
+/** Why no more is read, when nothing more can be asked for; `all-read` only when nothing is missing. */
+const ENDS: Record<NonNullable<ReleaseHistory['end']> | 'ended-incomplete', string> = {
+  'all-read': 'Every published release GitHub lists was read.',
+  'ended-incomplete':
+    'GitHub listed no more releases, but this listing is incomplete (see the notes above).',
+  'page-limit': `Reading stops at ${RELEASE_PAGE_LIMIT} pages (up to ${RELEASE_PAGE_LIMIT * RELEASE_PAGE_SIZE} releases): older ones are only on GitHub.`,
   stalled:
     'GitHub’s paging stopped: older releases couldn’t be read, and some may be missing. Refresh to list them again.'
 }
@@ -278,6 +280,14 @@ export function ReleaseHistorySection({
             {prereleases ? '' : `, ${plural(shown.length, 'stable one', 'stable ones')} shown`} ·
             read {agoText(Date.parse(view.readAt), now)}.
           </p>
+          {view.history.repeated ? (
+            <Notice tone="info">
+              <p>
+                A release came again on a later page: GitHub’s list changed while pages were read,
+                so some may be missing. Refresh to list them again.
+              </p>
+            </Notice>
+          ) : null}
           {view.history.unreadable > 0 ? (
             <Notice tone="info">
               <p>
@@ -312,7 +322,18 @@ export function ReleaseHistorySection({
               ))}
             </ul>
           )}
-          {view.history.end === null ? null : <p className="type-hint">{ENDS[view.history.end]}</p>}
+          {view.history.end === null ? null : (
+            <p className="type-hint">
+              {
+                ENDS[
+                  view.history.end === 'all-read' &&
+                  (view.history.unreadable > 0 || view.history.repeated)
+                    ? 'ended-incomplete'
+                    : view.history.end
+                ]
+              }
+            </p>
+          )}
           {moreBusy ? (
             <p className="type-description">
               Older releases weren’t read: another page was being read. Read them again once it

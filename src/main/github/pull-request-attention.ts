@@ -160,15 +160,36 @@ const ROLLUP_STATES: Record<string, AttentionChecks['state']> = {
   EXPECTED: 'running'
 }
 
+/** What a link's `//` may follow: a scheme's colon, or what opens a protocol-relative one. */
+const LINK_OPENERS = new Set([':', '(', '<', '[', '"', "'", '='])
+/** Markdown's or prose's closing marks after a link: given back once its query is taken out. */
+const LINK_CLOSERS = new Set([')', ']', '>', '"', "'", '.', ',', ';', ':', '!', '*', '_', '`', '~'])
+
+/**
+ * The word without the query string and fragment of the first link in it, whatever its path holds
+ * (parentheses, brackets, an IPv6 host) and whatever its parameters are named: everything from the
+ * `?` or `#` to the word's end goes, but for the closing marks it ends with. Linear in the word.
+ */
+function withoutLinkQuery(word: string): string {
+  for (let at = word.indexOf('//'); at !== -1; at = word.indexOf('//', at + 2)) {
+    if (at > 0 && !LINK_OPENERS.has(word[at - 1] ?? '')) continue
+    const found = word.slice(at + 2).search(/[?#]/)
+    if (found === -1) return word
+    const query = at + 2 + found
+    let end = word.length
+    while (end > query + 1 && LINK_CLOSERS.has(word[end - 1] ?? '')) end--
+    return word.slice(0, query) + word.slice(end)
+  }
+  return word
+}
+
 /**
  * Text as the queue keeps and shows it: links without their query strings and fragments (signed
  * URLs carry tokens there), made safe by {@link credentialFreeText}, then cut at
  * {@link RESPONSE_BODY_LIMIT}: cut first, a credential's name could be left without its value.
  */
 export function redactedText(text: string, limit = RESPONSE_BODY_LIMIT): string {
-  return credentialFreeText(
-    text.replace(/\b([a-z][\w+.-]*:\/\/[^\s?#)>\]]+)[?#][^\s)>\]]*/gi, '$1')
-  ).slice(0, limit)
+  return credentialFreeText(text.replace(/\S+/g, (word) => withoutLinkQuery(word))).slice(0, limit)
 }
 
 /** Which fields of an answer are kept: a plain value, a text made safe, or an object's fields. */

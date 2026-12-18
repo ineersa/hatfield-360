@@ -165,13 +165,14 @@ async function readPage(listing: Listing, target: RepositoryTarget): Promise<Rel
   })
   if (failed(run)) return failure(run, page)
   if ('refused' in page) return REFUSED[page.refused]
-  listing.read = listingAfter(listing.read, page)
-  const { history } = listing.read
+  const read = listingAfter(listing.read, page)
+  if (read === 'changed') return REFUSED.changed
+  listing.read = read
+  const { history } = read
   listing.listed = new Map(history.releases.map((release) => [release.id, release]))
   return {
     status: 'ready',
     listing: listing.id,
-    repository: target.repository,
     history,
     readAt: new Date().toISOString()
   }

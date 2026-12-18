@@ -57,6 +57,11 @@ export type ReleasesPage = {
   releases: PublishedRelease[]
   /** Published releases in a form this app doesn't show. */
   unreadable: number
+  /**
+   * The IDs of the page's releases not shown (drafts, undated, unreadable): only to tell that a
+   * release listed changed since; never kept, counted or passed on.
+   */
+  withheld: number[]
   next: PageNext
 }
 
@@ -66,6 +71,8 @@ export type ReleaseListing = {
   history: ReleaseHistory
   /** Where the next page starts; null when {@link ReleaseHistory.end} says no more is read. */
   cursor: string | null
+  /** Every cursor GitHub gave: one given again would read the same releases again. */
+  cursors: string[]
 }
 
 /** A release's fields as kept to be judged: names made safe, nothing else of it. */
@@ -113,20 +120,37 @@ function repositoryOf(
   return { repository, id: databaseId, page: `https://${read.account.host}/${nameWithOwner}` }
 }
 
+/** Whether two reads of a release say the same of it. */
+const sameRelease = (a: PublishedRelease, b: PublishedRelease): boolean =>
+  a.id === b.id &&
+  a.tag === b.tag &&
+  a.name === b.name &&
+  a.publishedAt === b.publishedAt &&
+  a.url === b.url &&
+  a.prerelease === b.prerelease
+
+type Listed =
+  | { kind: 'published'; release: PublishedRelease }
+  /** A draft or undated release, skipped unsaid; or one in a form this app doesn't know. */
+  | { kind: 'skipped' | 'unreadable'; id: number | null }
+
 /**
  * A release of an answer, or why it isn't shown: a draft or undated one is skipped unsaid; one
- * whose flags, ID, tag or date aren't in a form this app knows is unreadable.
+ * whose flags, ID, tag or date aren't in a form this app knows is unreadable. Either keeps only
+ * its ID, to tell a release listed that changed.
  */
-function listedRelease(node: unknown, page: string): PublishedRelease | 'skipped' | 'unreadable' {
-  if (!isPlainObject(node)) return 'unreadable'
+function listedRelease(node: unknown, page: string): Listed {
+  if (!isPlainObject(node)) return { kind: 'unreadable', id: null }
+  const id = positive(node['databaseId']) ? node['databaseId'] : null
   // Only a release GitHub says is a draft, or published without a date, goes unsaid.
   const { isDraft, publishedAt } = node
-  if (isDraft === true || (isDraft === false && publishedAt === null)) return 'skipped'
+  if (isDraft === true || (isDraft === false && publishedAt === null))
+    return { kind: 'skipped', id }
   const release = kept(node, RELEASE)
-  if (!isPlainObject(release)) return 'unreadable'
-  const published = publishedRelease(release, page)
-  const id = release['databaseId']
-  return published === null || !positive(id) ? 'unreadable' : { ...published, id }
+  const published = isPlainObject(release) ? publishedRelease(release, page) : null
+  return published === null || id === null
+    ? { kind: 'unreadable', id }
+    : { kind: 'published', release: { ...published, id } }
 }
 
 /** One page of {@link RELEASES_QUERY}'s answer for `read`, or why it is refused. */
@@ -144,18 +168,23 @@ export function releasesPage(json: string, read: ReleaseRead): ReleasesPage | Re
   )
     return { refused: 'unknown-form' }
   const releases: PublishedRelease[] = []
+  const withheld: number[] = []
   let unreadable = 0
   const listed: unknown[] = nodes
   for (const node of listed) {
     const release = listedRelease(node, answer.page)
-    if (release === 'unreadable') unreadable++
-    else if (release !== 'skipped') releases.push(release)
+    if (release.kind === 'published') releases.push(release.release)
+    else {
+      if (release.kind === 'unreadable') unreadable++
+      if (release.id !== null) withheld.push(release.id)
+    }
   }
   const cursor = pageInfo['endCursor']
   return {
     repositoryId: answer.id,
     releases,
     unreadable,
+    withheld,
     next: !pageInfo['hasNextPage']
       ? { kind: 'end' }
       : safeCursor(cursor)
@@ -170,33 +199,48 @@ const newestPublished = (a: PublishedRelease, b: PublishedRelease): number =>
 
 /**
  * The listing with one more page read: each release once by ID, ordered by when it was published.
- * It ends when GitHub listed them all, at {@link RELEASE_PAGE_LIMIT} pages, or when GitHub's
- * paging gives no cursor or the same one again; a page without any release shown doesn't end it.
+ * A release listed again exactly as before shows once, and says GitHub's list moved between pages;
+ * one listed again otherwise (another tag, name, date or status, now a draft, undated or unknown)
+ * is `changed`: nothing read before holds. It ends when GitHub listed them all, at
+ * {@link RELEASE_PAGE_LIMIT} pages, or when GitHub's paging gives no cursor or one given before; a
+ * page without any release shown doesn't end it.
  */
-export function listingAfter(listing: ReleaseListing | null, page: ReleasesPage): ReleaseListing {
-  const byId = new Map<number, PublishedRelease>()
-  for (const release of [...(listing?.history.releases ?? []), ...page.releases])
-    if (!byId.has(release.id)) byId.set(release.id, release)
-  const releases = [...byId.values()].toSorted(newestPublished)
+export function listingAfter(
+  listing: ReleaseListing | null,
+  page: ReleasesPage
+): ReleaseListing | 'changed' {
+  const known = new Map((listing?.history.releases ?? []).map((each) => [each.id, each]))
+  let repeated = listing?.history.repeated ?? false
+  for (const release of page.releases) {
+    const before = known.get(release.id)
+    if (before === undefined) known.set(release.id, release)
+    else if (sameRelease(before, release)) repeated = true
+    else return 'changed'
+  }
+  if (page.withheld.some((id) => known.has(id))) return 'changed'
   const pagesRead = (listing?.history.pagesRead ?? 0) + 1
+  const seen = listing?.cursors ?? []
   const next = page.next
   const end =
     next.kind === 'end'
       ? 'all-read'
-      : next.kind === 'stalled' || next.cursor === listing?.cursor
+      : next.kind === 'stalled' || seen.includes(next.cursor)
         ? 'stalled'
         : pagesRead >= RELEASE_PAGE_LIMIT
           ? 'page-limit'
           : null
+  const cursor = end === null && next.kind === 'cursor' ? next.cursor : null
   return {
     repositoryId: page.repositoryId,
     history: {
-      releases,
+      releases: [...known.values()].toSorted(newestPublished),
       pagesRead,
       end,
-      unreadable: (listing?.history.unreadable ?? 0) + page.unreadable
+      unreadable: (listing?.history.unreadable ?? 0) + page.unreadable,
+      repeated
     },
-    cursor: end === null && next.kind === 'cursor' ? next.cursor : null
+    cursor,
+    cursors: cursor === null ? seen : [...seen, cursor]
   }
 }
 
@@ -219,16 +263,8 @@ export function releaseNotes(
   if (node === null) return { refused: 'changed' }
   if (!isPlainObject(node)) return { refused: 'unknown-form' }
   const release = listedRelease(node, answer.page)
-  if (release === 'unreadable') return { refused: 'unknown-form' }
-  if (
-    release === 'skipped' ||
-    release.id !== listed.id ||
-    release.tag !== listed.tag ||
-    release.name !== listed.name ||
-    release.publishedAt !== listed.publishedAt ||
-    release.url !== listed.url ||
-    release.prerelease !== listed.prerelease
-  )
+  if (release.kind === 'unreadable') return { refused: 'unknown-form' }
+  if (release.kind !== 'published' || !sameRelease(release.release, listed))
     return { refused: 'changed' }
   const description = node['description']
   if (description !== null && typeof description !== 'string') return { refused: 'unknown-form' }
