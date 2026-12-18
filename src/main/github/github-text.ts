@@ -14,8 +14,12 @@ const TOKENS: readonly RegExp[] = [
   /\b(Bearer|token)\s+[A-Za-z0-9._~+/=-]{20,}/gi
 ]
 
-/** `scheme://user:password@` in any URL. */
-const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@<>"'`]+@/gi
+/**
+ * `scheme://user:password@` (or `user@`) in any URL, and `//user:password@` in a protocol-relative
+ * one (its `//` where a link starts: at the text's start, after a space, bracket, quote or `=`).
+ * Only the authority before the first `/`, `?` or `#`: an `@` in a path or query stays.
+ */
+const URL_CREDENTIALS = /(\b[a-z][a-z0-9+.-]*:\/\/|(?<![^\s(<[\]"'=])\/\/)[^\s/?#@<>"'`]+@/gi
 
 /** Query parameters that sign or authorize a URL (S3, GCS, Azure SAS, OAuth, API keys). */
 const SIGNED_PARAMETERS =

@@ -83,7 +83,8 @@ const MARKER = 'FICTIONAL_MARKER_X'
 const SIGNED_LINKS = [
   `[file](https://example.invalid/Build_(Linux).zip?expires=123&hmac=${MARKER})`,
   `[file](https://[::1]/path?expires=123&hmac=${MARKER})`,
-  `[file](//example.invalid/path?expires=123&hmac=${MARKER})`
+  `[file](//example.invalid/path?expires=123&hmac=${MARKER})`,
+  `[file](//demo:${MARKER}@example.invalid/path?expires=123)`
 ]
 
 describe('release queries', () => {
@@ -335,7 +336,7 @@ describe('releaseNotes', () => {
   it('takes the query out of signed links whatever their path, host or parameters, keeping Markdown whole', () => {
     expect(notes(node('v1.0.0', { description: SIGNED_LINKS.join('\n') }))).toEqual({
       notes:
-        '[file](https://example.invalid/Build_(Linux).zip)\n[file](https://[::1]/path)\n[file](//example.invalid/path)',
+        '[file](https://example.invalid/Build_(Linux).zip)\n[file](https://[::1]/path)\n[file](//example.invalid/path)\n[file](//example.invalid/path)',
       truncated: false
     })
   })

@@ -82,6 +82,12 @@ describe('githubText', () => {
     expect(githubText('Clone https://user:s3cret@github.com/acme/app.git now')).toBe(
       'Clone https://github.com/acme/app.git now'
     )
+    // Protocol-relative ones too, a user name alone included; an `@` past the host stays.
+    expect(
+      githubText(
+        '[a](//demo:pw@example.invalid/x) [b](//demo@example.invalid/x) //example.invalid/@team/x?to=a@b'
+      )
+    ).toBe('[a](//example.invalid/x) [b](//example.invalid/x) //example.invalid/@team/x?to=a@b')
     expect(
       githubText(
         '[log](https://bucket.example.com/run.log?X-Amz-Credential=AK%2F1&X-Amz-Signature=abc123&page=2)'
