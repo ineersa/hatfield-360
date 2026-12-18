@@ -20,6 +20,7 @@ import {
   patchRanges,
   severityCounts,
   manifestText,
+  openPackages,
   statedText,
   stillAsked,
   trackedKeys,
@@ -361,10 +362,15 @@ describe('a package’s alerts', () => {
   it('name a manifest stated in a form not shown as such, never as one GitHub left out', () => {
     const unshown = { ...alert(2), manifest: null, unshown: ['manifest' as const] }
     const left = { ...alert(3), manifest: null }
+    const other = { ...alert(4), manifest: 'go.sum' }
     expect(manifest([unshown])).toBe('Manifest not shown')
-    expect(manifest([alert(1), unshown])).toBe('Several manifests')
+    expect(manifest([alert(1), unshown])).toBe('pnpm-lock.yaml (not shown for all)')
+    expect(manifest([alert(1), unshown, left])).toBe('pnpm-lock.yaml (not shown or stated for all)')
     expect(manifest([unshown, left])).toBe('Manifest not shown (not stated for all)')
     expect(manifest([alert(1), left])).toBe('pnpm-lock.yaml (not stated for all)')
+    expect(manifest([left])).toBeNull()
+    // Only manifests shown are told apart: two of them are several, whatever else is unshown.
+    expect(manifest([alert(1), other, unshown])).toBe('Several manifests')
   })
 })
 
@@ -376,6 +382,38 @@ describe('confirmedZero', () => {
       false
     )
     expect(confirmedZero([])).toBe(false)
+  })
+})
+
+describe('openPackages', () => {
+  it('counts a package wholly snoozed as open, apart, and as nothing to act on now', () => {
+    expect(openPackages(readAs('checked', [alert(1)], { 'ada/tool#1': snooze('high') }))).toEqual({
+      open: 1,
+      snoozed: 1,
+      top: null
+    })
+  })
+
+  it('counts each package once, partly snoozed or not, most severe of those not wholly snoozed', () => {
+    const alerts = [
+      alert(1),
+      alert(2, { severity: 'critical' }),
+      alert(3, { package: 'sample-b', severity: 'critical' }),
+      alert(4, { package: 'sample-c', severity: 'moderate' })
+    ]
+    expect(
+      openPackages(
+        readAs('checked', alerts, {
+          // sample-a's critical alert and all of sample-b: sample-a still shows, as high.
+          'ada/tool#2': { ...snooze('critical'), advisory: 'GHSA-aaaa-bbbb-0002' },
+          'ada/tool#3': { ...snooze('critical'), advisory: 'GHSA-aaaa-bbbb-0003' }
+        })
+      )
+    ).toEqual({ open: 3, snoozed: 1, top: 'high' })
+  })
+
+  it('counts nothing for a read with no open alert', () => {
+    expect(openPackages(readAs('checked', []))).toEqual({ open: 0, snoozed: 0, top: null })
   })
 })
 

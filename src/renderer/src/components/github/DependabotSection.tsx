@@ -9,12 +9,11 @@ import { useDependabotStore } from '@/state/dependabot-store'
 import { useGitHubAttentionStore } from '@/state/github-attention-store'
 import { Notice } from './Notice'
 import { onRowListKeyDown } from './row-list-keys'
-import {
-  DEPENDABOT_SEVERITIES,
-  type DependabotAlert,
-  type DependabotCoverage,
-  type DependabotSeverity,
-  type DependabotSource
+import type {
+  DependabotAlert,
+  DependabotCoverage,
+  DependabotSeverity,
+  DependabotSource
 } from '../../../../shared/dependabot-api'
 import {
   confirmedZero,
@@ -22,6 +21,7 @@ import {
   dependabotPhase,
   liveUndo,
   manifestText,
+  openPackages,
   statedText,
   visibleDependabot,
   dependabotGroups,
@@ -138,14 +138,24 @@ export function useDependabotSources(): DependabotSource[] {
 const alertsOf = (packages: readonly PackageGroup[]): number =>
   packages.reduce((sum, each) => sum + each.alerts.length, 0)
 
-/** Moves focus to the row a snooze or Undo named, once it has rendered. */
+/**
+ * Moves focus to the row a snooze or Undo named, once it has rendered. Gone or disabled (folded, or
+ * a search left nothing): to Undo, else the first row, heading or control that can take it.
+ */
 function useSnoozeFocus(list: React.RefObject<HTMLDivElement | null>): void {
   const focus = useDependabotStore((state) => state.focus)
   useEffect(() => {
     if (focus === null) return
-    const target = [
-      ...(list.current?.querySelectorAll<HTMLElement>('[data-dependabot-focus]') ?? [])
-    ].find((element) => element.dataset['dependabotFocus'] === focus)
+    const enabled = (selector: string): HTMLElement[] => [
+      ...(list.current?.querySelectorAll<HTMLElement>(`${selector}:not(:disabled)`) ?? [])
+    ]
+    const target =
+      enabled('[data-dependabot-focus]').find(
+        (element) => element.dataset['dependabotFocus'] === focus
+      ) ??
+      enabled('[data-dependabot-undo]')[0] ??
+      enabled('[data-dependabot-focus]')[0] ??
+      enabled('button')[0]
     target?.focus()
     useDependabotStore.getState().focused()
   }, [focus, list])
@@ -608,15 +618,12 @@ export function SecurityLink(): React.JSX.Element | null {
   )
   const tracked = phase === 'read' || phase === 'reading'
   const gaps = tracked ? gapsOf(inScope, unanswered) : []
-  const packages = inScope.flatMap((each) => each.packages)
-  const top = packages
-    .map((each) => each.severity)
-    .toSorted((a, b) => DEPENDABOT_SEVERITIES.indexOf(a) - DEPENDABOT_SEVERITIES.indexOf(b))[0]
-  if (!failed && (!tracked || (packages.length === 0 && gaps.length === 0 && listing === 'done')))
-    return null
+  const { open, snoozed, top } = openPackages(inScope)
+  if (!failed && (!tracked || (open === 0 && gaps.length === 0 && listing === 'done'))) return null
   const summary = [
     failed ? 'alerts couldn’t be read' : null,
-    packages.length === 0 ? null : `${countedNoun(packages.length, 'package')} with open alerts`,
+    open === 0 ? null : `${countedNoun(open, 'package')} with open alerts`,
+    snoozed === 0 ? null : `${snoozed} snoozed`,
     ...gaps.map(({ coverage, count }) => GAP_SHORT[coverage](count, phase === 'reading')),
     !tracked || listing === 'done' ? null : LISTING[listing].short
   ]
@@ -636,7 +643,7 @@ export function SecurityLink(): React.JSX.Element | null {
           'size-4 shrink-0',
           failed || gaps.length > 0
             ? 'text-warning'
-            : top === undefined
+            : top === null
               ? 'text-muted-foreground'
               : SEVERITY[top].tone
         )}
@@ -873,7 +880,12 @@ export function DependabotSection(): React.JSX.Element | null {
               <p className="min-w-0 flex-1 truncate">
                 {SNOOZE_NOTE}: {undo?.label}. The alert stays open on GitHub.
               </p>
-              <Button size="xs" variant="outline" onClick={() => void store().undoSnooze()}>
+              <Button
+                size="xs"
+                variant="outline"
+                data-dependabot-undo
+                onClick={() => void store().undoSnooze()}
+              >
                 Undo
               </Button>
             </div>

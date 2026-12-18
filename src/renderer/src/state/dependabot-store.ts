@@ -324,6 +324,8 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
     snooze: async (account, repository, id, label, alerts, action, focusAfter) => {
       const opened = session
       const accounts = epoch
+      // Where focus was when asked: moved meanwhile (another row, the search, a filter), it stays.
+      const from = document.activeElement
       let result: DependabotSnoozeResult
       try {
         result = await window.desktop.snoozeDependabot({
@@ -347,6 +349,9 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
       }
       snoozed++
       const { snoozes } = result
+      const moved =
+        !useGitHubAttentionStore.getState().security ||
+        (document.activeElement !== from && document.activeElement !== document.body)
       set({
         view: {
           ...view,
@@ -357,7 +362,7 @@ export const useDependabotStore = create<DependabotState>((set, get) => {
         notice: null,
         expandedPackage: action === 'snooze' ? null : get().expandedPackage,
         undo: action === 'snooze' ? { account, repository, alerts, id, label } : null,
-        focus: focusAfter
+        focus: moved ? null : focusAfter
       })
       // Answered after access was lost or the alerts changed: nothing of it stays.
       settle()

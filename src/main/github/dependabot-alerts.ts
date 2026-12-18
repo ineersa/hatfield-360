@@ -67,7 +67,8 @@ const MANIFEST = /^(?!.*(?:^|\/)\.\.(?:\/|$))[\w@.+-]+(?:\/[\w@.+-]+)*$/
 /** A name, range or path as GitHub gives it, kept only when it has the form and nothing credential-shaped. */
 function field(value: unknown, form: RegExp, limit: number): string | null {
   return typeof value === 'string' &&
-    value.length > 0 &&
+    // Blank says nothing: stated, but not a value to show or to group by.
+    value.trim().length > 0 &&
     value.length <= limit &&
     form.test(value) &&
     // Each folder of a path on its own: a long path isn't a key, a key-like folder is.

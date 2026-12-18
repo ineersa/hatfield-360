@@ -266,18 +266,42 @@ export function statedText<T>(
 }
 
 /**
- * What the package's alerts shown say of their manifest: one GitHub stated in a form not shown says
- * so, never taken for one it left out.
+ * What the package's alerts shown say of their manifest. Only manifests shown are told apart: one
+ * GitHub stated in a form not shown is never taken for another, nor for one it left out.
  */
-export const manifestText = (group: PackageGroup): string | null =>
-  statedText(
-    group,
-    // A manifest shown is never empty: this can't be one.
-    (each) => each.manifest ?? (each.unshown.includes('manifest') ? '' : null),
-    (value) => (value === '' ? 'Manifest not shown' : value),
-    'Several manifests',
+export function manifestText(group: PackageGroup): string | null {
+  const shown = [...new Set(group.alerts.flatMap((each) => each.manifest ?? []))]
+  const unshown = group.alerts.some((each) => each.unshown.includes('manifest'))
+  const unstated = group.alerts.some(
+    (each) => each.manifest === null && !each.unshown.includes('manifest')
+  )
+  if (shown.length > 1) return 'Several manifests'
+  const [only = unshown ? 'Manifest not shown' : null] = shown
+  if (only === null) return null
+  const rest = [shown.length > 0 && unshown ? 'shown' : null, unstated ? 'stated' : null].filter(
+    (each) => each !== null
+  )
+  return rest.length === 0 ? only : `${only} (not ${rest.join(' or ')} for all)`
+}
+
+/**
+ * What Security's link under All counts of the packages in scope: each with an alert open on
+ * GitHub once, snoozed or not; how many of them are wholly snoozed; and the most severe of the rest.
+ * `top` is null when there is nothing but snoozed ones: nothing to act on now, nor all clear.
+ */
+export function openPackages(groups: readonly RepositoryGroup[]): {
+  open: number
+  snoozed: number
+  top: DependabotSeverity | null
+} {
+  const actionable = groups.flatMap((each) => each.packages)
+  const wholly = groups.reduce((sum, each) => sum + each.snoozedPackages.length, 0)
+  const top = actionable.reduce<DependabotSeverity | null>(
+    (most, each) => (most === null || rank(each.severity) < rank(most) ? each.severity : most),
     null
   )
+  return { open: actionable.length + wholly, snoozed: wholly, top }
+}
 
 /**
  * Whether the repositories say, for certain, that nothing is open: every one read completely and
