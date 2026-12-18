@@ -103,7 +103,10 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
           "desktop.previewAttentionBrief({ scope: { kind: 'all' }, filter: 'all', query: '', basis: '' })",
           "desktop.openActionsRuns({ account: { host: 'github.com', login: 'ada' }, repository: 'ada/tool' }, 1)",
           'desktop.moreActionsRuns(1)',
-          'desktop.readActionsJobs(1, 30433642, 1)'
+          'desktop.readActionsJobs(1, 30433642, 1)',
+          "desktop.openReleaseHistory({ account: { host: 'github.com', login: 'ada' }, repository: 'ada/tool' }, 1)",
+          'desktop.moreReleaseHistory(1)',
+          'desktop.readReleaseNotes(1, 7)'
         ]) {
           const answer = await outcome(page, call)
           expect(answer).toContain(githubOff)
@@ -112,6 +115,7 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
         expect(await outcome(page, 'desktop.cancelAttentionBrief()')).toBe('resolved null')
         // Closing a listing only forgets: it stays open with GitHub off.
         expect(await outcome(page, 'desktop.closeActionsRuns(1)')).toBe('resolved null')
+        expect(await outcome(page, 'desktop.closeReleaseHistory(1)')).toBe('resolved null')
         // Tasks still reads its own board with GitHub off.
         expect(
           await outcome(page, "desktop.readTaskBoard({ done: false, reread: 'none' })")

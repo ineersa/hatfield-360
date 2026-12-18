@@ -30,6 +30,7 @@ import {
   useRepositoryHealthStore
 } from '@/state/repository-health-store'
 import { ActionsRunsSection } from './ActionsRunsSection'
+import { ReleaseHistorySection } from './ReleaseHistorySection'
 import { Choice } from './Choice'
 import { COVERAGE, SEVERITY, useDependabotSources } from './DependabotSection'
 import { Notice } from './Notice'
@@ -540,7 +541,7 @@ const SECTIONS: readonly { section: RepositorySection; label: string }[] = [
   { section: 'security', label: 'Security' }
 ]
 
-/** The latest stable release main read with the default branch; no history or notes are read. */
+/** The latest stable release main read with the default branch: a summary, not the history. */
 function LatestReleasePart({ row, now }: { row: OverviewRow; now: number }): React.JSX.Element {
   const health = row.entry?.health ?? null
   const release = health?.release ?? null
@@ -550,8 +551,8 @@ function LatestReleasePart({ row, now }: { row: OverviewRow; now: number }): Rea
     <section aria-label="Latest stable release" className="flex flex-col gap-2">
       <h3 className="type-group-label">Latest stable release</h3>
       <p className="type-hint">
-        GitHub’s latest published release that isn’t a draft or prerelease, from the default
-        branch’s read. Earlier releases and their notes aren’t read here.
+        Summary: GitHub’s latest published release that isn’t a draft or prerelease, from the
+        default branch’s read. Release history below lists earlier ones.
       </p>
       {row.role === 'contribution' ? (
         <p className="type-description">
@@ -598,7 +599,8 @@ function LatestReleasePart({ row, now }: { row: OverviewRow; now: number }): Rea
 
 /**
  * A repository opened in the main pane: its verdict and every piece of evidence the row's details
- * show, its latest stable release and its alerts. Back, or Escape, returns to the list as it was.
+ * show, its latest stable release with its release history, and its alerts. Back, or Escape,
+ * returns to the list as it was.
  */
 function RepositoryPage({
   row,
@@ -689,7 +691,10 @@ function RepositoryPage({
         ) : section === 'actions' ? (
           <ActionsRunsSection row={row} now={now} />
         ) : section === 'releases' ? (
-          <LatestReleasePart row={row} now={now} />
+          <>
+            <LatestReleasePart row={row} now={now} />
+            <ReleaseHistorySection row={row} now={now} />
+          </>
         ) : (
           <section aria-label="Dependabot alerts" className="flex flex-col gap-2">
             <h3 className="type-group-label">Dependabot alerts</h3>
@@ -805,9 +810,10 @@ export function RepositoriesView(): React.JSX.Element {
     const root = list.current
     if (detail !== null || returnTo === null || root === null) return
     root.scrollTop = returnTo.scrollTop
-    const header = [...root.querySelectorAll<HTMLElement>('[data-row-header]')].find(
-      (each) => each.dataset['key'] === returnTo.key
-    )
+    // The row opened from, or the recent release whose history was opened.
+    const header = [
+      ...root.querySelectorAll<HTMLElement>('[data-row-header], [data-return-key]')
+    ].find((each) => (each.dataset['key'] ?? each.dataset['returnKey']) === returnTo.key)
     ;(header ?? root).focus()
     useRepositoryHealthStore.getState().restored()
   }, [detail, returnTo])
@@ -1044,8 +1050,9 @@ export function RepositoriesView(): React.JSX.Element {
             <section aria-label="Recent releases" className="flex flex-col gap-1">
               <h2 className="type-section-title">Recent releases</h2>
               <p className="type-hint">
-                The latest stable release of each tracked repository, when published in the last{' '}
-                {RECENT_RELEASE_DAYS} days.
+                A summary, not a feed: the latest stable release of each tracked repository, when
+                published in the last {RECENT_RELEASE_DAYS} days. Version history lists a
+                repository’s earlier releases.
               </p>
               {sources.length === 0 ? null : searching && matched.length === 0 ? (
                 <p className="type-description">No repositories match the search.</p>
@@ -1075,6 +1082,15 @@ export function RepositoriesView(): React.JSX.Element {
                         {agoText(Date.parse(release.publishedAt), now)}
                         {confirmed ? '' : ' (not confirmed)'}
                       </span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        data-return-key={row.key}
+                        aria-label={`Version history of ${row.repository}`}
+                        onClick={() => openPage(row.key, 'releases')}
+                      >
+                        Version history
+                      </Button>
                       {release.url === null ? null : (
                         <LinkButton url={release.url}>Open release</LinkButton>
                       )}

@@ -23,6 +23,7 @@ import { BRANCH_CHANNELS } from '../shared/branch-api'
 import { STASH_CHANNELS } from '../shared/stash-api'
 import { TASK_BOARD_CHANNELS } from '../shared/task-board-api'
 import { TASK_LINK_CHANNELS } from '../shared/task-link-api'
+import { RELEASE_HISTORY_CHANNELS } from '../shared/release-history-api'
 import { REPOSITORY_ACTIONS_CHANNELS } from '../shared/repository-actions-api'
 import { REPOSITORY_HEALTH_CHANNELS } from '../shared/repository-health-api'
 import { DEPENDABOT_CHANNELS } from '../shared/dependabot-api'
@@ -176,6 +177,12 @@ const desktopApi: DesktopApi = {
   readActionsJobs: (listing, run, attempt) =>
     ipcRenderer.invoke(REPOSITORY_ACTIONS_CHANNELS.jobs, listing, run, attempt),
   closeActionsRuns: (request) => ipcRenderer.invoke(REPOSITORY_ACTIONS_CHANNELS.close, request),
+  openReleaseHistory: (target, request) =>
+    ipcRenderer.invoke(RELEASE_HISTORY_CHANNELS.open, target, request),
+  moreReleaseHistory: (listing) => ipcRenderer.invoke(RELEASE_HISTORY_CHANNELS.more, listing),
+  readReleaseNotes: (listing, release) =>
+    ipcRenderer.invoke(RELEASE_HISTORY_CHANNELS.notes, listing, release),
+  closeReleaseHistory: (request) => ipcRenderer.invoke(RELEASE_HISTORY_CHANNELS.close, request),
   readDependabot: () => ipcRenderer.invoke(DEPENDABOT_CHANNELS.read),
   refreshDependabot: () => ipcRenderer.invoke(DEPENDABOT_CHANNELS.refresh),
   snoozeDependabot: (request) => ipcRenderer.invoke(DEPENDABOT_CHANNELS.snooze, request),

@@ -12,6 +12,7 @@ import {
   runState,
   statusState
 } from './check-evidence'
+import { instant } from './authored-issues'
 import { githubText, safeRepository } from './github-text'
 import { connection, kept, knownLogin, type Shape } from './pull-request-attention'
 
@@ -116,11 +117,22 @@ const text = (value: unknown): value is string => typeof value === 'string'
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
-/** A date as GitHub gives it, in one form; null when it isn't one. */
+/** A date written at an offset from UTC: the moment as written there, and the offset. */
+const AT_OFFSET =
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?)([+-])([01]\d|2[0-3]):([0-5]\d)$/
+
+/**
+ * A date as GitHub gives it, in UTC or at an offset, as a canonical UTC instant; null when it isn't
+ * one, or isn't a real moment where it was written ({@link instant}: February 30 isn't March 2).
+ */
 function dateOf(value: unknown): string | null {
-  if (!text(value) || !/^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:\d{2})$/.test(value)) return null
-  const time = Date.parse(value)
-  return Number.isNaN(time) ? null : new Date(time).toISOString()
+  const offset = text(value) ? AT_OFFSET.exec(value) : null
+  if (offset === null) return instant(value)
+  const [, written = '', sign, hours, minutes] = offset
+  const local = instant(`${written}Z`)
+  if (local === null) return null
+  const shift = (sign === '-' ? -1 : 1) * (Number(hours) * 60 + Number(minutes)) * 60_000
+  return new Date(Date.parse(local) - shift).toISOString()
 }
 
 /** Most pressing first: the order the checks that didn't pass are listed in. */
@@ -248,8 +260,14 @@ const safeTag = (tag: string): boolean =>
   !tag.includes('..') &&
   githubText(tag) === tag
 
-/** GitHub's latest release, when it is published, not a draft nor a prerelease, and its tag safe. */
-function releaseOf(value: unknown, page: string): LatestRelease | null {
+/**
+ * A release of the repository whose page is `page`, when it is published (not a draft, with a
+ * date), its prerelease status given and its tag safe; its link only when it is the one expected.
+ */
+export function publishedRelease(
+  value: unknown,
+  page: string
+): (LatestRelease & { prerelease: boolean }) | null {
   if (!isPlainObject(value)) return null
   const { tagName, name, url, isDraft, isPrerelease } = value
   const publishedAt = dateOf(value['publishedAt'])
@@ -257,7 +275,7 @@ function releaseOf(value: unknown, page: string): LatestRelease | null {
     !text(tagName) ||
     !safeTag(tagName) ||
     isDraft !== false ||
-    isPrerelease !== false ||
+    typeof isPrerelease !== 'boolean' ||
     publishedAt === null
   )
     return null
@@ -266,7 +284,20 @@ function releaseOf(value: unknown, page: string): LatestRelease | null {
     tag: tagName,
     name: text(name) && name.trim() !== '' ? name.slice(0, 200) : tagName,
     publishedAt,
-    url: url === expected ? expected : null
+    url: url === expected ? expected : null,
+    prerelease: isPrerelease
+  }
+}
+
+/** GitHub's latest release, when it is published, not a draft nor a prerelease, and its tag safe. */
+function releaseOf(value: unknown, page: string): LatestRelease | null {
+  const release = publishedRelease(value, page)
+  if (release === null || release.prerelease) return null
+  return {
+    tag: release.tag,
+    name: release.name,
+    publishedAt: release.publishedAt,
+    url: release.url
   }
 }
 

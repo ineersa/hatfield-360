@@ -319,6 +319,29 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
           )
         ).rejects.toThrow('The repository’s Actions runs couldn’t be read.')
         expect(await page.evaluate<unknown>('window.desktop.closeActionsRuns(1)')).toBeUndefined()
+        // So are releases: no listing is left to page through, and no notes are read for a
+        // release main never listed.
+        expect(
+          await page.evaluate<unknown>(
+            "window.desktop.openReleaseHistory({ account: { host: 'github.com', login: 'ada' }, repository: 'ada/tool' }, 1)"
+          )
+        ).toEqual({ status: 'refused', reason: 'no-gh' })
+        expect(await page.evaluate<unknown>('window.desktop.moreReleaseHistory(1)')).toEqual({
+          status: 'problem',
+          problem: 'changed'
+        })
+        expect(await page.evaluate<unknown>('window.desktop.readReleaseNotes(1, 7)')).toEqual({
+          status: 'problem',
+          problem: 'changed'
+        })
+        await expect(
+          page.evaluate<unknown>(
+            "window.desktop.openReleaseHistory({ account: { host: 'github.com', login: 'ada' }, repository: '../tool' }, 2)"
+          )
+        ).rejects.toThrow('The repository’s releases couldn’t be read.')
+        expect(
+          await page.evaluate<unknown>('window.desktop.closeReleaseHistory(1)')
+        ).toBeUndefined()
         const lists = main.getByRole('group', { name: 'Repositories list' })
         await lists.getByRole('button', { name: 'Releases' }).click()
         await expect(main.getByRole('region', { name: 'Recent releases' })).toBeVisible()

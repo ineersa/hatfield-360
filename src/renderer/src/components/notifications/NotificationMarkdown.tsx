@@ -22,11 +22,23 @@ const COMPONENTS: Components = {
   img: ({ alt }) => <span className="markdown-image">[{alt || 'image'}]</span>
 }
 
-/** An agent's reply in a notification, as Markdown without raw HTML. */
-export function NotificationMarkdown({ text }: { text: string }): React.JSX.Element {
+/** Links shown as their text only: nothing written in the text can be opened from it. */
+const INERT: Components = { ...COMPONENTS, a: ({ children }) => <span>{children}</span> }
+
+/**
+ * An agent's reply in a notification, as Markdown without raw HTML. `inertLinks` for text whose
+ * links aren't followed from the app (a release's notes): the page offers its own verified link.
+ */
+export function NotificationMarkdown({
+  text,
+  inertLinks = false
+}: {
+  text: string
+  inertLinks?: boolean
+}): React.JSX.Element {
   return (
     <div className="markdown-preview notification-markdown">
-      <Markdown remarkPlugins={[remarkGfm]} skipHtml components={COMPONENTS}>
+      <Markdown remarkPlugins={[remarkGfm]} skipHtml components={inertLinks ? INERT : COMPONENTS}>
         {text}
       </Markdown>
     </div>

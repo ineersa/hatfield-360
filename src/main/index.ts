@@ -24,6 +24,7 @@ import { registerGitHubAttentionIpc } from './ipc/github-attention-ipc'
 import { endAttentionBriefs, registerGitHubBriefIpc } from './ipc/github-brief-ipc'
 import { registerRepositoryHealthIpc } from './ipc/repository-health-ipc'
 import { registerDependabotIpc } from './ipc/dependabot-ipc'
+import { registerReleaseHistoryIpc } from './ipc/release-history-ipc'
 import { registerRepositoryActionsIpc } from './ipc/repository-actions-ipc'
 import { registerKeybindingsIpc } from './ipc/keybindings-ipc'
 import { registerMemorySearchIpc } from './ipc/memory-search-ipc'
@@ -88,6 +89,7 @@ void Promise.all([app.whenReady(), shellPathReady]).then(async () => {
   registerRepositoryHealthIpc()
   registerDependabotIpc()
   registerRepositoryActionsIpc()
+  registerReleaseHistoryIpc()
   registerAgentIpc()
   registerMemorySearchIpc()
   registerMailboxIpc()
