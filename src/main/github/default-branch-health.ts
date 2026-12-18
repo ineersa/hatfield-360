@@ -12,6 +12,7 @@ import {
   runState,
   statusState
 } from './check-evidence'
+import { instant } from './authored-issues'
 import { githubText, safeRepository } from './github-text'
 import { connection, kept, knownLogin, type Shape } from './pull-request-attention'
 
@@ -116,25 +117,22 @@ const text = (value: unknown): value is string => typeof value === 'string'
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
-/** A date as GitHub gives it: day, time and `Z` or an offset. */
-const DATE =
-  /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|([+-])(\d{2}):(\d{2}))$/
+/** A date written at an offset from UTC: the moment as written there, and the offset. */
+const AT_OFFSET =
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?)([+-])([01]\d|2[0-3]):([0-5]\d)$/
 
 /**
- * A date as GitHub gives it, in one form; null when it isn't one, or isn't a real moment:
- * `Date.parse` rolls an impossible day or hour over (February 30 reads as March 2).
+ * A date as GitHub gives it, in UTC or at an offset, as a canonical UTC instant; null when it isn't
+ * one, or isn't a real moment where it was written ({@link instant}: February 30 isn't March 2).
  */
 function dateOf(value: unknown): string | null {
-  const match = text(value) ? DATE.exec(value) : null
-  const time = text(value) ? Date.parse(value) : Number.NaN
-  if (match === null || Number.isNaN(time)) return null
-  const [, day, hours, minutes, seconds = '00', sign, offsetHours = '0', offsetMinutes = '0'] =
-    match
-  const offset = (sign === '-' ? -1 : 1) * (Number(offsetHours) * 60 + Number(offsetMinutes))
-  const written = new Date(time + offset * 60_000).toISOString()
-  return written.startsWith(`${day}T${hours}:${minutes}:${seconds}`)
-    ? new Date(time).toISOString()
-    : null
+  const offset = text(value) ? AT_OFFSET.exec(value) : null
+  if (offset === null) return instant(value)
+  const [, written = '', sign, hours, minutes] = offset
+  const local = instant(`${written}Z`)
+  if (local === null) return null
+  const shift = (sign === '-' ? -1 : 1) * (Number(hours) * 60 + Number(minutes)) * 60_000
+  return new Date(Date.parse(local) - shift).toISOString()
 }
 
 /** Most pressing first: the order the checks that didn't pass are listed in. */

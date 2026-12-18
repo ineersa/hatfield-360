@@ -61,7 +61,7 @@ type RepositoryHealthState = {
 
 type RepositoriesTab = 'health' | 'releases'
 
-/** A repository's parts in the main pane; release history (#252) joins Releases. */
+/** A repository's parts in the main pane. */
 export type RepositorySection = 'overview' | 'actions' | 'releases' | 'security'
 
 /** Each opening of the Repositories view; an answer for an earlier one is dropped. */

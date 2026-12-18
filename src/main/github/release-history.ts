@@ -11,6 +11,7 @@ import { publishedRelease } from './default-branch-health'
 import { safeCursor } from './authored-issues'
 import { safeRepository } from './github-text'
 import { kept, redactedText, type Shape } from './pull-request-attention'
+import { positive } from './repository-rest'
 
 const REPOSITORY = 'databaseId nameWithOwner isArchived'
 
@@ -37,7 +38,13 @@ export type ReleaseRead = {
  * is another one than first read, or is archived; the release isn't the one listed (gone, made a
  * draft or changed); or the answer is in a form this app doesn't know.
  */
-type ReleaseRefusal = 'account' | 'inaccessible' | 'moved' | 'archived' | 'changed' | 'unknown-form'
+export type ReleaseRefusal =
+  | 'account'
+  | 'inaccessible'
+  | 'moved'
+  | 'archived'
+  | 'changed'
+  | 'unknown-form'
 
 type Refused = { refused: ReleaseRefusal }
 
@@ -60,9 +67,6 @@ export type ReleaseListing = {
   /** Where the next page starts; null when {@link ReleaseHistory.end} says no more is read. */
   cursor: string | null
 }
-
-const positive = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 
 /** A release's fields as kept to be judged: names made safe, nothing else of it. */
 const RELEASE: Shape = {
@@ -201,8 +205,8 @@ export type ReleaseNotes = { notes: string; truncated: boolean }
 
 /**
  * The notes of {@link NOTES_QUERY}'s answer, when it is still the release `listed` as read for
- * `read` (the repository's ID known): the same ID, tag, publication and prerelease status, and
- * published. Credentials and link query strings are taken out before the notes are cut.
+ * `read` (the repository's ID known): published, with the same ID, tag, name, link, publication
+ * and prerelease status. Credentials and link query strings are taken out before the notes are cut.
  */
 export function releaseNotes(
   json: string,
@@ -220,7 +224,9 @@ export function releaseNotes(
     release === 'skipped' ||
     release.id !== listed.id ||
     release.tag !== listed.tag ||
+    release.name !== listed.name ||
     release.publishedAt !== listed.publishedAt ||
+    release.url !== listed.url ||
     release.prerelease !== listed.prerelease
   )
     return { refused: 'changed' }
