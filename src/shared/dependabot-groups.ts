@@ -193,9 +193,58 @@ export function severityCounts(
   })
 }
 
-/** How many of the package's alerts shown list a first patched version: never that one fixes all. */
+/**
+ * How many of the package's alerts shown list a first patched version, shown or not: never that
+ * one fixes all.
+ */
 export const patchesListed = (group: PackageGroup): number =>
-  group.alerts.filter((each) => each.firstPatched !== null).length
+  group.alerts.filter((each) => each.firstPatched !== null || each.unshown.includes('firstPatched'))
+    .length
+
+/**
+ * The alerts of a package that state one vulnerable range, and its patches. `range` is null when
+ * the advisories don't state one, or (`rangeUnshown`) state it in a form not shown.
+ */
+export type PatchRange = {
+  range: string | null
+  rangeUnshown: boolean
+  alerts: number
+  /** Each distinct first patched version listed for the range, as the advisories give it. */
+  patched: string[]
+  /** How many of its alerts list a patched version in a form not shown. */
+  patchUnshown: number
+  /** How many of its alerts list no patched version. */
+  unpatched: number
+}
+
+/**
+ * The package's alerts shown, by the vulnerable range each advisory states, in the order shown:
+ * what each range lists as patched, never one version as fixing them all or as installed. A range
+ * or patch GitHub stated in a form not shown is counted as such, never as not stated or no patch.
+ */
+export function patchRanges(group: PackageGroup): PatchRange[] {
+  const ranges = new Map<string, PatchRange>()
+  for (const alert of group.alerts) {
+    const rangeUnshown = alert.unshown.includes('vulnerableRange')
+    // Ranges are never empty: these keys can't be one.
+    const key = rangeUnshown ? '' : (alert.vulnerableRange ?? ' ')
+    const entry = ranges.get(key) ?? {
+      range: alert.vulnerableRange,
+      rangeUnshown,
+      alerts: 0,
+      patched: [],
+      patchUnshown: 0,
+      unpatched: 0
+    }
+    entry.alerts++
+    if (alert.firstPatched !== null) {
+      if (!entry.patched.includes(alert.firstPatched)) entry.patched.push(alert.firstPatched)
+    } else if (alert.unshown.includes('firstPatched')) entry.patchUnshown++
+    else entry.unpatched++
+    ranges.set(key, entry)
+  }
+  return [...ranges.values()]
+}
 
 /**
  * What the package's alerts shown say of a field, in words: the one value they state (noting when
@@ -214,6 +263,44 @@ export function statedText<T>(
   if (only === undefined) return none
   if (values.length > 1) return mixed
   return all.includes(null) ? `${word(only)} (not stated for all)` : word(only)
+}
+
+/**
+ * What the package's alerts shown say of their manifest. Only manifests shown are told apart: one
+ * GitHub stated in a form not shown is never taken for another, nor for one it left out.
+ */
+export function manifestText(group: PackageGroup): string | null {
+  const shown = [...new Set(group.alerts.flatMap((each) => each.manifest ?? []))]
+  const unshown = group.alerts.some((each) => each.unshown.includes('manifest'))
+  const unstated = group.alerts.some(
+    (each) => each.manifest === null && !each.unshown.includes('manifest')
+  )
+  if (shown.length > 1) return 'Several manifests'
+  const [only = unshown ? 'Manifest not shown' : null] = shown
+  if (only === null) return null
+  const rest = [shown.length > 0 && unshown ? 'shown' : null, unstated ? 'stated' : null].filter(
+    (each) => each !== null
+  )
+  return rest.length === 0 ? only : `${only} (not ${rest.join(' or ')} for all)`
+}
+
+/**
+ * What Security's link under All counts of the packages in scope: each with an alert open on
+ * GitHub once, snoozed or not; how many of them are wholly snoozed; and the most severe of the rest.
+ * `top` is null when there is nothing but snoozed ones: nothing to act on now, nor all clear.
+ */
+export function openPackages(groups: readonly RepositoryGroup[]): {
+  open: number
+  snoozed: number
+  top: DependabotSeverity | null
+} {
+  const actionable = groups.flatMap((each) => each.packages)
+  const wholly = groups.reduce((sum, each) => sum + each.snoozedPackages.length, 0)
+  const top = actionable.reduce<DependabotSeverity | null>(
+    (most, each) => (most === null || rank(each.severity) < rank(most) ? each.severity : most),
+    null
+  )
+  return { open: actionable.length + wholly, snoozed: wholly, top }
 }
 
 /**
@@ -373,7 +460,7 @@ export function visibleDependabot(
   })
 }
 
-/** A package of an account's repository, as the screen keys it: drafts, focus, the one open. */
+/** A package of an account's repository, as the screen keys it: focus, the one open. */
 export const packageId = (
   account: GitHubAccount,
   repository: string,
@@ -395,7 +482,7 @@ export const trackedKeys = (attention: readonly AttentionSource[]): Set<string> 
 
 /**
  * The packages with an alert read now, snoozed or not, by {@link packageId}: anything kept on screen
- * for a package (a draft, the one open) is only for one of these. Pass what is visible.
+ * for a package (the one open) is only for one of these. Pass what is visible.
  */
 export const livePackages = (sources: readonly DependabotSource[]): Set<string> =>
   new Set(

@@ -7,7 +7,8 @@ import {
   type DependabotRepository,
   type DependabotSeverity,
   type DependabotSnooze,
-  type DependabotSource
+  type DependabotSource,
+  type DependabotUnshownField
 } from '../../shared/dependabot-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { credentialShaped, plainText } from './attention-brief'
@@ -66,7 +67,8 @@ const MANIFEST = /^(?!.*(?:^|\/)\.\.(?:\/|$))[\w@.+-]+(?:\/[\w@.+-]+)*$/
 /** A name, range or path as GitHub gives it, kept only when it has the form and nothing credential-shaped. */
 function field(value: unknown, form: RegExp, limit: number): string | null {
   return typeof value === 'string' &&
-    value.length > 0 &&
+    // Blank says nothing: stated, but not a value to show or to group by.
+    value.trim().length > 0 &&
     value.length <= limit &&
     form.test(value) &&
     // Each folder of a path on its own: a long path isn't a key, a key-like folder is.
@@ -85,10 +87,13 @@ function dateOf(value: unknown): string | null {
 
 const SUMMARY_LIMIT = 300
 
+const stated = (value: unknown): boolean => value !== null && value !== undefined
+
 /**
  * One alert of `repository` on `host`, or null when it isn't one in a form this app shows: without
  * a vulnerability, an advisory id, a known severity or a package name it can show safely. Optional
- * fields GitHub left out, or that aren't safe to show, are null: never guessed.
+ * fields GitHub left out, or that aren't safe to show, are null: never guessed. Those not safe to
+ * show are named in `unshown`.
  */
 function alertOf(node: unknown, repository: string, host: string): DependabotAlert | null {
   if (!isPlainObject(node)) return null
@@ -116,6 +121,17 @@ function alertOf(node: unknown, repository: string, host: string): DependabotAle
     return null
   const patched = vulnerability['firstPatchedVersion']
   const summary = advisory['summary']
+  const manifest = field(node['vulnerableManifestPath'], MANIFEST, 300)
+  const vulnerableRange = field(vulnerability['vulnerableVersionRange'], VERSION, 100)
+  const firstPatched = isPlainObject(patched) ? field(patched['identifier'], VERSION, 100) : null
+  // Stated, but not in a form shown: said so, never taken for a field GitHub left out.
+  const unshown: DependabotUnshownField[] = [
+    ...(manifest === null && stated(node['vulnerableManifestPath']) ? ['manifest' as const] : []),
+    ...(vulnerableRange === null && stated(vulnerability['vulnerableVersionRange'])
+      ? ['vulnerableRange' as const]
+      : []),
+    ...(firstPatched === null && stated(patched) ? ['firstPatched' as const] : [])
+  ]
   return {
     number,
     advisory: id,
@@ -125,11 +141,12 @@ function alertOf(node: unknown, repository: string, host: string): DependabotAle
     severity,
     ecosystem,
     package: name,
-    manifest: field(node['vulnerableManifestPath'], MANIFEST, 300),
+    manifest,
     scope: SCOPE[String(node['dependencyScope'])] ?? null,
     relationship: RELATIONSHIP[String(node['dependencyRelationship'])] ?? null,
-    vulnerableRange: field(vulnerability['vulnerableVersionRange'], VERSION, 100),
-    firstPatched: isPlainObject(patched) ? field(patched['identifier'], VERSION, 100) : null,
+    vulnerableRange,
+    firstPatched,
+    unshown,
     createdAt,
     url: `https://${host}/${repository}/security/dependabot/${number}`
   }

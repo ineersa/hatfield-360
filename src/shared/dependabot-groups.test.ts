@@ -17,7 +17,10 @@ import {
   liveUndo,
   packageId,
   patchesListed,
+  patchRanges,
   severityCounts,
+  manifestText,
+  openPackages,
   statedText,
   stillAsked,
   trackedKeys,
@@ -46,6 +49,7 @@ function alert(
     relationship: fields.relationship === undefined ? 'transitive' : fields.relationship,
     vulnerableRange: '< 2.0.0',
     firstPatched: fields.firstPatched === undefined ? '2.0.0' : fields.firstPatched,
+    unshown: [],
     createdAt: '2026-12-01T08:00:00.000Z',
     url: `https://github.com/ada/tool/security/dependabot/${number}`
   }
@@ -72,6 +76,9 @@ function source(
 
 const ALL = { kind: 'all' } as const
 
+/** A patch range's own fields: its range, and whether it was stated in a form not shown. */
+const at = (range: string | null, rangeUnshown = false) => ({ range, rangeUnshown })
+
 const snooze = (severity: DependabotSnooze['severity'], until = TOMORROW): DependabotSnooze => ({
   until,
   advisory: 'GHSA-aaaa-bbbb-0001',
@@ -92,6 +99,14 @@ function words(alerts: DependabotAlert[]): string | null {
     'mixed',
     'not stated'
   )
+}
+
+/** What a package's alerts say of their manifest, as the screen words it. */
+function manifest(alerts: DependabotAlert[]): string | null {
+  const pkg = dependabotGroups([source([{ repository: 'ada/tool', alerts }])], ALL, '', [], NOW)[0]
+    ?.packages[0]
+  if (pkg === undefined) throw new Error('no package')
+  return manifestText(pkg)
 }
 
 /** `ada/tool` read with `coverage`, its alerts and snoozes. */
@@ -296,6 +311,43 @@ describe('a package’s alerts', () => {
     expect(group === undefined ? null : patchesListed(group)).toBe(2)
   })
 
+  it('group patches by the range each advisory states, keeping ranges without a patch apart', () => {
+    const [mixed] =
+      dependabotGroups(
+        [
+          source([
+            {
+              repository: 'ada/tool',
+              alerts: [
+                alert(1, { firstPatched: '2.0.0' }),
+                alert(2, { firstPatched: '2.0.1' }),
+                { ...alert(3, { firstPatched: null }), vulnerableRange: '>= 3.0.0, < 3.2.0' },
+                { ...alert(4, { firstPatched: '2.0.0' }), vulnerableRange: null },
+                { ...alert(5, { firstPatched: null }), unshown: ['firstPatched'] },
+                {
+                  ...alert(6, { firstPatched: null }),
+                  vulnerableRange: null,
+                  unshown: ['vulnerableRange', 'firstPatched']
+                }
+              ]
+            }
+          ])
+        ],
+        ALL,
+        '',
+        [],
+        NOW
+      )[0]?.packages ?? []
+    // A patch listed in a form not shown is neither a version nor "no patch listed".
+    expect(mixed === undefined ? null : patchRanges(mixed)).toEqual([
+      { ...at('< 2.0.0'), alerts: 3, patched: ['2.0.0', '2.0.1'], patchUnshown: 1, unpatched: 0 },
+      { ...at('>= 3.0.0, < 3.2.0'), alerts: 1, patched: [], patchUnshown: 0, unpatched: 1 },
+      { ...at(null), alerts: 1, patched: ['2.0.0'], patchUnshown: 0, unpatched: 0 },
+      { ...at(null, true), alerts: 1, patched: [], patchUnshown: 1, unpatched: 0 }
+    ])
+    expect(mixed === undefined ? null : patchesListed(mixed)).toBe(5)
+  })
+
   it('call a field mixed only for distinct stated values, never for one and an unknown', () => {
     expect(words([alert(1, { relationship: 'direct' })])).toBe('direct')
     expect(words([alert(1, { relationship: 'direct' }), alert(2, { relationship: null })])).toBe(
@@ -305,6 +357,20 @@ describe('a package’s alerts', () => {
       words([alert(1, { relationship: 'direct' }), alert(2, { relationship: 'transitive' })])
     ).toBe('mixed')
     expect(words([alert(1, { relationship: null })])).toBe('not stated')
+  })
+
+  it('name a manifest stated in a form not shown as such, never as one GitHub left out', () => {
+    const unshown = { ...alert(2), manifest: null, unshown: ['manifest' as const] }
+    const left = { ...alert(3), manifest: null }
+    const other = { ...alert(4), manifest: 'go.sum' }
+    expect(manifest([unshown])).toBe('Manifest not shown')
+    expect(manifest([alert(1), unshown])).toBe('pnpm-lock.yaml (not shown for all)')
+    expect(manifest([alert(1), unshown, left])).toBe('pnpm-lock.yaml (not shown or stated for all)')
+    expect(manifest([unshown, left])).toBe('Manifest not shown (not stated for all)')
+    expect(manifest([alert(1), left])).toBe('pnpm-lock.yaml (not stated for all)')
+    expect(manifest([left])).toBeNull()
+    // Only manifests shown are told apart: two of them are several, whatever else is unshown.
+    expect(manifest([alert(1), other, unshown])).toBe('Several manifests')
   })
 })
 
@@ -316,6 +382,38 @@ describe('confirmedZero', () => {
       false
     )
     expect(confirmedZero([])).toBe(false)
+  })
+})
+
+describe('openPackages', () => {
+  it('counts a package wholly snoozed as open, apart, and as nothing to act on now', () => {
+    expect(openPackages(readAs('checked', [alert(1)], { 'ada/tool#1': snooze('high') }))).toEqual({
+      open: 1,
+      snoozed: 1,
+      top: null
+    })
+  })
+
+  it('counts each package once, partly snoozed or not, most severe of those not wholly snoozed', () => {
+    const alerts = [
+      alert(1),
+      alert(2, { severity: 'critical' }),
+      alert(3, { package: 'sample-b', severity: 'critical' }),
+      alert(4, { package: 'sample-c', severity: 'moderate' })
+    ]
+    expect(
+      openPackages(
+        readAs('checked', alerts, {
+          // sample-a's critical alert and all of sample-b: sample-a still shows, as high.
+          'ada/tool#2': { ...snooze('critical'), advisory: 'GHSA-aaaa-bbbb-0002' },
+          'ada/tool#3': { ...snooze('critical'), advisory: 'GHSA-aaaa-bbbb-0003' }
+        })
+      )
+    ).toEqual({ open: 3, snoozed: 1, top: 'high' })
+  })
+
+  it('counts nothing for a read with no open alert', () => {
+    expect(openPackages(readAs('checked', []))).toEqual({ open: 0, snoozed: 0, top: null })
   })
 })
 
@@ -383,7 +481,7 @@ describe('what the screen keeps of a package after a read', () => {
     expect(liveUndo({ ...undo, account: { ...ADA, login: 'eve' } }, [snoozedRead], NOW)).toBe(false)
   })
 
-  it('names only packages with an alert read now, so access lost takes their drafts and nothing else', () => {
+  it('names only packages with an alert read now, so access lost takes what is open of them and nothing else', () => {
     const other = source([{ repository: 'ada/other', alerts: [alert(5, { package: 'sample-c' })] }])
     const before = livePackages([snoozedRead, other])
     expect(before.has(packageId(ADA, 'ada/tool', alert(1)))).toBe(true)

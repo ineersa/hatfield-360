@@ -103,6 +103,7 @@ describe('dependabotAnswer', () => {
       relationship: 'transitive',
       vulnerableRange: '< 2.0.1',
       firstPatched: '2.0.1',
+      unshown: [],
       createdAt: '2026-12-01T08:00:00.000Z',
       url: 'https://github.com/ada/tool/security/dependabot/7'
     })
@@ -225,6 +226,67 @@ describe('dependabotAnswer', () => {
       firstPatched: null,
       manifest: null
     })
+  })
+
+  it('tells a patch, range or manifest stated in a form not shown from one GitHub left out', () => {
+    const { vulnerableManifestPath: _, ...unstated } = node(5)
+    const vulnerability = unstated['securityVulnerability']
+    const read = readOne(
+      answer({
+        alerts: {
+          totalCount: 5,
+          nodes: [
+            node(1, { patched: '2.0.1\u202e' }),
+            { ...node(2, { patched: null }), vulnerableManifestPath: null },
+            { ...node(3, { range: '< 1.0\u202e' }), vulnerableManifestPath: '../outside/go.mod' },
+            // Blank says nothing, and is never grouped with a range GitHub left out.
+            { ...node(4, { range: ' ', patched: '  ' }), vulnerableManifestPath: ' ' },
+            {
+              ...unstated,
+              securityVulnerability:
+                typeof vulnerability === 'object' && vulnerability !== null
+                  ? { ...vulnerability, vulnerableVersionRange: null, firstPatchedVersion: null }
+                  : vulnerability
+            }
+          ]
+        }
+      })
+    )
+    expect(
+      read?.alerts
+        .map(({ number, manifest, vulnerableRange, firstPatched, unshown }) => ({
+          number,
+          manifest,
+          vulnerableRange,
+          firstPatched,
+          unshown
+        }))
+        .toSorted((a, b) => a.number - b.number)
+    ).toEqual([
+      {
+        number: 1,
+        manifest: 'pnpm-lock.yaml',
+        vulnerableRange: '< 2.0.1',
+        firstPatched: null,
+        unshown: ['firstPatched']
+      },
+      { number: 2, manifest: null, vulnerableRange: '< 2.0.1', firstPatched: null, unshown: [] },
+      {
+        number: 3,
+        manifest: null,
+        vulnerableRange: null,
+        firstPatched: '2.0.1',
+        unshown: ['manifest', 'vulnerableRange']
+      },
+      {
+        number: 4,
+        manifest: null,
+        vulnerableRange: null,
+        firstPatched: null,
+        unshown: ['manifest', 'vulnerableRange', 'firstPatched']
+      },
+      { number: 5, manifest: null, vulnerableRange: null, firstPatched: null, unshown: [] }
+    ])
   })
 
   it('keeps scoped and namespaced package names, version ranges and relative manifest paths', () => {

@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react'
-import { Fragment, useEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { CopyableCommand } from '@/components/git/CopyableCommand'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
@@ -43,7 +43,7 @@ import { AttentionRow } from './AttentionRow'
 import { AuthoredIssues } from './AuthoredIssues'
 import { Notice } from './Notice'
 import { keyKeptByControl } from './row-list-keys'
-import { DependabotSection } from './DependabotSection'
+import { DependabotSection, SecurityLink } from './DependabotSection'
 import { HiddenFromAttentionDialog, openHiddenFromAttention } from './HiddenFromAttentionDialog'
 
 const SECTIONS: { section: QueueSection; title: string }[] = [
@@ -728,7 +728,7 @@ export function AttentionQueue(): React.JSX.Element {
           </Notice>
         )}
         <Unavailable />
-        {security ? <DependabotSection only /> : null}
+        {security ? <DependabotSection /> : null}
         {authored && view?.status === 'ready' ? (
           <AuthoredIssues workspace={workspace} scopeLabel={scopeLabel} now={now} />
         ) : null}
@@ -820,100 +820,94 @@ export function AttentionQueue(): React.JSX.Element {
                 </Button>
               </div>
             ) : null}
+            {/* Dependabot alerts are kept out of the queue: under All, one line leads to Security. */}
+            {filter === 'all' ? <SecurityLink /> : null}
             {SECTIONS.map(({ section, title }) => {
               const entries = groups[section]
-              // Dependabot alerts are their own kind, between Needs you and Waiting under All.
-              const dependabot =
-                section === 'needs-you' && filter === 'all' ? (
-                  <DependabotSection only={false} />
-                ) : null
-              if (entries.length === 0) return <Fragment key={section}>{dependabot}</Fragment>
+              if (entries.length === 0) return null
               const shown = open(section)
               const Chevron = shown ? ChevronDown : ChevronRight
               return (
-                <Fragment key={section}>
-                  <section aria-label={title}>
-                    <h2>
-                      <button
-                        type="button"
-                        aria-expanded={shown}
-                        disabled={searching}
-                        onClick={() => store().toggleSection(section, shown)}
-                        className="type-section-title flex items-center gap-1.5 rounded-component py-1 pr-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                      >
-                        <Chevron
-                          className="size-4 text-muted-foreground"
-                          strokeWidth={1.75}
-                          aria-hidden
+                <section key={section} aria-label={title}>
+                  <h2>
+                    <button
+                      type="button"
+                      aria-expanded={shown}
+                      disabled={searching}
+                      onClick={() => store().toggleSection(section, shown)}
+                      className="type-section-title flex items-center gap-1.5 rounded-component py-1 pr-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    >
+                      <Chevron
+                        className="size-4 text-muted-foreground"
+                        strokeWidth={1.75}
+                        aria-hidden
+                      />
+                      {title}
+                      <SectionCount entries={entries} />
+                    </button>
+                  </h2>
+                  {shown && section === 'uncertain' ? (
+                    <p className="type-description mt-1">
+                      Their repositories have a field holding the task workflow’s stages that isn’t
+                      named as one, or fields that couldn’t all be read. They aren’t counted. They
+                      are sorted once a workspace project’s settings, or the repository’s project in
+                      Tasks, name its workflow field.
+                    </p>
+                  ) : null}
+                  {shown ? (
+                    <ul className="mt-1 border-t border-separator">
+                      {entries.map(({ item, account }) => (
+                        <AttentionRow
+                          key={item.key}
+                          account={account}
+                          ref={(element) => {
+                            if (element) rows.current.set(item.key, element)
+                            else rows.current.delete(item.key)
+                          }}
+                          item={item}
+                          quiet={section === 'quiet'}
+                          setAside={section === 'set-aside'}
+                          selected={selected === item.key}
+                          expanded={expanded === item.key}
+                          now={now}
+                          onSelect={() => store().select(item.key)}
+                          onToggle={() =>
+                            store().setExpanded(expanded === item.key ? null : item.key)
+                          }
+                          pending={pending}
+                          onIgnore={() => {
+                            const { id } = item
+                            if (id === null) return
+                            const at = visible.findIndex((entry) => entry.item.key === item.key)
+                            const near = visible[at + 1] ?? visible[at - 1]
+                            void store().changeVisibility(
+                              { account, change: 'ignore', key: item.key, id },
+                              {
+                                title: item.title,
+                                done: 'Ignored',
+                                undo: { account, change: 'restore', id },
+                                focusAfter: { key: near?.item.key ?? null },
+                                report: 'queue'
+                              }
+                            )
+                          }}
+                          onTriage={(action) => {
+                            // Focus stays in the list: on the row that came back, else the next row,
+                            // else the one before, else the list itself.
+                            const at = visible.findIndex((entry) => entry.item.key === item.key)
+                            const near = visible[at + 1] ?? visible[at - 1]
+                            void store().triage(
+                              account,
+                              item,
+                              action,
+                              action === 'clear' ? item.key : (near?.item.key ?? null)
+                            )
+                          }}
                         />
-                        {title}
-                        <SectionCount entries={entries} />
-                      </button>
-                    </h2>
-                    {shown && section === 'uncertain' ? (
-                      <p className="type-description mt-1">
-                        Their repositories have a field holding the task workflow’s stages that
-                        isn’t named as one, or fields that couldn’t all be read. They aren’t
-                        counted. They are sorted once a workspace project’s settings, or the
-                        repository’s project in Tasks, name its workflow field.
-                      </p>
-                    ) : null}
-                    {shown ? (
-                      <ul className="mt-1 border-t border-separator">
-                        {entries.map(({ item, account }) => (
-                          <AttentionRow
-                            key={item.key}
-                            account={account}
-                            ref={(element) => {
-                              if (element) rows.current.set(item.key, element)
-                              else rows.current.delete(item.key)
-                            }}
-                            item={item}
-                            quiet={section === 'quiet'}
-                            setAside={section === 'set-aside'}
-                            selected={selected === item.key}
-                            expanded={expanded === item.key}
-                            now={now}
-                            onSelect={() => store().select(item.key)}
-                            onToggle={() =>
-                              store().setExpanded(expanded === item.key ? null : item.key)
-                            }
-                            pending={pending}
-                            onIgnore={() => {
-                              const { id } = item
-                              if (id === null) return
-                              const at = visible.findIndex((entry) => entry.item.key === item.key)
-                              const near = visible[at + 1] ?? visible[at - 1]
-                              void store().changeVisibility(
-                                { account, change: 'ignore', key: item.key, id },
-                                {
-                                  title: item.title,
-                                  done: 'Ignored',
-                                  undo: { account, change: 'restore', id },
-                                  focusAfter: { key: near?.item.key ?? null },
-                                  report: 'queue'
-                                }
-                              )
-                            }}
-                            onTriage={(action) => {
-                              // Focus stays in the list: on the row that came back, else the next row,
-                              // else the one before, else the list itself.
-                              const at = visible.findIndex((entry) => entry.item.key === item.key)
-                              const near = visible[at + 1] ?? visible[at - 1]
-                              void store().triage(
-                                account,
-                                item,
-                                action,
-                                action === 'clear' ? item.key : (near?.item.key ?? null)
-                              )
-                            }}
-                          />
-                        ))}
-                      </ul>
-                    ) : null}
-                  </section>
-                  {dependabot}
-                </Fragment>
+                      ))}
+                    </ul>
+                  ) : null}
+                </section>
               )
             })}
             {rules > 0 ? (
