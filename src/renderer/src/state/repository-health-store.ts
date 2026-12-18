@@ -47,7 +47,7 @@ type RepositoryHealthState = {
   /** Clears the search and filters; the order stays. */
   clearBrowse: () => void
   setTab: (tab: RepositoriesTab) => void
-  openDetail: (key: string, scrollTop: number) => void
+  openDetail: (key: string, scrollTop: number, section?: RepositorySection) => void
   setSection: (section: RepositorySection) => void
   /** Back to the list as it was left; `returnTo` stays for the list to restore, then is dropped. */
   closeDetail: () => void
@@ -61,8 +61,8 @@ type RepositoryHealthState = {
 
 type RepositoriesTab = 'health' | 'releases'
 
-/** A repository's parts in the main pane; Actions and release history (#251, #252) join here. */
-export type RepositorySection = 'overview' | 'releases' | 'security'
+/** A repository's parts in the main pane; release history (#252) joins Releases. */
+export type RepositorySection = 'overview' | 'actions' | 'releases' | 'security'
 
 /** Each opening of the Repositories view; an answer for an earlier one is dropped. */
 let session = 0
@@ -183,8 +183,8 @@ export const useRepositoryHealthStore = create<RepositoryHealthState>((set, get)
     setBrowse: (change) => set({ browse: changeBrowse(get().browse, change) }),
     clearBrowse: () => set({ browse: { ...BROWSE_DEFAULTS, sort: get().browse.sort } }),
     setTab: (tab) => set({ tab }),
-    openDetail: (key, scrollTop) =>
-      set({ detail: { key, section: 'overview' }, returnTo: { key, scrollTop } }),
+    openDetail: (key, scrollTop, section = 'overview') =>
+      set({ detail: { key, section }, returnTo: { key, scrollTop } }),
     setSection: (section) => {
       const { detail } = get()
       if (detail !== null) set({ detail: { ...detail, section } })

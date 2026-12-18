@@ -10,6 +10,8 @@ export type HeadCheck = {
   state: Exclude<HeadCheckState, 'passed' | 'skipped'>
   /** The Actions run, or the commit's page on the account's host; never a check provider's own link. */
   url: string
+  /** The Actions workflow run it belongs to, by GitHub's id; null for another app's check or a status. */
+  run: number | null
 }
 
 /** The verdict on HEAD's checks, by the same rules as a pull request's. */

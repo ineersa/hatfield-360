@@ -109,25 +109,29 @@ describe('repositoryHealth', () => {
         kind: 'actions',
         name: 'build',
         state: 'failed',
-        url: 'https://github.com/ada/tool/actions/runs/9001'
+        url: 'https://github.com/ada/tool/actions/runs/9001',
+        run: 9001
       },
       {
         kind: 'check',
         name: 'deploy',
         state: 'failed',
-        url: `https://github.com/ada/tool/commit/${OID}`
+        url: `https://github.com/ada/tool/commit/${OID}`,
+        run: null
       },
       {
         kind: 'status',
         name: 'ci/legacy',
         state: 'failed',
-        url: `https://github.com/ada/tool/commit/${OID}`
+        url: `https://github.com/ada/tool/commit/${OID}`,
+        run: null
       },
       {
         kind: 'actions',
         name: 'lint',
         state: 'cancelled',
-        url: 'https://github.com/ada/tool/actions/runs/9002'
+        url: 'https://github.com/ada/tool/actions/runs/9002',
+        run: 9002
       }
     ])
   })
