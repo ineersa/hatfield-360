@@ -1,9 +1,10 @@
-import { ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react'
+import { ChevronDown, ChevronRight, EyeOff, Info, RefreshCw, Search, Settings2 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { CopyableCommand } from '@/components/git/CopyableCommand'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
 import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
   Select,
   SelectContent,
@@ -300,16 +301,21 @@ function AuthoredScope({ scopeLabel }: { scopeLabel: string }): React.JSX.Elemen
 }
 
 /**
- * Issues' two views side by side, with what each lists and how far, and Created by me's state and
- * task filter. Each count is its own view's: neither includes the other's issues.
+ * Issues' two views side by side, with Created by me's state, task and repository filters,
+ * Incoming's secondary actions, and on-demand scope/coverage details. Each count is its own view's:
+ * neither includes the other's issues.
  */
 function IssuesBar({
   incoming,
-  scopeLabel
+  scopeLabel,
+  rules,
+  canManage
 }: {
   /** Null until incoming issues were read for an account. */
   incoming: number | null
   scopeLabel: string
+  rules: number
+  canManage: boolean
 }): React.JSX.Element {
   const issues = useGitHubAttentionStore((state) => state.issues)
   const authored = useGitHubAttentionStore((state) => state.authored)
@@ -324,8 +330,12 @@ function IssuesBar({
       ? reads.reduce((sum, read) => sum + (read.listing?.total ?? 0), 0)
       : null
   const accounts = reads.map((read) => `${read.account.login} on ${read.account.host}`).join(', ')
+  const description = mine
+    ? `Issues you opened in any repository ${accounts === '' ? 'your account' : accounts} can see, other people’s included, most recently updated first, up to ${AUTHORED_LIMIT}; pull requests aren’t listed. ${scope.kind === 'all' ? 'All repositories.' : `Narrowed to ${scopeLabel}.`} Read from GitHub when shown and kept only while it shows.`
+    : 'Opened by others in repositories you track: the newest 20 open issues of each. Your own issues and identified workflow tasks aren’t listed here.'
+  const infoLabel = mine ? 'About Created by me' : 'About Incoming issues'
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-separator px-5 py-2">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-separator px-5 py-1.5">
       <ButtonGroup aria-label="Issues" aria-describedby="issues-scope">
         <Button
           size="sm"
@@ -335,7 +345,7 @@ function IssuesBar({
           className={cn(pressed(!mine))}
         >
           Incoming
-          {incoming === null ? null : <span className="type-hint">{incoming}</span>}
+          {incoming === null ? null : <span className="type-hint tabular-nums">{incoming}</span>}
         </Button>
         <Button
           size="sm"
@@ -345,7 +355,7 @@ function IssuesBar({
           className={cn(pressed(mine))}
         >
           Created by me
-          {mine && own !== null ? <span className="type-hint">{own}</span> : null}
+          {mine && own !== null ? <span className="type-hint tabular-nums">{own}</span> : null}
         </Button>
       </ButtonGroup>
       {mine ? (
@@ -376,12 +386,40 @@ function IssuesBar({
           <AuthoredScope scopeLabel={scopeLabel} />
         </>
       ) : null}
-      {/* Narrow, the rows keep the room: what each view lists is read out, and Repository names the
-          scope. */}
-      <p id="issues-scope" className="type-description sr-only basis-full @lg:not-sr-only">
-        {mine
-          ? `Issues you opened in any repository ${accounts === '' ? 'your account' : accounts} can see, other people’s included, most recently updated first, up to ${AUTHORED_LIMIT}; pull requests aren’t listed. ${scope.kind === 'all' ? 'All repositories.' : `Narrowed to ${scopeLabel}.`} Read from GitHub when shown and kept only while it shows.`
-          : 'Opened by others in repositories you track: the newest 20 open issues of each. Your own issues and identified workflow tasks aren’t listed here.'}
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        {!mine && rules > 0 ? (
+          <Button size="xs" variant="ghost" onClick={openHiddenFromAttention}>
+            <EyeOff aria-hidden />
+            {`Ignored and hidden (${rules})`}
+          </Button>
+        ) : null}
+        {!mine && canManage ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            title="Manage repositories"
+            onClick={() => store().setManaging(true)}
+          >
+            <Settings2 aria-hidden />
+            <span className="sr-only @lg:not-sr-only">Manage repositories</span>
+          </Button>
+        ) : null}
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button size="icon-xs" variant="ghost" aria-label={infoLabel} title={infoLabel}>
+              <Info aria-hidden />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-80 p-3">
+            <div className="flex flex-col gap-1">
+              <p className="type-section-title">{mine ? 'Created by me' : 'Incoming issues'}</p>
+              <p className="type-description">{description}</p>
+            </div>
+          </PopoverContent>
+        </Popover>
+      </div>
+      <p id="issues-scope" className="sr-only">
+        {description}
       </p>
     </div>
   )
@@ -461,7 +499,6 @@ export function AttentionQueue(): React.JSX.Element {
   const securityQuery = useGitHubAttentionStore((state) => state.securityQuery)
   const issues = useGitHubAttentionStore((state) => state.issues)
   const authoredQuery = useGitHubAttentionStore((state) => state.authoredQuery)
-  const setManaging = useGitHubAttentionStore((state) => state.setManaging)
   const selected = useGitHubAttentionStore((state) => state.selected)
   const expanded = useGitHubAttentionStore((state) => state.expanded)
   const collapsed = useGitHubAttentionStore((state) => state.collapsed)
@@ -552,7 +589,34 @@ export function AttentionQueue(): React.JSX.Element {
 
   // A brief is out of date judged on what it was asked for, not the filter, search or sections
   // shown now.
+  const briefPhase = useGitHubBriefStore((state) => state.phase)
   const briefRequest = useGitHubBriefStore((state) => state.request)
+  const showBrief =
+    view?.status === 'ready' &&
+    !security &&
+    !authored &&
+    (filter !== 'issues' || groups['needs-you'].length > 0 || briefPhase.kind !== 'closed')
+  const emptyIssues = view?.status === 'ready' && shownCount === 0 && filter === 'issues'
+  const undoInlineWithEmpty = emptyIssues && !neverRead
+  const undoBar =
+    undo === null ? null : (
+      <div
+        role="status"
+        className="flex w-fit max-w-full min-w-0 items-center gap-2.5 rounded-banner border border-separator bg-hover px-3 py-1.5"
+      >
+        <p className="min-w-0 max-w-md flex-1 truncate">
+          <span className="text-muted-foreground">{undo.done}:</span> {undo.title}
+        </p>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={pending}
+          onClick={() => void store().undoTriage()}
+        >
+          Undo
+        </Button>
+      </div>
+    )
   // Where a source is, pull request or issue, whatever the filter and search hide.
   const unfiltered = queueGroups(sources, scope, 'all', '', workspace, now)
   const sectionOf = (key: string): QueueSection | undefined =>
@@ -619,9 +683,7 @@ export function AttentionQueue(): React.JSX.Element {
                 <span className="sr-only @lg:not-sr-only">{refreshStatus}</span>
               </span>
             ) : null}
-            {view?.status === 'ready' && !security && !authored ? (
-              <BriefButton onBrief={brief} />
-            ) : null}
+            {showBrief ? <BriefButton onBrief={brief} /> : null}
             <Button
               size="sm"
               variant="ghost"
@@ -708,6 +770,8 @@ export function AttentionQueue(): React.JSX.Element {
             sources.some((source) => source.incoming.syncedAt !== null) ? incomingCount : null
           }
           scopeLabel={scopeLabel}
+          rules={rules}
+          canManage={view?.status === 'ready'}
         />
       ) : null}
       <div
@@ -772,53 +836,61 @@ export function AttentionQueue(): React.JSX.Element {
                 <Spinner className="size-3.5" aria-hidden /> Checking the gh account…
               </p>
             ) : null}
-            {undo === null ? null : (
-              <div
-                role="status"
-                className="flex items-center gap-3 rounded-banner bg-hover px-3 py-1.5"
-              >
-                <p className="min-w-0 flex-1 truncate">
-                  {undo.done}: {undo.title}
-                </p>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={pending}
-                  onClick={() => void store().undoTriage()}
-                >
-                  Undo
-                </Button>
-              </div>
-            )}
+            {undoInlineWithEmpty ? null : undoBar}
             {view?.status === 'ready' && shownCount === 0 ? (
-              <p className="type-description py-6 text-center">
-                {neverRead
-                  ? refreshing
-                    ? 'Reading GitHub…'
-                    : 'GitHub hasn’t been read yet.'
-                  : searching
-                    ? `No ${things} match “${query.trim()}”.`
-                    : everyItem === 0
-                      ? `No ${things}${unreadIssues ? '; incoming issues haven’t been read yet' : ''}.`
-                      : scope.kind === 'workspace'
-                        ? `No ${things} in this workspace’s repositories.`
-                        : `No ${things} here.`}
-                {/* Never counted: a count here would tell what a search or scope matches among them. */}
-                {rules > 0 && !neverRead
-                  ? ' Ignored items and hidden repositories don’t show here.'
-                  : ''}
-              </p>
-            ) : null}
-            {view?.status === 'ready' && shownCount === 0 && filter === 'issues' && !neverRead ? (
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button size="sm" variant="outline" onClick={() => store().setIssues('authored')}>
-                  Show issues created by me
-                </Button>
-                {/* In the main area over this queue; Back brings focus here again. */}
-                <Button size="sm" variant="outline" onClick={() => setManaging(true)}>
-                  Manage repositories
-                </Button>
-              </div>
+              filter === 'issues' ? (
+                <div className="mx-auto flex w-full max-w-md min-w-0 flex-col items-center gap-2.5 py-8 text-center">
+                  <p className="type-description">
+                    {neverRead
+                      ? refreshing
+                        ? 'Reading GitHub…'
+                        : 'GitHub hasn’t been read yet.'
+                      : searching
+                        ? `No incoming issues match “${query.trim()}”.`
+                        : everyItem === 0
+                          ? `No incoming issues${unreadIssues ? '; incoming issues haven’t been read yet' : ''}.`
+                          : scope.kind === 'workspace'
+                            ? 'No incoming issues in this workspace’s repositories.'
+                            : `No incoming issues in ${scopeLabel}.`}
+                  </p>
+                  {!neverRead && searching ? (
+                    <Button size="sm" variant="outline" onClick={() => store().setQuery('')}>
+                      Clear search
+                    </Button>
+                  ) : !neverRead && everyItem > 0 && scope.kind !== 'all' ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => store().setScope({ kind: 'all' })}
+                    >
+                      Show all tracked
+                    </Button>
+                  ) : null}
+                  {undoInlineWithEmpty ? undoBar : null}
+                  {/* Never counted: a count here would tell what a search or scope matches among them. */}
+                  {rules > 0 && !neverRead && undo === null ? (
+                    <p className="type-hint">Ignored items and hidden repositories aren’t shown.</p>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="type-description py-6 text-center">
+                  {neverRead
+                    ? refreshing
+                      ? 'Reading GitHub…'
+                      : 'GitHub hasn’t been read yet.'
+                    : searching
+                      ? `No ${things} match “${query.trim()}”.`
+                      : everyItem === 0
+                        ? `No ${things}${unreadIssues ? '; incoming issues haven’t been read yet' : ''}.`
+                        : scope.kind === 'workspace'
+                          ? `No ${things} in this workspace’s repositories.`
+                          : `No ${things} here.`}
+                  {/* Never counted: a count here would tell what a search or scope matches among them. */}
+                  {rules > 0 && !neverRead
+                    ? ' Ignored items and hidden repositories don’t show here.'
+                    : ''}
+                </p>
+              )
             ) : null}
             {/* Dependabot alerts are kept out of the queue: under All, one line leads to Security. */}
             {filter === 'all' ? <SecurityLink /> : null}
@@ -910,7 +982,7 @@ export function AttentionQueue(): React.JSX.Element {
                 </section>
               )
             })}
-            {rules > 0 ? (
+            {rules > 0 && filter !== 'issues' ? (
               <Button
                 size="xs"
                 variant="ghost"

@@ -36,8 +36,8 @@ const authoredEntries = (authored: Record<string, AuthoredRead>): AuthoredEntry[
     (read.listing?.items ?? []).map((item) => ({ item, account: read.account }))
   )
 
-/** What went wrong or was left out of an account's listing, and how to read on. */
-function ListingNotices({
+/** Errors and incomplete-read warnings stay above the list so problems are never missed. */
+function ListingTopNotices({
   read,
   many
 }: {
@@ -45,9 +45,10 @@ function ListingNotices({
   /** More than one account is listed: each notice names its account. */
   many: boolean
 }): React.JSX.Element | null {
-  const { account, listing, reading, problem } = read
+  const { account, listing, problem } = read
   const who = many ? ` for ${account.login} on ${account.host}` : ''
   const things = listing?.state === 'closed' ? 'closed issues' : 'open issues'
+  if (problem === null && listing?.incomplete !== true) return null
   return (
     <>
       {problem === null ? null : (
@@ -70,21 +71,27 @@ function ListingNotices({
           </p>
         </Notice>
       ) : null}
-      {listing?.capped ? (
-        <Notice tone="info">
-          <p>
-            Showing {listing.items.length} of your {listing.total} {things}
-            {who}, most recently updated first: at most {AUTHORED_LIMIT} are read here, in{' '}
-            {AUTHORED_MAX_PAGES} pages. The rest are on GitHub.
-            {listing.total > SEARCH_CAP
-              ? ` GitHub’s search reaches at most ${SEARCH_CAP.toLocaleString()} of them.`
-              : ''}
-          </p>
-        </Notice>
-      ) : null}
-      {listing?.more ? (
-        <div className="flex items-center gap-3">
-          <p className="type-description">
+    </>
+  )
+}
+
+/** Paging and cap notices sit below the list so issue titles start at the top. */
+function ListingFooter({
+  read,
+  many
+}: {
+  read: AuthoredRead
+  many: boolean
+}): React.JSX.Element | null {
+  const { account, listing, reading } = read
+  if (listing === null || (!listing.capped && !listing.more)) return null
+  const who = many ? ` for ${account.login} on ${account.host}` : ''
+  const things = listing.state === 'closed' ? 'closed issues' : 'open issues'
+  return (
+    <>
+      {listing.more ? (
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <p className="type-hint tabular-nums">
             {listing.items.length} of {listing.total} {things} read{who}.
           </p>
           <Button
@@ -97,6 +104,18 @@ function ListingNotices({
             Load more
           </Button>
         </div>
+      ) : null}
+      {listing.capped ? (
+        <Notice tone="info">
+          <p>
+            Showing {listing.items.length} of your {listing.total} {things}
+            {who}, most recently updated first: at most {AUTHORED_LIMIT} are read here, in{' '}
+            {AUTHORED_MAX_PAGES} pages. The rest are on GitHub.
+            {listing.total > SEARCH_CAP
+              ? ` GitHub’s search reaches at most ${SEARCH_CAP.toLocaleString()} of them.`
+              : ''}
+          </p>
+        </Notice>
       ) : null}
     </>
   )
@@ -174,44 +193,34 @@ export function AuthoredIssues({
     event.preventDefault()
   }
 
-  const hidden: React.JSX.Element[] = []
-  if (outOfScope > 0 && scope.kind !== 'all')
-    hidden.push(
-      <p key="scope" className="flex flex-wrap items-center gap-2">
-        {outOfScope} of your issues {outOfScope === 1 ? 'is' : 'are'} outside {scopeLabel}.
-        <Button size="xs" variant="outline" onClick={() => store().setScope({ kind: 'all' })}>
-          Show all repositories
-        </Button>
-      </p>
-    )
-  if (tasks > 0)
-    hidden.push(
-      <p key="tasks" className="flex flex-wrap items-center gap-2">
-        {countedNoun(tasks, 'workflow task')} hidden.
-        <Button size="xs" variant="outline" onClick={() => store().setHideTasks(false)}>
-          Show workflow tasks
-        </Button>
-      </p>
-    )
-  if (unmatched > 0 && shown.length === 0)
-    hidden.push(
-      <p key="query" className="flex flex-wrap items-center gap-2">
-        {countedNoun(unmatched, 'issue')} {unmatched === 1 ? 'doesn’t' : 'don’t'} match “
-        {query.trim()}”.
-        <Button size="xs" variant="outline" onClick={() => store().setAuthoredQuery('')}>
-          Clear search
-        </Button>
-      </p>
-    )
+  const hasScopeHidden = outOfScope > 0 && scope.kind !== 'all'
+  const hasTasksHidden = tasks > 0
+  const hasSearchHidden = unmatched > 0 && shown.length === 0
+  const filteredEmpty = shown.length === 0 && (hasScopeHidden || hasTasksHidden || hasSearchHidden)
 
   return (
     <>
       {reads.map((read) => (
-        <ListingNotices key={accountId(read.account)} read={read} many={reads.length > 1} />
+        <ListingTopNotices key={accountId(read.account)} read={read} many={reads.length > 1} />
       ))}
-      {hidden.length > 0 ? (
-        <div role="status" className="type-description flex flex-col gap-1.5">
-          {hidden}
+      {shown.length > 0 && (hasScopeHidden || hasTasksHidden) ? (
+        <div role="status" className="type-hint flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {hasScopeHidden ? (
+            <span className="inline-flex items-center gap-2">
+              {outOfScope} outside {scopeLabel}
+              <Button size="xs" variant="outline" onClick={() => store().setScope({ kind: 'all' })}>
+                Show all repositories
+              </Button>
+            </span>
+          ) : null}
+          {hasTasksHidden ? (
+            <span className="inline-flex items-center gap-2">
+              {countedNoun(tasks, 'workflow task')} hidden
+              <Button size="xs" variant="outline" onClick={() => store().setHideTasks(false)}>
+                Show workflow tasks
+              </Button>
+            </span>
+          ) : null}
         </div>
       ) : null}
       {shown.length === 0 && (checking || reading) && listed === 0 ? (
@@ -220,8 +229,41 @@ export function AuthoredIssues({
           {checking ? 'Checking your GitHub account…' : 'Reading your issues on GitHub…'}
         </p>
       ) : null}
+      {filteredEmpty ? (
+        <div
+          role="status"
+          className="mx-auto flex w-full max-w-md min-w-0 flex-col items-center gap-2.5 py-8 text-center"
+        >
+          <p className="type-description">
+            {hasSearchHidden
+              ? `No issues match “${query.trim()}”.`
+              : hasScopeHidden && hasTasksHidden
+                ? `${outOfScope} outside ${scopeLabel} and ${countedNoun(tasks, 'workflow task')} hidden.`
+                : hasScopeHidden
+                  ? `${outOfScope} of your issues ${outOfScope === 1 ? 'is' : 'are'} outside ${scopeLabel}.`
+                  : `${countedNoun(tasks, 'workflow task')} hidden.`}
+          </p>
+          <div className="flex flex-wrap justify-center gap-2">
+            {hasSearchHidden ? (
+              <Button size="sm" variant="outline" onClick={() => store().setAuthoredQuery('')}>
+                Clear search
+              </Button>
+            ) : null}
+            {hasScopeHidden ? (
+              <Button size="sm" variant="outline" onClick={() => store().setScope({ kind: 'all' })}>
+                Show all repositories
+              </Button>
+            ) : null}
+            {hasTasksHidden ? (
+              <Button size="sm" variant="outline" onClick={() => store().setHideTasks(false)}>
+                Show workflow tasks
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {settled && listed === 0 ? (
-        <div className="flex flex-col items-center gap-2 py-6 text-center">
+        <div className="mx-auto flex w-full max-w-md min-w-0 flex-col items-center gap-2.5 py-8 text-center">
           <p className="type-description">You have no {things} on GitHub.</p>
           <Button size="sm" variant="outline" onClick={() => store().setAuthoredState(other)}>
             Show {other} issues
@@ -248,6 +290,9 @@ export function AuthoredIssues({
           </ul>
         </section>
       ) : null}
+      {reads.map((read) => (
+        <ListingFooter key={accountId(read.account)} read={read} many={reads.length > 1} />
+      ))}
     </>
   )
 }
@@ -274,9 +319,12 @@ const AuthoredRow = forwardRef<HTMLButtonElement, RowProps>(function AuthoredRow
   const detailsId = `authored-details-${item.key}`
   const Chevron = expanded ? ChevronDown : ChevronRight
   const start = plainLine(item.excerpt)
-  const summary = [countedNoun(item.comments, 'comment'), start === '' ? null : start]
-    .filter((part) => part !== null)
-    .join(' · ')
+  const summary =
+    start !== '' && item.comments === 0
+      ? start
+      : [countedNoun(item.comments, 'comment'), start === '' ? null : start]
+          .filter((part) => part !== null)
+          .join(' · ')
   return (
     <li
       className="border-b border-separator last:border-b-0"
@@ -291,28 +339,30 @@ const AuthoredRow = forwardRef<HTMLButtonElement, RowProps>(function AuthoredRow
         aria-current={selected || undefined}
         onClick={() => store().setExpanded(expanded ? null : item.key)}
         className={cn(
-          'grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-component px-3 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @3xl:grid-cols-[7rem_minmax(0,1fr)_14rem_3rem_auto]',
+          'grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-component px-3 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @3xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,16rem)_3rem_auto]',
           selected ? 'bg-selection-inactive' : 'hover:bg-row-hover'
         )}
       >
-        <span className={cn('flex min-w-0 items-center gap-2', tone)}>
+        <span className={cn('flex items-center', tone)}>
           <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
-          <span className="truncate @max-3xl:hidden">{label}</span>
+          <span className="sr-only">{label}</span>
         </span>
         <span className="min-w-0">
           <span className="type-section-title line-clamp-2 @3xl:block @3xl:truncate">
             {item.title}
           </span>
-          <span className="type-description flex min-w-0 flex-wrap gap-x-1 whitespace-nowrap @3xl:hidden">
-            <span className="max-w-full truncate">{item.repository}</span>
-            <span>
-              #{item.number} · <span className={tone}>{label}</span>
-              {note === null ? '' : ` · ${note}`}
-            </span>
+          <span className="type-hint flex min-w-0 items-center gap-1 whitespace-nowrap @3xl:hidden">
+            <span className="truncate">{item.repository}</span>
+            <span className="shrink-0">#{item.number}</span>
+            {note === null ? null : (
+              <span className={cn('shrink-0', item.workflow === 'uncertain' && 'text-warning')}>
+                · {note}
+              </span>
+            )}
           </span>
           <span className="type-description block truncate">{summary}</span>
         </span>
-        <span className="type-description hidden min-w-0 gap-1 whitespace-nowrap @3xl:flex">
+        <span className="type-description hidden min-w-0 justify-end gap-1 whitespace-nowrap @3xl:flex">
           <span className="truncate">{item.repository}</span>
           <span className="shrink-0">#{item.number}</span>
           {note === null ? null : (
@@ -321,11 +371,11 @@ const AuthoredRow = forwardRef<HTMLButtonElement, RowProps>(function AuthoredRow
             </span>
           )}
         </span>
-        <span className="type-description text-right @max-3xl:hidden">
+        <span className="type-hint text-right tabular-nums @max-3xl:hidden">
           {elapsedSince(Date.parse(item.updatedAt), now)}
         </span>
         <span className="flex items-center gap-2">
-          <span className="type-hint @3xl:hidden">
+          <span className="type-hint tabular-nums @3xl:hidden">
             {elapsedSince(Date.parse(item.updatedAt), now)}
           </span>
           <Chevron className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
@@ -405,7 +455,7 @@ function AuthoredDetails({
       {read && details.details.responsesPartial ? (
         <p className="type-hint">Earlier comments are on GitHub.</p>
       ) : null}
-      <div className="flex justify-end">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button
           size="sm"
           onClick={() =>

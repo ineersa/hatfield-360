@@ -169,8 +169,9 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await show.getByRole('button', { name: 'Issues', exact: true }).click()
         await expect(queueSearch).toHaveValue('queue words')
 
-        // Issues are others' on tracked repositories, or the user's own anywhere: each says which,
-        // with a search of its own, and the user's own are never briefed.
+        // Issues are others' on tracked repositories, or the user's own anywhere: each exposes its
+        // scope and coverage on demand (and as an accessible description), with a search of its
+        // own, and the user's own are never briefed.
         const issues = main.getByRole('group', { name: 'Issues' })
         const incoming = issues.getByRole('button', { name: /^Incoming/ })
         const createdByMe = issues.getByRole('button', { name: 'Created by me' })
@@ -178,11 +179,29 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await expect(issues).toHaveAccessibleDescription(
           /^Opened by others in repositories you track/
         )
+        const aboutIncoming = main.getByRole('button', { name: 'About Incoming issues' })
+        await aboutIncoming.click()
+        await expect(
+          page.getByRole('dialog').getByText(/the newest 20 open issues of each/)
+        ).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('dialog')).toHaveCount(0)
+        await expect(aboutIncoming).toBeFocused()
         await createdByMe.click()
         await expect(createdByMe).toHaveAttribute('aria-pressed', 'true')
         await expect(issues).toHaveAccessibleDescription(
           /^Issues you opened in any repository .* pull requests aren’t listed\. All repositories\./
         )
+        const aboutAuthored = main.getByRole('button', { name: 'About Created by me' })
+        await aboutAuthored.click()
+        await expect(
+          page
+            .getByRole('dialog')
+            .getByText(/Read from GitHub when shown and kept only while it shows/)
+        ).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('dialog')).toHaveCount(0)
+        await expect(aboutAuthored).toBeFocused()
         await expect(
           main.getByRole('group', { name: 'Issue state' }).getByRole('button', { name: 'Open' })
         ).toHaveAttribute('aria-pressed', 'true')
@@ -739,12 +758,20 @@ test('in the smallest window the GitHub panel shows over the queue, hides with E
           main.getByRole('group', { name: 'Issue state' }).getByRole('button', { name: 'Closed' }),
           main.getByRole('button', { name: 'Hide workflow tasks' }),
           main.getByRole('combobox', { name: 'Repository' }),
+          main.getByRole('button', { name: 'About Created by me' }),
           main.getByRole('button', { name: 'Refresh' }),
           ownSearch
         ])
         await saveScreenshot(page, 'github-narrow-created-by-me')
         await issueViews.getByRole('button', { name: /^Incoming/ }).click()
         await expect(queueSearch).toHaveValue('queue words')
+        await inReach([
+          issueViews.getByRole('button', { name: /^Incoming/ }),
+          issueViews.getByRole('button', { name: 'Created by me' }),
+          main.getByRole('button', { name: 'About Incoming issues' }),
+          main.getByRole('button', { name: 'Refresh' }),
+          queueSearch
+        ])
 
         // A destination chosen in the panel shows at once too.
         await github.click()
