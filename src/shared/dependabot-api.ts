@@ -61,6 +61,8 @@ export type DependabotCoverage =
 export type DependabotRepository = {
   /** `owner/repo` as GitHub names it. */
   repository: string
+  /** GitHub's id for the repository, from the same answer; null when it had none fit to keep. */
+  id: string | null
   coverage: DependabotCoverage
   /** How many open alerts GitHub counted; null when it didn't say. */
   total: number | null

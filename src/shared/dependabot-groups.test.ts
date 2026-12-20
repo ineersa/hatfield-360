@@ -66,6 +66,7 @@ function source(
     problem: null,
     repositories: repositories.map(({ repository, alerts }) => ({
       repository,
+      id: null,
       coverage: 'checked',
       total: alerts.length,
       alerts
@@ -119,7 +120,7 @@ const readAs = (
     [
       {
         ...source([{ repository: 'ada/tool', alerts }], snoozes),
-        repositories: [{ repository: 'ada/tool', coverage, total: alerts.length, alerts }]
+        repositories: [{ repository: 'ada/tool', id: null, coverage, total: alerts.length, alerts }]
       }
     ],
     ALL,
@@ -461,7 +462,9 @@ describe('what the screen keeps of a package after a read', () => {
   /** The same repository read again without access: nothing of its alerts comes back. */
   const revoked: DependabotSource = {
     ...snoozedRead,
-    repositories: [{ repository: 'ada/tool', coverage: 'no-access', total: null, alerts: [] }]
+    repositories: [
+      { repository: 'ada/tool', id: null, coverage: 'no-access', total: null, alerts: [] }
+    ]
   }
   const undo = { account: ADA, repository: 'ada/tool', alerts: [alert(1)] }
 
@@ -494,7 +497,9 @@ describe('catch-up after stopping and tracking again', () => {
   it('reads a repository tracked again in the same opening, once', () => {
     const unread: DependabotSource = {
       ...source([]),
-      repositories: [{ repository: 'acme/gears', coverage: 'unread', total: null, alerts: [] }]
+      repositories: [
+        { repository: 'acme/gears', id: null, coverage: 'unread', total: null, alerts: [] }
+      ]
     }
     // Read once while tracked.
     const asked = new Set(['github.com ada acme/gears'])
@@ -535,6 +540,7 @@ const read = (
   ...source([]),
   repositories: repositories.map(({ repository, coverage }) => ({
     repository,
+    id: null,
     coverage,
     total: coverage === 'checked' ? 0 : null,
     alerts: []

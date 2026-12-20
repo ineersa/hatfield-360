@@ -398,7 +398,7 @@ describe('what is kept of an account', () => {
     expect(keptSnoozes(snoozes, unpinned, NOW)).toEqual({})
     const repinned = dependabotSource(ACCOUNT, unpinned, ['ada/tool'], {})
     expect(repinned.repositories).toEqual([
-      { repository: 'ada/tool', coverage: 'unread', total: null, alerts: [] }
+      { repository: 'ada/tool', id: null, coverage: 'unread', total: null, alerts: [] }
     ])
   })
 })

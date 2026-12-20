@@ -74,6 +74,8 @@ export type RepositoryGroup = {
   key: string
   account: GitHubAccount
   repository: string
+  /** GitHub's id for the repository, as its alerts' read gave it. */
+  id: string | null
   coverage: DependabotCoverage
   /** Open alerts GitHub counted, snoozed or not; null when it didn't say. */
   total: number | null
@@ -160,6 +162,7 @@ export function dependabotGroups(
           key,
           account: source.account,
           repository: each.repository,
+          id: each.id,
           coverage: each.coverage,
           total: each.total,
           packages: packages.filter((group) => group.alerts.length > 0).toSorted(bySeverity),

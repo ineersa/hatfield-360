@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef } from 'react'
 import { ArrowUpRight, Bot, Link2, Unlink } from 'lucide-react'
 import { AgentCheckoutItems, useAgentCheckouts } from '@/components/terminal/AgentCheckoutItems'
 import {
@@ -39,6 +39,7 @@ import {
   accountConfirmed,
   type GitHubSubject,
   type GitHubTarget,
+  linkable,
   sameTarget
 } from '@/state/github-terminal-links'
 import { notify } from '@/state/notification-store'
@@ -183,8 +184,29 @@ const partsOf = (dropdown: boolean) =>
         SubContent: ContextMenuSubContent
       }
 
-const SUB_CONTENT =
-  'max-h-(--radix-dropdown-menu-content-available-height) max-w-80 overflow-y-auto'
+/** A dropdown's submenu scrolls within its height; a right-click menu's has its own already. */
+const subContentProps = (dropdown: boolean) =>
+  dropdown
+    ? {
+        className: 'max-h-(--radix-dropdown-menu-content-available-height) max-w-80 overflow-y-auto'
+      }
+    : {}
+
+/**
+ * Focuses the nearest control that outlasts `gone`, about to unmount: the row's next one, else its
+ * list's, else the section's. Called for an explicit Unlink only, never as anything unmounts.
+ */
+function focusOutside(gone: HTMLElement): void {
+  for (let around = gone.parentElement; around !== null; around = around.parentElement) {
+    const next = [
+      ...around.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], [tabindex="0"]')
+    ].find((each) => !gone.contains(each))
+    if (next !== undefined) {
+      next.focus()
+      return
+    }
+  }
+}
 
 /** One menu item per terminal: its agent's state over its tab and pane. */
 function TerminalItems({
@@ -204,6 +226,8 @@ function TerminalItems({
       {terminals.map((terminal) => (
         <Item
           key={terminal.terminalId}
+          // Two lines: a right-click menu's rows are one line high otherwise.
+          className={dropdown ? undefined : 'h-auto py-1'}
           aria-label={`${verb}: ${stateText(terminal)}, ${terminal.place}`}
           onSelect={() => choose(terminal)}
         >
@@ -217,7 +241,7 @@ function TerminalItems({
   )
 }
 
-/** Link terminal…'s choices, as they are when it opens: the live terminals not linked here yet. */
+/** Link terminal…'s choices as the window has them now: the live terminals not linked here yet. */
 function LinkTerminalChoices({
   target,
   dropdown
@@ -227,10 +251,9 @@ function LinkTerminalChoices({
 }): React.JSX.Element {
   const links = useGitHubTerminalLinkStore((state) => state.links)
   const { order, placeOf } = useTerminalPlaces()
-  const [choices] = useState(() =>
-    liveTerminalChoices(order, placeOf, (terminalId) =>
-      links.some((link) => link.terminalId === terminalId && sameTarget(link, target))
-    )
+  // The choice is checked again when made: the terminal may have ended since.
+  const choices = liveTerminalChoices(order, placeOf, (terminalId) =>
+    links.some((link) => link.terminalId === terminalId && sameTarget(link, target))
   )
   const { Item } = partsOf(dropdown)
   if (choices.length === 0) return <Item disabled>No other open terminal</Item>
@@ -262,7 +285,7 @@ function LinkTerminalSub({
   dropdown: boolean
 }): React.JSX.Element | null {
   const view = useGitHubAttentionStore((state) => state.view)
-  if (!accountConfirmed(view, target.account)) return null
+  if (!linkable(target.subject) || !accountConfirmed(view, target.account)) return null
   const { Sub, SubTrigger, SubContent } = partsOf(dropdown)
   return (
     <Sub>
@@ -270,7 +293,7 @@ function LinkTerminalSub({
         <Link2 aria-hidden />
         Link terminal…
       </SubTrigger>
-      <SubContent className={SUB_CONTENT}>
+      <SubContent {...subContentProps(dropdown)}>
         <LinkTerminalChoices target={target} dropdown={dropdown} />
       </SubContent>
     </Sub>
@@ -310,7 +333,7 @@ function LinkedTerminalItems({
           <Icon aria-hidden />
           {verb}
         </SubTrigger>
-        <SubContent className={SUB_CONTENT}>
+        <SubContent {...subContentProps(dropdown)}>
           <TerminalItems terminals={linked} verb={verb} dropdown={dropdown} choose={choose} />
         </SubContent>
       </Sub>
@@ -374,13 +397,18 @@ function OpenLinkedButton({
   )
 }
 
-/** Unlink terminal as a button, where Launch agent's menu isn't offered: one, or a choice among several. */
+/**
+ * Unlink terminal as a button, where Launch agent's menu isn't offered: one, or a choice among
+ * several. `unlink` keeps focus on a control that stays.
+ */
 function UnlinkButton({
   target,
-  size
+  size,
+  unlink
 }: {
   target: GitHubTarget
   size: React.ComponentProps<typeof Button>['size']
+  unlink: (terminalId: string) => void
 }): React.JSX.Element | null {
   const linked = useLinkedTerminals(target)
   const [only] = linked
@@ -392,7 +420,7 @@ function UnlinkButton({
         variant="ghost"
         aria-label={`Unlink terminal: ${stateText(only)}, ${only.place}`}
         title="Unlink terminal"
-        onClick={() => unlinkGitHubTerminal(target, only.terminalId)}
+        onClick={() => unlink(only.terminalId)}
       >
         <Unlink aria-hidden />
       </Button>
@@ -404,12 +432,17 @@ function UnlinkButton({
           <Unlink aria-hidden />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-w-80">
+      {/* Its trigger may go with the link: `unlink` has put focus where it stays. */}
+      <DropdownMenuContent
+        align="end"
+        className="max-w-80"
+        onCloseAutoFocus={(event) => event.preventDefault()}
+      >
         <TerminalItems
           terminals={linked}
           verb="Unlink terminal"
           dropdown
-          choose={(terminal) => unlinkGitHubTerminal(target, terminal.terminalId)}
+          choose={(terminal) => unlink(terminal.terminalId)}
         />
       </DropdownMenuContent>
     </DropdownMenu>
@@ -435,11 +468,20 @@ export function LaunchAgentButton({
   const { read, items } = useLaunchChoices(props, true)
   const target = { account: props.account, subject: props.subject }
   const linked = useLinked(target)
+  const controls = useRef<HTMLDivElement>(null)
   if (!launchable)
     return linked ? (
-      <div className={cn('flex flex-wrap items-center gap-1', className)}>
+      <div ref={controls} className={cn('flex flex-wrap items-center gap-1', className)}>
         <OpenLinkedButton target={target} size={size} />
-        <UnlinkButton target={target} size={size} />
+        <UnlinkButton
+          target={target}
+          size={size}
+          unlink={(terminalId) => {
+            // These controls may go with the link: focus moves first to one that stays.
+            if (controls.current !== null) focusOutside(controls.current)
+            unlinkGitHubTerminal(target, terminalId)
+          }}
+        />
       </div>
     ) : null
   return (
@@ -482,7 +524,7 @@ export function LaunchAgentSubmenu({
           <Bot aria-hidden />
           Launch agent…
         </SubTrigger>
-        <SubContent className={dropdown ? SUB_CONTENT : undefined}>{items}</SubContent>
+        <SubContent {...subContentProps(dropdown)}>{items}</SubContent>
       </Sub>
       <LinkTerminalSub target={target} dropdown={dropdown} />
       {linked ? <LinkedTerminalItems target={target} dropdown={dropdown} open /> : null}

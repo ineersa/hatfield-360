@@ -462,7 +462,7 @@ function RepositoryRow({
             className="self-start"
             account={group.account}
             repository={group.repository}
-            subject={{ kind: 'security', repository: group.repository }}
+            subject={{ kind: 'security', repository: group.repository, id: group.id }}
           />
           {group.coverage === 'partial' ? (
             <p className="type-hint px-3 py-1 text-warning">
@@ -501,6 +501,7 @@ function RepositoryRow({
 function Coverage({
   sources,
   groups,
+  shown,
   multipleHosts,
   reading,
   unanswered,
@@ -510,6 +511,8 @@ function Coverage({
 }: {
   sources: readonly DependabotSource[]
   groups: readonly RepositoryGroup[]
+  /** Keys of the repositories listed above, where their own rows reach a linked terminal. */
+  shown: ReadonlySet<string>
   multipleHosts: boolean
   /** A read runs for repositories in scope not read yet. */
   reading: boolean
@@ -565,6 +568,17 @@ function Coverage({
                     : ` · ${countedNoun(each.total ?? 0, 'open alert')}`
                   : ` · ${COVERAGE_NEXT[each.coverage](reading)}`}
               </span>
+              {/* Checked with no row above (no open alerts, or only snoozed ones): a terminal
+                  linked to its alerts is reached here; nothing shows without one. */}
+              {each.coverage === 'checked' && !shown.has(each.key) ? (
+                <LaunchAgentButton
+                  launchable={false}
+                  size="xs"
+                  account={each.account}
+                  repository={each.repository}
+                  subject={{ kind: 'security', repository: each.repository, id: each.id }}
+                />
+              ) : null}
             </li>
           ))}
           {unanswered > 0 ? (
@@ -849,6 +863,14 @@ export function DependabotSection(): React.JSX.Element | null {
           <Coverage
             sources={sources}
             groups={inScope}
+            // Rows as they are without a search: a search never moves a link elsewhere.
+            shown={
+              new Set(
+                inScope
+                  .filter((each) => each.packages.length > 0 || each.coverage === 'partial')
+                  .map((each) => each.key)
+              )
+            }
             multipleHosts={multipleHosts}
             reading={reading}
             unanswered={unanswered}

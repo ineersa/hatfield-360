@@ -1,11 +1,14 @@
 import { create } from 'zustand'
 import { isTerminalLive } from '@/components/terminal/terminal-tab-controllers'
 import { onTerminalExit } from '@/lib/terminal-exits'
+import { useDependabotStore } from './dependabot-store'
 import { useGitHubAttentionStore } from './github-attention-store'
 import {
   accountConfirmed,
   type GitHubTarget,
   type GitHubTerminalLink,
+  linkable,
+  linksAfterAlerts,
   linksAfterView,
   linkTerminal,
   sameTarget
@@ -42,6 +45,7 @@ export function forgetGitHubTerminalLinks(): void {
 /** Records a Launch agent whose tab is about to open with `ticket`, in the workspace of `generation`. */
 export function beginGitHubLaunch(target: GitHubTarget, ticket: string, generation: number): void {
   const { account, subject } = target
+  if (!linkable(subject)) return
   set((state) => ({ launches: [...state.launches, { account, subject, ticket, generation }] }))
 }
 
@@ -71,7 +75,10 @@ export function linkGitHubTerminal(
   target: GitHubTarget,
   terminalId: string
 ): 'linked' | 'gone' | 'unconfirmed' {
-  if (!accountConfirmed(useGitHubAttentionStore.getState().view, target.account))
+  if (
+    !linkable(target.subject) ||
+    !accountConfirmed(useGitHubAttentionStore.getState().view, target.account)
+  )
     return 'unconfirmed'
   const generation = currentTerminalGeneration()
   if (generation === undefined || !isTerminalLive(terminalId)) return 'gone'
@@ -111,12 +118,23 @@ useTerminalStore.subscribe((terminals, previous) => {
     set({ links: kept, launches: waiting })
 })
 
-// Each view of the accounts gh confirms drops what is no longer theirs; closing the view doesn't.
-useGitHubAttentionStore.subscribe((attention, previous) => {
-  if (attention.view === previous.view) return
+/** Keeps what `after` keeps of the links and of the launches waiting for their terminals. */
+function keep(after: <T extends GitHubTarget>(links: readonly T[]) => T[]): void {
   const { links, launches } = get()
-  const kept = linksAfterView(links, attention.view)
-  const waiting = linksAfterView(launches, attention.view)
+  const kept = after(links)
+  const waiting = after(launches)
   if (kept.length !== links.length || waiting.length !== launches.length)
     set({ links: kept, launches: waiting })
+}
+
+// Each view of the accounts gh confirms drops what is no longer theirs; closing the view doesn't.
+useGitHubAttentionStore.subscribe((attention, previous) => {
+  if (attention.view !== previous.view) keep((links) => linksAfterView(links, attention.view))
+})
+
+// A read of the alerts that GitHub refused for a repository drops its alerts' links.
+useDependabotStore.subscribe((alerts, previous) => {
+  const { view } = alerts
+  if (view === previous.view || view?.status !== 'ready') return
+  keep((links) => linksAfterAlerts(links, view.sources))
 })

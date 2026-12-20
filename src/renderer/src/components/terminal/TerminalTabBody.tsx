@@ -49,6 +49,8 @@ export function TerminalTabBody({
     const element = root.current
     if (!element) return undefined
     const shells = new Map<number, PaneShell>()
+    /** The pane a GitHub Launch agent opened its tab for, with its launch, until it starts. */
+    const githubLaunches = new Map<number, string>()
     const closeTab = useTerminalStore.getState().closeTab
     const owner = tab.generation ?? currentTerminalGeneration()
     const leaves = new Map<string, PaneLeaf>()
@@ -122,6 +124,7 @@ export function TerminalTabBody({
         firstAgent !== undefined && 'github' in firstAgent.target
           ? firstAgent.target.github
           : undefined
+      if (githubLaunch !== undefined) githubLaunches.set(pane.id, githubLaunch)
       const launched = (terminalId: string | undefined): void => {
         if (taskLaunch !== undefined) fulfilTaskLaunch(taskLaunch, terminalId)
         if (githubLaunch !== undefined) fulfilGitHubLaunch(githubLaunch, terminalId)
@@ -211,6 +214,10 @@ export function TerminalTabBody({
         onActivePaneChange: publishActivePane,
         onPaneCreated: create,
         onPaneClosed: (paneId) => {
+          // Its launch's pane closed by the user while a split keeps the tab: it links nothing now.
+          const ticket = githubLaunches.get(paneId)
+          githubLaunches.delete(paneId)
+          if (ticket !== undefined) fulfilGitHubLaunch(ticket, undefined)
           shells.get(paneId)?.dispose()
           shells.delete(paneId)
           setFindPane((open) => (open?.id === paneId ? null : open))

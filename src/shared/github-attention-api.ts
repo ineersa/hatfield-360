@@ -329,6 +329,8 @@ export type AuthoredState = 'open' | 'closed'
 export type AuthoredIssue = {
   /** `host/owner/repo#number`. */
   key: string
+  /** GitHub's id for it; null when GitHub's answer had none fit to keep. */
+  id: string | null
   host: string
   /** `owner/repo`. */
   repository: string

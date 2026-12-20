@@ -12,7 +12,7 @@ import {
 } from '../../shared/dependabot-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { credentialShaped, plainText } from './attention-brief'
-import { safeRepository } from './github-text'
+import { safeNodeId, safeRepository } from './github-text'
 import { knownLogin } from './pull-request-attention'
 
 /** Repositories per request. */
@@ -31,7 +31,7 @@ export const dependabotQuery = (count: number): string => {
   const aliases = indexes
     .map(
       (index) =>
-        `m${index}:repository(owner:$o${index},name:$n${index}){nameWithOwner hasVulnerabilityAlertsEnabled} a${index}:repository(owner:$o${index},name:$n${index}){nameWithOwner vulnerabilityAlerts(states:[OPEN],first:${DEPENDABOT_ALERTS_READ}){totalCount nodes{${ALERT_FIELDS}}}}`
+        `m${index}:repository(owner:$o${index},name:$n${index}){nameWithOwner hasVulnerabilityAlertsEnabled} a${index}:repository(owner:$o${index},name:$n${index}){id nameWithOwner vulnerabilityAlerts(states:[OPEN],first:${DEPENDABOT_ALERTS_READ}){totalCount nodes{${ALERT_FIELDS}}}}`
     )
     .join(' ')
   return `query(${variables}){viewer{login} ${aliases}}`
@@ -206,6 +206,7 @@ function repositoryAlerts(
   const nodes = isPlainObject(alerts) ? alerts['nodes'] : null
   const name = typeof answered?.['nameWithOwner'] === 'string' ? answered['nameWithOwner'] : null
   const shown = name !== null && safeRepository(name) ? name : repository
+  const id = answered === null || !safeNodeId(answered['id']) ? null : answered['id']
   if (
     !Array.isArray(nodes) ||
     typeof total !== 'number' ||
@@ -214,6 +215,7 @@ function repositoryAlerts(
   )
     return {
       repository: shown,
+      id,
       coverage: enabled === false ? 'not-enabled' : forbidden ? 'no-access' : 'unavailable',
       total: null,
       alerts: []
@@ -229,6 +231,7 @@ function repositoryAlerts(
   if (unique.length === 0 && total === 0 && nodes.length === 0)
     return {
       repository: shown,
+      id,
       coverage:
         enabled === true && clean ? 'checked' : enabled === false ? 'not-enabled' : 'unavailable',
       total: enabled === true && clean ? 0 : null,
@@ -236,6 +239,7 @@ function repositoryAlerts(
     }
   return {
     repository: shown,
+    id,
     coverage: clean && enabled !== false && unique.length === total ? 'checked' : 'partial',
     total,
     alerts: unique.toSorted(
@@ -348,6 +352,7 @@ export function dependabotSource(
       if (index < HEALTH_READ_LIMIT && read !== undefined) return read
       return {
         repository,
+        id: null,
         coverage:
           index >= HEALTH_READ_LIMIT
             ? 'skipped'

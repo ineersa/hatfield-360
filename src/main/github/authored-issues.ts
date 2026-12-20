@@ -8,7 +8,7 @@ import {
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { taskExcerpt } from '../tasks/task-board'
-import { safeCursor, safeRepository } from './github-text'
+import { safeCursor, safeNodeId, safeRepository } from './github-text'
 import { ISSUE_VALUES, issueWorkflow, REPOSITORY_FIELDS } from './incoming-issues'
 import { redactedText } from './pull-request-attention'
 
@@ -19,7 +19,7 @@ export const AUTHORED_PAGE = 25
  * One page of the issues the signed-in account opened, anywhere: the search names the viewer as
  * the issue's author (`@me`), never a commenter, assignee or pull request author.
  */
-export const AUTHORED_QUERY = `query($q:String!,$after:String){viewer{login}search(type:ISSUE,query:$q,first:${AUTHORED_PAGE},after:$after){issueCount pageInfo{hasNextPage endCursor}nodes{__typename ...on Issue{number title body state updatedAt author{login}comments{totalCount}repository{nameWithOwner ${REPOSITORY_FIELDS}}issueFieldValues(first:20){${ISSUE_VALUES}}}}}}`
+export const AUTHORED_QUERY = `query($q:String!,$after:String){viewer{login}search(type:ISSUE,query:$q,first:${AUTHORED_PAGE},after:$after){issueCount pageInfo{hasNextPage endCursor}nodes{__typename ...on Issue{id number title body state updatedAt author{login}comments{totalCount}repository{nameWithOwner ${REPOSITORY_FIELDS}}issueFieldValues(first:20){${ISSUE_VALUES}}}}}}`
 
 /** The search {@link AUTHORED_QUERY} runs: issues only, the viewer's own, in the state asked. */
 export const authoredSearch = (state: AuthoredState): string =>
@@ -144,8 +144,11 @@ export function authoredPage(
     }
     seen.add(key.toLowerCase())
     const { fields, fieldsProblem } = classify(name)
+    const id = node['id']
     items.push({
       key,
+      // An issue without an id is listed still; nothing can be linked to it.
+      id: safeNodeId(id) ? id : null,
       host: account.host,
       repository: name,
       number,
