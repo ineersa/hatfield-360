@@ -68,11 +68,12 @@ async function choices(
       unsetEnv: GITHUB_AUTH_ENV,
       limit: AbortSignal.timeout(CHOICES_LIMIT_MS)
     })
-    return { ok: true, ...agentChoices(provider, read, requestedModel) }
+    return agentChoices(provider, read, requestedModel)
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof TurnRefused ? error.message : CHOICES_FAILED[provider]
+      error: error instanceof TurnRefused ? error.message : CHOICES_FAILED[provider],
+      models: []
     }
   }
 }

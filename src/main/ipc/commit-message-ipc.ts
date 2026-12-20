@@ -1,6 +1,5 @@
 import { app } from 'electron'
 import type { AgentProfile } from '../../shared/agent-api'
-import type { ChatConfigOption } from '../../shared/chat-agent-api'
 import {
   COMMIT_MESSAGE_CHANNELS,
   type CommitMessageOutcome,
@@ -14,7 +13,12 @@ import {
   type Settings
 } from '../../shared/settings-api'
 import { agentsStopped } from '../chat/acp-agent-process'
-import { agentConfigOptions, runOneTurn, TurnRefused } from '../chat/one-turn-agent'
+import {
+  agentConfigOptions,
+  type AgentOptionsRead,
+  runOneTurn,
+  TurnRefused
+} from '../chat/one-turn-agent'
 import {
   type ChatAgentCommand,
   claudeAgentCommand,
@@ -184,10 +188,10 @@ export function readAgentOptions(
     unsetEnv?: readonly string[]
     limit?: AbortSignal
   } = {}
-): Promise<{ options: ChatConfigOption[]; offered: boolean }> {
+): Promise<AgentOptionsRead> {
   const key = `${section}:${sender.id}`
   const probe = { provider, controller: new AbortController() }
-  const read = async (): Promise<{ options: ChatConfigOption[]; offered: boolean }> => {
+  const read = async (): Promise<AgentOptionsRead> => {
     if (quitting) throw new TurnRefused('The app is quitting.')
     probes.get(key)?.controller.abort()
     probes.set(key, probe)
@@ -221,7 +225,8 @@ async function hatfieldOptions(
 ): Promise<HatfieldOptionsOutcome> {
   try {
     const model = checkSettingValue('git.commitMessage.hatfield.model', requested)
-    const { options } = await readAgentOptions(sender, 'commit-message', 'hatfield', model)
+    const { options, refused } = await readAgentOptions(sender, 'commit-message', 'hatfield', model)
+    if (refused !== undefined) return { ok: false, error: message(refused) }
     return { ok: true, options }
   } catch (error) {
     return { ok: false, error: message(error) }

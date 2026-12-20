@@ -1,12 +1,17 @@
 import { BrowserWindow } from 'electron'
-import { SETTINGS_CHANNELS } from '../../shared/settings-api'
+import { SETTINGS_CHANNELS, type SettingsView } from '../../shared/settings-api'
 import { openSettingsFile } from '../settings/open-settings-file'
-import { isSettingKey } from '../settings/settings-document'
+import { isSettingKey, windowSettings } from '../settings/settings-document'
 import { settingsStore } from '../settings/settings-store'
 import { handleTrusted } from './trusted-ipc'
 
+const windowView = (view: SettingsView): SettingsView => ({
+  ...view,
+  values: windowSettings(view.values)
+})
+
 export function registerSettingsIpc(): void {
-  handleTrusted(SETTINGS_CHANNELS.get, () => settingsStore.view())
+  handleTrusted(SETTINGS_CHANNELS.get, async () => windowView(await settingsStore.view()))
 
   // The store checks the value against the setting's own rules.
   handleTrusted(SETTINGS_CHANNELS.update, (_event, key, value) => {
@@ -16,7 +21,8 @@ export function registerSettingsIpc(): void {
 
   handleTrusted(SETTINGS_CHANNELS.openFile, () => openSettingsFile())
 
-  settingsStore.onChange((view) => {
+  settingsStore.onChange((saved) => {
+    const view = windowView(saved)
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(SETTINGS_CHANNELS.changed, view)
     }

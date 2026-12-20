@@ -104,6 +104,12 @@ export const CHAT_CHOICES = {
   hatfield: { model: 'chat.hatfield.model', effort: 'chat.hatfield.effort' }
 } as const satisfies Record<ChatProvider, { model: SettingKey; effort: SettingKey }>
 
+/**
+ * What windows get in place of a saved chat model or effort shaped like a credential. No such
+ * setting accepts it, so it can't be saved or asked about.
+ */
+export const HIDDEN_CHOICE = '(hidden)'
+
 /** An ACP agent that can write commit messages, each launched from its own profile in Settings. */
 export type CommitMessageProvider = 'claude' | 'hatfield'
 

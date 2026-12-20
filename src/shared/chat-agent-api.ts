@@ -14,10 +14,12 @@ export type AgentChoice = { value: string; name: string }
  * What Settings show of the selected chat agent's choices: nothing else of its session comes along.
  * `efforts` are those of the model asked for, none when the agent doesn't offer it (`modelOffered`).
  */
-export type AgentChoices = { modelOffered: boolean; models: AgentChoice[]; efforts: AgentChoice[] }
+type AgentChoices = { modelOffered: boolean; models: AgentChoice[]; efforts: AgentChoice[] }
 
-/** The agent's choices, or why they couldn't be read, in the app's own words. */
-export type AgentChoicesOutcome = ({ ok: true } & AgentChoices) | { ok: false; error: string }
+/** The agent's choices, or why they couldn't be read, in the app's own words, with any models it did list. */
+export type AgentChoicesOutcome =
+  | ({ ok: true } & AgentChoices)
+  | { ok: false; error: string; models: AgentChoice[] }
 
 /** The only agent settings the panel shows; others the agent offers are left alone. */
 export const CHAT_CONFIG_IDS = ['mode', 'model', 'effort'] as const

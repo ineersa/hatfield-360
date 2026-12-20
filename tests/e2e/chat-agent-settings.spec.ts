@@ -180,22 +180,69 @@ test('a saved model the agent lacks is kept and explained, with no efforts of an
   })
 })
 
-test('a saved model shaped like a credential is neither shown nor asked about, and another can be chosen', async () => {
-  // Made up, in the shape of a GitHub token.
+test('a saved model and effort shaped like credentials reach no window and are not asked about, and others can be chosen', async () => {
+  // Made up, in the shapes of a GitHub token and an API key.
   const token = `ghp_${'A'.repeat(36)}`
-  await withChatSettings({ 'chat.hatfield.model': `acme/${token}` }, async (_app, page) => {
+  const key = `sk-${'b'.repeat(24)}`
+  const unsafe = {
+    'chat.model': token,
+    'chat.effort': key,
+    'chat.hatfield.model': `acme/${token}`,
+    'chat.hatfield.effort': key
+  }
+  await withChatSettings(unsafe, async (_app, page, userData) => {
+    const file = async (): Promise<unknown> =>
+      JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8'))
     await findChatModel(page)
-    await expect(
-      defaults(page).getByText("The saved model looks like a credential, so it isn't shown.")
-    ).toBeVisible()
+    await expect(defaults(page)).toContainText(
+      'The saved model and reasoning effort look like credentials, so they aren’t shown.'
+    )
     await expect(model(page)).toHaveText('Hidden')
+    await expect(effort(page)).toHaveText('Hidden')
+
+    // What main answers, pushes and refuses: none of it holds the ids.
+    const sent = await page.evaluate(async (ids) => {
+      const { desktop } = globalThis
+      const answered = await desktop.getSettings()
+      const pushed = new Promise((settle) => {
+        desktop.subscribeSettings(settle)
+      })
+      await desktop.updateSetting('editor.gitBlame', true)
+      const save = (id: string): Promise<string> =>
+        desktop.updateSetting('chat.hatfield.model', id).then(
+          () => 'saved',
+          (error: unknown) => String(error)
+        )
+      return {
+        views: JSON.stringify([answered, await pushed]),
+        refusals: [await save(ids['chat.hatfield.model']), await save('(hidden)')]
+      }
+    }, unsafe)
+    expect(sent.refusals[0]).toContain('looks like a credential')
+    expect(sent.refusals[1]).toContain('must be a model or effort id')
+    const seen = JSON.stringify(sent) + (await page.content())
+    expect(seen).not.toContain(token)
+    expect(seen).not.toContain(key)
+    expect(await file()).toMatchObject(unsafe)
+
     await model(page).click()
     await expect(page.getByRole('option', { name: HATFIELD_MODEL })).toBeVisible()
-    expect(await page.content()).not.toContain(token)
     await saveScreenshot(page, 'chat-agent-settings-hidden')
     await page.getByRole('option', { name: HATFIELD_MODEL }).click()
     await expect(model(page)).toHaveText(HATFIELD_MODEL)
-    await expect(defaults(page).getByText('looks like a credential')).toHaveCount(0)
+    await expect(defaults(page)).toContainText(
+      'The saved reasoning effort looks like a credential, so it isn’t shown.'
+    )
+    await effort(page).click()
+    await page.getByRole('option', { name: 'high' }).click()
+    await expect(effort(page)).toHaveText('high')
+    await expect(defaults(page).getByText('credential')).toHaveCount(0)
+    await settingsWritten(page, 'chat.hatfield.effort', 'high')
+    expect(await file()).toMatchObject({
+      ...unsafe,
+      'chat.hatfield.model': HATFIELD_MODEL,
+      'chat.hatfield.effort': 'high'
+    })
   })
 })
 
@@ -227,7 +274,7 @@ test("an agent whose choices can't be read says so in fixed words, and Try again
   }
 })
 
-test('Claude Code with launch arguments is not asked, and no agent is without a folder', async () => {
+test('an agent whose launch arguments could change the session is not asked, and none is without a folder', async () => {
   await withChatSettings(
     {
       'chat.provider': 'claude',
@@ -253,6 +300,19 @@ test('Claude Code with launch arguments is not asked, and no agent is without a 
       )
       await expect(reason).not.toContainText('--made-up-argument')
       await saveScreenshot(page, 'chat-agent-settings-arguments')
+    }
+  )
+  await withChatSettings(
+    {
+      'agents.hatfield': { executable: process.execPath, args: ['--prompt=made up'] }
+    },
+    async (_app, page) => {
+      await findChatModel(page)
+      const reason = defaults(page).getByRole('alert')
+      await expect(reason).toContainText(
+        "Hatfield's models aren't listed for a launch profile whose arguments choose a prompt, conversation or folder"
+      )
+      await expect(reason).not.toContainText('made up')
     }
   )
 })

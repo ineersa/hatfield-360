@@ -4,21 +4,20 @@ import { mainErrorMessage } from '@/lib/main-error-message'
 import { useSettingsStore } from '@/state/settings-store'
 import type { AgentProfile } from '../../../../shared/agent-api'
 import type { AgentChoicesOutcome } from '../../../../shared/chat-agent-api'
-import { credentialFree } from '../../../../shared/credential-text'
 import { sameProfile } from '../../../../shared/github-brief'
 import {
   agentEnabled,
   CHAT_CHOICES,
   CHAT_PROVIDERS,
-  type ChatProvider
+  type ChatProvider,
+  HIDDEN_CHOICE
 } from '../../../../shared/settings-api'
 import { HATFIELD_DEFAULT, SettingPicker } from './SettingPicker'
 
 /** What one read of the agent's choices was for; a new object is a new read. */
 type ChoicesRequest = { profile: AgentProfile; model: string | null; attempt: number }
 
-/** Stands in for a saved id shaped like a credential, which is neither shown nor asked about. */
-const HIDDEN = { value: '(hidden)', name: 'Hidden' }
+const HIDDEN = { value: HIDDEN_CHOICE, name: 'Hidden' }
 
 /** The agent's launch profile as main has it: the same object until what it holds changes. */
 function useSavedProfile(provider: ChatProvider): AgentProfile {
@@ -64,10 +63,10 @@ function ProviderChoices({
   const profile = useSavedProfile(provider)
   const [element, onScreen] = useOnScreen()
   const [attempt, setAttempt] = useState(0)
-  const modelHidden = !credentialFree(model)
-  const effortHidden = !credentialFree(effort)
+  const modelHidden = model === HIDDEN_CHOICE
+  const effortHidden = effort === HIDDEN_CHOICE
   const request = useMemo<ChoicesRequest>(
-    () => ({ profile, model: credentialFree(savedModel) ? savedModel : null, attempt }),
+    () => ({ profile, model: savedModel === HIDDEN_CHOICE ? null : savedModel, attempt }),
     [profile, savedModel, attempt]
   )
   // The last request made on screen: going off screen neither drops its read nor starts another.
@@ -87,7 +86,8 @@ function ProviderChoices({
       .chatAgentChoices(provider, asked.model)
       .catch((error: unknown): AgentChoicesOutcome => ({
         ok: false,
-        error: mainErrorMessage(error)
+        error: mainErrorMessage(error),
+        models: []
       }))
       .then((outcome) => {
         if (current) setRead({ request: asked, outcome })
@@ -122,14 +122,12 @@ function ProviderChoices({
         <SettingPicker
           settingKey={keys.model}
           label="Model"
-          choices={[...ownDefault, ...(choices?.models ?? []), ...(modelHidden ? [HIDDEN] : [])]}
-          {...(modelHidden ? { shown: HIDDEN.value } : {})}
+          choices={[...ownDefault, ...(outcome?.models ?? []), ...(modelHidden ? [HIDDEN] : [])]}
         />
         <SettingPicker
           settingKey={keys.effort}
           label="Reasoning effort"
           choices={[...ownDefault, ...efforts, ...(effortHidden ? [HIDDEN] : [])]}
-          {...(effortHidden ? { shown: HIDDEN.value } : {})}
         />
       </div>
       {enabled && reading && <p className="type-hint">Reading {name}&apos;s models…</p>}
@@ -139,7 +137,10 @@ function ProviderChoices({
           {[modelHidden && 'model', effortHidden && 'reasoning effort']
             .filter(Boolean)
             .join(' and ')}{' '}
-          looks like a credential, so it isn&apos;t shown. Choose another or reset it.
+          {modelHidden && effortHidden
+            ? 'look like credentials, so they aren’t'
+            : 'looks like a credential, so it isn’t'}{' '}
+          shown. Choose another or reset it.
         </p>
       )}
       {modelGone && (
