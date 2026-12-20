@@ -360,16 +360,25 @@ export async function runOneTurn(
   }
 }
 
+/** An agent's options: `models` as first offered, `options` once the model was to be set. */
+export type AgentOptionsRead = {
+  models: ChatConfigOption | undefined
+  options: ChatConfigOption[]
+  /** The agent's error when it refused the model it offered; `options` are then the first ones. */
+  refused?: unknown
+}
+
 /**
- * The model and effort options a new Hatfield session offers, with `model` chosen first when it
- * is one of them, since the efforts depend on the model. The session is never prompted, so
- * Hatfield deletes it when its input closes.
+ * The model and effort options the agent's new session offers, with `model` chosen first when it
+ * is one of them, since the efforts depend on the model. The session is never prompted: Hatfield
+ * deletes it when its input closes, and Claude Code's is a brief's, unpersisted and without tools.
  */
-export async function hatfieldConfigOptions(
+export async function agentConfigOptions(
   { command, cwd }: OneTurnAgent,
+  provider: ChatProvider,
   model: string,
   signal: AbortSignal
-): Promise<ChatConfigOption[]> {
+): Promise<AgentOptionsRead> {
   signal.throwIfAborted()
   const process = startAcpAgent(command, cwd, (app) =>
     app.onRequest('session/request_permission', () => CANCELLED)
@@ -390,34 +399,57 @@ export async function hatfieldConfigOptions(
     }
   }
   try {
-    requireHatfieldSystemPrompt(
-      await step(
-        agent.request('initialize', {
-          protocolVersion: 1,
-          clientCapabilities: {},
-          clientInfo: { name: 'hatfield-360', version: '1' }
-        })
+    const initialized = await step(
+      agent.request('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: {},
+        clientInfo: { name: 'hatfield-360', version: '1' }
+      })
+    )
+    if (provider === 'hatfield') requireHatfieldSystemPrompt(initialized)
+    const session = await step(
+      agent.request(
+        'session/new',
+        provider === 'hatfield'
+          ? { cwd, mcpServers: [] }
+          : newSessionRequest({
+              cwd,
+              additionalDirectories: [],
+              instructions: '',
+              mcpServers: [],
+              purpose: 'attention-brief'
+            })
       )
     )
-    const session = await step(agent.request('session/new', { cwd, mcpServers: [] }))
     let options = chatConfigOptions(session.configOptions)
     const models = options.find((option) => option.id === 'model')
+    let refused: unknown
     if (
       models &&
       models.currentValue !== model &&
       models.options.some((choice) => choice.value === model)
     ) {
-      const response = await step(
-        agent.request('session/set_config_option', {
-          sessionId: session.sessionId,
-          configId: 'model',
-          value: model
-        })
-      )
-      options = chatConfigOptions(response.configOptions)
+      try {
+        const response = await step(
+          agent.request('session/set_config_option', {
+            sessionId: session.sessionId,
+            configId: 'model',
+            value: model
+          })
+        )
+        options = chatConfigOptions(response.configOptions)
+      } catch (error) {
+        // Stopped or gone, the agent answered nothing.
+        if (signal.aborted || process.connectionLost.aborted) throw error
+        refused = error
+      }
     }
-    return options.filter((option) => option.id === 'model' || option.id === 'effort')
+    return {
+      models,
+      options: options.filter((option) => option.id === 'model' || option.id === 'effort'),
+      refused
+    }
   } finally {
-    stopAcpAgent(process.child, 'hatfield')
+    stopAcpAgent(process.child, provider)
   }
 }

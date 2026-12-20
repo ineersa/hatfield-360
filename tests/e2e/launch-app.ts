@@ -26,10 +26,12 @@ const noAgent = { executable: 'hatfield-360-e2e-no-agent', args: [] }
 /**
  * Keeps a launch away from the runner's own agents, through the settings the app already has. Without
  * the Hatfield profile the app runs the user's own `hatfield session:list` in every test project, which
- * writes a `.hatfield` folder into it. AGY's conversation catalog is read under the home folder of its
- * profile, so that home is an empty one.
+ * writes a `.hatfield` folder into it. Without Claude's, Settings would ask the user's own Claude Code
+ * for its models. AGY's conversation catalog is read under the home folder of its profile, so that home
+ * is an empty one.
  */
 const isolatedAgents = (home: string) => ({
+  'agents.claude': noAgent,
   'agents.hatfield': noAgent,
   'agents.agy': { ...noAgent, env: { HOME: home } }
 })

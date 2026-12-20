@@ -10,7 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import type { ChatEvent } from '../src/shared/chat-agent-api'
 import { isPlainObject } from '../src/shared/plain-object'
 import { ChatAgentSession } from '../src/main/chat/chat-agent'
-import { hatfieldConfigOptions, runOneTurn } from '../src/main/chat/one-turn-agent'
+import { agentConfigOptions, runOneTurn } from '../src/main/chat/one-turn-agent'
 import {
   type ChatAgentCommand,
   chatAgentCommand,
@@ -250,7 +250,7 @@ async function hatfieldCommitMessage(cwd: string, log: string): Promise<void> {
 
 /** The Settings probe: the options of a session on the chosen model, never prompted. */
 async function hatfieldCommitOptions(cwd: string, log: string): Promise<void> {
-  const options = await hatfieldConfigOptions(
+  const { options } = await agentConfigOptions(
     {
       command: teed(
         hatfieldAgentCommand(HATFIELD, cwd, 'cassette', undefined, ['--tools=read']),
@@ -258,6 +258,7 @@ async function hatfieldCommitOptions(cwd: string, log: string): Promise<void> {
       ),
       cwd
     },
+    'hatfield',
     HATFIELD_COMMIT_MODEL,
     new AbortController().signal
   )

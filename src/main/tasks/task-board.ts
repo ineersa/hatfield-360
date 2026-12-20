@@ -34,7 +34,6 @@ import {
 import {
   ghProblem,
   otherOptions,
-  resolveWorkflowField,
   type TaskWorkflowSource,
   taskWorkflowSource,
   type WorkflowField,
@@ -42,6 +41,7 @@ import {
   safeLogin,
   workflowStageOf
 } from './task-workflow'
+import { confirmSources, type ConfirmedSource } from './workflow-confirmations'
 
 /** GraphQL aliases can't hold dashes. */
 const STAGE_ALIASES: Record<WorkflowStage, string> = {
@@ -431,7 +431,8 @@ type RepositoryRead = { repository: TaskRepository; confirmation: ListConfirmati
 async function readRepository(
   configured: Configured,
   name: string,
-  request: TaskBoardRequest
+  request: TaskBoardRequest,
+  resolved: ConfirmedSource
 ): Promise<RepositoryRead> {
   const { source, root, projects, added } = configured
   const id = repositoryId(source)
@@ -450,21 +451,12 @@ async function readRepository(
     },
     confirmation: reached
   })
-  const gh = await findGh(root)
-  if (gh === null) {
-    cache.drop(id)
-    return problem(
-      { problem: 'no-gh', message: 'gh, the GitHub CLI, is not on your shell’s PATH.' },
-      null
-    )
-  }
-  const resolved = await resolveWorkflowField(gh, root, source)
   if ('problem' in resolved) {
     // Its lists are shown only as confirmed: unconfirmed, they go.
     cache.drop(id)
     return problem(resolved, null)
   }
-  const { viewer } = resolved
+  const { gh, viewer } = resolved
   if (configured.viewer !== null && viewer !== configured.viewer) {
     cache.drop(id)
     return problem(
@@ -552,7 +544,7 @@ export function addedChecked(board: TaskBoard, current: readonly AddedTaskSource
   }
 }
 
-/** How many repositories are read at once: each read runs `gh` twice. */
+/** How many repositories' lists are read at once. */
 const REPOSITORY_READS = 4
 
 /**
@@ -611,13 +603,14 @@ export async function readTaskBoard(
   }
   const configured = [...repositories.values()]
   const names = configured.map(({ source }) => source.repo.toLowerCase())
-  const read = await mapWithConcurrency(configured, REPOSITORY_READS, (each) => {
+  const answers = await confirmSources(configured, home ?? homedir())
+  const read = await mapWithConcurrency(answers, REPOSITORY_READS, ({ asked: each, ...now }) => {
     const name =
       names.filter((repo) => repo === each.source.repo.toLowerCase()).length > 1
         ? `${each.source.owner}/${each.source.repo}`
         : each.source.repo
     // An unexpected failure's message could quote anything: it is said in the app's words.
-    return readRepository(each, name, request).catch(() => {
+    return readRepository(each, name, request, now.confirmed).catch(() => {
       cache.drop(repositoryId(each.source))
       return {
         repository: {
@@ -719,8 +712,12 @@ export type SourcesNow = {
   addedProblem: string | null
 }
 
-/** Where the board reads from now, asked anew each time. */
-export type TaskSources = () => Promise<SourcesNow>
+/**
+ * Where the board reads from now, asked anew each time. With `accounts` 'remembered', the added
+ * projects are those of the accounts gh confirmed last, when it has confirmed any: enough to say
+ * what to ask GitHub about, never what may show.
+ */
+export type TaskSources = (accounts?: 'remembered') => Promise<SourcesNow>
 
 /**
  * Whether a confirmation's source is still one the board reads, by the sources at one moment: the
@@ -776,14 +773,27 @@ export async function stillNamed(
   return { ...checked, repositories }
 }
 
+/** Whether `now` names an added project `asked` doesn't: one the board read from `asked` lacks. */
+export const addedSince = (
+  asked: readonly AddedTaskSource[],
+  now: readonly AddedTaskSource[]
+): boolean => {
+  const key = ({ source, viewer }: AddedTaskSource): string =>
+    JSON.stringify([repositoryId(source).toLowerCase(), source.field, viewer])
+  const known = new Set(asked.map(key))
+  return now.some((each) => !known.has(key(each)))
+}
+
 let boardsBegun = 0
 let boardRemembered = 0
 
 /**
  * The board as {@link readTaskBoard} reads it from the sources as they are, then checked against
  * them as they are once it was read: a repository no longer named (a project removed, its folder left or
- * its settings changed meanwhile) goes, name, tasks and all, with its lists. Only the latest board
- * read begun sets what details may be read for and which repositories' lists are kept.
+ * its settings changed meanwhile) goes, name, tasks and all, with its lists. The accounts confirmed
+ * last choose which added projects are read; gh always confirms them anew after, and a board
+ * lacking a project of theirs is read once more. Only the latest board read begun sets what details
+ * may be read for and which repositories' lists are kept.
  */
 export async function readCheckedTaskBoard(
   sources: TaskSources,
@@ -791,10 +801,14 @@ export async function readCheckedTaskBoard(
   home?: string
 ): Promise<TaskBoard> {
   const begun = ++boardsBegun
-  const { folders, added } = await sources()
-  const { board, confirmations } = await readTaskBoard(folders, added, request, home)
+  const first = await sources('remembered')
+  let { board, confirmations } = await readTaskBoard(first.folders, first.added, request, home)
   // One moment's sources for the whole board; each folder's settings are read again.
-  const now = await sources()
+  let now = await sources()
+  if (addedSince(first.added, now.added)) {
+    ;({ board, confirmations } = await readTaskBoard(now.folders, now.added, request, home))
+    now = await sources()
+  }
   const checked = {
     ...(await stillNamed(board, confirmations, now, home)),
     projectsProblem: now.addedProblem

@@ -8,9 +8,10 @@ import {
   sameBriefAgent
 } from '../../shared/github-brief'
 import type { BriefItem, BriefPoint, BriefRequest } from '../../shared/github-brief-api'
+import { credentialFree } from '../../shared/credential-text'
 import { isPlainObject } from '../../shared/plain-object'
 import { CHAT_PROVIDERS, type Settings } from '../../shared/settings-api'
-import { credentialFreeText, githubText, safeRepository } from './github-text'
+import { credentialFreeText, safeRepository } from './github-text'
 
 /** gh's own credentials, which a briefing agent never inherits from the app or a shell startup file. */
 export const GITHUB_AUTH_ENV: readonly string[] = [
@@ -39,10 +40,7 @@ export function briefAgentRefusal(
   if (!profileUsable)
     return `The ${name} launch profile in settings.json can’t be used, so nothing was sent. Fix it in Settings.`
   // The model and effort are shown and sent as they are: none may be shaped like a credential.
-  if (
-    githubText(selection.model) !== selection.model ||
-    githubText(selection.effort) !== selection.effort
-  )
+  if (!credentialFree(selection.model) || !credentialFree(selection.effort))
     return `The ${name} chat model or effort in Settings looks like a credential, so nothing was sent. Choose another in Settings.`
   return selection.provider === 'claude' && selection.profile.args.length > 0
     ? 'Brief me runs Claude Code only from a launch profile without arguments, since arguments could give it folders, tools, servers or instructions. Nothing was sent. The profile is in Settings → Agent launch profiles.'

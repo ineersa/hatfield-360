@@ -280,6 +280,24 @@ describe('parseIssueFieldPage', () => {
     }
     expect(parseIssueFieldPage(JSON.stringify(answer))).toBe('hidden')
   })
+
+  it('refuses a page that doesn’t say the fields are seen, where more are, or holds too many', () => {
+    const whole = page([])
+    expect(parseIssueFieldPage(whole)).not.toBe(null)
+    for (const [said, instead] of [
+      ['"viewerCanSeeIssueFields":true,', ''],
+      ['"Y3Vyc29yOjEwMA=="', 'null'],
+      ['"Y3Vyc29yOjEwMA=="', '""'],
+      ['"Y3Vyc29yOjEwMA=="', '"ghp_abcdefghijklmnopqrstuvwxyz0123456789"'],
+      ['{"data"', '{"errors":[{"message":"Something went wrong"}],"data"']
+    ] as const) {
+      expect(whole).toContain(said)
+      expect(parseIssueFieldPage(whole.replace(said, instead))).toBe(null)
+    }
+    const date = { __typename: 'IssueFieldDate', id: 'd', name: 'Due' }
+    expect(parseIssueFieldPage(page(Array.from({ length: 100 }, () => date)))).not.toBe(null)
+    expect(parseIssueFieldPage(page(Array.from({ length: 101 }, () => date)))).toBe(null)
+  })
 })
 
 describe('pageMismatch', () => {

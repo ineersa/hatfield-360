@@ -8,8 +8,7 @@ import {
   type ReleaseHistory
 } from '../../shared/release-history-api'
 import { publishedRelease } from './default-branch-health'
-import { safeCursor } from './authored-issues'
-import { safeRepository } from './github-text'
+import { safeCursor, safeRepository } from './github-text'
 import { kept, redactedText, type Shape } from './pull-request-attention'
 import { positive } from './repository-rest'
 

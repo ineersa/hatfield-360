@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '../../shared/settings-api'
-import { checkSettingValue, parseSettings, withSetting } from './settings-document'
+import { checkSettingValue, parseSettings, windowSettings, withSetting } from './settings-document'
 
 const lastGood: Settings = {
   ...DEFAULT_SETTINGS,
@@ -341,6 +341,42 @@ describe('parseSettings', () => {
       problems: ['"app.fontSize" is set more than once; the last one is used. Remove the others.'],
       unusableProfiles: []
     })
+  })
+})
+
+describe('a chat model or effort shaped like a credential', () => {
+  // Made up, in shapes the credential filter knows.
+  const unsafe = {
+    'chat.model': `ghp_${'A'.repeat(36)}`,
+    'chat.effort': `sk-${'b'.repeat(24)}`,
+    'chat.hatfield.model': `acme/ghp_${'C'.repeat(36)}`,
+    'chat.hatfield.effort': `api_key:${'d'.repeat(24)}`
+  } as const
+  const keys = ['chat.model', 'chat.effort', 'chat.hatfield.model', 'chat.hatfield.effort'] as const
+
+  it('is kept as the file has it, and masked for windows', () => {
+    const { values } = parseSettings(JSON.stringify(unsafe), DEFAULT_SETTINGS)
+    expect(values).toEqual({ ...DEFAULT_SETTINGS, ...unsafe })
+    expect(windowSettings(values)).toEqual({
+      ...DEFAULT_SETTINGS,
+      'chat.model': '(hidden)',
+      'chat.effort': '(hidden)',
+      'chat.hatfield.model': '(hidden)',
+      'chat.hatfield.effort': '(hidden)'
+    })
+    expect(values).toMatchObject(unsafe)
+    const ordinary: Settings = { ...DEFAULT_SETTINGS, 'chat.hatfield.model': 'zai/glm-5.3-flash' }
+    expect(windowSettings(ordinary)).toEqual(ordinary)
+  })
+
+  it('is not saved, nor is its mask', () => {
+    for (const key of keys) {
+      expect(() => checkSettingValue(key, unsafe[key])).toThrow(
+        new Error(`"${key}" looks like a credential, so it wasn't saved.`)
+      )
+      expect(() => checkSettingValue(key, '(hidden)')).toThrow('must be a model or effort id')
+    }
+    expect(checkSettingValue('chat.model', 'claude-opus-5-5[1m]')).toBe('claude-opus-5-5[1m]')
   })
 })
 

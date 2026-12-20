@@ -437,7 +437,7 @@ const SECTIONS: SettingsSection[] = [
       })),
       {
         terms:
-          'Workspace chat agent chat.provider Claude Hatfield workers per lead agents.workersPerLead restore delay seconds agents.hatfieldRestoreDelaySeconds',
+          'Workspace chat agent chat.provider Claude Hatfield default model reasoning effort GitHub Brief me chat.model chat.effort chat.hatfield.model chat.hatfield.effort workers per lead agents.workersPerLead restore delay seconds agents.hatfieldRestoreDelaySeconds',
         control: <AgentLaunchSettings />
       }
     ]

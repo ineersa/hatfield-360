@@ -138,11 +138,12 @@ test("Settings reads Hatfield's models and efforts in the workspace's folder and
           .getByRole('button', { name: 'Settings' })
           .click()
         const settings = page.getByRole('main', { name: 'Settings' })
-        const model = settings.getByRole('combobox', { name: 'Model' })
-        const effort = settings.getByRole('combobox', { name: 'Effort' })
+        const commits = settings.getByRole('region', { name: 'Commit messages' })
+        const model = commits.getByRole('combobox', { name: 'Model' })
+        const effort = commits.getByRole('combobox', { name: 'Effort' })
         await expect(model).toHaveText('zai/glm-5.3-flash')
         await expect(effort).toHaveText('Hatfield default')
-        await expect(settings.getByRole('alert')).toHaveCount(0)
+        await expect(commits.getByRole('alert')).toHaveCount(0)
         // This model's efforts, after Hatfield's default.
         await effort.click()
         await expect(page.getByRole('option')).toHaveText([
@@ -155,7 +156,7 @@ test("Settings reads Hatfield's models and efforts in the workspace's folder and
         await expect(effort).toHaveText('high')
         await saveScreenshot(page, 'settings-hatfield-commit-message')
         // Claude Code's choices are the same dropdowns, with its own saved values.
-        await settings
+        await commits
           .getByRole('radiogroup', { name: 'Agent', exact: true })
           .getByText('Claude Code')
           .click()

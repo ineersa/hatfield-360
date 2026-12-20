@@ -8,58 +8,9 @@ import {
   COMMIT_MESSAGE_PROVIDERS
 } from '../../../../shared/settings-api'
 import type { HatfieldOptionsOutcome } from '../../../../shared/commit-message-api'
-import { ConfigPicker } from '@/components/chat/ConfigPicker'
 import { ResetButton } from './ResetButton'
+import { HATFIELD_DEFAULT, SettingPicker } from './SettingPicker'
 import { SettingChoices as Choices } from './SettingChoices'
-
-// The dropdown can't hold an empty value, which stands for the agent's own default.
-const EMPTY = '(default)'
-
-const HATFIELD_DEFAULT = { value: '', name: 'Hatfield default' }
-
-/** A commit-message model or effort setting as the chat's dropdown. */
-function SettingPicker({
-  settingKey,
-  label,
-  choices,
-  shown
-}: {
-  settingKey:
-    | 'git.commitMessage.model'
-    | 'git.commitMessage.effort'
-    | 'git.commitMessage.hatfield.model'
-    | 'git.commitMessage.hatfield.effort'
-  label: string
-  choices: readonly { value: string; name: string }[]
-  /** The value shown when it isn't the saved one, such as the default a saved value falls back to. */
-  shown?: string
-}): React.JSX.Element {
-  const saved = useSettingsStore((state) => state.values[settingKey])
-  const editable = useSettingsStore((state) => state.editable)
-  const update = useSettingsStore((state) => state.update)
-  const current = shown ?? saved
-  // A saved value missing from the list, such as while Hatfield's are read, still shows as itself.
-  const listed = choices.some((choice) => choice.value === current)
-    ? choices
-    : [...choices, { value: current, name: current }]
-  return (
-    <div className="flex flex-col gap-1">
-      <span className="type-description">{label}</span>
-      <div className="flex items-center gap-2">
-        <ConfigPicker
-          label={label}
-          value={current === '' ? EMPTY : current}
-          choices={listed.map((choice) =>
-            choice.value === '' ? { ...choice, value: EMPTY } : choice
-          )}
-          disabled={!editable}
-          onChange={(value) => void update(settingKey, value === EMPTY ? '' : value)}
-        />
-        <ResetButton settingKey={settingKey} label={label} />
-      </div>
-    </div>
-  )
-}
 
 /** Hatfield's own models and efforts, read from a short Hatfield session, again when the model changes. */
 function HatfieldChoices(): React.JSX.Element {

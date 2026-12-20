@@ -14,6 +14,7 @@ import {
   RESTORE_DELAY_RANGE,
   WORKERS_PER_LEAD_RANGE
 } from '../../../../shared/settings-api'
+import { ChatAgentChoices } from './ChatAgentChoices'
 import { NumberStepper } from './NumberStepper'
 import { ResetButton } from './ResetButton'
 import { SettingChoices } from './SettingChoices'
@@ -342,9 +343,10 @@ export function AgentLaunchSettings(): React.JSX.Element {
           choices={CHAT_PROVIDERS}
         />
       </div>
-      <p className="type-hint">
-        Applies to new chats. Claude Code uses its own login, not API keys. Hatfield runs a
-        temporary session.
+      <ChatAgentChoices />
+      <p className="type-hint pt-2">
+        The defaults for new chats and GitHub Brief me; an open chat keeps its own. Claude Code uses
+        its own login, not API keys. Hatfield runs a temporary session.
       </p>
       <div className="flex items-center gap-2 pt-3">
         <span className="type-description">Workers per lead</span>

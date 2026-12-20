@@ -10,13 +10,16 @@ import { isPlainObject } from '../../shared/plain-object'
 import type { AgentProfile } from '../../shared/agent-api'
 import { checkSandboxes } from '../../shared/agent-sandboxes'
 import { checkAgentProfile } from '../../shared/agent-profile'
+import { credentialFree } from '../../shared/credential-text'
 import { AGENT_SOUND_IDS } from '../../shared/agent-sound-catalog'
 import {
+  CHAT_CHOICES,
   CHAT_PROVIDERS,
   COMMIT_MESSAGE_INSTRUCTIONS_LIMIT,
   COMMIT_MESSAGE_PROVIDERS,
   DEFAULT_SETTINGS,
   FONT_SIZE_RANGE,
+  HIDDEN_CHOICE,
   ICON_THEMES,
   LIBRARIAN_TIMEOUT_RANGE,
   WORKERS_PER_LEAD_RANGE,
@@ -321,12 +324,37 @@ export function parseSettings(text: string, lastGood: Settings): ParsedSettings 
   return { values, customized, editable: duplicates.length === 0, problems, unusableProfiles }
 }
 
-/** A value from the Settings page: checked like the file's, clamped sizes accepted, anything else refused. */
+const CHAT_CHOICE_KEYS = Object.values(CHAT_CHOICES).flatMap(({ model, effort }) => [model, effort])
+
+/**
+ * The settings as windows get them: a chat model or effort shaped like a credential is masked. The
+ * file and main keep it, so Brief me still refuses it instead of running on another.
+ */
+export function windowSettings(values: Settings): Settings {
+  const shown = { ...values }
+  for (const key of CHAT_CHOICE_KEYS) if (!credentialFree(shown[key])) shown[key] = HIDDEN_CHOICE
+  return shown
+}
+
+/**
+ * A value to save: checked like the file's, clamped sizes accepted, anything else refused, as is a
+ * chat model or effort shaped like a credential, which is not quoted.
+ */
 export function checkSettingValue<K extends SettingKey>(key: K, raw: unknown): Settings[K] {
   const checked = CHECKS[key](raw)
   if (!('value' in checked)) throw new Error(`"${key}" ${checked.problem}.`)
+  if (
+    CHAT_CHOICE_KEYS.some((each) => each === key) &&
+    typeof checked.value === 'string' &&
+    !credentialFree(checked.value)
+  )
+    throw new Error(`"${key}" looks like a credential, so it wasn't saved.`)
   return checked.value
 }
+
+/** Whether the setting could be saved with this value. */
+export const settingAccepts = (key: SettingKey, raw: unknown): boolean =>
+  'value' in CHECKS[key](raw)
 
 /** A profile is written without an empty env, as users write it by hand. */
 function stored(value: Settings[SettingKey]): Settings[SettingKey] | Omit<AgentProfile, 'env'> {

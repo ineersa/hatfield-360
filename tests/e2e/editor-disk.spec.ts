@@ -62,6 +62,8 @@ test('an open file follows its changes on disk, and unsaved edits ask which vers
     })
     await expect(versions).toContainText('theirs')
     await expect(versions).toContainText('mine')
+    // The tab's editor keeps the unsaved text, told apart from both versions compared.
+    await expect(lines(page)).toHaveText('ONE from disktwothreefourfivemine')
     await saveScreenshot(page, 'editor-changed-on-disk')
     // A change seen on disk needs an answer: Escape in the diff leaves the question open.
     await versions.click()

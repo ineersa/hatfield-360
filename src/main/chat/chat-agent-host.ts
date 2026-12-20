@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import { CHAT_AGENT_CHANNELS, type ChatConfigId } from '../../shared/chat-agent-api'
 import { fileRoots } from '../files/file-roots'
 import { resolveInsideRoots } from '../files/path-containment'
-import type { ChatProvider } from '../../shared/settings-api'
+import { CHAT_CHOICES, type ChatProvider } from '../../shared/settings-api'
 import { settingsStore } from '../settings/settings-store'
 import { workspaceStore } from '../workspace/workspace-store'
 import { ChatAgentSession } from './chat-agent'
@@ -41,11 +41,7 @@ class ChatAgentHost {
     const mapFile = new WorkspaceMapFile(await workspaceStore.instructionsFile())
     const { values } = await settingsStore.view()
     const provider = values['chat.provider']
-    // Each provider remembers its own model and effort: neither takes the other's ids.
-    const keys =
-      provider === 'hatfield'
-        ? ({ model: 'chat.hatfield.model', effort: 'chat.hatfield.effort' } as const)
-        : ({ model: 'chat.model', effort: 'chat.effort' } as const)
+    const keys = CHAT_CHOICES[provider]
     const session = new ChatAgentSession(
       {
         provider,
