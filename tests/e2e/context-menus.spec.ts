@@ -84,12 +84,20 @@ test(
   async () => {
     await withProject(async (electronApp, page) => {
       await expect(page.getByRole('complementary', { name: 'Agents panel' })).toBeVisible()
-      await page.keyboard.press('ControlOrMeta+Shift+KeyF')
+      // Searched in a folder, the panel has plain text that no search result changes.
+      await showView(page, 'Files')
+      await expect(item(page, 'app')).toHaveAttribute('aria-expanded', 'false')
+      await item(page, 'app').click()
+      await expect(item(page, 'app')).toHaveAttribute('aria-expanded', 'true')
+      await item(page, 'src').click({ button: 'right' })
+      await page.getByRole('menuitem', { name: 'Find in Folder…' }).click()
       const panel = page.getByRole('complementary', { name: 'Find in Files panel' })
       const field = panel.getByRole('textbox', { name: 'Search text' })
       await expect(field).toBeFocused()
+      const scope = panel.getByText('In src', { exact: true })
+      await expect(scope).toBeVisible()
       await page.keyboard.type('needle draft')
-      await expect(panel.getByRole('status')).toHaveText(/no matches/i)
+      await expect(field).toHaveValue('needle draft')
       await page.keyboard.press('Shift+ControlOrMeta+ArrowLeft')
 
       await field.click({ button: 'right' })
@@ -109,19 +117,18 @@ test(
         .click()
       await expect(field).toHaveValue('needle draft')
 
-      // Plain text has Copy and Select All only, which stays in the panel clicked.
-      await field.fill('needle')
-      const summary = panel.getByRole('status')
-      await expect(summary).toHaveText('1 match in 1 file')
-      await summary.click({ button: 'right' })
+      // Plain text has Copy and Select All only, which stays in the panel clicked. Emptied, the
+      // field runs no search.
+      await field.fill('')
+      await scope.click({ button: 'right' })
       await expect(menuItems(page)).toHaveText([/^Copy/, /^Select All/])
       await menu(page)
         .getByRole('menuitem', { name: /^Select All/ })
         .click()
-      await summary.click({ button: 'right' })
+      await scope.click({ button: 'right' })
       await menu(page).getByRole('menuitem', { name: /^Copy/ }).click()
       const pasted = await pastedBack(page)
-      await expect(pasted).toHaveValue(/1 match in 1 file/)
+      await expect(pasted).toHaveValue(/Find in Files.*In src/)
       await expect(pasted).not.toHaveValue(/Agents/)
     })
   }
