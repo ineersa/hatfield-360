@@ -331,13 +331,14 @@ describe('briefAgentRefusal', () => {
   })
 
   it('refuses a model or effort shaped like a credential, for either agent, without quoting it', () => {
-    // Made-up sentinels in the shapes githubText knows.
+    // Made-up sentinels in the shapes credentialFreeText knows.
     const token = `ghp_${'A'.repeat(36)}`
     const key = `sk-${'b'.repeat(24)}`
     for (const selection of [
       { ...claude, model: token },
       { ...claude, effort: key },
       { ...hatfield, model: `acme/${token}` },
+      { ...hatfield, model: `api_key:${'c'.repeat(24)}` },
       { ...hatfield, effort: `Bearer ${'c'.repeat(24)}` }
     ]) {
       const refusal = briefAgentRefusal(selection, true)

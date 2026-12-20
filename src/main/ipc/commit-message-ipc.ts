@@ -1,13 +1,24 @@
 import { app } from 'electron'
+import type { AgentProfile } from '../../shared/agent-api'
 import {
   COMMIT_MESSAGE_CHANNELS,
   type CommitMessageOutcome,
   type HatfieldOptionsOutcome
 } from '../../shared/commit-message-api'
 import { isPlainObject } from '../../shared/plain-object'
-import type { CommitMessageProvider, Settings } from '../../shared/settings-api'
+import {
+  agentEnabled,
+  CHAT_PROVIDERS,
+  type CommitMessageProvider,
+  type Settings
+} from '../../shared/settings-api'
 import { agentsStopped } from '../chat/acp-agent-process'
-import { hatfieldConfigOptions, runOneTurn } from '../chat/one-turn-agent'
+import {
+  agentConfigOptions,
+  type AgentOptionsRead,
+  runOneTurn,
+  TurnRefused
+} from '../chat/one-turn-agent'
 import {
   type ChatAgentCommand,
   claudeAgentCommand,
@@ -28,8 +39,8 @@ import { handleTrusted } from './trusted-ipc'
 
 /** The generation each window is running, by its webContents id: only that window may stop it. */
 const running = new Map<number, AbortController>()
-/** Each window's read of Hatfield's options, by its webContents id. */
-const probes = new Map<number, AbortController>()
+/** Each window's reads of an agent's options, one for each of its settings sections. */
+const probes = new Map<string, { provider: CommitMessageProvider; controller: AbortController }>()
 /** Generations and reads not yet answered: a stopped one stops its agent before it answers. */
 const answering = new Set<Promise<unknown>>()
 /**
@@ -50,23 +61,19 @@ function answered<T>(answer: Promise<T>): Promise<T> {
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 /** Each provider's ACP agent command, from its launch profile in Settings. */
-const LAUNCHES: Record<CommitMessageProvider, (cwd: string) => Promise<ChatAgentCommand>> = {
-  claude: async (cwd) =>
-    claudeAgentCommand(
-      await settingsStore.agentProfile('claude'),
-      cwd,
-      app.getVersion(),
-      app.getPath('userData')
-    ),
+const LAUNCHES: Record<
+  CommitMessageProvider,
+  (
+    profile: AgentProfile,
+    cwd: string,
+    unsetEnv?: readonly string[]
+  ) => Promise<ChatAgentCommand> | ChatAgentCommand
+> = {
+  claude: (profile, cwd, unsetEnv) =>
+    claudeAgentCommand(profile, cwd, app.getVersion(), app.getPath('userData'), unsetEnv),
   // Hatfield can't be offered the file_diff tool; read only keeps Hatfields older than `--tools=none`.
-  hatfield: async (cwd) =>
-    hatfieldAgentCommand(
-      await settingsStore.agentProfile('hatfield'),
-      cwd,
-      app.getVersion(),
-      undefined,
-      ['--tools=read']
-    )
+  hatfield: (profile, cwd, unsetEnv) =>
+    hatfieldAgentCommand(profile, cwd, app.getVersion(), undefined, ['--tools=read'], unsetEnv)
 }
 
 /** Each provider's own model and effort settings: neither is ever sent the other's ids. */
@@ -86,7 +93,8 @@ async function agentCommand(
   values: Settings,
   cwd: string
 ): Promise<{ command: ChatAgentCommand; cwd: string }> {
-  return { command: await LAUNCHES[values['git.commitMessage.provider']](cwd), cwd }
+  const provider = values['git.commitMessage.provider']
+  return { command: await LAUNCHES[provider](await settingsStore.agentProfile(provider), cwd), cwd }
 }
 
 /** What went wrong, with how to fix a missing Claude Code login. */
@@ -159,34 +167,77 @@ async function generate(
   }
 }
 
-/** Hatfield's choices, from a session in the folder the workspace chat starts in: a sandboxed profile may run nowhere else. */
+/**
+ * The agent's choices, from a session in the folder the workspace chat starts in: a sandboxed
+ * profile may run nowhere else. A newer read for the same section of the window replaces its last
+ * one; turning the agent off stops it, and so does `limit`. With a `refusal` for its launch profile
+ * nothing is started.
+ */
+export function readAgentOptions(
+  sender: Electron.WebContents,
+  section: 'chat' | 'commit-message',
+  provider: CommitMessageProvider,
+  model: string,
+  {
+    refusal,
+    unsetEnv,
+    limit
+  }: {
+    refusal?: (profile: AgentProfile) => string | null
+    /** Variables the agent must not get. */
+    unsetEnv?: readonly string[]
+    limit?: AbortSignal
+  } = {}
+): Promise<AgentOptionsRead> {
+  const key = `${section}:${sender.id}`
+  const probe = { provider, controller: new AbortController() }
+  const read = async (): Promise<AgentOptionsRead> => {
+    if (quitting) throw new TurnRefused('The app is quitting.')
+    probes.get(key)?.controller.abort()
+    probes.set(key, probe)
+    try {
+      const cwd = (await fileRoots.current())[0]?.path
+      if (cwd === undefined) {
+        const name = CHAT_PROVIDERS.find(({ value }) => value === provider)?.name ?? provider
+        throw new TurnRefused(`Add a folder to the workspace to read ${name}'s models.`)
+      }
+      const profile = await settingsStore.agentProfile(provider)
+      const refused = refusal?.(profile) ?? null
+      if (refused !== null) throw new TurnRefused(refused)
+      const command = await LAUNCHES[provider](profile, cwd, unsetEnv)
+      const { signal } = probe.controller
+      return await agentConfigOptions(
+        { command, cwd },
+        provider,
+        model,
+        limit ? AbortSignal.any([signal, limit]) : signal
+      )
+    } finally {
+      if (probes.get(key) === probe) probes.delete(key)
+    }
+  }
+  return answered(read())
+}
+
 async function hatfieldOptions(
   sender: Electron.WebContents,
   requested: unknown
 ): Promise<HatfieldOptionsOutcome> {
-  if (quitting) return { ok: false, error: 'The app is quitting.' }
-  // A newer read, for another model, replaces this window's last one.
-  const controller = new AbortController()
-  probes.get(sender.id)?.abort()
-  probes.set(sender.id, controller)
   try {
     const model = checkSettingValue('git.commitMessage.hatfield.model', requested)
-    const cwd = (await fileRoots.current())[0]?.path
-    if (cwd === undefined)
-      throw new Error("Add a folder to the workspace to read Hatfield's models.")
-    const command = await LAUNCHES.hatfield(cwd)
-    return {
-      ok: true,
-      options: await hatfieldConfigOptions({ command, cwd }, model, controller.signal)
-    }
+    const { options, refused } = await readAgentOptions(sender, 'commit-message', 'hatfield', model)
+    if (refused !== undefined) return { ok: false, error: message(refused) }
+    return { ok: true, options }
   } catch (error) {
     return { ok: false, error: message(error) }
-  } finally {
-    if (probes.get(sender.id) === controller) probes.delete(sender.id)
   }
 }
 
 export function registerCommitMessageIpc(): void {
+  settingsStore.onChange(({ values }) => {
+    for (const { provider, controller } of probes.values())
+      if (!agentEnabled(values, provider)) controller.abort()
+  })
   handleTrusted(COMMIT_MESSAGE_CHANNELS.generate, (event, request) =>
     answered(generate(event.sender, request))
   )
@@ -194,7 +245,7 @@ export function registerCommitMessageIpc(): void {
     running.get(event.sender.id)?.abort()
   })
   handleTrusted(COMMIT_MESSAGE_CHANNELS.hatfieldOptions, (event, model) =>
-    answered(hatfieldOptions(event.sender, model))
+    hatfieldOptions(event.sender, model)
   )
 }
 
@@ -204,7 +255,8 @@ export function registerCommitMessageIpc(): void {
  */
 export async function endCommitMessageAgents(): Promise<void> {
   quitting = true
-  for (const controller of [...running.values(), ...probes.values()]) controller.abort()
+  for (const controller of running.values()) controller.abort()
+  for (const { controller } of probes.values()) controller.abort()
   await Promise.allSettled(answering)
   await agentsStopped()
 }

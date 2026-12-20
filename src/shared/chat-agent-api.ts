@@ -7,6 +7,20 @@ export type ChatConfigOption = {
   options: { value: string; name: string; description: string | null }[]
 }
 
+/** A model or effort the agent offers: the id Settings save, and what to call it. */
+export type AgentChoice = { value: string; name: string }
+
+/**
+ * What Settings show of the selected chat agent's choices: nothing else of its session comes along.
+ * `efforts` are those of the model asked for, none when the agent doesn't offer it (`modelOffered`).
+ */
+type AgentChoices = { modelOffered: boolean; models: AgentChoice[]; efforts: AgentChoice[] }
+
+/** The agent's choices, or why they couldn't be read, in the app's own words, with any models it did list. */
+export type AgentChoicesOutcome =
+  | ({ ok: true } & AgentChoices)
+  | { ok: false; error: string; models: AgentChoice[] }
+
 /** The only agent settings the panel shows; others the agent offers are left alone. */
 export const CHAT_CONFIG_IDS = ['mode', 'model', 'effort'] as const
 export type ChatConfigId = (typeof CHAT_CONFIG_IDS)[number]
@@ -115,6 +129,7 @@ export const CHAT_AGENT_CHANNELS = {
   generateMap: 'chat-agent:generate-map',
   mapFile: 'chat-agent:map-file',
   resolvePaths: 'chat-agent:resolve-paths',
+  choices: 'chat-agent:choices',
   event: 'chat-agent:event'
 } as const
 
@@ -147,5 +162,10 @@ export type ChatAgentApi = {
    * folders, in order; null for one that isn't a file inside them.
    */
   resolveChatPaths: (chatId: string, paths: string[]) => Promise<(string | null)[]>
+  /**
+   * The models and efforts the agent offers, from a short session of its launch profile that is
+   * never prompted; the efforts are those of `model`, none for null (no model to ask about).
+   */
+  chatAgentChoices: (provider: ChatProvider, model: string | null) => Promise<AgentChoicesOutcome>
   subscribeChatEvents: (callback: (event: ChatEvent) => void) => () => void
 }

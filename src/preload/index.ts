@@ -57,6 +57,8 @@ const desktopApi: DesktopApi = {
   workspaceMapFile: () => ipcRenderer.invoke(CHAT_AGENT_CHANNELS.mapFile),
   resolveChatPaths: (chatId, paths) =>
     ipcRenderer.invoke(CHAT_AGENT_CHANNELS.resolvePaths, chatId, paths),
+  chatAgentChoices: (provider, model) =>
+    ipcRenderer.invoke(CHAT_AGENT_CHANNELS.choices, provider, model),
   subscribeChatEvents: (callback) => {
     const listener = (_event: unknown, chatEvent: ChatEvent): void => callback(chatEvent)
     ipcRenderer.on(CHAT_AGENT_CHANNELS.event, listener)

@@ -17,6 +17,8 @@ type SettingsState = {
   loaded: boolean
   customized: SettingKey[]
   editable: boolean
+  /** Main's own settings, without a change it hasn't saved yet: set only by main's answers. */
+  saved: Settings
   /** The harnesses on in main's own settings, which Recent is read with: set only by main's answers. */
   agentsInMain: string
   /** Loads settings and follows every save of settings.json; returns the unsubscribe. */
@@ -53,6 +55,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
   const apply = ({ values, customized, editable, notice }: SettingsView): void => {
     set({
       values,
+      saved: values,
       loaded: true,
       customized,
       editable,
@@ -62,6 +65,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
   }
   return {
     values: DEFAULT_SETTINGS,
+    saved: DEFAULT_SETTINGS,
     loaded: false,
     customized: [],
     editable: true,
