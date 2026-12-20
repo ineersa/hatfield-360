@@ -8,7 +8,9 @@ export const tabs = (page: Page) =>
   page.getByRole('tablist', { name: 'Editor tabs' }).getByRole('tab')
 export const tab = (page: Page, name: string) =>
   page.getByRole('tablist', { name: 'Editor tabs' }).getByRole('tab', { name, exact: true })
-export const editor = (page: Page) => page.locator('.monaco-editor')
+/** The open file's editor: a comparison shown over it has Monaco editors of its own. */
+export const editor = (page: Page) =>
+  page.getByLabel('Editor', { exact: true }).locator('.monaco-editor')
 export const lines = (page: Page) => editor(page).locator('.view-lines')
 export const showView = (page: Page, name: 'Agents' | 'Files') =>
   page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name, exact: true }).click()
