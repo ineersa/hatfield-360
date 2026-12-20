@@ -142,6 +142,7 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
         await expect(viewButton(page, 'Agents')).toHaveAttribute('aria-pressed', 'true')
         for (const call of [
           "desktop.readTaskBoard({ done: false, reread: 'none' })",
+          'desktop.suggestTaskRepositories()',
           'desktop.readTaskHistory({ kind: "open", scope: { kind: "workspace" }, repositories: [] })',
           "desktop.taskDestinations('acme/app')"
         ])

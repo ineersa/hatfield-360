@@ -5,6 +5,7 @@ import { basename } from 'node:path'
 import type { GitHubAccount } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type {
+  AnsweringAccount,
   TaskProjectChange,
   TaskProjectCheck,
   TaskProjectRemoval
@@ -53,16 +54,32 @@ export async function taskProjectFields(account: GitHubAccount): Promise<Map<str
   )
 }
 
-/** The projects added for the accounts gh confirms now; none, saying why, when they can't be read. */
-export async function addedTaskSources(): Promise<Pick<SourcesNow, 'added' | 'addedProblem'>> {
+/** The accounts gh confirmed signed in last, in memory only; null before it has, or once Tasks is off. */
+let remembered: readonly GitHubAccount[] | null = null
+
+async function accountsNow(): Promise<readonly GitHubAccount[]> {
+  const gh = await findGh(homedir())
+  const listed = gh === null ? [] : await signedInAccounts(gh)
+  // Tasks turned off meanwhile remembers nothing.
+  featureBoundary()
+  const signedIn = Array.isArray(listed) ? listed.filter((each) => safeLogin(each.login)) : []
+  remembered = Array.isArray(listed) && gh !== null ? signedIn : null
+  // An Undo never outlives its account being the signed-in one.
+  const held = undoable
+  if (held !== null && !signedIn.some((each) => sameAccount(each, held.account))) undoable = null
+  return signedIn
+}
+
+/**
+ * The projects added for the accounts gh confirms now, or with `accounts` 'remembered' for those it
+ * confirmed last, when it has (see TaskSources); none, saying why, when they can't be read.
+ */
+export async function addedTaskSources(
+  accounts?: 'remembered'
+): Promise<Pick<SourcesNow, 'added' | 'addedProblem'>> {
   try {
     await store.migrated()
-    const gh = await findGh(homedir())
-    const listed = gh === null ? [] : await signedInAccounts(gh)
-    const signedIn = Array.isArray(listed) ? listed.filter((each) => safeLogin(each.login)) : []
-    // An Undo never outlives its account being the signed-in one.
-    const held = undoable
-    if (held !== null && !signedIn.some((each) => sameAccount(each, held.account))) undoable = null
+    const signedIn = (accounts === 'remembered' ? remembered : null) ?? (await accountsNow())
     const lists = await Promise.all(
       signedIn.map(async (account) =>
         (await store.projects(account)).map((project): AddedTaskSource => ({
@@ -108,6 +125,12 @@ const problem = (message: string): { status: 'problem'; message: string } => ({
   message
 })
 
+/** {@link problem}, with the account that answered: what was listed for another is no longer its. */
+const answeredBy = (account: AnsweringAccount, message: string) => ({
+  ...problem(message),
+  account
+})
+
 const TYPED = 'Name the repository as owner/repo, or host/owner/repo on a ghe.com tenant.'
 
 /** Said alike for no gh, another account and a failed check: nothing tells which, or what is kept. */
@@ -151,12 +174,19 @@ export async function checkTaskProject(
     workspaceField === undefined
       ? await detectWorkflowField(gh, homedir(), typed)
       : await resolveWorkflowField(gh, homedir(), { ...typed, field: workspaceField })
-  if ('problem' in resolved) return problem(resolved.message)
+  const answering = (login: string | null): AnsweringAccount => ({ host: typed.host, login })
+  if ('problem' in resolved) {
+    const nobody = resolved.problem === 'signed-out' || resolved.problem === 'account-changed'
+    return resolved.viewer === undefined && !nobody
+      ? problem(resolved.message)
+      : answeredBy(answering(resolved.viewer ?? null), resolved.message)
+  }
   const { viewer, field } = resolved
   if (!safeLogin(viewer) || !keptField(field.name))
     return problem('GitHub answered in a form this app does not know.')
   // Only an account gh confirms signed in now has its projects looked at.
-  if ((await confirmedGh({ host: typed.host, login: viewer })) === null) return problem(UNCONFIRMED)
+  if ((await confirmedGh({ host: typed.host, login: viewer })) === null)
+    return answeredBy(answering(null), UNCONFIRMED)
   let existing: readonly TaskProject[]
   try {
     existing = await store.projects({ host: typed.host, login: viewer })
@@ -164,9 +194,12 @@ export async function checkTaskProject(
     return problem(PROJECTS_UNAVAILABLE)
   }
   if (existing.some((each) => sameRepository(each, typed)))
-    return problem(`${name} is already added to Tasks for ${viewer}.`)
+    return answeredBy(answering(viewer), `${name} is already added to Tasks for ${viewer}.`)
   if (existing.length >= TASK_PROJECT_LIMIT)
-    return problem(`At most ${TASK_PROJECT_LIMIT} projects can be added for one account.`)
+    return answeredBy(
+      answering(viewer),
+      `At most ${TASK_PROJECT_LIMIT} projects can be added for one account.`
+    )
   return {
     status: 'ready',
     preview: {
@@ -192,11 +225,14 @@ export async function addTaskProject(
   if (typed === null || typeof field !== 'string' || !safeLogin(account))
     throw new Error('Invalid task project request.')
   if ((await confirmedGh({ host: typed.host, login: account })) === null)
-    return problem(UNCONFIRMED)
+    return answeredBy({ host: typed.host, login: null }, UNCONFIRMED)
   const check = await checkTaskProject({ repository }, folders)
   if (check.status === 'problem') return check
   if (check.preview.field !== field || check.preview.account !== account)
-    return problem('It changed since it was checked: check it again.')
+    return answeredBy(
+      { host: typed.host, login: check.preview.account },
+      'It changed since it was checked: check it again.'
+    )
   const project: TaskProject = { owner: typed.owner, repo: typed.repo, field, origin: 'added' }
   return changed({ host: typed.host, login: account }, (projects) => {
     featureBoundary()
@@ -289,7 +325,8 @@ export async function restoreTaskProject(request: unknown): Promise<TaskProjectC
   return refused === null ? result : problem(refused)
 }
 
-/** Tasks turned off: nothing removed before can be undone. */
-export function forgetRemovedProjects(): void {
+/** Tasks turned off: nothing removed before can be undone, and no account is remembered. */
+export function forgetTaskAccounts(): void {
   undoable = null
+  remembered = null
 }

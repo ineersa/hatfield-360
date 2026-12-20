@@ -9,6 +9,7 @@ import {
   parseTaskDetails,
   parseTasks,
   addedChecked,
+  addedSince,
   type AddedTaskSource,
   readCheckedTaskBoard,
   readTaskBoard,
@@ -448,6 +449,22 @@ const details = (
   })
 
 const refused = (json: string) => parseTaskDetails(json, CONFIRMATION, LISTED).status
+
+describe('addedSince', () => {
+  const project = { source: SOURCE, viewer: 'octo', origin: 'added' } as const
+
+  it('finds a project of another account, repository or field than those read, not one gone', () => {
+    const { owner, repo } = SOURCE
+    const spelled = { ...SOURCE, owner: owner.toUpperCase(), repo: repo.toUpperCase() }
+    expect(addedSince([project], [{ ...project, source: spelled, origin: 'imported' }])).toBe(false)
+    expect(addedSince([project], [])).toBe(false)
+    expect(addedSince([], [project])).toBe(true)
+    expect(addedSince([project], [{ ...project, viewer: 'lin' }])).toBe(true)
+    expect(
+      addedSince([project], [{ ...project, source: { ...SOURCE, field: 'Other field' } }])
+    ).toBe(true)
+  })
+})
 
 describe('parseTaskDetails', () => {
   const review = status('IFSSO_review', 'CODE-REVIEW')

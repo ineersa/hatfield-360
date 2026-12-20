@@ -7,7 +7,12 @@ import {
   type DetailsState,
   detailsIdentity,
   followingRead,
+  type ConfirmedContext,
+  NO_CONTEXT,
+  contextAnswered,
   contextKept,
+  contextRead,
+  contextWithout,
   keptDetails,
   selectionHolds,
   selectionOf,
@@ -64,6 +69,14 @@ describe('syncedRepositories', () => {
   it('keeps the earlier tasks, marked stale and with their own time, after a passing failure of the same account', () => {
     expect(syncedRepositories([failed('unavailable', 'alice')], earlier)).toEqual([
       { ...listed('alice'), readAt: 1000, stale: 'gh did not answer within 30 s.' }
+    ])
+  })
+
+  it('says whose added project a stale repository is as the failed read did', () => {
+    const added = { origin: 'added', account: 'alice' } as const
+    const before: BoardRepository[] = [{ ...listed('alice'), added, readAt: 1000 }]
+    expect(syncedRepositories([failed('unavailable', 'alice')], before)).toMatchObject([
+      { status: 'listed', added: null }
     ])
   })
 
@@ -239,6 +252,116 @@ describe('board context', () => {
     // Nothing is selected in a repository that isn't listed.
     expect(selectionOf(board(failed('unavailable', null))[0], 'acme/app#7')).toBe(null)
     expect(selectionOf(undefined, 'acme/app#7')).toBe(null)
+  })
+})
+
+/** The context after each read; null once one shows it to be another. */
+const contextOf = (...reads: BoardRepository[][]) =>
+  reads.reduce<ConfirmedContext | null>(
+    (context, read) => (context === null ? null : contextRead(context, read)),
+    NO_CONTEXT
+  )
+
+/** A workspace folder's repository, read as `viewer` by the `gh` that folder finds. */
+const inFolder = (viewer: string): BoardRepository => ({
+  ...listed(viewer),
+  id: 'acme/api',
+  readAt: 1
+})
+
+describe('contextRead and contextAnswered', () => {
+  const other: BoardRepository = { ...listed('ada'), id: 'acme/api', readAt: 1 }
+  const ada = { host: 'github.com', login: 'ada' }
+  const lin = { host: 'github.com', login: 'lin' }
+  it('is another once a read shows so, never for a passing failure that confirmed nothing', () => {
+    const before = board(listed('ada'), other)
+    expect(contextOf(before, before)).not.toBeNull()
+    expect(contextOf(before, board(failed('unavailable', null), other))).not.toBeNull()
+    for (const read of [
+      board(listed('lin'), other),
+      board(failed('unavailable', 'lin'), other),
+      board(failed('account-changed', null), other),
+      board(failed('signed-out', null), other),
+      board(other)
+    ])
+      expect(contextOf(before, read)).toBeNull()
+  })
+
+  it('tells another account after a passing failure apart from the one before it', () => {
+    const gap = board(failed('unavailable', null))
+    expect(contextOf(board(listed('ada')), gap, gap, board(listed('lin')))).toBeNull()
+    expect(contextOf(board(listed('ada')), gap, gap, board(listed('ada')))).not.toBeNull()
+  })
+
+  it('expects a removed repository to be gone, and keeps the others', () => {
+    const context = contextOf(board(listed('ada'), other))
+    if (context === null) throw new Error('No context.')
+    expect(contextRead(contextWithout(context, 'acme/app'), [other])).not.toBeNull()
+    expect(contextRead(contextWithout(context, 'acme/app'), [])).toBeNull()
+  })
+
+  it('binds each host to the account that answered, with an empty board too', () => {
+    const listedFor = contextAnswered(NO_CONTEXT, [ada, { host: 'acme.ghe.com', login: 'lin' }])
+    if (listedFor === null) throw new Error('No context.')
+    expect(contextAnswered(listedFor, [ada])).not.toBeNull()
+    expect(contextAnswered(listedFor, [lin])).toBeNull()
+    // No account confirmed any more.
+    expect(contextAnswered(listedFor, [{ host: 'github.com', login: null }])).toBeNull()
+    // A host that answered for nobody before says nothing of another.
+    expect(contextAnswered(listedFor, [{ host: 'b.ghe.com', login: null }])).not.toBeNull()
+    expect(contextRead(listedFor, board(listed('ada')))).not.toBeNull()
+    expect(contextRead(listedFor, board(failed('unavailable', null)))).not.toBeNull()
+    expect(contextRead(listedFor, board(listed('lin')))).toBeNull()
+    expect(contextRead(listedFor, board(failed('signed-out', null)))).toBeNull()
+    const tenant = { ...listed('ada'), id: 'acme.ghe.com/acme/app', readAt: 1 }
+    expect(contextRead(listedFor, [tenant])).toBeNull()
+    expect(contextRead(listedFor, [{ ...tenant, ...listed('lin'), id: tenant.id }])).not.toBeNull()
+  })
+
+  const addedFor = (account: string, repository: TaskRepository = listed(account)) => ({
+    ...repository,
+    added: { origin: 'added' as const, account }
+  })
+
+  it('binds a host to the account of its added projects, whichever answers first', () => {
+    const adas = board(addedFor('ada'))
+    const context = contextOf(adas)
+    if (context === null) throw new Error('No context.')
+    expect(contextAnswered(context, [lin])).toBeNull()
+    expect(contextAnswered(context, [{ host: 'github.com', login: null }])).toBeNull()
+    expect(contextAnswered(context, [{ host: 'acme.ghe.com', login: 'lin' }])).not.toBeNull()
+    const answered = contextAnswered(context, [ada])
+    if (answered === null) throw new Error('No context.')
+    expect(contextRead(answered, adas)).not.toBeNull()
+    // Asked for first, then the board; also for a repository the board listed before.
+    const lins = contextAnswered(NO_CONTEXT, [lin])
+    if (lins === null) throw new Error('No context.')
+    expect(contextRead(lins, adas)).toBeNull()
+    expect(contextRead({ ...context, accounts: lins.accounts }, adas)).toBeNull()
+    // Begun anew from the same read, it holds: one conflict isn't found again and again.
+    expect(contextOf(adas, adas)).not.toBeNull()
+  })
+
+  it('holds the added projects’ account through a passing failure', () => {
+    const gap = board(addedFor('ada', failed('unavailable', null)))
+    const context = contextOf(gap, board(addedFor('ada')), gap)
+    if (context === null) throw new Error('No context.')
+    expect(contextAnswered(context, [ada])).not.toBeNull()
+    expect(contextAnswered(context, [lin])).toBeNull()
+  })
+
+  it('never takes the account a workspace folder’s own gh reads as for the host’s', () => {
+    // Nothing added: either account may answer Add project.
+    const unbound = contextOf([inFolder('lin')])
+    if (unbound === null) throw new Error('No context.')
+    const answered = contextAnswered(unbound, [ada])
+    if (answered === null) throw new Error('No context.')
+    expect(contextRead(answered, [inFolder('lin')])).not.toBeNull()
+    // Beside an added project, newly read or signed out, it says nothing of the host's account.
+    const adas = board(addedFor('ada'))
+    const signedOut = { ...failed('signed-out', null), id: 'acme/api', readAt: null }
+    expect(contextOf(adas, [...adas, inFolder('lin')], [...adas, inFolder('lin')])).not.toBeNull()
+    expect(contextOf(adas, [...adas, signedOut], [...adas, signedOut])).not.toBeNull()
   })
 })
 
