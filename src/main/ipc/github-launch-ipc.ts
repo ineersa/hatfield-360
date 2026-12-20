@@ -1,11 +1,17 @@
 import type { WebContents } from 'electron'
-import { isAgentProvider, type AgentProvider, type SandboxKey } from '../../shared/agent-api'
+import {
+  AGENT_PROVIDERS,
+  isAgentProvider,
+  type AgentProvider,
+  type SandboxKey
+} from '../../shared/agent-api'
 import {
   type GitHubCheckout,
   GITHUB_LAUNCH_CHANNELS,
   type GitHubLaunchSource
 } from '../../shared/github-launch-api'
 import { isPlainObject } from '../../shared/plain-object'
+import { agentEnabled } from '../../shared/settings-api'
 import type { GitHubAccount } from '../../shared/github-attention-api'
 import type { WorkspaceView } from '../../shared/workspace-api'
 import { isRepositoryRoot } from '../git/git-repository'
@@ -25,6 +31,7 @@ import { credentialFreeText, safeRepository } from '../github/github-text'
 import { confirmedGh, knownHost } from '../github/pull-request-attention'
 import { featureBoundary } from '../settings/feature-context'
 import { onFeatureOff, whileFeatureOn } from '../settings/feature-switch'
+import { settingsStore } from '../settings/settings-store'
 import { LaunchRefused } from '../terminal/launch-refused'
 import { workspaceStore } from '../workspace/workspace-store'
 import { handleTrusted } from './trusted-ipc'
@@ -94,6 +101,11 @@ function subjectNow(
 
 /** Throws unless the launch may still start as it was chosen; asks nothing, so nothing can change meanwhile. */
 function assertWanted(launch: PreparedLaunch): void {
+  // The profile was read before gh was asked: its agent may have been turned off since.
+  if (!agentEnabled(settingsStore.valuesNow(), launch.provider))
+    throw new LaunchRefused(
+      `${AGENT_PROVIDERS[launch.provider]} is turned off in Settings, so nothing is started.`
+    )
   const now = launch.own ? launch : subjectNow(launch.account, launch.source)
   if (
     !launchCurrent(launch) ||
