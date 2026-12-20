@@ -23,6 +23,14 @@ function onPath(name: string): string {
   return found
 }
 
+/** Asks main for the repository's checkouts, as Launch agent does when it opens. */
+const checkoutsOf = (host: string, repository: string): string =>
+  `githubCheckouts(${JSON.stringify({
+    account: { host, login: 'ada' },
+    repository,
+    source: { security: repository }
+  })})`
+
 /** What a call over the bridge answered, or the message it was refused with. */
 const outcome = (call: string): string =>
   `window.desktop.${call}.then((answer) => answer, (error) => error.message)`
@@ -62,7 +70,7 @@ test('Launch agent offers only checkouts whose remotes name the repository, and 
     await withApp(
       async (_app, page) => {
         const found = await page.evaluate<{ generation: number; checkouts: unknown }>(
-          "window.desktop.githubCheckouts('github.com', 'ada/tool')"
+          `window.desktop.${checkoutsOf('github.com', 'ada/tool')}`
         )
         expect(found.checkouts).toEqual([
           { project: tool, cwd: tool, name: 'tool', branch: 'main', remote: 'origin' },
@@ -76,17 +84,17 @@ test('Launch agent offers only checkouts whose remotes name the repository, and 
           { project: fork, cwd: fork, name: 'fork', branch: 'main', remote: 'upstream' }
         ])
         expect(
-          await page.evaluate("window.desktop.githubCheckouts('acme.ghe.com', 'ada/tool')")
+          await page.evaluate(`window.desktop.${checkoutsOf('acme.ghe.com', 'ada/tool')}`)
         ).toMatchObject({ checkouts: [{ cwd: tenant, remote: 'origin' }] })
         expect(
-          await page.evaluate("window.desktop.githubCheckouts('github.com', 'ada/missing')")
+          await page.evaluate(`window.desktop.${checkoutsOf('github.com', 'ada/missing')}`)
         ).toMatchObject({ checkouts: [] })
         for (const call of [
-          "githubCheckouts('git.example.com', 'ada/tool')",
-          "githubCheckouts('github.com', 'ada/..')",
-          "githubCheckouts('github.com', 'ada/tool; touch pwned')"
+          checkoutsOf('git.example.com', 'ada/tool'),
+          checkoutsOf('github.com', 'ada/..'),
+          checkoutsOf('github.com', 'ada/tool; touch pwned')
         ])
-          expect(await page.evaluate(outcome(call))).toContain('Invalid GitHub repository.')
+          expect(await page.evaluate(outcome(call))).toContain('Invalid GitHub launch request.')
 
         // A checkout that matches isn't enough: main must list the item for an account gh confirms.
         const launch = (target: object): Promise<unknown> =>

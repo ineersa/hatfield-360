@@ -7,12 +7,16 @@ import { isPlainObject } from '../../shared/plain-object'
 import { projectCheckouts } from '../git/project-checkouts'
 import { remoteOnGitHub } from '../git/review'
 import { launchPrompt, type LaunchSubject } from '../github/agent-launch-prompt'
-import { launchableItem, requestAccount } from '../github/attention-store'
+import {
+  forgetOfferedItem,
+  launchableItem,
+  offerItem,
+  requestAccount
+} from '../github/attention-store'
 import { repositoryWithAlerts } from '../github/dependabot-store'
 import { safeRepository } from '../github/github-text'
-import { knownHost } from '../github/pull-request-attention'
 import { featureBoundary } from '../settings/feature-context'
-import { whileFeatureOn } from '../settings/feature-switch'
+import { onFeatureOff, whileFeatureOn } from '../settings/feature-switch'
 import { handleTrusted } from './trusted-ipc'
 import { workspaceCheckouts } from './workspace-checkouts'
 
@@ -71,11 +75,19 @@ export async function githubLaunch(
 }
 
 export function registerGitHubLaunchIpc(): void {
-  handleTrusted(GITHUB_LAUNCH_CHANNELS.checkouts, (_event, host, repository) =>
+  onFeatureOff('github', forgetOfferedItem)
+  handleTrusted(GITHUB_LAUNCH_CHANNELS.checkouts, (_event, offer) =>
     whileFeatureOn('github', () => {
-      if (typeof host !== 'string' || !knownHost(host) || !safeRepository(repository))
-        throw new Error('Invalid GitHub repository.')
-      return checkoutsOf(host, repository)
+      const account = requestAccount(offer)
+      if (
+        !isPlainObject(offer) ||
+        account === null ||
+        !safeRepository(offer.repository) ||
+        !isPlainObject(offer.source)
+      )
+        throw new Error('Invalid GitHub launch request.')
+      if (typeof offer.source['item'] === 'string') offerItem(account, offer.source['item'])
+      return checkoutsOf(account.host, offer.repository)
     })
   )
 }

@@ -31,7 +31,7 @@ function useLaunchChoices(
   dropdown: boolean
 ): { read: (open: boolean) => void; items: React.JSX.Element } {
   const { checkouts, read } = useAgentCheckouts<GitHubCheckout>(() =>
-    window.desktop.githubCheckouts(account.host, repository)
+    window.desktop.githubCheckouts({ account, repository, source })
   )
   return {
     read: (open) => {

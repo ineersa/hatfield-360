@@ -214,10 +214,27 @@ const listedItem = (state: AccountState, key: string): AttentionItem | undefined
   return [...(pullRequests?.items ?? []), ...incoming.items].find((each) => each.key === key)
 }
 
+/** The own issue Launch agent was last opened for: its identity alone, until GitHub is turned off. */
+let offeredOwn: { account: string; key: string; repository: string; number: number } | null = null
+
 /**
- * A pull request or open issue an agent can be launched for: listed for the account, which gh must
- * confirm now, in its queue or its own issues. An issue the latest read didn't see may be closed,
- * so it isn't one.
+ * Launch agent opened for an item. Its launch leaves Created by me, which forgets the listing before
+ * the terminal asks for it, so an own open issue listed now is held for that launch.
+ */
+export function offerItem(account: GitHubAccount, key: string): void {
+  const own = authoredItem(account, key)
+  if (own?.state !== 'open') return
+  offeredOwn = { account: accountKey(account), key, repository: own.repository, number: own.number }
+}
+
+export function forgetOfferedItem(): void {
+  offeredOwn = null
+}
+
+/**
+ * A pull request or open issue an agent can be launched for, for an account gh must confirm now:
+ * listed in its queue, or the own issue Launch agent was opened for. An issue the latest read
+ * didn't see may be closed, so it isn't one.
  */
 export async function launchableItem(
   account: GitHubAccount,
@@ -227,9 +244,8 @@ export async function launchableItem(
   const state = (await load().catch(() => null))?.get(accountKey(account))
   const listed = state === undefined ? undefined : listedItem(state, key)
   if (listed !== undefined && (listed.kind === 'pull-request' || listed.confirmed)) return listed
-  const own = authoredItem(account, key)
-  return own?.state === 'open'
-    ? { kind: 'issue', repository: own.repository, number: own.number }
+  return offeredOwn?.key === key && offeredOwn.account === accountKey(account)
+    ? { kind: 'issue', repository: offeredOwn.repository, number: offeredOwn.number }
     : null
 }
 

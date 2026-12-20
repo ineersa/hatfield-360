@@ -8,6 +8,14 @@ export type GitHubLaunchSource =
   /** `owner/repo`, for its open Dependabot alerts. */
   | { security: string }
 
+/** Something the GitHub view shows that Launch agent was opened for. */
+type GitHubLaunchOffer = {
+  account: GitHubAccount
+  /** `owner/repo` on the account's host. */
+  repository: string
+  source: GitHubLaunchSource
+}
+
 /** An agent launch for something the GitHub view shows; never a prompt or a link. */
 export type GitHubLaunchTarget = {
   account: GitHubAccount
@@ -30,8 +38,9 @@ export const GITHUB_LAUNCH_CHANNELS = { checkouts: 'github-launch:checkouts' } a
 
 export type GitHubLaunchApi = {
   /**
-   * The workspace folders with a git remote naming `owner/repo` on the host, read locally; empty
-   * when none does. Nothing is asked of GitHub.
+   * The workspace folders with a git remote naming the offer's repository, read locally; empty when
+   * none does. Nothing is asked of GitHub. Main holds an own issue offered, as launching leaves
+   * Created by me, which forgets it.
    */
-  githubCheckouts: (host: string, repository: string) => Promise<GitHubCheckouts>
+  githubCheckouts: (offer: GitHubLaunchOffer) => Promise<GitHubCheckouts>
 }

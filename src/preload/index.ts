@@ -312,8 +312,7 @@ const desktopApi: DesktopApi = {
   cancelTaskHistory: (session) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.cancel, session),
   closeTaskHistory: () => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.close),
   readHistoryDetails: (request) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.details, request),
-  githubCheckouts: (host, repository) =>
-    ipcRenderer.invoke(GITHUB_LAUNCH_CHANNELS.checkouts, host, repository),
+  githubCheckouts: (offer) => ipcRenderer.invoke(GITHUB_LAUNCH_CHANNELS.checkouts, offer),
   taskDestinations: (repository) => ipcRenderer.invoke(TASK_LINK_CHANNELS.destinations, repository),
   spawnTerminal: (request) => ipcRenderer.invoke(TERMINAL_CHANNELS.spawn, request),
   writeTerminal: (id, data) => ipcRenderer.invoke(TERMINAL_CHANNELS.write, id, data),

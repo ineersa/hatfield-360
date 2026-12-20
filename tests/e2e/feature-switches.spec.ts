@@ -98,7 +98,7 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
           'desktop.refreshAttention()',
           'desktop.readDependabot()',
           'desktop.readRepositoryHealth()',
-          "desktop.githubCheckouts('github.com', 'ada/tool')",
+          "desktop.githubCheckouts({ account: { host: 'github.com', login: 'ada' }, repository: 'ada/tool', source: { security: 'ada/tool' } })",
           "desktop.launchAgent({ provider: 'hatfield', target: { github: { account: { host: 'github.com', login: 'ada' }, source: { item: 'github.com/ada/tool#7' }, generation: 0, project: '/', cwd: '/' } }, cols: 80, rows: 24 })",
           "desktop.readAuthoredIssues({ account: { host: 'github.com', login: 'ada' }, state: 'open', more: null })",
           "desktop.changeVisibility({ account: { host: 'github.com', login: 'ada' }, change: 'restore', id: 'PR_kwDOAAbc' })",
