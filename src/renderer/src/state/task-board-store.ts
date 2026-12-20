@@ -168,14 +168,23 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
   }
   /**
    * Holds the accounts that answered Add project, opened as `opening`, to those before: another
-   * closes it, with the names listed, typed and checked, and has the board confirmed again.
+   * closes it, with the names listed, typed and checked, and puts the board, which may be the
+   * account's before, behind a new confirmation.
    */
   const answered = (opening: number, accounts: readonly AnsweringAccount[]): void => {
     if (get().opening !== opening) return
     const confirmed = contextAnswered(context, accounts)
     context = confirmed ?? NO_CONTEXT
     if (confirmed !== null) return
-    set({ opening: opening + 1, query: '', projectError: ACCOUNT_MOVED })
+    set({
+      opening: opening + 1,
+      verified: false,
+      repositories: [],
+      details: {},
+      query: '',
+      removed: null,
+      projectError: ACCOUNT_MOVED
+    })
     reread()
   }
   return {

@@ -95,10 +95,13 @@ export function withPage(listing: Listing, run: GhRun, account: GitHubAccount): 
     names,
     partial: listing.partial || read.length < nodes.length || answer.errors.length > 0
   }
-  if (!hasNextPage) return over(page, {})
+  // A page GitHub said holds more, yet brought nothing new, isn't its list's end.
   const advanced = names.size > listing.names.size || read.length < nodes.length
+  const continued = listing.followed.length > 0
+  const brokeOff = { more: true, problem: `GitHub’s list of ${host} broke off.` }
+  if (!hasNextPage) return over(page, continued && !advanced ? brokeOff : {})
   if (!safeCursor(endCursor) || listing.followed.includes(endCursor) || !advanced)
-    return over(page, { more: true, problem: `GitHub’s list of ${host} broke off.` })
+    return over(page, brokeOff)
   if (listing.followed.length + 1 >= SUGGESTION_PAGES) return over(page, { more: true })
   return { ...page, next: endCursor, followed: [...listing.followed, endCursor] }
 }

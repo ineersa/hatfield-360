@@ -74,6 +74,19 @@ describe('withPage', () => {
     })
   })
 
+  it('doesn’t call the list whole after a last page that brought nothing new', () => {
+    const before = listing([page(['ada/tool'], { next: 'aaa' })])
+    for (const last of [page(['ada/tool']), page(['ADA/Tool']), page([])]) {
+      const ended = withPage(before, last, ADA)
+      expect(names(ended)).toEqual(['ada/tool'])
+      expect(ended).toMatchObject({
+        next: null,
+        more: true,
+        problem: 'GitHub’s list of github.com broke off.'
+      })
+    }
+  })
+
   it('says a page is partial when GitHub held repositories back or a name can’t be shown', () => {
     const saml = [{ type: 'FORBIDDEN', path: ['viewer', 'repositories', 'nodes', 1] }]
     const held = listing([page(['ada/site', null], { errors: saml })])
