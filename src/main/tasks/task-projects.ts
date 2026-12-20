@@ -53,13 +53,29 @@ export async function taskProjectFields(account: GitHubAccount): Promise<Map<str
   )
 }
 
-/** The projects added for the accounts gh confirms now; none, saying why, when they can't be read. */
-export async function addedTaskSources(): Promise<Pick<SourcesNow, 'added' | 'addedProblem'>> {
+/** The accounts gh confirmed signed in last, in memory only; null before it has, or once Tasks is off. */
+let remembered: readonly GitHubAccount[] | null = null
+
+async function accountsNow(): Promise<readonly GitHubAccount[]> {
+  const gh = await findGh(homedir())
+  const listed = gh === null ? [] : await signedInAccounts(gh)
+  // Tasks turned off meanwhile remembers nothing.
+  featureBoundary()
+  const signedIn = Array.isArray(listed) ? listed.filter((each) => safeLogin(each.login)) : []
+  remembered = Array.isArray(listed) && gh !== null ? signedIn : null
+  return signedIn
+}
+
+/**
+ * The projects added for the accounts gh confirms now, or with `accounts` 'remembered' for those it
+ * confirmed last, when it has (see TaskSources); none, saying why, when they can't be read.
+ */
+export async function addedTaskSources(
+  accounts?: 'remembered'
+): Promise<Pick<SourcesNow, 'added' | 'addedProblem'>> {
   try {
     await store.migrated()
-    const gh = await findGh(homedir())
-    const listed = gh === null ? [] : await signedInAccounts(gh)
-    const signedIn = Array.isArray(listed) ? listed.filter((each) => safeLogin(each.login)) : []
+    const signedIn = (accounts === 'remembered' ? remembered : null) ?? (await accountsNow())
     // An Undo never outlives its account being the signed-in one.
     const held = undoable
     if (held !== null && !signedIn.some((each) => sameAccount(each, held.account))) undoable = null
@@ -289,7 +305,8 @@ export async function restoreTaskProject(request: unknown): Promise<TaskProjectC
   return refused === null ? result : problem(refused)
 }
 
-/** Tasks turned off: nothing removed before can be undone. */
-export function forgetRemovedProjects(): void {
+/** Tasks turned off: nothing removed before can be undone, and no account is remembered. */
+export function forgetTaskAccounts(): void {
   undoable = null
+  remembered = null
 }

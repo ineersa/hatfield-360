@@ -7,7 +7,8 @@ import type {
   TaskBoardRequest,
   TaskProjectAddRequest,
   TaskProjectChange,
-  TaskProjectCheck
+  TaskProjectCheck,
+  TaskRepositorySuggestions
 } from '../../../shared/task-board-api'
 import {
   type BoardRepository,
@@ -33,7 +34,7 @@ type TaskBoardState = {
   removed: RemovedProject | null
   /** Why the latest remove or Undo didn't happen. */
   projectError: string | null
-  /** The view's opening on its scope: a new one for every open, close and scope change. */
+  /** The confirmed context the view shows: a new one for every open, close, scope and account change. */
   opening: number
   /** The tasks shown were confirmed for the signed-in account since the view opened. */
   verified: boolean
@@ -62,6 +63,8 @@ type TaskBoardState = {
   setQuery: (query: string) => void
   setHideDone: (hideDone: boolean) => void
   setGroupByProject: (groupByProject: boolean) => void
+  /** Lists the repositories Add project suggests; the store keeps none of them. */
+  suggestRepositories: () => Promise<TaskRepositorySuggestions>
   /** Asks main what adding the typed repository would show; nothing changes. */
   checkProject: (repository: string) => Promise<TaskProjectCheck>
   /** Adds a checked repository, then shows every project with it. */
@@ -100,7 +103,8 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
         // A search typed, or a removal made, for one account's or settings' tasks isn't carried to another's.
         const kept = contextKept(get().repositories, repositories)
         set({
-          ...(kept ? {} : { query: '', removed: null }),
+          // Add project's suggestions and check go too, with the account they were read for.
+          ...(kept ? {} : { query: '', removed: null, opening: get().opening + 1 }),
           repositories,
           unconfigured: board.unconfigured,
           projectsProblem: board.projectsProblem,
@@ -128,8 +132,8 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
     // Reads and project changes still under way belong to the old scope.
     reading++
     session++
-    set({ opening: session })
     set({
+      opening: get().opening + 1,
       key,
       repositories: [],
       unconfigured: [],
@@ -168,17 +172,22 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
     open: (key) => {
       follow(key)
       session++
-      set({ verified: false, removed: null, projectError: null, opening: session })
+      set({
+        verified: false,
+        removed: null,
+        projectError: null,
+        opening: get().opening + 1
+      })
       read(key, 'none')
     },
     follow,
     close: () => {
       reading++
       session++
-      set({ opening: session })
       // Details, the search and an Undo wait for, or go before, the next confirmation as the tasks do;
       // the view's choices stay.
       set({
+        opening: get().opening + 1,
         verified: false,
         loading: false,
         details: {},
@@ -234,6 +243,14 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
         read(key, 'none')
     },
     setGroupByProject: (groupByProject) => set({ groupByProject }),
+    suggestRepositories: () =>
+      window.desktop.suggestTaskRepositories().catch(
+        () =>
+          ({
+            status: 'problem',
+            message: 'Tasks couldn’t list your repositories.'
+          }) as const
+      ),
     checkProject: (repository) =>
       window.desktop
         .checkTaskProject({ repository })

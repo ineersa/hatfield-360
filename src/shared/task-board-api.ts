@@ -179,11 +179,30 @@ export type TaskDetailsResult =
 export const TASK_BOARD_CHANNELS = {
   read: 'task-board:read',
   details: 'task-board:details',
+  suggestRepositories: 'task-board:suggest-repositories',
   checkProject: 'task-board:check-project',
   addProject: 'task-board:add-project',
   removeProject: 'task-board:remove-project',
   restoreProject: 'task-board:restore-project'
 } as const
+
+/** The repositories suggested for one signed-in account, most recently pushed first. */
+export type SuggestedRepositories = {
+  host: string
+  login: string
+  /** As Add project takes them: `owner/repo`, or `host/owner/repo` on a ghe.com tenant. */
+  repositories: string[]
+  /** The account reads more repositories than were listed. */
+  more: boolean
+  /** GitHub held some of those asked for back, or they can't be shown. */
+  partial: boolean
+  /** Why listing stopped before its end. */
+  problem: string | null
+}
+
+export type TaskRepositorySuggestions =
+  | { status: 'listed'; accounts: SuggestedRepositories[] }
+  | { status: 'problem'; message: string }
 
 /** A repository to add to Tasks, as typed: `owner/repo`, or `host/owner/repo` for a ghe.com tenant. */
 type TaskProjectCheckRequest = { repository: string }
@@ -234,6 +253,11 @@ export type TaskBoardApi = {
   readTaskBoard: (request: TaskBoardRequest) => Promise<TaskBoard>
   /** Reads one task's issue body, for the account and field the board last confirmed. */
   readTaskDetails: (request: TaskDetailsRequest) => Promise<TaskDetailsResult>
+  /**
+   * Lists repositories the signed-in accounts read on GitHub, for Add project to suggest: bounded,
+   * read-only and kept nowhere in main. Which of them has a task workflow only a check tells.
+   */
+  suggestTaskRepositories: () => Promise<TaskRepositorySuggestions>
   /**
    * Finds a repository's workflow field read-only, for adding it to Tasks: the workspace's, else
    * its one issue field that can hold the stages. Nothing is written anywhere.
