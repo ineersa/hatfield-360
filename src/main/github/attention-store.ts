@@ -196,7 +196,7 @@ function save(staged?: {
 }
 
 /** A request's account, when it names one on a host this app reads. */
-function requestAccount(request: unknown): GitHubAccount | null {
+export function requestAccount(request: unknown): GitHubAccount | null {
   const account = isPlainObject(request) ? request['account'] : null
   if (!isPlainObject(account)) return null
   const { host, login } = account
@@ -212,6 +212,25 @@ function requestAccount(request: unknown): GitHubAccount | null {
 const listedItem = (state: AccountState, key: string): AttentionItem | undefined => {
   const { pullRequests, incoming } = itemsOf(state)
   return [...(pullRequests?.items ?? []), ...incoming.items].find((each) => each.key === key)
+}
+
+/**
+ * A pull request or open issue an agent can be launched for: listed for the account, which gh must
+ * confirm now, in its queue or its own issues. An issue the latest read didn't see may be closed,
+ * so it isn't one.
+ */
+export async function launchableItem(
+  account: GitHubAccount,
+  key: string
+): Promise<{ kind: AttentionItem['kind']; repository: string; number: number } | null> {
+  if ((await confirmedGh(account)) === null) return null
+  const state = (await load().catch(() => null))?.get(accountKey(account))
+  const listed = state === undefined ? undefined : listedItem(state, key)
+  if (listed !== undefined && (listed.kind === 'pull-request' || listed.confirmed)) return listed
+  const own = authoredItem(account, key)
+  return own?.state === 'open'
+    ? { kind: 'issue', repository: own.repository, number: own.number }
+    : null
 }
 
 /** `host/owner/repo` of every workspace repository whose origin is on GitHub. */

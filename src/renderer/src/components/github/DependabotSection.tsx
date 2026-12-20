@@ -7,6 +7,7 @@ import { countedNoun } from '@/lib/counted-noun'
 import { agoText } from '@/lib/elapsed-time'
 import { useDependabotStore } from '@/state/dependabot-store'
 import { useGitHubAttentionStore } from '@/state/github-attention-store'
+import { LaunchAgentButton } from './LaunchAgent'
 import { Notice } from './Notice'
 import { onRowListKeyDown } from './row-list-keys'
 import type {
@@ -454,6 +455,16 @@ function RepositoryRow({
       </button>
       {expanded ? (
         <div className="mb-2 ml-6 flex flex-col">
+          {group.total !== null && group.total > 0 ? (
+            <LaunchAgentButton
+              size="xs"
+              variant="ghost"
+              className="self-start"
+              account={group.account}
+              repository={group.repository}
+              source={{ security: group.repository }}
+            />
+          ) : null}
           {group.coverage === 'partial' ? (
             <p className="type-hint px-3 py-1 text-warning">
               Not every open alert of this repository could be read: more may be on GitHub.

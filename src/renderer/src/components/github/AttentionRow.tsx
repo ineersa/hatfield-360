@@ -37,6 +37,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { LaunchAgentButton, LaunchAgentSubmenu } from './LaunchAgent'
 import { cn } from '@/lib/class-names'
 import { countedNoun } from '@/lib/counted-noun'
 import { agoText, elapsedSince } from '@/lib/elapsed-time'
@@ -224,6 +225,9 @@ function rowActions(
   ]
 }
 
+/** Whether an agent can be launched for it: not for an issue the latest read didn't see. */
+const launchable = (item: AttentionItem): boolean => item.kind === 'pull-request' || item.confirmed
+
 /** Why Ignore differs from Reviewed and Snooze, as the menus say it. */
 function ignoreHint(item: AttentionItem): string {
   return item.id === null
@@ -321,6 +325,13 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
                 </ContextMenuItem>
               </Fragment>
             ))}
+            {launchable(item) ? (
+              <LaunchAgentSubmenu
+                account={account}
+                repository={item.repository}
+                source={{ item: item.key }}
+              />
+            ) : null}
             <p className="type-hint max-w-64 px-2 py-1.5">{ignoreHint(item)}</p>
           </ContextMenuContent>
         </ContextMenu>
@@ -345,6 +356,14 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
                 </DropdownMenuItem>
               </Fragment>
             ))}
+            {launchable(item) ? (
+              <LaunchAgentSubmenu
+                dropdown
+                account={account}
+                repository={item.repository}
+                source={{ item: item.key }}
+              />
+            ) : null}
             <DropdownMenuLabel className="type-hint max-w-64">{ignoreHint(item)}</DropdownMenuLabel>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -362,6 +381,7 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
         ) : (
           <AttentionDetails
             id={detailsId}
+            account={account}
             item={item}
             setAside={setAside}
             now={now}
@@ -405,12 +425,14 @@ export function ResponseView({
 
 function AttentionDetails({
   id,
+  account,
   item,
   setAside,
   now,
   onTriage
 }: {
   id: string
+  account: GitHubAccount
   item: PullRequestItem
   setAside: boolean
   now: number
@@ -463,17 +485,19 @@ function AttentionDetails({
       ) : item.responsesPartial ? (
         <p className="type-hint">Earlier responses are on GitHub.</p>
       ) : null}
-      <DetailActions item={item} setAside={setAside} onTriage={onTriage} />
+      <DetailActions account={account} item={item} setAside={setAside} onTriage={onTriage} />
     </section>
   )
 }
 
-/** Open on GitHub, and Reviewed or Snooze, or Return to queue for one set aside. */
+/** Launch agent, Open on GitHub, and Reviewed or Snooze, or Return to queue for one set aside. */
 function DetailActions({
+  account,
   item,
   setAside,
   onTriage
 }: {
+  account: GitHubAccount
   item: AttentionItem
   setAside: boolean
   onTriage: (action: TriageAction) => void
@@ -481,6 +505,15 @@ function DetailActions({
   const pending = useGitHubAttentionStore((state) => state.pending)
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
+      {launchable(item) ? (
+        <LaunchAgentButton
+          size="sm"
+          variant="outline"
+          account={account}
+          repository={item.repository}
+          source={{ item: item.key }}
+        />
+      ) : null}
       <Button
         size="sm"
         onClick={() =>
@@ -605,7 +638,7 @@ function IssueDetailsView({
       {read && details.details.responsesPartial ? (
         <p className="type-hint">Earlier comments are on GitHub.</p>
       ) : null}
-      <DetailActions item={item} setAside={setAside} onTriage={onTriage} />
+      <DetailActions account={account} item={item} setAside={setAside} onTriage={onTriage} />
     </section>
   )
 }

@@ -1,17 +1,7 @@
-/** A local folder an agent for a task's repository can start in: its project and working tree. */
-export type TaskDestination = {
-  /** The workspace project folder, as agent launches name it. */
-  project: string
-  /** The folder the agent starts in: the project's own repository folder or one of its working trees. */
-  cwd: string
-  /** The folder's name. */
-  name: string
-  /** Its branch, when git lists one. */
-  branch: string | null
-}
+import type { AgentCheckout } from './agent-checkout'
 
 /** The destinations of one repository in the workspace whose terminals are of `generation`. */
-type TaskDestinations = { generation: number; destinations: TaskDestination[] }
+type TaskDestinations = { generation: number; destinations: AgentCheckout[] }
 
 /** A task repository's identity as the board gives it: `owner/repo`, or `host/owner/repo` off github.com. */
 export const isTaskRepositoryId = (value: unknown): value is string =>

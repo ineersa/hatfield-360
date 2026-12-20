@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowUpRight, Link2, Play, SquareTerminal, Unlink } from 'lucide-react'
-import { AgentLaunchItem } from '@/components/terminal/AgentLaunchItem'
+import { AgentCheckoutItems, useAgentCheckouts } from '@/components/terminal/AgentCheckoutItems'
 import { AgentProviderIcon } from '@/components/icons/AgentProviderIcon'
 import { isTerminalLive, selectTerminal } from '@/components/terminal/terminal-tab-controllers'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
-import { Spinner } from '@/components/ui/spinner'
 import {
   agentSessionIdentity,
   sessionState,
@@ -21,7 +20,6 @@ import {
 import { cn } from '@/lib/class-names'
 import { useAgentSessionStore } from '@/state/agent-session-store'
 import { notify } from '@/state/notification-store'
-import { useEnabledAgentProviders } from '@/state/settings-store'
 import type { BoardRepository } from '@/state/task-board-sync'
 import { useTaskBoardStore } from '@/state/task-board-store'
 import {
@@ -42,8 +40,7 @@ import {
   type SandboxKey,
   type AgentSession
 } from '../../../../shared/agent-api'
-import type { TaskDestination } from '../../../../shared/task-link-api'
-import { tabLabels } from '../editor/editor-tab-labels'
+import type { AgentCheckout } from '../../../../shared/agent-checkout'
 import { pinnedTabIds, stripOrder } from '@/state/pinned-sessions'
 import { terminalPlaces } from './terminal-places'
 import type { BoardTask } from './visible-tasks'
@@ -205,13 +202,7 @@ export function TaskTerminalJump({ entry }: { entry: BoardTask }): React.JSX.Ele
   )
 }
 
-/** Where an agent for the task can start, read from the workspace's own settings when asked. */
-type Destinations =
-  | { status: 'reading' }
-  | { status: 'failed' }
-  | { status: 'read'; generation: number; destinations: TaskDestination[] }
-
-const sameDestination = (a: TaskDestination, b: TaskDestination): boolean =>
+const sameDestination = (a: AgentCheckout, b: AgentCheckout): boolean =>
   a.project === b.project && a.cwd === b.cwd
 
 /**
@@ -221,7 +212,7 @@ const sameDestination = (a: TaskDestination, b: TaskDestination): boolean =>
 async function startAgent(
   task: TaskRef,
   provider: AgentProvider,
-  destination: TaskDestination,
+  destination: AgentCheckout,
   sandbox?: SandboxKey
 ): Promise<void> {
   const asked = taskLaunchEpoch()
@@ -259,63 +250,11 @@ async function startAgent(
 }
 
 function StartAgentMenu({ task }: { task: TaskRef }): React.JSX.Element {
-  const providers = useEnabledAgentProviders()
-  const [destinations, setDestinations] = useState<Destinations>({ status: 'reading' })
-  const read = (): void => {
-    setDestinations({ status: 'reading' })
+  const { checkouts, read } = useAgentCheckouts(() =>
     window.desktop
       .taskDestinations(task.repository)
-      .then((found) => setDestinations({ status: 'read', ...found }))
-      .catch(() => setDestinations({ status: 'failed' }))
-  }
-  let items: React.ReactNode
-  if (providers.length === 0)
-    items = <DropdownMenuItem disabled>No agent is turned on in Settings</DropdownMenuItem>
-  else if (destinations.status === 'reading')
-    items = (
-      <DropdownMenuItem disabled>
-        <Spinner aria-hidden />
-        Finding the task’s projects…
-      </DropdownMenuItem>
-    )
-  else if (destinations.status === 'failed')
-    items = <DropdownMenuItem disabled>The workspace’s projects couldn’t be read</DropdownMenuItem>
-  else if (destinations.destinations.length === 0)
-    items = (
-      <DropdownMenuItem disabled>
-        No project in this workspace uses this repository
-      </DropdownMenuItem>
-    )
-  else {
-    // Folders of the same name show the parent folders that tell them apart, as terminal tabs do.
-    const labels = tabLabels(destinations.destinations.map((destination) => destination.cwd))
-    items = destinations.destinations.map((destination, index) => {
-      const folder = labels.get(destination.cwd)?.folder
-      const label = folder ? `${destination.name} · ${folder}` : destination.name
-      return (
-        <div key={destination.cwd} role="group" aria-label={label}>
-          {index > 0 ? <DropdownMenuSeparator /> : null}
-          <DropdownMenuLabel className="flex flex-col" title={destination.cwd}>
-            <span className="truncate">{label}</span>
-            {destination.branch === null ? null : (
-              <span className="type-hint truncate">{destination.branch}</span>
-            )}
-          </DropdownMenuLabel>
-          {providers.map((provider) => (
-            <AgentLaunchItem
-              dropdown
-              key={provider}
-              provider={provider}
-              cwd={destination.cwd}
-              project={destination.project}
-              suffix={` in ${label}`}
-              launch={(sandbox) => void startAgent(task, provider, destination, sandbox)}
-            />
-          ))}
-        </div>
-      )
-    })
-  }
+      .then(({ generation, destinations }) => ({ generation, checkouts: destinations }))
+  )
   return (
     <DropdownMenu onOpenChange={(open) => (open ? read() : undefined)}>
       <DropdownMenuTrigger asChild>
@@ -325,7 +264,16 @@ function StartAgentMenu({ task }: { task: TaskRef }): React.JSX.Element {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="max-w-80">
-        {items}
+        <AgentCheckoutItems
+          dropdown
+          checkouts={checkouts}
+          reading="Finding the task’s projects…"
+          none="No project in this workspace uses this repository"
+          note={({ branch }) => branch}
+          launch={(provider, destination, _generation, sandbox) =>
+            void startAgent(task, provider, destination, sandbox)
+          }
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   )

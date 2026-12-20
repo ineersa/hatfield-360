@@ -221,6 +221,25 @@ export async function refreshDependabot(): Promise<DependabotView> {
   return readDependabot()
 }
 
+/**
+ * The repository's name as GitHub gave it, when the account gh confirms now tracks it and its
+ * latest read found open alerts; null otherwise.
+ */
+export async function repositoryWithAlerts(
+  account: GitHubAccount,
+  repository: string
+): Promise<string | null> {
+  const targets = await healthTargets()
+  if (targets.status !== 'ready') return null
+  const name = repository.toLowerCase()
+  const tracked = targets.accounts
+    .find((each) => accountKey(each.account) === accountKey(account))
+    ?.repositories.find((each) => each.toLowerCase() === name)
+  const read =
+    tracked === undefined ? undefined : states.get(accountKey(account))?.repositories.get(name)
+  return read !== undefined && read.total !== null && read.total > 0 ? read.repository : null
+}
+
 type Snoozed = { number: number; advisory: string; severity: string }
 
 function snoozedOf(value: unknown): Snoozed[] | null {

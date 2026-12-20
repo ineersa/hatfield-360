@@ -29,6 +29,7 @@ import { REPOSITORY_HEALTH_CHANNELS } from '../shared/repository-health-api'
 import { DEPENDABOT_CHANNELS } from '../shared/dependabot-api'
 import { REVIEW_CHANNELS } from '../shared/review-api'
 import { GITHUB_ATTENTION_CHANNELS } from '../shared/github-attention-api'
+import { GITHUB_LAUNCH_CHANNELS } from '../shared/github-launch-api'
 import { GITHUB_BRIEF_CHANNELS } from '../shared/github-brief-api'
 import { COMMIT_MESSAGE_CHANNELS } from '../shared/commit-message-api'
 import { DIAGNOSTICS_CHANNELS } from '../shared/diagnostics-api'
@@ -311,6 +312,8 @@ const desktopApi: DesktopApi = {
   cancelTaskHistory: (session) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.cancel, session),
   closeTaskHistory: () => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.close),
   readHistoryDetails: (request) => ipcRenderer.invoke(TASK_HISTORY_CHANNELS.details, request),
+  githubCheckouts: (host, repository) =>
+    ipcRenderer.invoke(GITHUB_LAUNCH_CHANNELS.checkouts, host, repository),
   taskDestinations: (repository) => ipcRenderer.invoke(TASK_LINK_CHANNELS.destinations, repository),
   spawnTerminal: (request) => ipcRenderer.invoke(TERMINAL_CHANNELS.spawn, request),
   writeTerminal: (id, data) => ipcRenderer.invoke(TERMINAL_CHANNELS.write, id, data),
