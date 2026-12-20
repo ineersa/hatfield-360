@@ -48,6 +48,9 @@ const OPTIONS_FAILED: Record<ChatProvider, string> = {
     "Hatfield's models couldn't be read. Check that it is installed and up to date, and its launch profile."
 }
 
+/** An agent that hasn't listed its options by then is stopped, so Settings can offer to try again. */
+const OPTIONS_LIMIT_MS = 60_000
+
 async function options(
   sender: Electron.WebContents,
   requestedProvider: unknown,
@@ -56,7 +59,8 @@ async function options(
   const provider = checkSettingValue('chat.provider', requestedProvider)
   const model = checkSettingValue(CHAT_CHOICES[provider].model, requestedModel)
   try {
-    return { ok: true, options: await readAgentOptions(sender, 'chat', provider, model) }
+    const limit = AbortSignal.timeout(OPTIONS_LIMIT_MS)
+    return { ok: true, options: await readAgentOptions(sender, 'chat', provider, model, limit) }
   } catch (error) {
     return {
       ok: false,

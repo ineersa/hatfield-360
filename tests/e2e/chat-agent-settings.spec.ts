@@ -94,7 +94,7 @@ test("the workspace chat's model and effort are chosen in Settings from what its
     await provider(page, 'Hatfield').click()
     await expect(model(page)).toHaveText(HATFIELD_MODEL)
     await expect(effort(page)).toHaveText('Hatfield default')
-    // Read again for this agent; only then are its efforts listed.
+    // Says so from the switch on, until this agent's own efforts are listed.
     await expect(defaults(page).getByText('Reading Hatfield')).toHaveCount(0)
     await effort(page).click()
     await expect(page.getByRole('option')).toHaveText(['Hatfield default', 'low', 'high', 'max'])
@@ -132,19 +132,24 @@ test("the workspace chat's model and effort are chosen in Settings from what its
   })
 })
 
-test('a saved effort the model lacks is kept and explained, and an agent turned off and on is asked again', async () => {
+test('a saved model or effort the agent lacks is kept and explained, and an agent turned off and on is asked again', async () => {
   await withChatSettings(
-    { 'chat.provider': 'hatfield', 'chat.hatfield.effort': 'medium' },
+    {
+      'chat.provider': 'hatfield',
+      'chat.hatfield.effort': 'medium',
+      'chat.model': 'retired-model'
+    },
     async (_app, page) => {
       await findChatModel(page)
       const kept = defaults(page).getByText(
-        "This model doesn't offer the reasoning effort “medium”. New chats use the model's default, and Brief me won't run until you choose another effort."
+        "This model doesn't offer the reasoning effort “medium”, so Brief me won't run until you choose another effort. New chats use the default."
       )
       await expect(kept).toBeVisible()
       await expect(effort(page)).toHaveText('medium')
       await saveScreenshot(page, 'chat-agent-settings-effort-gone')
 
       await page.getByRole('searchbox', { name: 'Search settings' }).fill('')
+      const trigger = await model(page).elementHandle()
       const use = page.getByRole('checkbox', { name: 'Use Hatfield' })
       await use.uncheck()
       await expect(defaults(page).getByRole('alert')).toContainText('Hatfield is turned off')
@@ -153,6 +158,16 @@ test('a saved effort the model lacks is kept and explained, and an agent turned 
       await use.check()
       await model(page).scrollIntoViewIfNeeded()
       await expect(kept).toBeVisible()
+      // Still the same picker: rebuilding it would close its open list and drop the focus.
+      expect(await trigger?.isVisible()).toBe(true)
+
+      await provider(page, 'Claude Code').click()
+      await expect(
+        defaults(page).getByText(
+          "Claude Code doesn't offer the model “retired-model”, so Brief me won't run until you choose another model. New chats use it if your own Claude Code settings offer it, else the default."
+        )
+      ).toBeVisible()
+      await expect(model(page)).toHaveText('retired-model')
     }
   )
 })

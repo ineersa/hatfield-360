@@ -164,13 +164,14 @@ async function generate(
 /**
  * The agent's choices, from a session in the folder the workspace chat starts in: a sandboxed
  * profile may run nowhere else. A newer read for the same section of the window replaces its last
- * one; turning the agent off stops it.
+ * one; turning the agent off stops it, and so does `limit`.
  */
 export function readAgentOptions(
   sender: Electron.WebContents,
   section: 'chat' | 'commit-message',
   provider: CommitMessageProvider,
-  model: string
+  model: string,
+  limit?: AbortSignal
 ): Promise<ChatConfigOption[]> {
   const key = `${section}:${sender.id}`
   const probe = { provider, controller: new AbortController() }
@@ -185,7 +186,13 @@ export function readAgentOptions(
         throw new TurnRefused(`Add a folder to the workspace to read ${name}'s models.`)
       }
       const command = await LAUNCHES[provider](cwd)
-      return await agentConfigOptions({ command, cwd }, provider, model, probe.controller.signal)
+      const { signal } = probe.controller
+      return await agentConfigOptions(
+        { command, cwd },
+        provider,
+        model,
+        limit ? AbortSignal.any([signal, limit]) : signal
+      )
     } finally {
       if (probes.get(key) === probe) probes.delete(key)
     }

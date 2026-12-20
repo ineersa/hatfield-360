@@ -43,9 +43,12 @@ function useOnScreen(): [React.RefObject<HTMLDivElement | null>, boolean] {
 
 function ProviderChoices({
   provider,
+  enabled,
   ready
 }: {
   provider: ChatProvider
+  /** Turned on here, though main may not have saved that yet. */
+  enabled: boolean
   /** Main has this agent selected and turned on: otherwise nothing is read. */
   ready: boolean
 }): React.JSX.Element {
@@ -68,6 +71,9 @@ function ProviderChoices({
     request: OptionsRequest
     outcome: AgentOptionsOutcome
   } | null>(null)
+  // Turned off, what was read goes: on again, the agent is asked anew.
+  if (!ready && asked !== null) setAsked(null)
+  if (!ready && read !== null) setRead(null)
   useEffect(() => {
     if (asked === null) return undefined
     let current = true
@@ -104,6 +110,11 @@ function ProviderChoices({
     !modelGone &&
     effort !== '' &&
     !efforts.some((choice) => choice.value === effort)
+  // Claude Code is asked as Brief me runs it, without the user's own settings, which a chat loads.
+  const chatsWithout =
+    provider === 'claude'
+      ? 'New chats use it if your own Claude Code settings offer it, else the default.'
+      : 'New chats use the default.'
   const ownDefault = provider === 'hatfield' ? [HATFIELD_DEFAULT] : []
   return (
     <div ref={element} className="flex flex-col gap-2 pt-3">
@@ -119,18 +130,18 @@ function ProviderChoices({
           choices={[...ownDefault, ...efforts]}
         />
       </div>
-      {ready && reading && <p className="type-hint">Reading {name}&apos;s models…</p>}
+      {enabled && reading && <p className="type-hint">Reading {name}&apos;s models…</p>}
       {modelGone && (
         <p className="type-hint">
-          {name} doesn&apos;t offer the model “{model}”. New chats use its own default, and Brief me
-          won&apos;t run until you choose another model.
+          {name} doesn&apos;t offer the model “{model}”, so Brief me won&apos;t run until you choose
+          another model. {chatsWithout}
         </p>
       )}
       {effortGone && (
         <p className="type-hint">
-          This model doesn&apos;t offer the reasoning effort “{effort}”. New chats use the
-          model&apos;s default, and Brief me won&apos;t run until you choose another{' '}
-          {efforts.length + ownDefault.length > 0 ? 'effort' : 'model'}.
+          This model doesn&apos;t offer the reasoning effort “{effort}”, so Brief me won&apos;t run
+          until you choose another {efforts.length + ownDefault.length > 0 ? 'effort' : 'model'}.{' '}
+          {chatsWithout}
         </p>
       )}
       {outcome?.ok === false && (
@@ -156,6 +167,6 @@ export function ChatAgentChoices(): React.JSX.Element {
     ({ loaded, saved }) =>
       loaded && saved['chat.provider'] === provider && agentEnabled(saved, provider)
   )
-  // Switched, or turned off and on again, the agent is asked anew: what was read before goes.
-  return <ProviderChoices key={`${provider} ${String(ready)}`} provider={provider} ready={ready} />
+  const enabled = useSettingsStore(({ values }) => agentEnabled(values, provider))
+  return <ProviderChoices key={provider} provider={provider} enabled={enabled} ready={ready} />
 }
