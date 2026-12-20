@@ -1,4 +1,9 @@
-import type { AgentOptionsOutcome } from './chat-agent-api'
+import type { ChatConfigOption } from './chat-agent-api'
+
+/** Hatfield's model and effort choices for commit messages, or why they couldn't be read. */
+export type HatfieldOptionsOutcome =
+  | { ok: true; options: ChatConfigOption[] }
+  | { ok: false; error: string }
 
 /** A generated commit message, or why there is none: a cancel isn't a failure. */
 export type CommitMessageOutcome =
@@ -32,5 +37,5 @@ export type CommitMessageApi = {
    * The models and efforts Hatfield offers, from a short session of its launch profile that is
    * never prompted; the efforts are those of `model` when Hatfield offers it.
    */
-  hatfieldCommitMessageOptions: (model: string) => Promise<AgentOptionsOutcome>
+  hatfieldCommitMessageOptions: (model: string) => Promise<HatfieldOptionsOutcome>
 }

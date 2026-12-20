@@ -3,7 +3,8 @@ import { Button } from '@/components/ui/button'
 import { mainErrorMessage } from '@/lib/main-error-message'
 import { useSettingsStore } from '@/state/settings-store'
 import type { AgentProfile } from '../../../../shared/agent-api'
-import type { AgentOptionsOutcome } from '../../../../shared/chat-agent-api'
+import type { AgentChoicesOutcome } from '../../../../shared/chat-agent-api'
+import { credentialFree } from '../../../../shared/credential-text'
 import { sameProfile } from '../../../../shared/github-brief'
 import {
   agentEnabled,
@@ -13,8 +14,11 @@ import {
 } from '../../../../shared/settings-api'
 import { HATFIELD_DEFAULT, SettingPicker } from './SettingPicker'
 
-/** What one read of the agent's options was for; a new object is a new read. */
-type OptionsRequest = { profile: AgentProfile; model: string; attempt: number }
+/** What one read of the agent's choices was for; a new object is a new read. */
+type ChoicesRequest = { profile: AgentProfile; model: string | null; attempt: number }
+
+/** Stands in for a saved id shaped like a credential, which is neither shown nor asked about. */
+const HIDDEN = { value: '(hidden)', name: 'Hidden' }
 
 /** The agent's launch profile as main has it: the same object until what it holds changes. */
 function useSavedProfile(provider: ChatProvider): AgentProfile {
@@ -60,16 +64,18 @@ function ProviderChoices({
   const profile = useSavedProfile(provider)
   const [element, onScreen] = useOnScreen()
   const [attempt, setAttempt] = useState(0)
-  const request = useMemo<OptionsRequest>(
-    () => ({ profile, model: savedModel, attempt }),
+  const modelHidden = !credentialFree(model)
+  const effortHidden = !credentialFree(effort)
+  const request = useMemo<ChoicesRequest>(
+    () => ({ profile, model: credentialFree(savedModel) ? savedModel : null, attempt }),
     [profile, savedModel, attempt]
   )
   // The last request made on screen: going off screen neither drops its read nor starts another.
-  const [asked, setAsked] = useState<OptionsRequest | null>(null)
+  const [asked, setAsked] = useState<ChoicesRequest | null>(null)
   if (ready && onScreen && asked !== request) setAsked(request)
   const [read, setRead] = useState<{
-    request: OptionsRequest
-    outcome: AgentOptionsOutcome
+    request: ChoicesRequest
+    outcome: AgentChoicesOutcome
   } | null>(null)
   // Turned off, what was read goes: on again, the agent is asked anew.
   if (!ready && asked !== null) setAsked(null)
@@ -78,8 +84,8 @@ function ProviderChoices({
     if (asked === null) return undefined
     let current = true
     void window.desktop
-      .chatAgentOptions(provider, asked.model)
-      .catch((error: unknown): AgentOptionsOutcome => ({
+      .chatAgentChoices(provider, asked.model)
+      .catch((error: unknown): AgentChoicesOutcome => ({
         ok: false,
         error: mainErrorMessage(error)
       }))
@@ -95,20 +101,14 @@ function ProviderChoices({
   const outcome = read?.request.profile === profile ? read.outcome : null
   // While another model's options are read the models stay listed; the efforts aren't its own.
   const reading = read?.request !== request || model !== savedModel
-  const options = outcome?.ok === true ? outcome.options : []
-  const models = options.find((option) => option.id === 'model')
-  const modelGone =
-    !reading &&
-    outcome?.ok === true &&
-    model !== '' &&
-    !models?.options.some((choice) => choice.value === model)
-  const efforts =
-    reading || modelGone ? [] : (options.find((option) => option.id === 'effort')?.options ?? [])
+  const choices = outcome?.ok === true ? outcome : null
+  const modelGone = !reading && !modelHidden && choices?.modelOffered === false
+  const efforts = reading ? [] : (choices?.efforts ?? [])
   const effortGone =
     !reading &&
-    outcome?.ok === true &&
-    !modelGone &&
+    choices?.modelOffered === true &&
     effort !== '' &&
+    !effortHidden &&
     !efforts.some((choice) => choice.value === effort)
   // Claude Code is asked as Brief me runs it, without the user's own settings, which a chat loads.
   const chatsWithout =
@@ -122,15 +122,26 @@ function ProviderChoices({
         <SettingPicker
           settingKey={keys.model}
           label="Model"
-          choices={[...ownDefault, ...(models?.options ?? [])]}
+          choices={[...ownDefault, ...(choices?.models ?? []), ...(modelHidden ? [HIDDEN] : [])]}
+          {...(modelHidden ? { shown: HIDDEN.value } : {})}
         />
         <SettingPicker
           settingKey={keys.effort}
           label="Reasoning effort"
-          choices={[...ownDefault, ...efforts]}
+          choices={[...ownDefault, ...efforts, ...(effortHidden ? [HIDDEN] : [])]}
+          {...(effortHidden ? { shown: HIDDEN.value } : {})}
         />
       </div>
       {enabled && reading && <p className="type-hint">Reading {name}&apos;s models…</p>}
+      {(modelHidden || effortHidden) && (
+        <p className="type-hint">
+          The saved{' '}
+          {[modelHidden && 'model', effortHidden && 'reasoning effort']
+            .filter(Boolean)
+            .join(' and ')}{' '}
+          looks like a credential, so it isn&apos;t shown. Choose another or reset it.
+        </p>
+      )}
       {modelGone && (
         <p className="type-hint">
           {name} doesn&apos;t offer the model “{model}”, so Brief me won&apos;t run until you choose

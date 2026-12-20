@@ -7,7 +7,7 @@ import {
   COMMIT_MESSAGE_MODELS,
   COMMIT_MESSAGE_PROVIDERS
 } from '../../../../shared/settings-api'
-import type { AgentOptionsOutcome } from '../../../../shared/chat-agent-api'
+import type { HatfieldOptionsOutcome } from '../../../../shared/commit-message-api'
 import { ResetButton } from './ResetButton'
 import { HATFIELD_DEFAULT, SettingPicker } from './SettingPicker'
 import { SettingChoices as Choices } from './SettingChoices'
@@ -19,12 +19,14 @@ function HatfieldChoices(): React.JSX.Element {
   // Read again when the Hatfield profile changes too: another Hatfield may offer other models.
   const profile = useSettingsStore((state) => JSON.stringify(state.values['agents.hatfield']))
   const request = JSON.stringify([model, profile])
-  const [read, setRead] = useState<{ request: string; outcome: AgentOptionsOutcome } | null>(null)
+  const [read, setRead] = useState<{ request: string; outcome: HatfieldOptionsOutcome } | null>(
+    null
+  )
   useEffect(() => {
     let current = true
     void window.desktop
       .hatfieldCommitMessageOptions(model)
-      .catch((error: unknown): AgentOptionsOutcome => ({
+      .catch((error: unknown): HatfieldOptionsOutcome => ({
         ok: false,
         error: mainErrorMessage(error)
       }))

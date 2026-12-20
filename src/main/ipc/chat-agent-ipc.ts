@@ -2,13 +2,15 @@ import {
   CHAT_AGENT_CHANNELS,
   CHAT_CONFIG_IDS,
   CHAT_REFERENCE_CAP,
-  type AgentOptionsOutcome,
+  type AgentChoicesOutcome,
   type ChatConfigId
 } from '../../shared/chat-agent-api'
-import { CHAT_CHOICES, type ChatProvider } from '../../shared/settings-api'
+import type { ChatProvider } from '../../shared/settings-api'
+import { agentChoices, askableModel, choicesRefusal } from '../chat/agent-choices'
 import { chatAgentHost } from '../chat/chat-agent-host'
 import { chatPrompt } from '../chat/chat-prompt'
 import { TurnRefused } from '../chat/one-turn-agent'
+import { GITHUB_AUTH_ENV } from '../github/attention-brief'
 import { checkSettingValue } from '../settings/settings-document'
 import { readAgentOptions } from './commit-message-ipc'
 import { handleTrusted } from './trusted-ipc'
@@ -40,31 +42,37 @@ function paths(value: unknown): string[] {
   })
 }
 
-/** Fixed words for an agent whose options can't be read: its own error could quote paths, settings or tokens. */
-const OPTIONS_FAILED: Record<ChatProvider, string> = {
+/** Fixed words for an agent whose choices can't be read: its own error could quote paths, settings or tokens. */
+const CHOICES_FAILED: Record<ChatProvider, string> = {
   claude:
     "Claude Code's models couldn't be read. Check that it is installed and logged in (run claude in a terminal and use /login), and its launch profile.",
   hatfield:
     "Hatfield's models couldn't be read. Check that it is installed and up to date, and its launch profile."
 }
 
-/** An agent that hasn't listed its options by then is stopped, so Settings can offer to try again. */
-const OPTIONS_LIMIT_MS = 60_000
+/** An agent that hasn't listed its choices by then is stopped, so Settings can offer to try again. */
+const CHOICES_LIMIT_MS = 60_000
 
-async function options(
+async function choices(
   sender: Electron.WebContents,
   requestedProvider: unknown,
   requestedModel: unknown
-): Promise<AgentOptionsOutcome> {
+): Promise<AgentChoicesOutcome> {
   const provider = checkSettingValue('chat.provider', requestedProvider)
-  const model = checkSettingValue(CHAT_CHOICES[provider].model, requestedModel)
+  // An id that can't be asked about is refused without quoting it.
+  if (requestedModel !== null && !askableModel(provider, requestedModel))
+    throw new Error('Expected a model id.')
   try {
-    const limit = AbortSignal.timeout(OPTIONS_LIMIT_MS)
-    return { ok: true, options: await readAgentOptions(sender, 'chat', provider, model, limit) }
+    const read = await readAgentOptions(sender, 'chat', provider, requestedModel ?? '', {
+      refusal: (profile) => choicesRefusal(provider, profile),
+      unsetEnv: GITHUB_AUTH_ENV,
+      limit: AbortSignal.timeout(CHOICES_LIMIT_MS)
+    })
+    return { ok: true, ...agentChoices(provider, read, requestedModel) }
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof TurnRefused ? error.message : OPTIONS_FAILED[provider]
+      error: error instanceof TurnRefused ? error.message : CHOICES_FAILED[provider]
     }
   }
 }
@@ -97,8 +105,8 @@ export function registerChatAgentIpc(): void {
     chatAgentHost.chat(id(chatId)).generateMap()
   })
   handleTrusted(CHAT_AGENT_CHANNELS.mapFile, () => chatAgentHost.mapFile())
-  handleTrusted(CHAT_AGENT_CHANNELS.options, (event, provider, model) =>
-    options(event.sender, provider, model)
+  handleTrusted(CHAT_AGENT_CHANNELS.choices, (event, provider, model) =>
+    choices(event.sender, provider, model)
   )
   handleTrusted(CHAT_AGENT_CHANNELS.resolvePaths, (_event, chatId, requested) =>
     chatAgentHost.resolvePaths(id(chatId), paths(requested))

@@ -328,6 +328,10 @@ export function checkSettingValue<K extends SettingKey>(key: K, raw: unknown): S
   return checked.value
 }
 
+/** Whether the setting could be saved with this value. */
+export const settingAccepts = (key: SettingKey, raw: unknown): boolean =>
+  'value' in CHECKS[key](raw)
+
 /** A profile is written without an empty env, as users write it by hand. */
 function stored(value: Settings[SettingKey]): Settings[SettingKey] | Omit<AgentProfile, 'env'> {
   if (typeof value !== 'object' || Array.isArray(value) || Object.keys(value.env).length)

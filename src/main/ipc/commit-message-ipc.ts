@@ -1,6 +1,11 @@
 import { app } from 'electron'
-import type { AgentOptionsOutcome, ChatConfigOption } from '../../shared/chat-agent-api'
-import { COMMIT_MESSAGE_CHANNELS, type CommitMessageOutcome } from '../../shared/commit-message-api'
+import type { AgentProfile } from '../../shared/agent-api'
+import type { ChatConfigOption } from '../../shared/chat-agent-api'
+import {
+  COMMIT_MESSAGE_CHANNELS,
+  type CommitMessageOutcome,
+  type HatfieldOptionsOutcome
+} from '../../shared/commit-message-api'
 import { isPlainObject } from '../../shared/plain-object'
 import {
   agentEnabled,
@@ -52,23 +57,19 @@ function answered<T>(answer: Promise<T>): Promise<T> {
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 /** Each provider's ACP agent command, from its launch profile in Settings. */
-const LAUNCHES: Record<CommitMessageProvider, (cwd: string) => Promise<ChatAgentCommand>> = {
-  claude: async (cwd) =>
-    claudeAgentCommand(
-      await settingsStore.agentProfile('claude'),
-      cwd,
-      app.getVersion(),
-      app.getPath('userData')
-    ),
+const LAUNCHES: Record<
+  CommitMessageProvider,
+  (
+    profile: AgentProfile,
+    cwd: string,
+    unsetEnv?: readonly string[]
+  ) => Promise<ChatAgentCommand> | ChatAgentCommand
+> = {
+  claude: (profile, cwd, unsetEnv) =>
+    claudeAgentCommand(profile, cwd, app.getVersion(), app.getPath('userData'), unsetEnv),
   // Hatfield can't be offered the file_diff tool; read only keeps Hatfields older than `--tools=none`.
-  hatfield: async (cwd) =>
-    hatfieldAgentCommand(
-      await settingsStore.agentProfile('hatfield'),
-      cwd,
-      app.getVersion(),
-      undefined,
-      ['--tools=read']
-    )
+  hatfield: (profile, cwd, unsetEnv) =>
+    hatfieldAgentCommand(profile, cwd, app.getVersion(), undefined, ['--tools=read'], unsetEnv)
 }
 
 /** Each provider's own model and effort settings: neither is ever sent the other's ids. */
@@ -88,7 +89,8 @@ async function agentCommand(
   values: Settings,
   cwd: string
 ): Promise<{ command: ChatAgentCommand; cwd: string }> {
-  return { command: await LAUNCHES[values['git.commitMessage.provider']](cwd), cwd }
+  const provider = values['git.commitMessage.provider']
+  return { command: await LAUNCHES[provider](await settingsStore.agentProfile(provider), cwd), cwd }
 }
 
 /** What went wrong, with how to fix a missing Claude Code login. */
@@ -164,18 +166,28 @@ async function generate(
 /**
  * The agent's choices, from a session in the folder the workspace chat starts in: a sandboxed
  * profile may run nowhere else. A newer read for the same section of the window replaces its last
- * one; turning the agent off stops it, and so does `limit`.
+ * one; turning the agent off stops it, and so does `limit`. With a `refusal` for its launch profile
+ * nothing is started.
  */
 export function readAgentOptions(
   sender: Electron.WebContents,
   section: 'chat' | 'commit-message',
   provider: CommitMessageProvider,
   model: string,
-  limit?: AbortSignal
-): Promise<ChatConfigOption[]> {
+  {
+    refusal,
+    unsetEnv,
+    limit
+  }: {
+    refusal?: (profile: AgentProfile) => string | null
+    /** Variables the agent must not get. */
+    unsetEnv?: readonly string[]
+    limit?: AbortSignal
+  } = {}
+): Promise<{ options: ChatConfigOption[]; offered: boolean }> {
   const key = `${section}:${sender.id}`
   const probe = { provider, controller: new AbortController() }
-  const read = async (): Promise<ChatConfigOption[]> => {
+  const read = async (): Promise<{ options: ChatConfigOption[]; offered: boolean }> => {
     if (quitting) throw new TurnRefused('The app is quitting.')
     probes.get(key)?.controller.abort()
     probes.set(key, probe)
@@ -185,7 +197,10 @@ export function readAgentOptions(
         const name = CHAT_PROVIDERS.find(({ value }) => value === provider)?.name ?? provider
         throw new TurnRefused(`Add a folder to the workspace to read ${name}'s models.`)
       }
-      const command = await LAUNCHES[provider](cwd)
+      const profile = await settingsStore.agentProfile(provider)
+      const refused = refusal?.(profile) ?? null
+      if (refused !== null) throw new TurnRefused(refused)
+      const command = await LAUNCHES[provider](profile, cwd, unsetEnv)
       const { signal } = probe.controller
       return await agentConfigOptions(
         { command, cwd },
@@ -203,13 +218,11 @@ export function readAgentOptions(
 async function hatfieldOptions(
   sender: Electron.WebContents,
   requested: unknown
-): Promise<AgentOptionsOutcome> {
+): Promise<HatfieldOptionsOutcome> {
   try {
     const model = checkSettingValue('git.commitMessage.hatfield.model', requested)
-    return {
-      ok: true,
-      options: await readAgentOptions(sender, 'commit-message', 'hatfield', model)
-    }
+    const { options } = await readAgentOptions(sender, 'commit-message', 'hatfield', model)
+    return { ok: true, options }
   } catch (error) {
     return { ok: false, error: message(error) }
   }

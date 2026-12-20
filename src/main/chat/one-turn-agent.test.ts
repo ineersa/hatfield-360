@@ -60,7 +60,7 @@ const replayed = (cassette: string): ChatAgentCommand => ({
 })
 
 it("reads Hatfield's models and the efforts of the chosen model, which differ from its default's", async () => {
-  const options = await agentConfigOptions(
+  const { options } = await agentConfigOptions(
     { command: replayed('commit-message-options'), cwd },
     'hatfield',
     MODEL,
@@ -301,7 +301,7 @@ it('reports a brief stopped by a settings change before its prompt apart from on
 
 it('holds a brief to the model and effort chosen: empty is Hatfield’s default, anything else must be offered and applied', async () => {
   // Hatfield's own options once switched to MODEL, read from its genuine recording.
-  const options = await agentConfigOptions(
+  const { options } = await agentConfigOptions(
     { command: replayed('commit-message-options'), cwd },
     'hatfield',
     MODEL,

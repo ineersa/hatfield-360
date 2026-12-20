@@ -7,10 +7,17 @@ export type ChatConfigOption = {
   options: { value: string; name: string; description: string | null }[]
 }
 
-/** The model and effort choices an agent offers, or why they couldn't be read. */
-export type AgentOptionsOutcome =
-  | { ok: true; options: ChatConfigOption[] }
-  | { ok: false; error: string }
+/** A model or effort the agent offers: the id Settings save, and what to call it. */
+export type AgentChoice = { value: string; name: string }
+
+/**
+ * What Settings show of the selected chat agent's choices: nothing else of its session comes along.
+ * `efforts` are those of the model asked for, none when the agent doesn't offer it (`modelOffered`).
+ */
+export type AgentChoices = { modelOffered: boolean; models: AgentChoice[]; efforts: AgentChoice[] }
+
+/** The agent's choices, or why they couldn't be read, in the app's own words. */
+export type AgentChoicesOutcome = ({ ok: true } & AgentChoices) | { ok: false; error: string }
 
 /** The only agent settings the panel shows; others the agent offers are left alone. */
 export const CHAT_CONFIG_IDS = ['mode', 'model', 'effort'] as const
@@ -120,7 +127,7 @@ export const CHAT_AGENT_CHANNELS = {
   generateMap: 'chat-agent:generate-map',
   mapFile: 'chat-agent:map-file',
   resolvePaths: 'chat-agent:resolve-paths',
-  options: 'chat-agent:options',
+  choices: 'chat-agent:choices',
   event: 'chat-agent:event'
 } as const
 
@@ -155,8 +162,8 @@ export type ChatAgentApi = {
   resolveChatPaths: (chatId: string, paths: string[]) => Promise<(string | null)[]>
   /**
    * The models and efforts the agent offers, from a short session of its launch profile that is
-   * never prompted; the efforts are those of `model` when the agent offers it.
+   * never prompted; the efforts are those of `model`, none for null (no model to ask about).
    */
-  chatAgentOptions: (provider: ChatProvider, model: string) => Promise<AgentOptionsOutcome>
+  chatAgentChoices: (provider: ChatProvider, model: string | null) => Promise<AgentChoicesOutcome>
   subscribeChatEvents: (callback: (event: ChatEvent) => void) => () => void
 }

@@ -364,13 +364,14 @@ export async function runOneTurn(
  * The model and effort options the agent's new session offers, with `model` chosen first when it
  * is one of them, since the efforts depend on the model. The session is never prompted: Hatfield
  * deletes it when its input closes, and Claude Code's is a brief's, unpersisted and without tools.
+ * `offered` is whether the session offered `model` before anything was set.
  */
 export async function agentConfigOptions(
   { command, cwd }: OneTurnAgent,
   provider: ChatProvider,
   model: string,
   signal: AbortSignal
-): Promise<ChatConfigOption[]> {
+): Promise<{ options: ChatConfigOption[]; offered: boolean }> {
   signal.throwIfAborted()
   const process = startAcpAgent(command, cwd, (app) =>
     app.onRequest('session/request_permission', () => CANCELLED)
@@ -415,11 +416,8 @@ export async function agentConfigOptions(
     )
     let options = chatConfigOptions(session.configOptions)
     const models = options.find((option) => option.id === 'model')
-    if (
-      models &&
-      models.currentValue !== model &&
-      models.options.some((choice) => choice.value === model)
-    ) {
+    const offered = models?.options.some((choice) => choice.value === model) === true
+    if (offered && models?.currentValue !== model) {
       const response = await step(
         agent.request('session/set_config_option', {
           sessionId: session.sessionId,
@@ -429,7 +427,10 @@ export async function agentConfigOptions(
       )
       options = chatConfigOptions(response.configOptions)
     }
-    return options.filter((option) => option.id === 'model' || option.id === 'effort')
+    return {
+      options: options.filter((option) => option.id === 'model' || option.id === 'effort'),
+      offered
+    }
   } finally {
     stopAcpAgent(process.child, provider)
   }
