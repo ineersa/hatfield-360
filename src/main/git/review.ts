@@ -87,6 +87,26 @@ export async function originOnGitHub(root: string): Promise<GitHubRemote | null>
   return url.exitCode === 0 ? gitHubRemote(url.stdout) : null
 }
 
+/** The names of the remotes `root` has for `owner/repo` on the host, as git lists them. */
+export async function remotesOnGitHub(
+  root: string,
+  host: string,
+  repository: string
+): Promise<string[]> {
+  const listed = await query(root, ['remote', '-v'])
+  if (listed.exitCode !== 0) return []
+  const wanted = repository.toLowerCase()
+  return listed.stdout.split('\n').flatMap((line) => {
+    const [, name, url] = /^(\S+)\t(\S+) \(fetch\)/.exec(line) ?? []
+    const github = url === undefined ? null : gitHubRemote(url)
+    return name !== undefined &&
+      github?.host === host &&
+      `${github.owner}/${github.repo}`.toLowerCase() === wanted
+      ? [name]
+      : []
+  })
+}
+
 const repositoryName = (github: GitHubRemote): string =>
   `${github.host}/${github.owner}/${github.repo}`
 

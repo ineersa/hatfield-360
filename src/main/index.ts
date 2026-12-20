@@ -35,6 +35,7 @@ import { registerSettingsIpc } from './ipc/settings-ipc'
 import { registerShellLayoutIpc } from './ipc/shell-layout-ipc'
 import { registerSourceControlIpc } from './ipc/source-control-ipc'
 import { registerTaskBoardIpc } from './ipc/task-board-ipc'
+import { registerGitHubLaunchIpc } from './ipc/github-launch-ipc'
 import { registerTaskLinkIpc } from './ipc/task-link-ipc'
 import { followFeatureSwitches } from './settings/feature-switch'
 import { registerTaskHistoryIpc } from './ipc/task-history-ipc'
@@ -71,6 +72,7 @@ void Promise.all([app.whenReady(), shellPathReady]).then(async () => {
   followFeatureSwitches()
   registerTaskBoardIpc()
   registerTaskLinkIpc()
+  registerGitHubLaunchIpc()
   registerTaskHistoryIpc()
   registerSourceControlIpc()
   registerCommitMessageIpc()

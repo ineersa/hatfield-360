@@ -20,6 +20,8 @@ type AgentTarget =
   | { restore: { generation: number; paneId: string } }
   /** A worker main asked this window to open; the ticket names what to run. */
   | { worker: string }
+  /** A launch chosen in the GitHub view, as `prepareGitHubLaunch` named it; it starts once. */
+  | { github: string }
 export type SandboxKey = { root: string; name: string }
 export type AgentLaunch = { provider: AgentProvider; target: AgentTarget; sandbox?: SandboxKey }
 export type AgentSchedule = {

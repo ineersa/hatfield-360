@@ -60,6 +60,7 @@ import {
   visibilityOf
 } from './attention-visibility'
 import { changeVisibilityFile, readVisibility } from './attention-visibility-store'
+import { keepLaunchesOf } from './agent-launch-tickets'
 import { credentialFreeText, safeRepository } from './github-text'
 import { ISSUE_DETAILS_QUERY, issueDetails } from './incoming-issues'
 import {
@@ -196,7 +197,7 @@ function save(staged?: {
 }
 
 /** A request's account, when it names one on a host this app reads. */
-function requestAccount(request: unknown): GitHubAccount | null {
+export function requestAccount(request: unknown): GitHubAccount | null {
   const account = isPlainObject(request) ? request['account'] : null
   if (!isPlainObject(account)) return null
   const { host, login } = account
@@ -212,6 +213,27 @@ function requestAccount(request: unknown): GitHubAccount | null {
 const listedItem = (state: AccountState, key: string): AttentionItem | undefined => {
   const { pullRequests, incoming } = itemsOf(state)
   return [...(pullRequests?.items ?? []), ...incoming.items].find((each) => each.key === key)
+}
+
+/**
+ * A pull request or open issue an agent can be launched for, as the account's latest reads list it
+ * now: in its queue, or among its `own` issues. An issue the latest read didn't see may be closed,
+ * so it isn't one.
+ */
+export function listedForLaunch(
+  account: GitHubAccount,
+  key: string
+): { kind: AttentionItem['kind']; repository: string; number: number; own: boolean } | null {
+  const state = accounts?.get(accountKey(account))
+  const listed = state === undefined ? undefined : listedItem(state, key)
+  if (listed !== undefined && (listed.kind === 'pull-request' || listed.confirmed)) {
+    const { kind, repository, number } = listed
+    return { kind, repository, number, own: false }
+  }
+  const issue = authoredItem(account, key)
+  return issue?.state === 'open'
+    ? { kind: 'issue', repository: issue.repository, number: issue.number, own: true }
+    : null
 }
 
 /** `host/owner/repo` of every workspace repository whose origin is on GitHub. */
@@ -449,14 +471,18 @@ export async function readAttention(): Promise<AttentionView> {
   const gh = await findGh(homedir())
   if (gh === null) {
     forgetAuthoredIssues()
+    keepLaunchesOf([])
     return { status: 'no-gh' }
   }
   const signedIn = await signedInAccounts(gh)
   if ('failed' in signedIn) {
     forgetAuthoredIssues()
+    keepLaunchesOf([])
     return { status: 'failed', message: signedIn.failed }
   }
-  // An account gh no longer confirms takes its own issues with it, a first listing under way too.
+  // An account gh no longer confirms takes its own issues with it, a first listing under way too,
+  // and any launch prepared for it.
+  keepLaunchesOf(signedIn)
   for (const key of new Set([...authored.keys(), ...authoredLatest.keys()]))
     if (!signedIn.some((account) => accountKey(account) === key)) forgetAuthored(key)
   if (signedIn.length === 0) return { status: 'signed-out' }

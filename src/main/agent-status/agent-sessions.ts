@@ -14,6 +14,7 @@ import { worktreeStore } from '../git/worktree-store'
 import { linkedWorktrees } from '../../shared/project-repositories'
 import { workspaceStore } from '../workspace/workspace-store'
 import { UnsupportedAgentShell } from '../terminal/agent-shell-command'
+import { LaunchRefused } from '../terminal/launch-refused'
 import { terminalSessions } from '../terminal/terminal-sessions'
 import { AgentNotificationPolicy } from './agent-notifications'
 import { agentStatusServer } from './status-server'
@@ -351,7 +352,14 @@ export function trackAgentSessions(
     provider: AgentProvider,
     profile: AgentProfile,
     project: string | null,
-    request: { cwd: string; cols: number; rows: number; sandbox?: SandboxKey },
+    request: {
+      cwd: string
+      cols: number
+      rows: number
+      sandbox?: SandboxKey
+      /** Throws LaunchRefused when the launch may no longer start; asked just before its program does. */
+      assertWanted?: () => void
+    },
     expectedSessionId?: string,
     /** Called with the launch ID as soon as the launch is registered, before its program starts. */
     registered?: (launchId: string) => void,
@@ -445,7 +453,7 @@ export function trackAgentSessions(
       return terminal
     } catch (error) {
       release('launch failed', error instanceof Error ? error.message : undefined)
-      if (error instanceof UnsupportedAgentShell) throw error
+      if (error instanceof UnsupportedAgentShell || error instanceof LaunchRefused) throw error
       throw new Error('Could not start the agent. Check the agent executable in Settings.', {
         cause: error
       })

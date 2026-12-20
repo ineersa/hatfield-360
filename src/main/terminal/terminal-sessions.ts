@@ -102,7 +102,7 @@ class TerminalSessions {
 
   async spawn(
     owner: WebContents,
-    request: { cwd: string; cols: number; rows: number },
+    request: { cwd: string; cols: number; rows: number; assertWanted?: () => void },
     /** A program to run through the user's shell instead of the shell itself: an agent or hunk. */
     command?: {
       id: string
@@ -137,6 +137,7 @@ class TerminalSessions {
     const pty = (() => {
       try {
         if (owner.isDestroyed()) throw new Error('The terminal window has closed.')
+        request.assertWanted?.()
         return spawn(shell.file, shell.args, {
           name: 'xterm-256color',
           cols: request.cols,

@@ -221,6 +221,15 @@ export async function refreshDependabot(): Promise<DependabotView> {
   return readDependabot()
 }
 
+/**
+ * The repository's name as GitHub gave it, while the account's latest read of it, kept only as long
+ * as it is tracked, has open alerts; null otherwise.
+ */
+export function repositoryWithAlerts(account: GitHubAccount, repository: string): string | null {
+  const read = states.get(accountKey(account))?.repositories.get(repository.toLowerCase())
+  return read !== undefined && read.total !== null && read.total > 0 ? read.repository : null
+}
+
 type Snoozed = { number: number; advisory: string; severity: string }
 
 function snoozedOf(value: unknown): Snoozed[] | null {

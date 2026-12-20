@@ -26,6 +26,7 @@ import {
   type GitHubAccount,
   SEARCH_CAP
 } from '../../../../shared/github-attention-api'
+import { LaunchAgentButton } from './LaunchAgent'
 import { plainLine, ResponseView } from './AttentionRow'
 import { Notice } from './Notice'
 
@@ -613,6 +614,15 @@ function AuthoredDetails({
         <p className="type-hint">Earlier comments are on GitHub.</p>
       ) : null}
       <div className="flex flex-wrap items-center justify-end gap-2">
+        {item.state === 'open' ? (
+          <LaunchAgentButton
+            size="sm"
+            variant="outline"
+            account={account}
+            repository={item.repository}
+            source={{ item: item.key }}
+          />
+        ) : null}
         <Button
           size="sm"
           onClick={() =>

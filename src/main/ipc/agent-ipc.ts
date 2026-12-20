@@ -26,6 +26,7 @@ import { gridSize, isTerminalId } from '../terminal/terminal-request'
 import { terminalSessions } from '../terminal/terminal-sessions'
 import { workspaceStore } from '../workspace/workspace-store'
 import { existingDirectory } from './terminal-ipc'
+import { checkedGitHubLaunch, takeGitHubLaunch } from './github-launch-ipc'
 import { worktreesListed } from './worktree-ipc'
 import { handleTrusted } from './trusted-ipc'
 
@@ -106,7 +107,10 @@ export function registerAgentIpc(): void {
     const size = gridSize(value.cols, value.rows)
     if (!size) throw new Error('Invalid agent terminal size.')
     const { target, provider, sandbox } = value
-    if (sandbox !== undefined && ('worker' in target || 'restore' in target || 'recent' in target))
+    if (
+      sandbox !== undefined &&
+      ('worker' in target || 'restore' in target || 'recent' in target || 'github' in target)
+    )
       throw new Error('A sandbox can only be selected for a new session.')
     if (typeof target.worker === 'string') {
       const ticket = takeWorkerTicket(event.sender, target.worker, provider)
@@ -136,6 +140,32 @@ export function registerAgentIpc(): void {
         settle({ error: error instanceof Error ? error : new Error(String(error)) })
         throw error
       }
+    }
+    if (typeof target.github === 'string') {
+      const chosen = takeGitHubLaunch(event.sender, target.github, provider)
+      const { ready, prompt, assertWanted } = await checkedGitHubLaunch(chosen, async () => {
+        const selection =
+          chosen.sandbox && (await projectSandbox(chosen.sandbox, chosen.project, chosen.cwd))
+        return {
+          profile: await conversationProfile(provider, selection),
+          request: {
+            ...size,
+            cwd: await existingDirectory(chosen.cwd),
+            ...(selection && { sandbox: selection })
+          }
+        }
+      })
+      const added = workerLaunchArgs(provider, { prompt })
+      return launch(
+        event.sender,
+        provider,
+        { ...ready.profile, args: [...ready.profile.args, ...added.options] },
+        chosen.project,
+        { ...ready.request, assertWanted },
+        undefined,
+        undefined,
+        added.last
+      )
     }
     // A harness turned off fails here, before any of its history is read.
     await settingsStore.agentProfile(provider)
