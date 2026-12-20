@@ -16,6 +16,7 @@ import {
   removeTaskProject,
   restoreTaskProject
 } from '../tasks/task-projects'
+import { suggestTaskRepositories } from '../tasks/task-repository-suggestions'
 import { isPlainObject } from '../../shared/plain-object'
 import { handleTrusted } from './trusted-ipc'
 import { worktreesListed } from './worktree-ipc'
@@ -50,6 +51,9 @@ export function registerTaskBoardIpc(): void {
         return { status: 'failed', message: 'The issue couldn’t be read.' }
       }
     })
+  )
+  handleTrusted(TASK_BOARD_CHANNELS.suggestRepositories, () =>
+    whileFeatureOn('tasks', suggestTaskRepositories)
   )
   // Local choices only: GitHub, its tracking and every project's settings stay as they are.
   handleTrusted(TASK_BOARD_CHANNELS.checkProject, (_event, request) =>

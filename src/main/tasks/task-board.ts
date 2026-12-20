@@ -564,11 +564,13 @@ export function addedChecked(board: TaskBoard, current: readonly AddedTaskSource
 const REPOSITORY_READS = 4
 
 /** The repositories the folders' settings and the added projects name, read locally. */
+type Named = { configured: Configured[]; unconfigured: UnconfiguredProject[] }
+
 async function configuredSources(
   folders: readonly string[],
   added: readonly AddedTaskSource[],
   home?: string
-): Promise<{ configured: Configured[]; unconfigured: UnconfiguredProject[] }> {
+): Promise<Named> {
   const repositories = new Map<string, Configured>()
   const unconfigured: UnconfiguredProject[] = []
   for (const folder of folders) {
@@ -626,7 +628,13 @@ export async function readTaskBoard(
   request: TaskBoardRequest = { done: false, reread: 'none' },
   home?: string
 ): Promise<{ board: TaskBoard; confirmations: Map<string, ListConfirmation> }> {
-  const { configured, unconfigured } = await configuredSources(folders, added, home)
+  return readNamed(await configuredSources(folders, added, home), request)
+}
+
+async function readNamed(
+  { configured, unconfigured }: Named,
+  request: TaskBoardRequest
+): Promise<{ board: TaskBoard; confirmations: Map<string, ListConfirmation> }> {
   const names = configured.map(({ source }) => source.repo.toLowerCase())
   const read = await mapWithConcurrency(configured, REPOSITORY_READS, (each) => {
     const name =
@@ -799,21 +807,31 @@ let boardsBegun = 0
 let boardRemembered = 0
 
 /** What a board is read from, at one moment: the repositories named, how, and the accounts. */
-async function readFrom(now: SourcesNow, home?: string): Promise<string | null> {
-  if (now.accounts === null) return null
-  const named = await configuredSources(now.folders, now.added, home)
-  return JSON.stringify([named, now.addedProblem, now.accounts])
+const readFrom = (named: Named, now: SourcesNow): string | null =>
+  now.accounts === null ? null : JSON.stringify([named, now.addedProblem, now.accounts])
+
+/** The host a repository's `id` names: `owner/repo` leaves out github.com. */
+const hostOf = (id: string): string => {
+  const [host, ...rest] = id.split('/')
+  return rest.length === 2 && host !== undefined ? host : 'github.com'
 }
 
-/** The board remembered last, when read within TASK_LIST_FRESH_MS from the sources as they are. */
-async function reusedBoard(
-  now: SourcesNow,
-  request: TaskBoardRequest,
-  home?: string
-): Promise<TaskBoard | null> {
-  const kept = latest
-  if (kept === null || !fresh(kept.at, Date.now()) || (request.done && !kept.done)) return null
-  return (await readFrom(now, home)) === kept.from && latest === kept ? kept.board : null
+/**
+ * When a board read at `now` may be shown again from: its oldest list's read; null when it shows
+ * lists expired, read again at once, or one read as an account gh doesn't confirm signed in (a
+ * folder's own `gh`), whose change the next opening couldn't tell.
+ */
+export function reusableFrom(
+  board: TaskBoard,
+  accounts: readonly string[],
+  now: number
+): number | null {
+  const listed = board.repositories.flatMap((each) => (each.status === 'listed' ? [each] : []))
+  if (
+    listed.some((each) => each.expired || !accounts.includes(`${hostOf(each.id)} ${each.viewer}`))
+  )
+    return null
+  return Math.min(now, ...listed.map((each) => Date.parse(each.listedAt)))
 }
 
 /**
@@ -829,20 +847,28 @@ export async function readCheckedTaskBoard(
 ): Promise<TaskBoard> {
   const begun = ++boardsBegun
   const first = await sources()
+  const named = await configuredSources(first.folders, first.added, home)
+  const readOf = readFrom(named, first)
+  const kept = latest
   // Reopened within TASK_LIST_FRESH_MS, the board is shown again without asking GitHub.
-  const reused = request.reread === 'none' ? await reusedBoard(first, request, home) : null
-  if (reused !== null) {
+  if (
+    request.reread === 'none' &&
+    kept !== null &&
+    kept.from === readOf &&
+    fresh(kept.at, Date.now()) &&
+    (kept.done || !request.done)
+  ) {
     featureBoundary()
-    return reused
+    return kept.board
   }
-  const { board, confirmations } = await readTaskBoard(first.folders, first.added, request, home)
+  const { board, confirmations } = await readNamed(named, request)
   // One moment's sources for the whole board; each folder's settings are read again.
   const now = await sources()
   const checked = {
     ...(await stillNamed(board, confirmations, now, home)),
     projectsProblem: now.addedProblem
   }
-  const [from, readOf] = await Promise.all([readFrom(now, home), readFrom(first, home)])
+  const from = readFrom(await configuredSources(now.folders, now.added, home), now)
   // Turned off meanwhile, Tasks keeps nothing of it.
   featureBoundary()
   const { repositories } = checked
@@ -850,18 +876,12 @@ export async function readCheckedTaskBoard(
     boardRemembered = begun
     cache.keepRepositories(repositories.map((repository) => repository.id))
     rememberConfirmed(checked, confirmations)
-    const listed = repositories.flatMap((each) => (each.status === 'listed' ? [each] : []))
-    // Only a board read from the sources as they still are is reused, and lists shown expired are
-    // read again at once; its age is that of its oldest list.
-    latest =
-      from === null || from !== readOf || listed.some((each) => each.expired)
-        ? null
-        : {
-            board: checked,
-            from,
-            done: request.done,
-            at: Math.min(Date.now(), ...listed.map((each) => Date.parse(each.listedAt)))
-          }
+    // Only a board read from the sources as they still are is reused.
+    const at =
+      from !== null && from === readOf && now.accounts !== null
+        ? reusableFrom(checked, now.accounts, Date.now())
+        : null
+    latest = at === null || from === null ? null : { board: checked, from, done: request.done, at }
   }
   return checked
 }

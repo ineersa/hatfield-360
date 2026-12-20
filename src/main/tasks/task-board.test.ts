@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '../../shared/settings-api'
-import type { Task, TaskBoardRequest, TaskRepository } from '../../shared/task-board-api'
+import type { Task, TaskBoard, TaskBoardRequest, TaskRepository } from '../../shared/task-board-api'
 import { featureRevisions, runForFeature } from '../settings/feature-context'
 import {
   parseTaskDetails,
@@ -15,6 +15,7 @@ import {
   readTaskBoard,
   readTaskDetails,
   rememberConfirmed,
+  reusableFrom,
   settledStages,
   stillNamed,
   taskExcerpt
@@ -365,6 +366,28 @@ describe('readCheckedTaskBoard', () => {
     asked.push(['github.com lin'], ['github.com lin'])
     expect(await readCheckedTaskBoard(sources, request, join(root, 'no-home'))).not.toBe(during)
   })
+
+  it('keeps no board whose settings changed while it was read', async () => {
+    const folder = join(root, 'changing')
+    mkdirSync(join(folder, '.hatfield'), { recursive: true })
+    const file = join(folder, '.hatfield', 'settings.yaml')
+    writeFileSync(file, 'extensions:\n  settings:\n    task_workflow:\n      repository: nobody\n')
+    let calls = 0
+    const sources = () => {
+      // Removed once the board was read from them.
+      if (++calls === 2) rmSync(file)
+      return Promise.resolve({
+        folders: [folder],
+        added: [],
+        addedProblem: null,
+        accounts: ['github.com octo']
+      })
+    }
+    const request: TaskBoardRequest = { done: false, reread: 'none' }
+    forgetTaskBoard()
+    const during = await readCheckedTaskBoard(sources, request, join(root, 'no-home'))
+    expect(await readCheckedTaskBoard(sources, request, join(root, 'no-home'))).not.toBe(during)
+  })
 })
 
 const STAGES = { read: true, total: 0, dropped: 0, tasks: [] }
@@ -412,6 +435,40 @@ const addedFor = (id: string, viewer: string): AddedTaskSource => {
     origin: 'imported'
   }
 }
+
+const boardOf = (...repositories: TaskRepository[]): TaskBoard => ({
+  repositories,
+  unconfigured: [],
+  projectsProblem: null,
+  readAt: '2026-12-13T12:10:00Z'
+})
+const listedAt = (repository: TaskRepository, at: string): TaskRepository =>
+  repository.status === 'listed' ? { ...repository, listedAt: at } : repository
+describe('reusableFrom', () => {
+  const NOW = Date.parse('2026-12-13T12:10:00Z')
+
+  it('ages a board by its oldest list, and keeps none showing expired lists or an unconfirmed account', () => {
+    const older = listedAt(row('acme/app', ['app'], { viewer: 'ada' }), '2026-12-13T12:01:00Z')
+    const newer = listedAt(row('acme/web', ['web'], { viewer: 'ada' }), '2026-12-13T12:06:00Z')
+    const failed = row('acme/old', ['old'], { problem: 'unavailable', viewer: 'lin' })
+    const ada = ['github.com ada']
+    expect(reusableFrom(boardOf(newer, older, failed), ada, NOW)).toBe(
+      Date.parse('2026-12-13T12:01:00Z')
+    )
+    expect(reusableFrom(boardOf(failed), ada, NOW)).toBe(NOW)
+    // Read by a folder's own gh as another account than the one gh confirms.
+    expect(reusableFrom(boardOf(older), ['github.com lin'], NOW)).toBeNull()
+    expect(reusableFrom(boardOf(older), ['acme.ghe.com ada'], NOW)).toBeNull()
+    const expired = row('acme/app', ['app'], { viewer: 'ada' })
+    expect(
+      reusableFrom(
+        boardOf(older, expired.status === 'listed' ? { ...expired, expired: true } : expired),
+        ada,
+        NOW
+      )
+    ).toBeNull()
+  })
+})
 
 describe('addedChecked', () => {
   const board = {

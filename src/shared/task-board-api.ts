@@ -179,11 +179,26 @@ export type TaskDetailsResult =
 export const TASK_BOARD_CHANNELS = {
   read: 'task-board:read',
   details: 'task-board:details',
+  suggestRepositories: 'task-board:suggest-repositories',
   checkProject: 'task-board:check-project',
   addProject: 'task-board:add-project',
   removeProject: 'task-board:remove-project',
   restoreProject: 'task-board:restore-project'
 } as const
+
+/** The repositories suggested for one signed-in account: those GitHub Attention tracks for it. */
+type SuggestedRepositories = {
+  host: string
+  login: string
+  /** As Add project takes them: `owner/repo`, or `host/owner/repo` on a ghe.com tenant. */
+  repositories: string[]
+  /** Why its own repositories couldn't be listed. */
+  problem: string | null
+}
+
+export type TaskRepositorySuggestions =
+  | { status: 'listed'; accounts: SuggestedRepositories[] }
+  | { status: 'problem'; message: string }
 
 /** A repository to add to Tasks, as typed: `owner/repo`, or `host/owner/repo` for a ghe.com tenant. */
 type TaskProjectCheckRequest = { repository: string }
@@ -205,14 +220,18 @@ export type TaskProjectPreview = {
   workspace: string[]
 }
 
-export type TaskProjectCheck =
-  | { status: 'ready'; preview: TaskProjectPreview }
-  | { status: 'problem'; message: string }
+/** The account GitHub answered as on a host; a null login when none was confirmed signed in. */
+export type AnsweringAccount = { host: string; login: string | null }
+
+/** Why a project isn't added, with the account that answered, when GitHub or gh was asked for it. */
+type TaskProjectRefusal = { status: 'problem'; message: string; account?: AnsweringAccount }
+
+export type TaskProjectCheck = { status: 'ready'; preview: TaskProjectPreview } | TaskProjectRefusal
 
 /** Adds what a check previewed; main checks it again, and adds it only when it is the same. */
 export type TaskProjectAddRequest = { repository: string; field: string; account: string }
 
-export type TaskProjectChange = { status: 'done' } | { status: 'problem'; message: string }
+export type TaskProjectChange = { status: 'done' } | TaskProjectRefusal
 
 /** An added project to remove from Tasks, for the account gh confirms signed in now: local only. */
 type TaskProjectRemoveRequest = { id: string; account: string }
@@ -234,6 +253,12 @@ export type TaskBoardApi = {
   readTaskBoard: (request: TaskBoardRequest) => Promise<TaskBoard>
   /** Reads one task's issue body, for the account and field the board last confirmed. */
   readTaskDetails: (request: TaskDetailsRequest) => Promise<TaskDetailsResult>
+  /**
+   * Lists the repositories GitHub Attention tracks for the signed-in accounts, for Add project to
+   * suggest: its own, found once when Attention hasn't yet, and kept nowhere. Which of them has a
+   * task workflow only a check tells.
+   */
+  suggestTaskRepositories: () => Promise<TaskRepositorySuggestions>
   /**
    * Finds a repository's workflow field read-only, for adding it to Tasks: the workspace's, else
    * its one issue field that can hold the stages. Nothing is written anywhere.

@@ -431,18 +431,31 @@ test('Tasks imports pins with a workflow field once as its own projects, and cha
       expect(await readFile(join(userData, 'github-attention.json'), 'utf8')).toBe(attention)
 
       // Adding asks for a repository only; its field is found, never asked for.
+      // The smallest window the app allows holds the whole dialog.
+      await page.setViewportSize({ width: 600, height: 400 })
       await panel.getByRole('button', { name: 'Add project' }).click()
       const dialog = page.getByRole('dialog', { name: 'Add project' })
       const repository = dialog.getByRole('combobox', { name: 'Repository' })
-      // Without gh, Attention knows no repository to offer: the name is typed.
+      // Without gh there is nothing to suggest: said at once, and a name can still be typed.
+      await expect(dialog).toContainText(
+        'gh, the GitHub CLI, is not on your shell’s PATH. Type the full name instead.'
+      )
+      await expect(repository).toBeFocused()
       await expect(repository).toHaveAttribute('aria-expanded', 'false')
+      await expect(dialog.getByRole('button', { name: 'Check repository' })).toBeInViewport({
+        ratio: 1
+      })
+      await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 })
+      await saveScreenshot(page, 'tasks-add-project-narrow')
       await repository.fill('not a repository')
       await dialog.getByRole('button', { name: 'Check repository' }).click()
       await expect(dialog.getByRole('alert')).toHaveText(
         'Name the repository as owner/repo, or host/owner/repo on a ghe.com tenant.'
       )
       await repository.fill('acme/tools')
-      await dialog.getByRole('button', { name: 'Check repository' }).click()
+      // No row is picked unless the arrow keys are on one: Enter checks the name as typed.
+      await page.keyboard.press('Enter')
+      await expect(repository).toHaveValue('acme/tools')
       await expect(dialog.getByRole('alert')).toHaveText(
         'gh, the GitHub CLI, is not on your shell’s PATH.'
       )

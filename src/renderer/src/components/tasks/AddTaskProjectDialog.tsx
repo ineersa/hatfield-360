@@ -12,8 +12,10 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { useTaskBoardStore } from '@/state/task-board-store'
-import type { TaskProjectPreview } from '../../../../shared/task-board-api'
-import { attentionRepositories } from './attention-repositories'
+import type {
+  TaskProjectPreview,
+  TaskRepositorySuggestions
+} from '../../../../shared/task-board-api'
 
 /** What adding the checked repository will show, in the user's words. */
 function PreviewText({ preview }: { preview: TaskProjectPreview }): React.JSX.Element {
@@ -61,7 +63,7 @@ export function AddTaskProjectDialog({
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogContent
-        className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-lg"
+        className="max-h-[calc(100vh-2rem)] grid-rows-[auto_minmax(0,1fr)] overflow-y-auto sm:max-w-lg"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           if (!closing.current) return
@@ -71,7 +73,8 @@ export function AddTaskProjectDialog({
       >
         <DialogHeader>
           <DialogTitle>Add project</DialogTitle>
-          <DialogDescription>
+          {/* A short window's room goes to the list; it is still read out. */}
+          <DialogDescription className="[@media(max-height:30rem)]:sr-only">
             A project shows its repository’s workflow tasks in Tasks, on this machine only. GitHub
             tracking, alerts and every project’s settings stay as they are.
           </DialogDescription>
@@ -84,89 +87,105 @@ export function AddTaskProjectDialog({
 }
 
 /**
- * The repository's name, typed, or picked from those Attention knows, which the typed text filters
- * as Attention's own search does. Enter picks a row only once the arrow keys are on it.
+ * The repository's name, typed or picked from those GitHub Attention tracks for the signed-in
+ * accounts, listed below while `browsing` and filtered as Attention's own search does. Enter picks
+ * a row only once the arrow keys are on it: it otherwise goes to the form, with the name as typed.
  */
 function RepositoryField({
   value,
-  onChange
+  browsing,
+  onChange,
+  onBrowse
 }: {
   value: string
-  onChange: (value: string) => void
+  browsing: boolean
+  onChange: (value: string, picked: boolean) => void
+  onBrowse: () => void
 }): React.JSX.Element {
-  // Read once for the open dialog: what Attention holds, nothing asked of GitHub; none while it is off.
-  const [names, setNames] = useState<string[]>([])
+  const suggestRepositories = useTaskBoardStore((state) => state.suggestRepositories)
+  // Held by the open dialog alone, and asked for once: typing filters it here.
+  const [suggestions, setSuggestions] = useState<TaskRepositorySuggestions | null>(null)
   const [active, setActive] = useState<number | null>(null)
-  const [browsing, setBrowsing] = useState(true)
   const listId = useId()
+  const hintId = useId()
+  // One request for each opening, also where React runs the effect twice.
+  const request = useRef<Promise<TaskRepositorySuggestions> | null>(null)
   useEffect(() => {
     let current = true
-    void window.desktop
-      .readAttention()
-      .then((view) => {
-        if (current) setNames(attentionRepositories(view))
-      })
-      .catch(() => undefined)
+    const asked = request.current ?? suggestRepositories()
+    request.current = asked
+    void asked.then((answer) => {
+      if (current) setSuggestions(answer)
+    })
     return () => {
       current = false
     }
-  }, [])
+  }, [suggestRepositories])
   const typed = value.trim().toLowerCase()
-  const rows = browsing ? names.filter((name) => name.toLowerCase().includes(typed)) : []
-  const current = active === null ? undefined : rows[active]
+  const rows =
+    suggestions?.status === 'listed'
+      ? suggestions.accounts
+          .flatMap((each) => each.repositories)
+          .filter((name) => name.toLowerCase().includes(typed))
+      : []
+  const open = browsing && rows.length > 0
+  const current = open && active !== null ? rows[active] : undefined
   const pick = (name: string): void => {
     setActive(null)
-    setBrowsing(false)
-    onChange(name)
+    onChange(name, true)
   }
+  const onKeyDown = (event: React.KeyboardEvent): void => {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (!browsing) onBrowse()
+      else if (rows.length > 0)
+        setActive(
+          event.key === 'ArrowDown'
+            ? Math.min(rows.length - 1, (active ?? -1) + 1)
+            : active === null || active === 0
+              ? null
+              : active - 1
+        )
+    } else if (event.key === 'Enter' && current !== undefined) {
+      event.preventDefault()
+      pick(current)
+    }
+  }
+  const problems =
+    suggestions === null
+      ? []
+      : suggestions.status === 'problem'
+        ? [suggestions.message]
+        : suggestions.accounts.flatMap((each) => (each.problem === null ? [] : [each.problem]))
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className="flex min-h-0 min-w-0 flex-col gap-1">
       <label className="type-body flex flex-col gap-1">
         Repository
         <Input
           role="combobox"
-          aria-expanded={rows.length > 0}
+          aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={current === undefined ? undefined : `${listId}-${active}`}
-          aria-describedby="task-project-hint"
+          aria-describedby={hintId}
           value={value}
           placeholder="Search, or type owner/repo"
           autoComplete="off"
           spellCheck={false}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return
-            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-              event.preventDefault()
-              setBrowsing(true)
-              const down = event.key === 'ArrowDown'
-              setActive(
-                rows.length === 0
-                  ? null
-                  : down
-                    ? Math.min(rows.length - 1, (active ?? -1) + 1)
-                    : active === null || active === 0
-                      ? null
-                      : active - 1
-              )
-            } else if (event.key === 'Enter' && current !== undefined) {
-              event.preventDefault()
-              pick(current)
-            }
-          }}
+          onKeyDown={onKeyDown}
           onChange={(event) => {
             setActive(null)
-            setBrowsing(true)
-            onChange(event.target.value)
+            onChange(event.target.value, false)
           }}
         />
       </label>
-      {rows.length > 0 ? (
+      {open ? (
         <ul
           id={listId}
           role="listbox"
           aria-label="Repositories"
-          className="flex max-h-60 flex-col overflow-y-auto rounded-component border border-input-border p-1"
+          className="flex max-h-60 min-h-list-row flex-col overflow-y-auto rounded-component border border-input-border p-1"
         >
           {rows.map((name, index) => (
             <li
@@ -191,6 +210,22 @@ function RepositoryField({
           ))}
         </ul>
       ) : null}
+      {browsing ? (
+        <p role="status" className="type-hint">
+          {suggestions === null ? (
+            <span className="flex items-center gap-2">
+              <Spinner className="size-3.5" aria-hidden />
+              Listing your repositories…
+            </span>
+          ) : problems.length > 0 ? (
+            `${problems.join(' ')} Type the full name instead.`
+          ) : null}
+        </p>
+      ) : null}
+      <p id={hintId} className={cn('type-hint', open && 'sr-only')}>
+        owner/repo, or host/owner/repo on a ghe.com tenant. The workflow field is found
+        automatically.
+      </p>
     </div>
   )
 }
@@ -199,6 +234,8 @@ function AddProjectForm({ onDone }: { onDone: () => void }): React.JSX.Element {
   const checkProject = useTaskBoardStore((state) => state.checkProject)
   const addProject = useTaskBoardStore((state) => state.addProject)
   const [repository, setRepository] = useState('')
+  // The list gives way to the name picked or checked, until the name changes again.
+  const [browsing, setBrowsing] = useState(true)
   const [preview, setPreview] = useState<TaskProjectPreview | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -214,6 +251,7 @@ function AddProjectForm({ onDone }: { onDone: () => void }): React.JSX.Element {
   const check = async (): Promise<void> => {
     const request = ++asked.current
     setBusy(true)
+    setBrowsing(false)
     setMessage(null)
     const result = await checkProject(repository)
     if (asked.current !== request) return
@@ -240,7 +278,7 @@ function AddProjectForm({ onDone }: { onDone: () => void }): React.JSX.Element {
   }
   return (
     <form
-      className="flex flex-col gap-3"
+      className="flex min-h-0 min-w-0 flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault()
         if (busy) return
@@ -250,25 +288,24 @@ function AddProjectForm({ onDone }: { onDone: () => void }): React.JSX.Element {
     >
       <RepositoryField
         value={repository}
-        onChange={(name) => {
+        browsing={browsing}
+        onBrowse={() => setBrowsing(true)}
+        onChange={(name, picked) => {
           setRepository(name)
+          setBrowsing(!picked)
           setPreview(null)
           setMessage(null)
           setBusy(false)
           asked.current++
         }}
       />
-      <p id="task-project-hint" className="type-hint">
-        owner/repo, or host/owner/repo on a ghe.com tenant. The workflow field is found
-        automatically.
-      </p>
       {preview === null ? null : <PreviewText preview={preview} />}
       {message === null ? null : (
         <p role="alert" className="type-hint text-warning">
           {message}
         </p>
       )}
-      <DialogFooter>
+      <DialogFooter className="flex-row justify-end">
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel
         </Button>
