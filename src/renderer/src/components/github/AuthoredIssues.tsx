@@ -12,11 +12,17 @@ import {
   detailsKey,
   useGitHubAttentionStore
 } from '@/state/github-attention-store'
-import { type AuthoredEntry, authoredShown } from '../../../../shared/github-attention'
+import {
+  type AuthoredEntry,
+  authoredShown,
+  type QueueScope,
+  sameScope
+} from '../../../../shared/github-attention'
 import {
   AUTHORED_LIMIT,
   AUTHORED_MAX_PAGES,
   type AuthoredIssue,
+  type AuthoredState,
   type GitHubAccount,
   SEARCH_CAP
 } from '../../../../shared/github-attention-api'
@@ -53,7 +59,7 @@ function ListingTopNotices({
     <>
       {problem === null ? null : (
         <Notice tone="error">
-          <p>
+          <p className="wrap-anywhere">
             Reading your issues{who} failed: {problem}{' '}
             {listing !== null && listing.items.length > 0
               ? 'Those read before are shown; the list is incomplete.'
@@ -63,7 +69,7 @@ function ListingTopNotices({
       )}
       {listing?.incomplete ? (
         <Notice tone="warning">
-          <p>
+          <p className="wrap-anywhere">
             {listing.skipped > 0
               ? `${listing.skipped} ${listing.skipped === 1 ? 'result' : 'results'} of GitHub’s search${who} couldn’t be shown here (in an organization this account can’t read here, changed while read, or in a form this app doesn’t know).`
               : `GitHub counts ${listing.total} ${things}${who}, which doesn’t match what could be read.`}{' '}
@@ -78,10 +84,12 @@ function ListingTopNotices({
 /** Paging and cap notices sit below the list so issue titles start at the top. */
 function ListingFooter({
   read,
-  many
+  many,
+  onLoadMore
 }: {
   read: AuthoredRead
   many: boolean
+  onLoadMore: (account: GitHubAccount, button: HTMLButtonElement) => void
 }): React.JSX.Element | null {
   const { account, listing, reading } = read
   if (listing === null || (!listing.capped && !listing.more)) return null
@@ -91,14 +99,14 @@ function ListingFooter({
     <>
       {listing.more ? (
         <div className="flex flex-wrap items-center gap-3 pt-1">
-          <p className="type-hint tabular-nums">
+          <p className="type-hint min-w-0 tabular-nums wrap-anywhere">
             {listing.items.length} of {listing.total} {things} read{who}.
           </p>
           <Button
             size="sm"
             variant="outline"
             disabled={reading}
-            onClick={() => void useGitHubAttentionStore.getState().moreAuthored(account)}
+            onClick={(event) => onLoadMore(account, event.currentTarget)}
           >
             {reading ? <Spinner className="size-3.5" aria-hidden /> : null}
             Load more
@@ -107,7 +115,7 @@ function ListingFooter({
       ) : null}
       {listing.capped ? (
         <Notice tone="info">
-          <p>
+          <p className="wrap-anywhere">
             Showing {listing.items.length} of your {listing.total} {things}
             {who}, most recently updated first: at most {AUTHORED_LIMIT} are read here, in{' '}
             {AUTHORED_MAX_PAGES} pages. The rest are on GitHub.
@@ -121,6 +129,16 @@ function ListingFooter({
   )
 }
 
+type PendingLoadMoreFocus = {
+  accountKey: string
+  button: HTMLButtonElement
+  knownKeys: ReadonlySet<string>
+  scope: QueueScope
+  hideTasks: boolean
+  query: string
+  listedState: AuthoredState
+}
+
 /**
  * Created by me: the issues the signed-in accounts opened, in any repository they can see, read on
  * demand and kept only while it shows. Says what the scope, the task filter or the search hid.
@@ -128,11 +146,19 @@ function ListingFooter({
 export function AuthoredIssues({
   workspace,
   scopeLabel,
-  now
+  now,
+  onFocusSearch,
+  onFocusScope,
+  onFocusHideTasks,
+  onFocusState
 }: {
   workspace: readonly string[]
   scopeLabel: string
   now: number
+  onFocusSearch: () => void
+  onFocusScope: () => void
+  onFocusHideTasks: () => void
+  onFocusState: (state: AuthoredState) => void
 }): React.JSX.Element {
   const authored = useGitHubAttentionStore((state) => state.authored)
   const scope = useGitHubAttentionStore((state) => state.scope)
@@ -143,6 +169,7 @@ export function AuthoredIssues({
   const expanded = useGitHubAttentionStore((state) => state.expanded)
   const store = useGitHubAttentionStore.getState
   const rows = useRef(new Map<string, HTMLButtonElement>())
+  const pendingLoadMore = useRef<PendingLoadMoreFocus | null>(null)
   const reads = Object.values(authored)
   const { shown, outOfScope, tasks, unmatched } = authoredShown(
     authoredEntries(authored),
@@ -175,6 +202,67 @@ export function AuthoredIssues({
     store().select(key)
     rows.current.get(key)?.focus()
   }
+
+  // After Load more settles (including on the final page when its button unmounts), move focus to
+  // the first newly visible row only while the user has not moved elsewhere or changed filters.
+  useEffect(() => {
+    const pending = pendingLoadMore.current
+    if (pending === null) return
+    const read = authored[pending.accountKey]
+    if (
+      read === undefined ||
+      !sameScope(pending.scope, scope) ||
+      pending.hideTasks !== hideTasks ||
+      pending.query !== query ||
+      pending.listedState !== listedState
+    ) {
+      pendingLoadMore.current = null
+      return
+    }
+    if (read.reading) return
+    pendingLoadMore.current = null
+    const at = document.activeElement
+    const stillHere =
+      at === null || at === document.body || !at.isConnected || at === pending.button
+    if (!stillHere) return
+    const firstNew = shown.find((entry) => !pending.knownKeys.has(entry.item.key))
+    if (firstNew !== undefined) {
+      const row = rows.current.get(firstNew.item.key)
+      if (row?.isConnected) {
+        store().select(firstNew.item.key)
+        row.focus()
+        return
+      }
+    }
+    if (pending.button.isConnected && !pending.button.disabled) {
+      pending.button.focus()
+      return
+    }
+    const lastShown = shown.at(-1)
+    if (lastShown !== undefined) {
+      const lastRow = rows.current.get(lastShown.item.key)
+      if (lastRow?.isConnected) {
+        store().select(lastShown.item.key)
+        lastRow.focus()
+        return
+      }
+    }
+    onFocusSearch()
+  }, [authored, hideTasks, listedState, onFocusSearch, query, scope, shown, store])
+
+  const loadMore = (account: GitHubAccount, button: HTMLButtonElement): void => {
+    pendingLoadMore.current = {
+      accountKey: accountId(account),
+      button,
+      knownKeys: new Set(shown.map((entry) => entry.item.key)),
+      scope,
+      hideTasks,
+      query,
+      listedState
+    }
+    void store().moreAuthored(account)
+  }
+
   const onKeyDown = (event: React.KeyboardEvent): void => {
     // Arrow keys move between rows only from a row: in its details they stay with what has focus.
     const onRow =
@@ -195,29 +283,71 @@ export function AuthoredIssues({
 
   const hasScopeHidden = outOfScope > 0 && scope.kind !== 'all'
   const hasTasksHidden = tasks > 0
-  const hasSearchHidden = unmatched > 0 && shown.length === 0
-  const filteredEmpty = shown.length === 0 && (hasScopeHidden || hasTasksHidden || hasSearchHidden)
+  const hasSearchHidden = unmatched > 0
+  const hasHidden = hasScopeHidden || hasTasksHidden || hasSearchHidden
+  const filteredEmpty = shown.length === 0 && hasHidden
+  const hiddenReasons = [
+    hasScopeHidden ? `${outOfScope} outside ${scopeLabel}` : null,
+    hasTasksHidden ? `${countedNoun(tasks, 'workflow task')} hidden` : null,
+    hasSearchHidden
+      ? `${countedNoun(unmatched, 'listed issue')} ${unmatched === 1 ? 'doesn’t' : 'don’t'} match your search`
+      : null
+  ].filter((part) => part !== null)
 
   return (
     <>
       {reads.map((read) => (
         <ListingTopNotices key={accountId(read.account)} read={read} many={reads.length > 1} />
       ))}
-      {shown.length > 0 && (hasScopeHidden || hasTasksHidden) ? (
+      {shown.length > 0 && hasHidden ? (
         <div role="status" className="type-hint flex flex-wrap items-center gap-x-3 gap-y-1.5">
           {hasScopeHidden ? (
-            <span className="inline-flex items-center gap-2">
-              {outOfScope} outside {scopeLabel}
-              <Button size="xs" variant="outline" onClick={() => store().setScope({ kind: 'all' })}>
+            <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-2">
+              <span className="min-w-0 wrap-anywhere">
+                {outOfScope} outside {scopeLabel}
+              </span>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  store().setScope({ kind: 'all' })
+                  onFocusScope()
+                }}
+              >
                 Show all repositories
               </Button>
             </span>
           ) : null}
           {hasTasksHidden ? (
-            <span className="inline-flex items-center gap-2">
-              {countedNoun(tasks, 'workflow task')} hidden
-              <Button size="xs" variant="outline" onClick={() => store().setHideTasks(false)}>
+            <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-2">
+              <span>{countedNoun(tasks, 'workflow task')} hidden</span>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  store().setHideTasks(false)
+                  onFocusHideTasks()
+                }}
+              >
                 Show workflow tasks
+              </Button>
+            </span>
+          ) : null}
+          {hasSearchHidden ? (
+            <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-2">
+              <span>
+                {countedNoun(unmatched, 'listed issue')} {unmatched === 1 ? 'doesn’t' : 'don’t'}{' '}
+                match your search
+              </span>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  store().setAuthoredQuery('')
+                  onFocusSearch()
+                }}
+              >
+                Clear search
               </Button>
             </span>
           ) : null}
@@ -234,28 +364,41 @@ export function AuthoredIssues({
           role="status"
           className="mx-auto flex w-full max-w-md min-w-0 flex-col items-center gap-2.5 py-8 text-center"
         >
-          <p className="type-description">
-            {hasSearchHidden
-              ? `No issues match “${query.trim()}”.`
-              : hasScopeHidden && hasTasksHidden
-                ? `${outOfScope} outside ${scopeLabel} and ${countedNoun(tasks, 'workflow task')} hidden.`
-                : hasScopeHidden
-                  ? `${outOfScope} of your issues ${outOfScope === 1 ? 'is' : 'are'} outside ${scopeLabel}.`
-                  : `${countedNoun(tasks, 'workflow task')} hidden.`}
-          </p>
+          <p className="type-description max-w-full wrap-anywhere">{hiddenReasons.join(' · ')}.</p>
           <div className="flex flex-wrap justify-center gap-2">
             {hasSearchHidden ? (
-              <Button size="sm" variant="outline" onClick={() => store().setAuthoredQuery('')}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  store().setAuthoredQuery('')
+                  onFocusSearch()
+                }}
+              >
                 Clear search
               </Button>
             ) : null}
             {hasScopeHidden ? (
-              <Button size="sm" variant="outline" onClick={() => store().setScope({ kind: 'all' })}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  store().setScope({ kind: 'all' })
+                  onFocusScope()
+                }}
+              >
                 Show all repositories
               </Button>
             ) : null}
             {hasTasksHidden ? (
-              <Button size="sm" variant="outline" onClick={() => store().setHideTasks(false)}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  store().setHideTasks(false)
+                  onFocusHideTasks()
+                }}
+              >
                 Show workflow tasks
               </Button>
             ) : null}
@@ -264,8 +407,17 @@ export function AuthoredIssues({
       ) : null}
       {settled && listed === 0 ? (
         <div className="mx-auto flex w-full max-w-md min-w-0 flex-col items-center gap-2.5 py-8 text-center">
-          <p className="type-description">You have no {things} on GitHub.</p>
-          <Button size="sm" variant="outline" onClick={() => store().setAuthoredState(other)}>
+          <p className="type-description max-w-full wrap-anywhere">
+            You have no {things} on GitHub.
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              store().setAuthoredState(other)
+              onFocusState(other)
+            }}
+          >
             Show {other} issues
           </Button>
         </div>
@@ -291,7 +443,12 @@ export function AuthoredIssues({
         </section>
       ) : null}
       {reads.map((read) => (
-        <ListingFooter key={accountId(read.account)} read={read} many={reads.length > 1} />
+        <ListingFooter
+          key={accountId(read.account)}
+          read={read}
+          many={reads.length > 1}
+          onLoadMore={loadMore}
+        />
       ))}
     </>
   )
@@ -413,7 +570,7 @@ function AuthoredDetails({
       aria-label={`Details of ${item.title}`}
       className="mx-3 mb-3 flex flex-col gap-3 rounded-component border border-separator px-4 py-3"
     >
-      <p className="type-description">
+      <p className="type-description wrap-anywhere">
         {item.host}/{item.repository} #{item.number} · {item.state === 'open' ? 'Open' : 'Closed'} ·
         updated {agoText(Date.parse(item.updatedAt), now)} · {countedNoun(item.comments, 'comment')}
       </p>

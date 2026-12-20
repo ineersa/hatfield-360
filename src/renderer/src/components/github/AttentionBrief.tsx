@@ -63,7 +63,8 @@ export function AttentionBrief({
   now,
   present,
   onBrief,
-  onReveal
+  onReveal,
+  onCloseFocus
 }: {
   /** The basis of the visible Needs you items now: a brief of another one is out of date. */
   basis: string
@@ -74,6 +75,8 @@ export function AttentionBrief({
   onBrief: () => void
   /** Shows the item in the queue, expanded and focused. */
   onReveal: (key: string) => void
+  /** Fallback focus target on explicit close when Brief me will unmount. */
+  onCloseFocus?: (() => void) | undefined
 }): React.JSX.Element | null {
   const phase = useGitHubBriefStore((state) => state.phase)
   const card = useRef<HTMLElement>(null)
@@ -95,7 +98,8 @@ export function AttentionBrief({
 
   const close = (): void => {
     store().close()
-    briefButton.current?.focus()
+    if (onCloseFocus) onCloseFocus()
+    else briefButton.current?.focus()
   }
   return (
     <section

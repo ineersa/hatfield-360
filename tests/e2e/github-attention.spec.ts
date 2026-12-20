@@ -772,6 +772,20 @@ test('in the smallest window the GitHub panel shows over the queue, hides with E
           main.getByRole('button', { name: 'Refresh' }),
           queueSearch
         ])
+        // Info popover stays within the narrow viewport and returns focus to its button on Escape.
+        const narrowInfo = main.getByRole('button', { name: 'About Incoming issues' })
+        await narrowInfo.click()
+        const infoPopover = page.getByRole('dialog')
+        await expect(infoPopover).toBeVisible()
+        const popoverBox = await infoPopover.boundingBox()
+        const narrowViewport = Number(await page.evaluate('window.innerWidth'))
+        if (!popoverBox) throw new Error('info popover is not rendered')
+        expect(popoverBox.x).toBeGreaterThanOrEqual(0)
+        expect(popoverBox.x + popoverBox.width).toBeLessThanOrEqual(narrowViewport)
+        expect(await page.evaluate('document.documentElement.scrollWidth')).toBe(narrowViewport)
+        await page.keyboard.press('Escape')
+        await expect(infoPopover).toHaveCount(0)
+        await expect(narrowInfo).toBeFocused()
 
         // A destination chosen in the panel shows at once too.
         await github.click()

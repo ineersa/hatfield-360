@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, EyeOff, Info, RefreshCw, Search, Settings2 } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { type RefObject, useCallback, useEffect, useRef } from 'react'
 import { CopyableCommand } from '@/components/git/CopyableCommand'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
@@ -37,7 +37,11 @@ import {
   repositoryIdOf,
   shownItems
 } from '../../../../shared/github-attention'
-import { AUTHORED_LIMIT, type AttentionSource } from '../../../../shared/github-attention-api'
+import {
+  AUTHORED_LIMIT,
+  type AttentionSource,
+  type AuthoredState
+} from '../../../../shared/github-attention-api'
 import { briefBasis, briefEntries } from '../../../../shared/github-brief'
 import { AttentionBrief, BriefButton } from './AttentionBrief'
 import { AttentionRow } from './AttentionRow'
@@ -256,7 +260,13 @@ const pressed = (on: boolean): string | false => on && 'bg-selection-inactive'
  * listing holds, some of which no other view knows. Those are offered here only, never in the side
  * panel, and the choice goes when Created by me does.
  */
-function AuthoredScope({ scopeLabel }: { scopeLabel: string }): React.JSX.Element {
+function AuthoredScope({
+  scopeLabel,
+  triggerRef
+}: {
+  scopeLabel: string
+  triggerRef: RefObject<HTMLButtonElement | null>
+}): React.JSX.Element {
   const authored = useGitHubAttentionStore((state) => state.authored)
   const scope = useGitHubAttentionStore((state) => state.scope)
   const store = useGitHubAttentionStore.getState
@@ -278,10 +288,11 @@ function AuthoredScope({ scopeLabel }: { scopeLabel: string }): React.JSX.Elemen
       }
     >
       <SelectTrigger
+        ref={triggerRef}
         size="sm"
         aria-label="Repository"
         title={scopeLabel}
-        className="max-w-64 min-w-0"
+        className="max-w-full min-w-0 @sm:max-w-64"
       >
         <SelectValue>{scopeLabel}</SelectValue>
       </SelectTrigger>
@@ -309,13 +320,23 @@ function IssuesBar({
   incoming,
   scopeLabel,
   rules,
-  canManage
+  canManage,
+  incomingRef,
+  scopeRef,
+  hideTasksRef,
+  openStateRef,
+  closedStateRef
 }: {
   /** Null until incoming issues were read for an account. */
   incoming: number | null
   scopeLabel: string
   rules: number
   canManage: boolean
+  incomingRef: RefObject<HTMLButtonElement | null>
+  scopeRef: RefObject<HTMLButtonElement | null>
+  hideTasksRef: RefObject<HTMLButtonElement | null>
+  openStateRef: RefObject<HTMLButtonElement | null>
+  closedStateRef: RefObject<HTMLButtonElement | null>
 }): React.JSX.Element {
   const issues = useGitHubAttentionStore((state) => state.issues)
   const authored = useGitHubAttentionStore((state) => state.authored)
@@ -338,6 +359,7 @@ function IssuesBar({
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-separator px-5 py-1.5">
       <ButtonGroup aria-label="Issues" aria-describedby="issues-scope">
         <Button
+          ref={incomingRef}
           size="sm"
           variant="outline"
           aria-pressed={!mine}
@@ -361,20 +383,29 @@ function IssuesBar({
       {mine ? (
         <>
           <ButtonGroup aria-label="Issue state">
-            {(['open', 'closed'] as const).map((each) => (
-              <Button
-                key={each}
-                size="sm"
-                variant="outline"
-                aria-pressed={authoredState === each}
-                onClick={() => store().setAuthoredState(each)}
-                className={cn(pressed(authoredState === each))}
-              >
-                {each === 'open' ? 'Open' : 'Closed'}
-              </Button>
-            ))}
+            <Button
+              ref={openStateRef}
+              size="sm"
+              variant="outline"
+              aria-pressed={authoredState === 'open'}
+              onClick={() => store().setAuthoredState('open')}
+              className={cn(pressed(authoredState === 'open'))}
+            >
+              Open
+            </Button>
+            <Button
+              ref={closedStateRef}
+              size="sm"
+              variant="outline"
+              aria-pressed={authoredState === 'closed'}
+              onClick={() => store().setAuthoredState('closed')}
+              className={cn(pressed(authoredState === 'closed'))}
+            >
+              Closed
+            </Button>
           </ButtonGroup>
           <Button
+            ref={hideTasksRef}
             size="sm"
             variant="outline"
             aria-pressed={hideTasks}
@@ -383,7 +414,7 @@ function IssuesBar({
           >
             Hide workflow tasks
           </Button>
-          <AuthoredScope scopeLabel={scopeLabel} />
+          <AuthoredScope scopeLabel={scopeLabel} triggerRef={scopeRef} />
         </>
       ) : null}
       <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -410,10 +441,13 @@ function IssuesBar({
               <Info aria-hidden />
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-80 p-3">
-            <div className="flex flex-col gap-1">
+          <PopoverContent
+            align="end"
+            className="w-80 max-w-[min(20rem,var(--radix-popover-content-available-width))] p-3"
+          >
+            <div className="flex min-w-0 flex-col gap-1">
               <p className="type-section-title">{mine ? 'Created by me' : 'Incoming issues'}</p>
-              <p className="type-description">{description}</p>
+              <p className="type-description wrap-anywhere">{description}</p>
             </div>
           </PopoverContent>
         </Popover>
@@ -510,6 +544,27 @@ export function AttentionQueue(): React.JSX.Element {
   const store = useGitHubAttentionStore.getState
   const rows = useRef(new Map<string, HTMLButtonElement>())
   const list = useRef<HTMLDivElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const incomingButton = useRef<HTMLButtonElement>(null)
+  const scopeTrigger = useRef<HTMLButtonElement>(null)
+  const hideTasksButton = useRef<HTMLButtonElement>(null)
+  const openStateButton = useRef<HTMLButtonElement>(null)
+  const closedStateButton = useRef<HTMLButtonElement>(null)
+  const focusSearch = useCallback(() => {
+    searchInput.current?.focus()
+  }, [])
+  const focusIncoming = useCallback(() => {
+    incomingButton.current?.focus()
+  }, [])
+  const focusScope = useCallback(() => {
+    scopeTrigger.current?.focus()
+  }, [])
+  const focusHideTasks = useCallback(() => {
+    hideTasksButton.current?.focus()
+  }, [])
+  const focusAuthoredState = useCallback((next: AuthoredState) => {
+    ;(next === 'open' ? openStateButton : closedStateButton).current?.focus()
+  }, [])
   useAttentionView()
 
   // Leaving the view ends its brief: main forgets the preview, and a late answer is dropped.
@@ -591,11 +646,14 @@ export function AttentionQueue(): React.JSX.Element {
   // shown now.
   const briefPhase = useGitHubBriefStore((state) => state.phase)
   const briefRequest = useGitHubBriefStore((state) => state.request)
-  const showBrief =
+  const briefApplicable =
     view?.status === 'ready' &&
     !security &&
     !authored &&
-    (filter !== 'issues' || groups['needs-you'].length > 0 || briefPhase.kind !== 'closed')
+    (filter !== 'issues' || groups['needs-you'].length > 0)
+  const showBrief =
+    briefApplicable ||
+    (view?.status === 'ready' && !security && !authored && briefPhase.kind !== 'closed')
   const emptyIssues = view?.status === 'ready' && shownCount === 0 && filter === 'issues'
   const undoInlineWithEmpty = emptyIssues && !neverRead
   const undoBar =
@@ -727,6 +785,7 @@ export function AttentionQueue(): React.JSX.Element {
               aria-hidden
             />
             <Input
+              ref={searchInput}
               type="search"
               aria-label={
                 security
@@ -772,6 +831,11 @@ export function AttentionQueue(): React.JSX.Element {
           scopeLabel={scopeLabel}
           rules={rules}
           canManage={view?.status === 'ready'}
+          incomingRef={incomingButton}
+          scopeRef={scopeTrigger}
+          hideTasksRef={hideTasksButton}
+          openStateRef={openStateButton}
+          closedStateRef={closedStateButton}
         />
       ) : null}
       <div
@@ -794,7 +858,15 @@ export function AttentionQueue(): React.JSX.Element {
         <Unavailable />
         {security ? <DependabotSection /> : null}
         {authored && view?.status === 'ready' ? (
-          <AuthoredIssues workspace={workspace} scopeLabel={scopeLabel} now={now} />
+          <AuthoredIssues
+            workspace={workspace}
+            scopeLabel={scopeLabel}
+            now={now}
+            onFocusSearch={focusSearch}
+            onFocusScope={focusScope}
+            onFocusHideTasks={focusHideTasks}
+            onFocusState={focusAuthoredState}
+          />
         ) : null}
         {security || authored ? null : (
           <>
@@ -808,6 +880,7 @@ export function AttentionQueue(): React.JSX.Element {
               present={(key) => sectionOf(key) !== undefined}
               onBrief={brief}
               onReveal={reveal}
+              onCloseFocus={briefApplicable ? undefined : focusSearch}
             />
             {sources.map((source) => (
               <SourceNotices
@@ -840,13 +913,13 @@ export function AttentionQueue(): React.JSX.Element {
             {view?.status === 'ready' && shownCount === 0 ? (
               filter === 'issues' ? (
                 <div className="mx-auto flex w-full max-w-md min-w-0 flex-col items-center gap-2.5 py-8 text-center">
-                  <p className="type-description">
+                  <p className="type-description max-w-full wrap-anywhere">
                     {neverRead
                       ? refreshing
                         ? 'Reading GitHub…'
                         : 'GitHub hasn’t been read yet.'
                       : searching
-                        ? `No incoming issues match “${query.trim()}”.`
+                        ? 'No incoming issues match your search.'
                         : everyItem === 0
                           ? `No incoming issues${unreadIssues ? '; incoming issues haven’t been read yet' : ''}.`
                           : scope.kind === 'workspace'
@@ -854,14 +927,24 @@ export function AttentionQueue(): React.JSX.Element {
                             : `No incoming issues in ${scopeLabel}.`}
                   </p>
                   {!neverRead && searching ? (
-                    <Button size="sm" variant="outline" onClick={() => store().setQuery('')}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        store().setQuery('')
+                        focusSearch()
+                      }}
+                    >
                       Clear search
                     </Button>
                   ) : !neverRead && everyItem > 0 && scope.kind !== 'all' ? (
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => store().setScope({ kind: 'all' })}
+                      onClick={() => {
+                        store().setScope({ kind: 'all' })
+                        focusIncoming()
+                      }}
                     >
                       Show all tracked
                     </Button>
@@ -869,7 +952,9 @@ export function AttentionQueue(): React.JSX.Element {
                   {undoInlineWithEmpty ? undoBar : null}
                   {/* Never counted: a count here would tell what a search or scope matches among them. */}
                   {rules > 0 && !neverRead && undo === null ? (
-                    <p className="type-hint">Ignored items and hidden repositories aren’t shown.</p>
+                    <p className="type-hint max-w-full wrap-anywhere">
+                      Ignored items and hidden repositories aren’t shown.
+                    </p>
                   ) : null}
                 </div>
               ) : (
