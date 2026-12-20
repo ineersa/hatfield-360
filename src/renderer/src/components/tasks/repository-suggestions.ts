@@ -12,33 +12,44 @@ export type Suggestion = {
   added: boolean
 }
 
-/** Typed text as suggestions' ids are compared with it: github.com, which they leave out, may be named. */
-const asTyped = (query: string): string =>
-  query
-    .trim()
-    .toLowerCase()
-    .replace(/^github\.com\//, '')
+/** Typed text, with the host it names apart: a first part with a dot, as no owner's name has one. */
+function typedName(query: string): { host: string | null; name: string } {
+  const typed = query.trim().toLowerCase()
+  const slash = typed.indexOf('/')
+  const first = typed.slice(0, slash)
+  return slash > 0 && first.includes('.')
+    ? { host: first, name: typed.slice(slash + 1) }
+    : { host: null, name: typed }
+}
 
 /**
- * The repositories of every account whose host, owner or name holds the typed text, in any case:
+ * The repositories of every account whose owner, name or host holds the typed text, in any case:
  * names starting with it first, then in the order GitHub gave them. All of them with nothing typed.
+ * `host/…` takes only that host's, github.com's too, from the start of their owner.
  */
 export function matchingSuggestions(
   accounts: readonly SuggestedRepositories[],
   board: readonly Pick<BoardRepository, 'id' | 'added'>[],
   query: string
 ): Suggestion[] {
-  const typed = asTyped(query)
+  const { host: only, name: typed } = typedName(query)
   const added = new Set(
     board.flatMap((each) =>
       each.added === null ? [] : [`${each.id.toLowerCase()} ${each.added.account}`]
     )
   )
-  const matching = accounts.flatMap(({ login, repositories }) =>
-    repositories
-      .filter((id) => id.toLowerCase().includes(typed))
-      .map((id) => ({ id, added: added.has(`${id.toLowerCase()} ${login}`) }))
-  )
+  const matching = accounts.flatMap(({ host, login, repositories }) => {
+    if (only !== null && only !== host) return []
+    // github.com goes unsaid in its names, so “hub” isn't a match for them all.
+    const hostNamed =
+      only === null && (host !== 'github.com' || typed.includes('.')) && host.includes(typed)
+    return repositories
+      .map((id) => ({ id, name: id.toLowerCase().split('/').slice(-2).join('/') }))
+      .filter(
+        ({ name }) => hostNamed || (only === null ? name.includes(typed) : name.startsWith(typed))
+      )
+      .map(({ id }) => ({ id, added: added.has(`${id.toLowerCase()} ${login}`) }))
+  })
   if (typed === '') return matching
   const named = (each: Suggestion): boolean =>
     each.id
@@ -51,11 +62,11 @@ export function matchingSuggestions(
 /** What the list leaves out, per account, and how to add it all the same; null when it is complete. */
 export function suggestionGaps(suggestions: TaskRepositorySuggestions): string | null {
   if (suggestions.status === 'problem') return `${suggestions.message} Type the full name instead.`
-  const gaps = suggestions.accounts.flatMap(({ host, repositories, more, partial, problem }) => {
-    if (problem !== null) return [problem]
-    if (more) return [`Only the ${repositories.length} most recently pushed on ${host} are listed.`]
-    return partial ? [`GitHub didn’t list every repository on ${host}.`] : []
-  })
+  const gaps = suggestions.accounts.flatMap(({ host, more, partial, problem }) => [
+    ...(problem === null ? [] : [problem]),
+    ...(more ? [`Only the most recently pushed on ${host} are listed.`] : []),
+    ...(partial ? [`GitHub didn’t give every repository on ${host}.`] : [])
+  ])
   return gaps.length === 0 ? null : `${gaps.join(' ')} ${BY_NAME}`
 }
 

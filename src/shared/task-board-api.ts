@@ -224,14 +224,18 @@ export type TaskProjectPreview = {
   workspace: string[]
 }
 
-export type TaskProjectCheck =
-  | { status: 'ready'; preview: TaskProjectPreview }
-  | { status: 'problem'; message: string }
+/** The account GitHub answered as on a host; a null login when none was confirmed signed in. */
+export type AnsweringAccount = { host: string; login: string | null }
+
+/** Why a project isn't added, with the account that answered, when GitHub or gh was asked for it. */
+type TaskProjectRefusal = { status: 'problem'; message: string; account?: AnsweringAccount }
+
+export type TaskProjectCheck = { status: 'ready'; preview: TaskProjectPreview } | TaskProjectRefusal
 
 /** Adds what a check previewed; main checks it again, and adds it only when it is the same. */
 export type TaskProjectAddRequest = { repository: string; field: string; account: string }
 
-export type TaskProjectChange = { status: 'done' } | { status: 'problem'; message: string }
+export type TaskProjectChange = { status: 'done' } | TaskProjectRefusal
 
 /** An added project to remove from Tasks, for the account gh confirms signed in now: local only. */
 type TaskProjectRemoveRequest = { id: string; account: string }

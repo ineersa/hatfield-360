@@ -7,8 +7,12 @@ import {
   type DetailsState,
   detailsIdentity,
   followingRead,
-  contextChanged,
+  type ConfirmedContext,
+  NO_CONTEXT,
+  contextAnswered,
   contextKept,
+  contextRead,
+  contextWithout,
   keptDetails,
   selectionHolds,
   selectionOf,
@@ -227,20 +231,6 @@ describe('board context', () => {
       expect(contextKept(board(listed('ada'), other), after)).toBe(false)
   })
 
-  it('is another once a read shows so, never for a passing failure that confirmed nothing', () => {
-    const before = board(listed('ada'), other)
-    expect(contextChanged(before, before)).toBe(false)
-    expect(contextChanged(before, board(failed('unavailable', null), other))).toBe(false)
-    for (const after of [
-      board(listed('lin'), other),
-      board(failed('unavailable', 'lin'), other),
-      board(failed('account-changed', null), other),
-      board(failed('signed-out', null), other),
-      board(other)
-    ])
-      expect(contextChanged(before, after)).toBe(true)
-  })
-
   it('keeps a selection only while its repository is listed under the confirmation it was opened under', () => {
     const selection = selectionOf(board(listed('ada'))[0], 'acme/app#7')
     expect(selection).toEqual({ key: 'acme/app#7', repository: 'acme/app', confirmation: 'c-ada' })
@@ -254,6 +244,63 @@ describe('board context', () => {
     // Nothing is selected in a repository that isn't listed.
     expect(selectionOf(board(failed('unavailable', null))[0], 'acme/app#7')).toBe(null)
     expect(selectionOf(undefined, 'acme/app#7')).toBe(null)
+  })
+})
+
+/** The context after each read; null once one shows it to be another. */
+const contextOf = (...reads: BoardRepository[][]) =>
+  reads.reduce<ConfirmedContext | null>(
+    (context, read) => (context === null ? null : contextRead(context, read)),
+    NO_CONTEXT
+  )
+
+describe('contextRead and contextAnswered', () => {
+  const other: BoardRepository = { ...listed('ada'), id: 'acme/api', readAt: 1 }
+  const ada = { host: 'github.com', login: 'ada' }
+  const lin = { host: 'github.com', login: 'lin' }
+  it('is another once a read shows so, never for a passing failure that confirmed nothing', () => {
+    const before = board(listed('ada'), other)
+    expect(contextOf(before, before)).not.toBeNull()
+    expect(contextOf(before, board(failed('unavailable', null), other))).not.toBeNull()
+    for (const read of [
+      board(listed('lin'), other),
+      board(failed('unavailable', 'lin'), other),
+      board(failed('account-changed', null), other),
+      board(failed('signed-out', null), other),
+      board(other)
+    ])
+      expect(contextOf(before, read)).toBeNull()
+  })
+
+  it('tells another account after a passing failure apart from the one before it', () => {
+    const gap = board(failed('unavailable', null))
+    expect(contextOf(board(listed('ada')), gap, gap, board(listed('lin')))).toBeNull()
+    expect(contextOf(board(listed('ada')), gap, gap, board(listed('ada')))).not.toBeNull()
+  })
+
+  it('expects a removed repository to be gone, and keeps the others', () => {
+    const context = contextOf(board(listed('ada'), other))
+    if (context === null) throw new Error('No context.')
+    expect(contextRead(contextWithout(context, 'acme/app'), [other])).not.toBeNull()
+    expect(contextRead(contextWithout(context, 'acme/app'), [])).toBeNull()
+  })
+
+  it('binds each host to the account that answered, with an empty board too', () => {
+    const listedFor = contextAnswered(NO_CONTEXT, [ada, { host: 'acme.ghe.com', login: 'lin' }])
+    if (listedFor === null) throw new Error('No context.')
+    expect(contextAnswered(listedFor, [ada])).not.toBeNull()
+    expect(contextAnswered(listedFor, [lin])).toBeNull()
+    // No account confirmed any more.
+    expect(contextAnswered(listedFor, [{ host: 'github.com', login: null }])).toBeNull()
+    // A host that answered for nobody before says nothing of another.
+    expect(contextAnswered(listedFor, [{ host: 'b.ghe.com', login: null }])).not.toBeNull()
+    expect(contextRead(listedFor, board(listed('ada')))).not.toBeNull()
+    expect(contextRead(listedFor, board(failed('unavailable', null)))).not.toBeNull()
+    expect(contextRead(listedFor, board(listed('lin')))).toBeNull()
+    expect(contextRead(listedFor, board(failed('signed-out', null)))).toBeNull()
+    const tenant = { ...listed('ada'), id: 'acme.ghe.com/acme/app', readAt: 1 }
+    expect(contextRead(listedFor, [tenant])).toBeNull()
+    expect(contextRead(listedFor, [{ ...tenant, ...listed('lin'), id: tenant.id }])).not.toBeNull()
   })
 })
 

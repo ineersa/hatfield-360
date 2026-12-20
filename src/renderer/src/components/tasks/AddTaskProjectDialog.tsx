@@ -90,10 +90,10 @@ export function AddTaskProjectDialog({
 /** The most rows drawn: typing narrows the rest. */
 const ROWS = 100
 
-/** How much of the list the typed text leaves, in words. */
+/** How much of the list the typed text leaves, in words: never as a count of all there are. */
 function coverage(matches: number, value: string): string {
-  if (matches > ROWS) return `First ${ROWS} of ${matches} matches: type to narrow them.`
-  if (matches > 0) return `${matches} ${matches === 1 ? 'repository' : 'repositories'}.`
+  if (matches > ROWS) return `First ${ROWS} of ${matches} listed: type to narrow them.`
+  if (matches > 0) return `${matches} ${matches === 1 ? 'repository' : 'repositories'} listed.`
   return value.trim() === ''
     ? 'GitHub lists no repository with issues for this account.'
     : 'No listed repository matches. Check repository looks it up as typed.'
@@ -122,9 +122,13 @@ function RepositoryField({
   const [active, setActive] = useState<number | null>(null)
   const listId = useId()
   const hintId = useId()
+  // One request for each opening, also where React runs the effect twice.
+  const request = useRef<Promise<TaskRepositorySuggestions> | null>(null)
   useEffect(() => {
     let current = true
-    void suggestRepositories().then((answer) => {
+    const asked = request.current ?? suggestRepositories()
+    request.current = asked
+    void asked.then((answer) => {
       if (current) setSuggestions(answer)
     })
     return () => {

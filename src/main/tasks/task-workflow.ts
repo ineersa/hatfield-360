@@ -9,7 +9,7 @@ import {
   WORKFLOW_STAGES,
   type WorkflowStage
 } from '../../shared/task-board-api'
-import { credentialFreeText } from '../github/github-text'
+import { credentialFreeText, safeCursor } from '../github/github-text'
 import { knownLogin } from '../github/pull-request-attention'
 import { GH_TIMEOUT_MS, type GhRun, runGh, SIGNED_OUT_EXIT } from '../git/review'
 
@@ -191,22 +191,39 @@ export function parseIssueFieldPage(json: string): IssueFieldPage | 'hidden' | n
   const viewer = isPlainObject(data) ? data['viewer'] : null
   // The viewer is passed on with the field: one shaped like a credential is never kept.
   if (!isPlainObject(data) || !isPlainObject(viewer) || !safeLogin(viewer['login'])) return null
+  // Read with errors, it may lack fields without saying so.
+  if (isPlainObject(value) && value['errors'] !== undefined) return null
   return fieldPageOf(viewer['login'], data['repository'])
 }
 
-/** A page of a repository's issue fields, as `viewer` read it; as {@link parseIssueFieldPage} says it. */
+/** The issue fields asked for at once. */
+const ISSUE_FIELD_PAGE = 100
+
+/**
+ * A page of a repository's issue fields, as `viewer` read it; as {@link parseIssueFieldPage} says it.
+ * One that doesn't say the account sees them, or where more of them are, is none.
+ */
 export function fieldPageOf(viewer: string, repository: unknown): IssueFieldPage | 'hidden' | null {
   if (!isPlainObject(repository)) return null
   if (!text(repository['nameWithOwner'])) return null
   if (repository['viewerCanSeeIssueFields'] === false) return 'hidden'
+  if (repository['viewerCanSeeIssueFields'] !== true) return null
   const connection = repository['issueFields']
   if (!isPlainObject(connection) || !Array.isArray(connection['nodes'])) return null
+  if (connection['nodes'].length > ISSUE_FIELD_PAGE) return null
   const pageInfo = connection['pageInfo']
   if (!isPlainObject(pageInfo) || typeof pageInfo['hasNextPage'] !== 'boolean') return null
   const next = pageInfo['hasNextPage'] ? pageInfo['endCursor'] : null
-  if (next !== null && !text(next)) return null
+  if (pageInfo['hasNextPage'] && !safeCursor(next)) return null
   const fields = issueFieldsOf(connection['nodes'])
-  return fields === null ? null : { viewer, repository: repository['nameWithOwner'], fields, next }
+  return fields === null
+    ? null
+    : {
+        viewer,
+        repository: repository['nameWithOwner'],
+        fields,
+        next: safeCursor(next) ? next : null
+      }
 }
 
 /** A repository's `issueFields { nodes }` as read; null when any of them isn't in the form asked for. */
@@ -314,13 +331,13 @@ export function ghProblem(run: GhRun, host: string): WorkflowProblem {
   // GraphQL refusals come back as JSON on stdout: an unknown or private repository is NOT_FOUND.
   if (/"type":\s*"(NOT_FOUND|FORBIDDEN)"/.test(run.stdout)) return inaccessible(host)
   // gh's own output isn't passed on: it may quote requests, URLs or configuration.
-  if (/rate limit/i.test(output))
+  if (/rate limit|HTTP 429/i.test(output))
     return {
       problem: 'unavailable',
       message: 'GitHub’s API rate limit is reached; try again later.'
     }
   if (
-    /HTTP 5\d\d|could not resolve host|connection (?:refused|reset)|network is unreachable|i\/o timeout|TLS handshake/i.test(
+    /HTTP 5\d\d|could not resolve host|no such host|dial tcp|connection (?:refused|reset)|network is unreachable|i\/o timeout|TLS handshake/i.test(
       output
     )
   )
@@ -362,6 +379,7 @@ async function readIssueFields(
   const fields: IssueField[] = []
   let viewer = ''
   let cursor: string | null = null
+  const followed = new Set<string>()
   for (let page = 0; page < ISSUE_FIELD_PAGES; page++) {
     const run = await runGh(gh, root, [
       'api',
@@ -377,10 +395,11 @@ async function readIssueFields(
       '-f',
       `query=${ISSUE_FIELDS_QUERY}`
     ])
-    if (run.exitCode !== 0) return ghProblem(run, source.host)
+    if (run.timedOut || run.exitCode !== 0) return ghProblem(run, source.host)
     const parsed = parseIssueFieldPage(run.stdout)
     if (parsed === 'hidden') return hiddenFields(source)
-    if (parsed === null)
+    // A page leading back to one already read never ends the list.
+    if (parsed === null || (parsed.next !== null && followed.has(parsed.next)))
       return { problem: 'failed', message: 'GitHub answered in a form this app does not know.' }
     const mismatch = pageMismatch(parsed, source, viewer === '' ? null : viewer)
     if (mismatch !== null) return mismatch
@@ -388,6 +407,7 @@ async function readIssueFields(
     fields.push(...parsed.fields)
     cursor = parsed.next
     if (cursor === null) return { fields, viewer }
+    followed.add(cursor)
   }
   return {
     problem: 'failed',
@@ -395,8 +415,13 @@ async function readIssueFields(
   }
 }
 
-/** A source's workflow field and the signed-in account GitHub confirmed it for, or why it didn't. */
-export type WorkflowConfirmation = { field: WorkflowField; viewer: string } | WorkflowProblem
+/**
+ * A source's workflow field and the signed-in account GitHub confirmed it for, or why it didn't:
+ * with the account, when one read the fields and none of them is the workflow's.
+ */
+export type WorkflowConfirmation =
+  | { field: WorkflowField; viewer: string }
+  | (WorkflowProblem & { viewer?: string })
 
 /** The source's workflow field and the signed-in account, asked of GitHub read-only. */
 export async function resolveWorkflowField(
@@ -407,7 +432,7 @@ export async function resolveWorkflowField(
   const read = await readIssueFields(gh, root, source)
   if ('problem' in read) return read
   const field = workflowField(read.fields, source.field)
-  return 'problem' in field ? field : { field, viewer: read.viewer }
+  return 'problem' in field ? { ...field, viewer: read.viewer } : { field, viewer: read.viewer }
 }
 
 /**
@@ -445,5 +470,5 @@ export async function detectWorkflowField(
   const read = await readIssueFields(gh, root, source)
   if ('problem' in read) return read
   const field = detectedWorkflowField(read.fields, `${source.owner}/${source.repo}`)
-  return 'problem' in field ? field : { field, viewer: read.viewer }
+  return 'problem' in field ? { ...field, viewer: read.viewer } : { field, viewer: read.viewer }
 }

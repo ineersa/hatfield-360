@@ -729,19 +729,6 @@ describe('readTaskDetails', () => {
     await expect(late).rejects.toThrow('Tasks is turned off in Settings.')
   })
 
-  it('lets remembered accounts say only what to read: the sources are always confirmed after', async () => {
-    const accountsAsked: ('remembered' | undefined)[] = []
-    await readCheckedTaskBoard(
-      (accounts) => {
-        accountsAsked.push(accounts)
-        return Promise.resolve({ folders: [], added: [], addedProblem: null })
-      },
-      { done: false, reread: 'none' },
-      home
-    )
-    expect(accountsAsked).toEqual(['remembered', undefined])
-  })
-
   it('forgets every listing once a board read finds nothing named', async () => {
     settings('ineersa/hatfield-360')
     confirm(listed)

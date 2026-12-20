@@ -2,11 +2,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import type { TaskWorkflowSource } from './task-workflow'
+import type { GhRun } from '../git/review'
+import { inaccessible, type TaskWorkflowSource } from './task-workflow'
 import {
   confirmationBatches,
   ignoresFolder,
-  parseConfirmations,
+  onlyItsOwn,
+  sharedAnswer,
   sharedFailure
 } from './workflow-confirmations'
 
@@ -62,9 +64,23 @@ const answered = (name: string, options = OPTIONS, hasNextPage = false) => ({
 const answer = (repositories: Record<string, unknown>, errors?: unknown[], login = 'ada') =>
   JSON.stringify({ data: { viewer: { login }, ...repositories }, ...(errors ? { errors } : {}) })
 
-describe('parseConfirmations', () => {
+/** A `gh` run as gh ends it: with 1 for an answer that holds errors. */
+const ran = (stdout: string, rest: Partial<GhRun> = {}): GhRun => ({
+  exitCode: stdout.includes('"errors"') ? 1 : 0,
+  stdout,
+  stderr: '',
+  timedOut: false,
+  ...rest
+})
+const parts = (stdout: string, repos: string[]) =>
+  sharedAnswer(
+    ran(stdout),
+    repos.map((repo) => source(repo))
+  )?.parts
+
+describe('sharedAnswer', () => {
   it('confirms each repository by its own name, access, field and options', () => {
-    const confirmed = parseConfirmations(
+    const confirmed = parts(
       answer(
         {
           r0: answered('Acme/App'),
@@ -75,7 +91,7 @@ describe('parseConfirmations', () => {
         },
         [{ type: 'NOT_FOUND', path: ['r4'], message: 'Could not resolve to a Repository' }]
       ),
-      [source('app'), source('moved'), source('hidden'), source('changed'), source('gone')]
+      ['app', 'moved', 'hidden', 'changed', 'gone']
     )
     expect(confirmed).toEqual([
       { field: { id: 'IFSS_1', name: 'Workflow', options: OPTIONS }, viewer: 'ada' },
@@ -95,68 +111,133 @@ describe('parseConfirmations', () => {
     ])
   })
 
-  it('leaves what it doesn’t settle to a read of its own, never taking a part of it as confirmed', () => {
-    const confirmed = parseConfirmations(
+  it('leaves open only what a trusted answer doesn’t settle, never confirming a part of the fields', () => {
+    const { viewerCanSeeIssueFields: _access, ...unsaid } = answered('acme/unsaid')
+    const endless = answered('acme/endless', OPTIONS, true)
+    const unknownCursor = (endCursor: unknown) => ({
+      ...endless,
+      issueFields: { ...endless.issueFields, pageInfo: { hasNextPage: true, endCursor } }
+    })
+    const many = answered('acme/oversized')
+    const confirmed = parts(
       answer(
         {
           // More fields than the answer holds: another may share the workflow field's name.
           r0: answered('acme/many', OPTIONS, true),
           r1: answered('acme/failed'),
           r2: null,
-          r3: answered('acme/denied'),
-          r4: answered('acme/app')
+          r3: unsaid,
+          r4: unknownCursor(null),
+          r5: unknownCursor('ghp_abcdefghijklmnopqrstuvwxyz0123456789'),
+          r6: {
+            ...many,
+            issueFields: {
+              ...many.issueFields,
+              nodes: Array.from({ length: 101 }, () => many.issueFields.nodes[0])
+            }
+          },
+          r7: answered('acme/denied'),
+          r8: answered('acme/app')
         },
         [
           { path: ['r1', 'issueFields'], message: 'Something went wrong' },
-          { type: 'FORBIDDEN', path: ['r3', 'issueFields'] }
+          { type: 'FORBIDDEN', path: ['r7', 'issueFields'] }
         ]
       ),
-      ['many', 'failed', 'missing', 'denied', 'app'].map((repo) => source(repo))
+      ['many', 'failed', 'missing', 'unsaid', 'endless', 'endless', 'oversized', 'denied', 'app']
     )
-    expect(confirmed?.slice(0, 3)).toEqual([null, null, null])
-    expect(confirmed?.[3]).toMatchObject({ problem: 'inaccessible' })
-    expect(confirmed?.[4]).toMatchObject({ viewer: 'ada' })
+    expect(confirmed?.slice(0, 7)).toEqual([null, null, null, null, null, null, null])
+    expect(confirmed?.[7]).toMatchObject({ problem: 'inaccessible' })
+    expect(confirmed?.[8]).toMatchObject({ viewer: 'ada' })
   })
 
-  it('confirms nothing from an answer without a viewer to trust, or with an error of no repository', () => {
-    const repositories = { r0: answered('acme/app') }
-    const sources = [source('app')]
-    expect(parseConfirmations(answer(repositories), sources)).toHaveLength(1)
-    expect(parseConfirmations('gh: HTTP 502', sources)).toBeNull()
-    expect(parseConfirmations(JSON.stringify({ data: repositories }), sources)).toBeNull()
+  it('takes nothing from an answer with an error of no one repository, whatever else it holds', () => {
+    const repositories = { r0: answered('acme/app'), r1: null }
+    const gone = { type: 'NOT_FOUND', path: ['r1'] }
+    expect(parts(answer(repositories, [gone]), ['app', 'gone'])).toHaveLength(2)
+    for (const error of [
+      { message: 'Something went wrong' },
+      { path: [], message: 'Something went wrong' },
+      { path: ['viewer'] },
+      { path: ['r2'] },
+      { path: ['r1', -1] },
+      { path: 'r1' },
+      { type: 'RATE_LIMITED', path: ['r1'] },
+      { type: 'INSUFFICIENT_SCOPES', path: ['r1'] },
+      { path: ['r1'], message: 'API rate limit exceeded' },
+      'failed'
+    ])
+      expect(parts(answer(repositories, [gone, error]), ['app', 'gone'])).toBeUndefined()
+    // No account to trust, no data, or no repository said anything of.
+    expect(parts(JSON.stringify({ data: repositories }), ['app', 'gone'])).toBeUndefined()
     expect(
-      parseConfirmations(
-        answer(repositories, undefined, 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'),
-        sources
-      )
-    ).toBeNull()
-    expect(parseConfirmations(answer(repositories, [{ type: 'RATE_LIMITED' }]), sources)).toBeNull()
+      parts(answer(repositories, undefined, 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'), ['app'])
+    ).toBeUndefined()
+    expect(parts(JSON.stringify({ data: null, errors: [gone] }), ['app', 'gone'])).toBeUndefined()
+    expect(parts(answer({ r0: null, r1: null }), ['app', 'gone'])).toBeUndefined()
+    expect(parts('<html>', ['app', 'gone'])).toBeUndefined()
+  })
+
+  it('takes nothing from a run that failed, however sound its output looks', () => {
+    const sound = answer({ r0: answered('acme/app'), r1: answered('acme/api') })
+    const sources = [source('app'), source('api')]
+    expect(sharedAnswer(ran(sound), sources)?.parts).toHaveLength(2)
+    for (const rest of [
+      { timedOut: true },
+      { exitCode: null },
+      { exitCode: 1 },
+      { exitCode: 2 },
+      { exitCode: 4 }
+    ])
+      expect(sharedAnswer(ran(sound, rest), sources)).toBeNull()
+    const partial = answer({ r0: answered('acme/app'), r1: null }, [
+      { type: 'NOT_FOUND', path: ['r1'] }
+    ])
+    expect(sharedAnswer(ran(partial, { exitCode: 0 }), sources)).toBeNull()
+    expect(sharedAnswer(ran(partial, { stderr: 'gh: HTTP 502' }), sources)).toBeNull()
   })
 })
 
-const failed = (stderr: string, rest = {}) =>
-  sharedFailure({ exitCode: 1, stdout: '', stderr, timedOut: false, ...rest }, 'github.com')
+const failed = (stderr: string, rest: Partial<GhRun> = {}) =>
+  sharedFailure(ran('', { exitCode: 1, stderr, ...rest }), 'github.com')
 
 describe('sharedFailure', () => {
-  it('fails every repository only for what is no one’s: sign-in, rate limit, no answer', () => {
+  it('says why where gh says so itself', () => {
     expect(failed('', { exitCode: 4 })).toMatchObject({ problem: 'signed-out' })
-    expect(failed('API rate limit exceeded')).toMatchObject({ problem: 'unavailable' })
-    expect(failed('could not resolve host: api.github.com')).toMatchObject({
-      problem: 'unavailable'
-    })
-    expect(failed('', { exitCode: null, timedOut: true })).toMatchObject({ problem: 'unavailable' })
+    expect(failed('gh: Bad credentials (HTTP 401)')).toMatchObject({ problem: 'signed-out' })
+    for (const stderr of [
+      'gh: API rate limit exceeded',
+      'gh: Too Many Requests (HTTP 429)',
+      'gh: HTTP 502',
+      'gh: HTTP 503',
+      'dial tcp: lookup example.invalid: no such host',
+      'could not resolve host: api.github.com'
+    ])
+      expect(failed(stderr)).toMatchObject({ problem: 'unavailable' })
+    expect(failed('', { exitCode: 0, timedOut: true })).toMatchObject({ problem: 'unavailable' })
   })
 
-  it('never lays one repository’s failure or refusal on the others', () => {
-    expect(failed('gh: HTTP 502')).toBeNull()
-    expect(failed('gh: Something went wrong while executing your query.')).toBeNull()
+  it('says one neutral thing for the rest, never one repository’s refusal', () => {
+    const neutral = {
+      problem: 'failed',
+      message: 'GitHub didn’t confirm the repositories on github.com.'
+    }
     const mixed = answer({ r0: answered('acme/app'), r1: null }, [
       { type: 'NOT_FOUND', path: ['r1'] },
       { message: 'Something went wrong' }
     ])
-    expect(parseConfirmations(mixed, [source('app'), source('gone')])).toBeNull()
-    expect(failed('', { stdout: mixed })).toBeNull()
-    expect(failed('', { exitCode: 0, stdout: 'not an answer' })).toBeNull()
+    expect(failed('gh: Something went wrong', { stdout: mixed })).toEqual(neutral)
+    expect(failed('', { exitCode: 0, stdout: 'not an answer' })).toEqual(neutral)
+    expect(failed('', { exitCode: null })).toEqual(neutral)
+  })
+})
+
+describe('onlyItsOwn', () => {
+  it('lets the others be read after a repository’s own refusal only', () => {
+    expect(onlyItsOwn(inaccessible('github.com'))).toBe(true)
+    expect(onlyItsOwn(failed('gh: HTTP 503'))).toBe(false)
+    expect(onlyItsOwn(failed('gh: something else'))).toBe(false)
+    expect(onlyItsOwn(failed('', { exitCode: 4 }))).toBe(false)
   })
 })
 

@@ -8,7 +8,7 @@ import {
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { taskExcerpt } from '../tasks/task-board'
-import { credentialFreeText, safeRepository } from './github-text'
+import { safeCursor, safeRepository } from './github-text'
 import { ISSUE_VALUES, issueWorkflow, REPOSITORY_FIELDS } from './incoming-issues'
 import { redactedText } from './pull-request-attention'
 
@@ -46,13 +46,6 @@ export function instant(value: unknown): string | null {
   const canonical = new Date(time).toISOString()
   return canonical.slice(0, 19) === value.slice(0, 19) ? canonical : null
 }
-
-/** GitHub's page cursors: short, opaque, base64-like; one shaped like a credential is none. */
-const CURSOR = /^[A-Za-z0-9+/=_-]{1,200}$/
-
-/** A cursor fit to keep and pass back to `gh`: nothing else is ever sent on. */
-export const safeCursor = (value: unknown): value is string =>
-  text(value) && CURSOR.test(value) && credentialFreeText(value) === value
 
 /** One page of the user's own issues, as {@link authoredPage} reads it. */
 export type AuthoredPage = {

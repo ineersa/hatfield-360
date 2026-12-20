@@ -26,3 +26,10 @@ const NODE_ID = /^[A-Za-z0-9_=+/-]{4,120}$/
  */
 export const safeNodeId = (id: unknown): id is string =>
   typeof id === 'string' && NODE_ID.test(id) && credentialFreeText(id) === id
+
+/** GitHub's page cursors: short, opaque, base64-like; one shaped like a credential is none. */
+const CURSOR = /^[A-Za-z0-9+/=_-]{1,200}$/
+
+/** A cursor fit to keep and pass back to `gh`: nothing else is ever sent on. */
+export const safeCursor = (value: unknown): value is string =>
+  typeof value === 'string' && CURSOR.test(value) && credentialFreeText(value) === value

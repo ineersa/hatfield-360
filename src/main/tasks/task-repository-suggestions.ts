@@ -3,123 +3,166 @@ import type { GitHubAccount } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
 import type { TaskRepositorySuggestions, SuggestedRepositories } from '../../shared/task-board-api'
 import { type GhRun, findGh, runGh } from '../git/review'
-import { safeRepository } from '../github/github-text'
+import { safeCursor, safeRepository } from '../github/github-text'
 import { signedInAccounts } from '../github/pull-request-attention'
+import { graphqlAnswer } from './graphql-answer'
 import { ghProblem, safeLogin } from './task-workflow'
 
-/** Pages of 100 repositories read for an account at most: past these, the list says there are more. */
+/** Pages read for an account at most: past these, the list says there are more. */
 const SUGGESTION_PAGES = 3
 
 /** Repositories that can hold tasks: the account's own, its organizations' and those it collaborates on. */
 const SUGGESTIONS_QUERY = `query($after:String){viewer{login repositories(first:100,after:$after,affiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER],ownerAffiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER],isArchived:false,hasIssuesEnabled:true,orderBy:{field:PUSHED_AT,direction:DESC}){pageInfo{hasNextPage endCursor}nodes{nameWithOwner}}}}`
 
-type SuggestionPage = {
-  viewer: string
-  /** `owner/repo`, most recently pushed first. */
-  names: string[]
-  /** The cursor of the next page; null on the last. */
-  next: string | null
-  /** GitHub, or this app, left some of the page's repositories out. */
+/** The most repositories one page holds, as asked for. */
+const SUGGESTION_PAGE = 100
+
+/** An account's repositories as listed so far. */
+export type Listing = {
+  /** By the name in lower case: one pushed to between pages can be on both. */
+  names: ReadonlyMap<string, string>
+  /** GitHub, or this app, left some of the repositories read out. */
   partial: boolean
+  /** The cursors followed: none is followed twice. */
+  followed: readonly string[]
+  /** Where to read on; null once the listing is over. */
+  next: string | null
+  /** There are repositories after those listed. */
+  more: boolean
+  /** Why listing stopped before its end. */
+  problem: string | null
 }
+
+export const NO_LISTING: Listing = {
+  names: new Map(),
+  partial: false,
+  followed: [],
+  next: null,
+  more: false,
+  problem: null
+}
+
+const over = (listing: Listing, rest: Partial<Listing>): Listing => ({
+  ...listing,
+  next: null,
+  ...rest
+})
 
 /**
- * A page of {@link SUGGESTIONS_QUERY}'s answer, also one GitHub gave with errors (an organization
- * wanting single sign-on); null when it isn't one. A name shaped like a credential is left out.
+ * The listing with the page `run` answered, for `account`. Names stay only while that account is
+ * the one answering: another one's answer, a lost sign-in or an answer not to be trusted drops all
+ * of them, and only a passing failure (timeout, rate limit, network) keeps those read before. A
+ * page that doesn't lead on to a new one ends the listing as incomplete, never as whole.
  */
-export function parseSuggestionPage(json: string): SuggestionPage | null {
-  let value: unknown
-  try {
-    value = JSON.parse(json)
-  } catch {
-    return null
-  }
-  const data = isPlainObject(value) ? value['data'] : null
-  const viewer = isPlainObject(data) ? data['viewer'] : null
+export function withPage(listing: Listing, run: GhRun, account: GitHubAccount): Listing {
+  const { host, login } = account
+  const answer = graphqlAnswer(run)
+  const viewer = answer?.data['viewer']
   const list = isPlainObject(viewer) ? viewer['repositories'] : null
-  if (!isPlainObject(value) || !isPlainObject(viewer) || !isPlainObject(list)) return null
-  const { login } = viewer
-  const { pageInfo, nodes } = list
-  if (!safeLogin(login) || !isPlainObject(pageInfo) || !Array.isArray(nodes)) return null
-  const { hasNextPage, endCursor } = pageInfo
-  if (typeof hasNextPage !== 'boolean') return null
-  if (hasNextPage && typeof endCursor !== 'string') return null
-  const names = nodes.flatMap((node) =>
+  const pageInfo = isPlainObject(list) ? list['pageInfo'] : null
+  const nodes = isPlainObject(list) ? list['nodes'] : null
+  if (answer === null) {
+    const found = ghProblem({ ...run, stdout: '' }, host)
+    if (found.problem === 'unavailable')
+      return over(listing, { more: listing.followed.length > 0, problem: found.message })
+    return over(NO_LISTING, {
+      problem: found.problem === 'signed-out' ? found.message : notListed(host)
+    })
+  }
+  if (isPlainObject(viewer) && safeLogin(viewer['login']) && viewer['login'] !== login)
+    return over(NO_LISTING, { problem: accountChanged(host) })
+  if (
+    !isPlainObject(viewer) ||
+    viewer['login'] !== login ||
+    !isPlainObject(pageInfo) ||
+    typeof pageInfo['hasNextPage'] !== 'boolean' ||
+    !Array.isArray(nodes) ||
+    nodes.length > SUGGESTION_PAGE ||
+    // Only a part of the list itself may be missing.
+    answer.errors.some(({ path }) => path[0] !== 'viewer' || path[1] !== 'repositories')
+  )
+    return over(NO_LISTING, { problem: notListed(host) })
+  const read = nodes.flatMap((node) =>
     isPlainObject(node) && safeRepository(node['nameWithOwner']) ? [node['nameWithOwner']] : []
   )
-  return {
-    viewer: login,
+  const names = new Map(listing.names)
+  for (const name of read)
+    if (!names.has(name.toLowerCase()))
+      names.set(name.toLowerCase(), host === 'github.com' ? name : `${host}/${name}`)
+  const { hasNextPage, endCursor } = pageInfo
+  const page: Listing = {
+    ...listing,
     names,
-    next: hasNextPage && typeof endCursor === 'string' ? endCursor : null,
-    partial: names.length < nodes.length || value['errors'] !== undefined
+    partial: listing.partial || read.length < nodes.length || answer.errors.length > 0
   }
+  if (!hasNextPage) return over(page, {})
+  const advanced = names.size > listing.names.size || read.length < nodes.length
+  if (!safeCursor(endCursor) || listing.followed.includes(endCursor) || !advanced)
+    return over(page, { more: true, problem: `GitHub’s list of ${host} broke off.` })
+  if (listing.followed.length + 1 >= SUGGESTION_PAGES) return over(page, { more: true })
+  return { ...page, next: endCursor, followed: [...listing.followed, endCursor] }
 }
 
-/** Why a page wasn't read, in the app's words. */
-function unread(run: GhRun, host: string): string {
-  const found = ghProblem(run, host)
-  return found.problem === 'signed-out' || found.problem === 'unavailable'
-    ? found.message
-    : `GitHub couldn’t list repositories on ${host}.`
-}
+const notListed = (host: string): string => `GitHub couldn’t list repositories on ${host}.`
+
+const accountChanged = (host: string): string => `The signed-in gh account on ${host} changed.`
 
 async function suggestedFor(gh: string, account: GitHubAccount): Promise<SuggestedRepositories> {
-  const { host, login } = account
-  const ids = new Map<string, string>()
-  let partial = false
-  let after: string | null = null
-  const listed = (coverage: Pick<SuggestedRepositories, 'more' | 'problem'>) => ({
-    host,
-    login,
-    repositories: [...ids.values()],
-    partial,
-    ...coverage
-  })
-  for (let page = 0; page < SUGGESTION_PAGES; page++) {
+  let listing = NO_LISTING
+  do {
     const run = await runGh(gh, homedir(), [
       'api',
       'graphql',
       '--hostname',
-      host,
-      ...(after === null ? [] : ['-f', `after=${after}`]),
+      account.host,
+      ...(listing.next === null ? [] : ['-f', `after=${listing.next}`]),
       '-f',
       `query=${SUGGESTIONS_QUERY}`
     ])
-    const read = run.timedOut ? null : parseSuggestionPage(run.stdout)
-    if (read === null) return listed({ more: after !== null, problem: unread(run, host) })
-    if (read.viewer !== login) {
-      // Another account's names, and the first one's with them, aren't the confirmed account's.
-      ids.clear()
-      return listed({ more: false, problem: `The signed-in gh account on ${host} changed.` })
-    }
-    for (const name of read.names) {
-      const id = host === 'github.com' ? name : `${host}/${name}`
-      // A repository pushed to between pages can be on both.
-      if (!ids.has(id.toLowerCase())) ids.set(id.toLowerCase(), id)
-    }
-    partial ||= read.partial
-    if (read.next === null || read.next === after) return listed({ more: false, problem: null })
-    after = read.next
-  }
-  return listed({ more: true, problem: null })
+    listing = withPage(listing, run, account)
+  } while (listing.next !== null)
+  const { names, more, partial, problem } = listing
+  return { ...account, repositories: [...names.values()], more, partial, problem }
 }
+
+/** The lists of the accounts gh confirms once all were read; another's names go, with why. */
+export const stillSignedIn = (
+  lists: readonly SuggestedRepositories[],
+  now: readonly GitHubAccount[]
+): SuggestedRepositories[] =>
+  lists.map((list) =>
+    now.some((account) => account.host === list.host && account.login === list.login)
+      ? list
+      : {
+          host: list.host,
+          login: list.login,
+          repositories: [],
+          more: false,
+          partial: false,
+          problem: accountChanged(list.host)
+        }
+  )
 
 /**
  * The repositories Add project suggests, asked of GitHub read-only for each account gh confirms
- * signed in now. Nothing is kept here: the answer lasts as long as the dialog that asked.
+ * signed in, before the first is read and again once all were. Nothing is kept here: the answer lasts as long as the dialog that asked.
  */
 export async function suggestTaskRepositories(): Promise<TaskRepositorySuggestions> {
   const gh = await findGh(homedir())
   if (gh === null)
     return { status: 'problem', message: 'gh, the GitHub CLI, is not on your shell’s PATH.' }
+  const unconfirmed = {
+    status: 'problem',
+    message: 'gh couldn’t confirm the signed-in account.'
+  } as const
   const accounts = await signedInAccounts(gh)
-  if (!Array.isArray(accounts))
-    return { status: 'problem', message: 'gh couldn’t confirm the signed-in account.' }
+  if (!Array.isArray(accounts)) return unconfirmed
   const signedIn = accounts.filter((account) => safeLogin(account.login))
   if (signedIn.length === 0)
     return { status: 'problem', message: 'gh isn’t signed in: run gh auth login.' }
-  return {
-    status: 'listed',
-    accounts: await Promise.all(signedIn.map((account) => suggestedFor(gh, account)))
-  }
+  const lists = await Promise.all(signedIn.map((account) => suggestedFor(gh, account)))
+  const now = await signedInAccounts(gh)
+  return Array.isArray(now)
+    ? { status: 'listed', accounts: stillSignedIn(lists, now) }
+    : unconfirmed
 }

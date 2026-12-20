@@ -4,6 +4,7 @@ import { mapWithConcurrency } from '../../shared/limited-concurrency'
 import { isPlainObject } from '../../shared/plain-object'
 import { findGh, type GhRun, runGh } from '../git/review'
 import { featureBoundary } from '../settings/feature-context'
+import { graphqlAnswer } from './graphql-answer'
 import {
   fieldPageOf,
   ghProblem,
@@ -56,51 +57,78 @@ export function confirmationBatches<Located extends LocatedSource>(
   )
 }
 
+/** A shared answer: the account that gave it, and each source's part of it in the order asked. */
+export type SharedAnswer = {
+  viewer: string
+  /** Null for a part the answer leaves open (more fields than it holds, an error GitHub doesn't explain). */
+  parts: (WorkflowConfirmation | null)[]
+}
+
 /**
- * {@link confirmationsQuery}'s answer, for the sources in the order asked: each one's confirmation
- * or why it has none, and null for one the answer doesn't settle (more fields than it holds, an
- * error GitHub doesn't explain), to be read on its own. Null as a whole when it isn't an answer, or
- * holds an error of no one repository's.
+ * {@link confirmationsQuery}'s answer for the sources; null when it can't be trusted (see
+ * {@link graphqlAnswer}), holds an error of no one source's, or says nothing of any: the request
+ * then failed for all of them alike.
  */
-export function parseConfirmations(
-  json: string,
+export function sharedAnswer(
+  run: GhRun,
   sources: readonly TaskWorkflowSource[]
-): (WorkflowConfirmation | null)[] | null {
-  let value: unknown
-  try {
-    value = JSON.parse(json)
-  } catch {
-    return null
-  }
-  const data = isPlainObject(value) ? value['data'] : null
-  const account = isPlainObject(data) ? data['viewer'] : null
-  if (!isPlainObject(value) || !isPlainObject(data) || !isPlainObject(account)) return null
-  const viewer = account['login']
+): SharedAnswer | null {
+  const answer = graphqlAnswer(run)
+  if (answer === null) return null
+  const { data, errors } = answer
+  const account = data['viewer']
+  const viewer = isPlainObject(account) ? account['login'] : null
   if (!safeLogin(viewer)) return null
+  const aliases = new Set(sources.map((_source, index) => `r${index}`))
   const refused = new Map<string, 'inaccessible' | 'unexplained'>()
-  const errors = value['errors'] ?? []
-  if (!Array.isArray(errors)) return null
-  for (const error of errors) {
-    const path: unknown = isPlainObject(error) ? error['path'] : null
-    const alias: unknown = Array.isArray(path) ? path[0] : null
-    if (!isPlainObject(error) || typeof alias !== 'string' || !/^r\d+$/.test(alias)) return null
-    const denied = error['type'] === 'NOT_FOUND' || error['type'] === 'FORBIDDEN'
+  for (const { type, path } of errors) {
+    const [alias] = path
+    if (typeof alias !== 'string' || !aliases.has(alias)) return null
+    const denied = type === 'NOT_FOUND' || type === 'FORBIDDEN'
     if (denied || !refused.has(alias)) refused.set(alias, denied ? 'inaccessible' : 'unexplained')
   }
-  return sources.map((source, index) => {
+  let said = false
+  const parts = sources.map((source, index): WorkflowConfirmation | null => {
     const refusal = refused.get(`r${index}`)
+    const page = refusal === undefined ? fieldPageOf(viewer, data[`r${index}`]) : null
+    said ||= refusal === 'inaccessible' || page !== null
     if (refusal === 'inaccessible') return inaccessible(source.host)
-    if (refusal === 'unexplained') return null
-    const page = fieldPageOf(viewer, data[`r${index}`])
-    if (page === 'hidden') return hiddenFields(source)
     if (page === null) return null
+    if (page === 'hidden') return hiddenFields(source)
     const mismatch = pageMismatch(page, source, null)
     if (mismatch !== null) return mismatch
     if (page.next !== null) return null
     const field = workflowField(page.fields, source.field)
     return 'problem' in field ? field : { field, viewer }
   })
+  return said ? { viewer, parts } : null
 }
+
+/** Said alike for every source of a request that failed whole: nothing tells whose doing it was. */
+const unconfirmed = (host: string): WorkflowProblem => ({
+  problem: 'failed',
+  message: `GitHub didn’t confirm the repositories on ${host}.`
+})
+
+/**
+ * Why a shared request failed, for every source in it: no sign-in, the rate limit or no answer from
+ * the host where gh says so itself, else {@link unconfirmed}. What it printed as an answer is not
+ * looked at: one repository's refusal in it is never laid on the others.
+ */
+export function sharedFailure(run: GhRun, host: string): WorkflowProblem {
+  if (run.exitCode === 0 && !run.timedOut) return unconfirmed(host)
+  const found = ghProblem({ ...run, stdout: '' }, host)
+  return found.problem === 'signed-out' || found.problem === 'unavailable'
+    ? found
+    : unconfirmed(host)
+}
+
+/** Whether a source's own read failed for what only concerns it: the others of its request may be read. */
+export const onlyItsOwn = ({ problem }: WorkflowProblem): boolean =>
+  problem === 'inaccessible' ||
+  problem === 'no-field' ||
+  problem === 'ambiguous-field' ||
+  problem === 'unsupported-field'
 
 /**
  * Whether `gh` is the program itself, which looks at its folder for nothing asked here (`gh api`
@@ -124,26 +152,12 @@ export async function ignoresFolder(gh: string): Promise<boolean> {
   }
 }
 
-/**
- * Why a shared request failed for every repository in it: no sign-in, the rate limit, or no answer
- * from the host. Null for a failure that may be one repository's doing (a server error, one GitHub
- * doesn't explain): it says nothing of the others, so each is read on its own.
- */
-export function sharedFailure(run: GhRun, host: string): WorkflowProblem | null {
-  const found = ghProblem(run, host)
-  const everyones = found.problem === 'signed-out' || found.problem === 'unavailable'
-  const serverError = !run.timedOut && /HTTP 5\d\d/i.test(`${run.stdout}\n${run.stderr}`)
-  return run.exitCode !== 0 && everyones && !serverError ? found : null
-}
-
-/** One request for the sources, all of one host, `gh` and folder; null for those to read on their own. */
+/** One request for the sources, all of one host, `gh` and folder; a lone one is read on its own. */
 async function confirmBatch(
-  batch: readonly LocatedSource[]
-): Promise<(WorkflowConfirmation | null)[]> {
-  const [first] = batch
-  if (first === undefined) return []
-  if (batch.length === 1) return [null]
-  const { gh, cwd, source } = first
+  batch: readonly [LocatedSource, ...LocatedSource[]]
+): Promise<SharedAnswer | WorkflowConfirmation> {
+  const [{ gh, cwd, source }] = batch
+  if (batch.length === 1) return resolveWorkflowField(gh, cwd, source)
   const run = await runGh(gh, cwd, [
     'api',
     'graphql',
@@ -159,16 +173,12 @@ async function confirmBatch(
     '-f',
     `query=${confirmationsQuery(batch.length)}`
   ])
-  // A repository GitHub refuses fails the request but leaves the others' answers.
-  const answer = run.timedOut
-    ? null
-    : parseConfirmations(
-        run.stdout,
-        batch.map((each) => each.source)
-      )
-  if (answer !== null) return answer
-  const problem = sharedFailure(run, source.host)
-  return batch.map(() => problem)
+  return (
+    sharedAnswer(
+      run,
+      batch.map((each) => each.source)
+    ) ?? sharedFailure(run, source.host)
+  )
 }
 
 const NO_GH: WorkflowProblem = {
@@ -180,7 +190,7 @@ const NO_GH: WorkflowProblem = {
 export type ConfirmedSource = { gh: string; field: WorkflowField; viewer: string } | WorkflowProblem
 
 /** `work`'s answer, or `failed` for an unexpected failure, whose message could quote anything. */
-async function orFailed<T>(work: Promise<T>, failed: T): Promise<T> {
+async function orFailed<T, F>(work: Promise<T>, failed: F): Promise<T | F> {
   try {
     return await work
   } catch {
@@ -190,12 +200,19 @@ async function orFailed<T>(work: Promise<T>, failed: T): Promise<T> {
   }
 }
 
+const ACCOUNT_CHANGED: WorkflowProblem = {
+  problem: 'account-changed',
+  message: 'The signed-in gh account changed while the tasks were read.'
+}
+
 const UNREAD: WorkflowProblem = { problem: 'failed', message: 'The tasks couldn’t be read.' }
 
 /**
  * Asks GitHub, read-only, for each source's signed-in account, repository and workflow field, in
  * the order given: together where they share a host and a `gh` that gives every folder the same
- * answer, and on its own for one a shared request leaves open.
+ * answer. A source a trusted shared answer leaves open is read once on its own, for the account
+ * that answer was; the first such read to fail for more than its own source ends those of its
+ * request. A shared request that fails whole is followed by none.
  */
 export async function confirmSources<Asked extends { root: string; source: TaskWorkflowSource }>(
   sources: readonly Asked[],
@@ -213,22 +230,40 @@ export async function confirmSources<Asked extends { root: string; source: TaskW
     const context = found[index]
     return context ? [{ ...context, source: answer.asked.source, answer }] : []
   })
-  const settled = await mapWithConcurrency(
+  type Located = (typeof located)[number]
+  const settle = ({ gh, answer }: Located, confirmed: WorkflowConfirmation): void => {
+    answer.confirmed = 'problem' in confirmed ? confirmed : { gh, ...confirmed }
+  }
+  const unsettled = await mapWithConcurrency(
     confirmationBatches(located),
     CONFIRMATION_READS,
     async (batch) => {
-      const confirmed = await orFailed(
-        confirmBatch(batch),
-        batch.map(() => UNREAD)
-      )
-      return batch.map((each, index) => ({ ...each, confirmed: confirmed[index] ?? null }))
+      const [first, ...rest] = batch
+      if (first === undefined) return []
+      const confirmed = await orFailed(confirmBatch([first, ...rest]), UNREAD)
+      if (!('parts' in confirmed)) {
+        for (const each of batch) settle(each, confirmed)
+        return []
+      }
+      const request = { viewer: confirmed.viewer, ended: false }
+      return batch.flatMap((each, index) => {
+        const part = confirmed.parts[index] ?? null
+        if (part !== null) settle(each, part)
+        return part === null ? [{ each, request }] : []
+      })
     }
   )
-  await mapWithConcurrency(settled.flat(), CONFIRMATION_READS, async (each) => {
+  await mapWithConcurrency(unsettled.flat(), CONFIRMATION_READS, async ({ each, request }) => {
     const { gh, cwd, source } = each
+    if (request.ended) {
+      settle(each, unconfirmed(source.host))
+      return
+    }
+    const read: WorkflowConfirmation = await orFailed(resolveWorkflowField(gh, cwd, source), UNREAD)
     const confirmed =
-      each.confirmed ?? (await orFailed(resolveWorkflowField(gh, cwd, source), UNREAD))
-    each.answer.confirmed = 'problem' in confirmed ? confirmed : { gh, ...confirmed }
+      read.viewer === undefined || read.viewer === request.viewer ? read : ACCOUNT_CHANGED
+    if ('problem' in confirmed && !onlyItsOwn(confirmed)) request.ended = true
+    settle(each, confirmed)
   })
   return answers
 }

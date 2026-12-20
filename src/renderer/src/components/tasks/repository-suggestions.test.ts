@@ -30,8 +30,19 @@ describe('matchingSuggestions', () => {
     expect(ids('APP')).toEqual(['acme/App', 'acme.ghe.com/acme/app', 'acme/web-app'])
     expect(ids('ada')).toEqual(['ada/Notes'])
     expect(ids('ghe.com')).toEqual(['acme.ghe.com/acme/app'])
-    expect(ids('github.com/acme/a')).toEqual(['acme/App', 'acme.ghe.com/acme/app'])
+    expect(ids('GitHub.com')).toEqual(['acme/web-app', 'ada/Notes', 'acme/App'])
+    // github.com isn't in its names as listed: a part of it isn't a match for them all.
+    expect(ids('hub')).toEqual([])
     expect(ids('nothing')).toEqual([])
+  })
+
+  it('takes a named host for that host’s repositories only, github.com too', () => {
+    expect(ids('GitHub.com/')).toEqual(['acme/web-app', 'ada/Notes', 'acme/App'])
+    expect(ids('GitHub.com/ACME/a')).toEqual(['acme/App'])
+    expect(ids('github.com/acme/web-app')).toEqual(['acme/web-app'])
+    expect(ids('acme.ghe.com/acme/app')).toEqual(['acme.ghe.com/acme/app'])
+    expect(ids('other.ghe.com/acme/app')).toEqual([])
+    expect(ids('github.com/app')).toEqual([])
   })
 
   it('marks a repository added only for the account it is listed for', () => {
@@ -55,15 +66,19 @@ describe('suggestionGaps', () => {
       suggestionGaps({
         status: 'listed',
         accounts: [
-          account(['acme/app', 'acme/api'], { more: true }),
+          account(['acme/app', 'acme/api'], {
+            more: true,
+            partial: true,
+            problem: 'GitHub’s list of github.com broke off.'
+          }),
           account([], { host: 'acme.ghe.com', problem: 'gh couldn’t reach acme.ghe.com.' })
         ]
       })
     ).toBe(
-      'Only the 2 most recently pushed on github.com are listed. gh couldn’t reach acme.ghe.com. Type the full name of any other.'
+      'GitHub’s list of github.com broke off. Only the most recently pushed on github.com are listed. GitHub didn’t give every repository on github.com. gh couldn’t reach acme.ghe.com. Type the full name of any other.'
     )
     expect(
       suggestionGaps({ status: 'listed', accounts: [account(['acme/app'], { partial: true })] })
-    ).toBe('GitHub didn’t list every repository on github.com. Type the full name of any other.')
+    ).toBe('GitHub didn’t give every repository on github.com. Type the full name of any other.')
   })
 })

@@ -1,6 +1,7 @@
 import { taskKey } from '../components/tasks/visible-tasks'
 import { projectRepositories } from '../../../shared/project-repositories'
 import {
+  type AnsweringAccount,
   type Task,
   type TaskBoardRequest,
   type TaskDetailsResult,
@@ -165,23 +166,73 @@ export function contextKept(
 }
 
 /**
- * Whether a read showed a listed repository's context to be another: listed under another
- * confirmation, not named any more, or refused for a lasting reason. A passing failure (timeout,
- * rate limit, network) says nothing of it.
+ * What GitHub confirmed for Add project's suggestions, check and preview: each repository's
+ * confirmation, and the account answering on each host. Held through passing failures, so another
+ * account after one is still told apart from the one before.
  */
-export function contextChanged(
-  before: readonly BoardRepository[],
-  after: readonly BoardRepository[]
-): boolean {
-  const now = new Map(after.map((repository) => [repository.id, repository]))
-  return [...confirmedOf(before)].some(([id, confirmation]) => {
-    const repository = now.get(id)
-    if (repository === undefined) return true
-    if (repository.status === 'problem' && repository.problem !== 'unavailable') return true
-    // A passing failure before any confirmation names none.
-    return repository.confirmation !== null && repository.confirmation !== confirmation
-  })
+export type ConfirmedContext = {
+  repositories: ReadonlyMap<string, string>
+  accounts: ReadonlyMap<string, string>
 }
+
+export const NO_CONTEXT: ConfirmedContext = { repositories: new Map(), accounts: new Map() }
+
+/** The host a repository's `id` names: `owner/repo` leaves out github.com. */
+const hostOf = (id: string): string => {
+  const [host, ...rest] = id.split('/')
+  return rest.length === 2 && host !== undefined ? host : 'github.com'
+}
+
+/**
+ * The context with what a board read confirmed; null when the read shows it to be another: a
+ * repository under another confirmation, not named any more or refused for a lasting reason, or one
+ * newly read as another account than its host's. A passing failure changes nothing of it.
+ */
+export function contextRead(
+  context: ConfirmedContext,
+  repositories: readonly BoardRepository[]
+): ConfirmedContext | null {
+  const now = new Map(repositories.map((repository) => [repository.id, repository]))
+  for (const [id, confirmation] of context.repositories) {
+    const repository = now.get(id)
+    if (repository === undefined) return null
+    if (repository.status === 'problem' && repository.problem !== 'unavailable') return null
+    // A passing failure before any confirmation names none.
+    if (repository.confirmation !== null && repository.confirmation !== confirmation) return null
+  }
+  const confirmed = new Map(context.repositories)
+  for (const repository of repositories) {
+    if (confirmed.has(repository.id)) continue
+    const account = context.accounts.get(hostOf(repository.id))
+    const refused =
+      repository.status === 'problem' &&
+      (repository.problem === 'signed-out' || repository.problem === 'account-changed')
+    if (account !== undefined && (refused || (repository.viewer ?? account) !== account))
+      return null
+    if (repository.confirmation !== null) confirmed.set(repository.id, repository.confirmation)
+  }
+  return { ...context, repositories: confirmed }
+}
+
+/** The context with the accounts that answered Add project; null when one isn't its host's so far. */
+export function contextAnswered(
+  context: ConfirmedContext,
+  answers: readonly AnsweringAccount[]
+): ConfirmedContext | null {
+  const accounts = new Map(context.accounts)
+  for (const { host, login } of answers) {
+    const before = accounts.get(host)
+    if (before !== undefined && before !== login) return null
+    if (login !== null) accounts.set(host, login)
+  }
+  return { ...context, accounts }
+}
+
+/** The context without a repository the user removed: its absence from the next read is expected. */
+export const contextWithout = (context: ConfirmedContext, id: string): ConfirmedContext => ({
+  ...context,
+  repositories: new Map([...context.repositories].filter(([each]) => each !== id))
+})
 
 /** A task opened on the board, bound to the confirmation its repository was listed under. */
 export type BoardSelection = { key: string; repository: string; confirmation: string }
