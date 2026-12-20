@@ -24,7 +24,7 @@ import { agentsStopped } from './acp-agent-process'
 import { newSessionRequest } from './chat-session-options'
 import type { ChatConfigId } from '../../shared/chat-agent-api'
 import {
-  hatfieldConfigOptions,
+  agentConfigOptions,
   hatfieldIsolated,
   oneTurnSessionRequest,
   requireBriefSetting,
@@ -60,8 +60,9 @@ const replayed = (cassette: string): ChatAgentCommand => ({
 })
 
 it("reads Hatfield's models and the efforts of the chosen model, which differ from its default's", async () => {
-  const options = await hatfieldConfigOptions(
+  const options = await agentConfigOptions(
     { command: replayed('commit-message-options'), cwd },
+    'hatfield',
     MODEL,
     new AbortController().signal
   )
@@ -300,8 +301,9 @@ it('reports a brief stopped by a settings change before its prompt apart from on
 
 it('holds a brief to the model and effort chosen: empty is Hatfield’s default, anything else must be offered and applied', async () => {
   // Hatfield's own options once switched to MODEL, read from its genuine recording.
-  const options = await hatfieldConfigOptions(
+  const options = await agentConfigOptions(
     { command: replayed('commit-message-options'), cwd },
+    'hatfield',
     MODEL,
     new AbortController().signal
   )
@@ -340,7 +342,12 @@ it('stops an options read that Hatfield never answers, and its agent exits', asy
   const silent = join(work, 'silent.jsonl')
   await writeFile(silent, serializeCassette(recorded.header, recorded.entries.slice(0, 1)))
   const controller = new AbortController()
-  const read = hatfieldConfigOptions({ command: replayed(silent), cwd }, MODEL, controller.signal)
+  const read = agentConfigOptions(
+    { command: replayed(silent), cwd },
+    'hatfield',
+    MODEL,
+    controller.signal
+  )
   controller.abort()
   await expect(read).rejects.toThrow('Stopped.')
   // Resolves only once the stopped agent has exited.

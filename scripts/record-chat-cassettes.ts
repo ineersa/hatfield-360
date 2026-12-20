@@ -10,7 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import type { ChatEvent } from '../src/shared/chat-agent-api'
 import { isPlainObject } from '../src/shared/plain-object'
 import { ChatAgentSession } from '../src/main/chat/chat-agent'
-import { hatfieldConfigOptions, runOneTurn } from '../src/main/chat/one-turn-agent'
+import { agentConfigOptions, runOneTurn } from '../src/main/chat/one-turn-agent'
 import {
   type ChatAgentCommand,
   chatAgentCommand,
@@ -208,6 +208,17 @@ async function commitMessage(claude: string, cwd: string, log: string): Promise<
   process.stdout.write(`  message: ${reply.text}\n`)
 }
 
+/** Claude Code's options as Settings reads them for the workspace chat, never prompted. */
+async function chatOptions(claude: string, cwd: string, log: string): Promise<void> {
+  const options = await agentConfigOptions(
+    { command: teedCommand(claude, log), cwd },
+    'claude',
+    'haiku',
+    new AbortController().signal
+  )
+  if (options.length !== 2) throw new Error('chat-options: no model or effort option')
+}
+
 const HATFIELD_PROJECT_SETTINGS = [
   'extensions:',
   '  project_extensions: [Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardExtension]',
@@ -250,7 +261,7 @@ async function hatfieldCommitMessage(cwd: string, log: string): Promise<void> {
 
 /** The Settings probe: the options of a session on the chosen model, never prompted. */
 async function hatfieldCommitOptions(cwd: string, log: string): Promise<void> {
-  const options = await hatfieldConfigOptions(
+  const options = await agentConfigOptions(
     {
       command: teed(
         hatfieldAgentCommand(HATFIELD, cwd, 'cassette', undefined, ['--tools=read']),
@@ -258,6 +269,7 @@ async function hatfieldCommitOptions(cwd: string, log: string): Promise<void> {
       ),
       cwd
     },
+    'hatfield',
     HATFIELD_COMMIT_MODEL,
     new AbortController().signal
   )
@@ -306,7 +318,7 @@ async function recordHatfield(
 
 async function record(
   name: string,
-  script: Script | 'commit-message',
+  script: Script | 'commit-message' | 'chat-options',
   claude: string
 ): Promise<void> {
   const work = await mkdtemp(join(tmpdir(), `chat-cassette-${name}-`))
@@ -315,6 +327,7 @@ async function record(
     await cp(join(fixtures, 'repo'), cwd, { recursive: true })
     const log = join(work, 'log.jsonl')
     if (script === 'commit-message') await commitMessage(claude, cwd, log)
+    else if (script === 'chat-options') await chatOptions(claude, cwd, log)
     else await chatSession(() => teedCommand(claude, log), 'claude', cwd, work, script)
     const entries = (await readFile(log, 'utf8'))
       .split('\n')
@@ -407,8 +420,9 @@ const HATFIELD_RECORDINGS: Record<
 for (const [name, run] of Object.entries(HATFIELD_RECORDINGS))
   if (only.includes('hatfield') || only.includes(`hatfield/${name}`))
     await recordHatfield(name, run, name === 'commands' ? ['available_commands_update'] : [])
-const all: [string, Script | 'commit-message'][] = [
+const all: [string, Script | 'commit-message' | 'chat-options'][] = [
   ...Object.entries(SCRIPTS),
+  ['chat-options', 'chat-options'],
   ['commit-message', 'commit-message']
 ]
 const sessions = all.filter(([name]) => only.length === 0 || only.includes(name))

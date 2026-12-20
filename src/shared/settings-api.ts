@@ -22,9 +22,9 @@ export type Settings = {
   'agents.hatfieldRestoreDelaySeconds': number
   /** The agent a new workspace chat runs on. */
   'chat.provider': ChatProvider
-  /** The workspace chat's model for a new Claude chat: the last one chosen in the panel. */
+  /** The model for a new Claude chat and Brief me: the last one chosen in the panel or Settings. */
   'chat.model': string
-  /** The workspace chat's reasoning effort for a new Claude chat: the last one chosen in the panel. */
+  /** The reasoning effort for a new Claude chat and Brief me, chosen like the model. */
   'chat.effort': string
   /** The model for a new Hatfield chat, as `provider/model`; empty for Hatfield's default. */
   'chat.hatfield.model': string
@@ -97,6 +97,12 @@ export const CHAT_PROVIDERS: readonly { value: ChatProvider; name: string }[] = 
   { value: 'claude', name: 'Claude Code' },
   { value: 'hatfield', name: 'Hatfield' }
 ]
+
+/** Each chat agent's own model and effort settings: neither is ever sent the other's ids. */
+export const CHAT_CHOICES = {
+  claude: { model: 'chat.model', effort: 'chat.effort' },
+  hatfield: { model: 'chat.hatfield.model', effort: 'chat.hatfield.effort' }
+} as const satisfies Record<ChatProvider, { model: SettingKey; effort: SettingKey }>
 
 /** An ACP agent that can write commit messages, each launched from its own profile in Settings. */
 export type CommitMessageProvider = 'claude' | 'hatfield'

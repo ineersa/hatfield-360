@@ -1,13 +1,15 @@
 import { app } from 'electron'
-import {
-  COMMIT_MESSAGE_CHANNELS,
-  type CommitMessageOutcome,
-  type HatfieldOptionsOutcome
-} from '../../shared/commit-message-api'
+import type { AgentOptionsOutcome, ChatConfigOption } from '../../shared/chat-agent-api'
+import { COMMIT_MESSAGE_CHANNELS, type CommitMessageOutcome } from '../../shared/commit-message-api'
 import { isPlainObject } from '../../shared/plain-object'
-import type { CommitMessageProvider, Settings } from '../../shared/settings-api'
+import {
+  agentEnabled,
+  CHAT_PROVIDERS,
+  type CommitMessageProvider,
+  type Settings
+} from '../../shared/settings-api'
 import { agentsStopped } from '../chat/acp-agent-process'
-import { hatfieldConfigOptions, runOneTurn } from '../chat/one-turn-agent'
+import { agentConfigOptions, runOneTurn, TurnRefused } from '../chat/one-turn-agent'
 import {
   type ChatAgentCommand,
   claudeAgentCommand,
@@ -28,8 +30,8 @@ import { handleTrusted } from './trusted-ipc'
 
 /** The generation each window is running, by its webContents id: only that window may stop it. */
 const running = new Map<number, AbortController>()
-/** Each window's read of Hatfield's options, by its webContents id. */
-const probes = new Map<number, AbortController>()
+/** Each window's reads of an agent's options, one for each of its settings sections. */
+const probes = new Map<string, { provider: CommitMessageProvider; controller: AbortController }>()
 /** Generations and reads not yet answered: a stopped one stops its agent before it answers. */
 const answering = new Set<Promise<unknown>>()
 /**
@@ -159,34 +161,58 @@ async function generate(
   }
 }
 
-/** Hatfield's choices, from a session in the folder the workspace chat starts in: a sandboxed profile may run nowhere else. */
+/**
+ * The agent's choices, from a session in the folder the workspace chat starts in: a sandboxed
+ * profile may run nowhere else. A newer read for the same section of the window replaces its last
+ * one; turning the agent off stops it.
+ */
+export function readAgentOptions(
+  sender: Electron.WebContents,
+  section: 'chat' | 'commit-message',
+  provider: CommitMessageProvider,
+  model: string
+): Promise<ChatConfigOption[]> {
+  const key = `${section}:${sender.id}`
+  const probe = { provider, controller: new AbortController() }
+  const read = async (): Promise<ChatConfigOption[]> => {
+    if (quitting) throw new TurnRefused('The app is quitting.')
+    probes.get(key)?.controller.abort()
+    probes.set(key, probe)
+    try {
+      const cwd = (await fileRoots.current())[0]?.path
+      if (cwd === undefined) {
+        const name = CHAT_PROVIDERS.find(({ value }) => value === provider)?.name ?? provider
+        throw new TurnRefused(`Add a folder to the workspace to read ${name}'s models.`)
+      }
+      const command = await LAUNCHES[provider](cwd)
+      return await agentConfigOptions({ command, cwd }, provider, model, probe.controller.signal)
+    } finally {
+      if (probes.get(key) === probe) probes.delete(key)
+    }
+  }
+  return answered(read())
+}
+
 async function hatfieldOptions(
   sender: Electron.WebContents,
   requested: unknown
-): Promise<HatfieldOptionsOutcome> {
-  if (quitting) return { ok: false, error: 'The app is quitting.' }
-  // A newer read, for another model, replaces this window's last one.
-  const controller = new AbortController()
-  probes.get(sender.id)?.abort()
-  probes.set(sender.id, controller)
+): Promise<AgentOptionsOutcome> {
   try {
     const model = checkSettingValue('git.commitMessage.hatfield.model', requested)
-    const cwd = (await fileRoots.current())[0]?.path
-    if (cwd === undefined)
-      throw new Error("Add a folder to the workspace to read Hatfield's models.")
-    const command = await LAUNCHES.hatfield(cwd)
     return {
       ok: true,
-      options: await hatfieldConfigOptions({ command, cwd }, model, controller.signal)
+      options: await readAgentOptions(sender, 'commit-message', 'hatfield', model)
     }
   } catch (error) {
     return { ok: false, error: message(error) }
-  } finally {
-    if (probes.get(sender.id) === controller) probes.delete(sender.id)
   }
 }
 
 export function registerCommitMessageIpc(): void {
+  settingsStore.onChange(({ values }) => {
+    for (const { provider, controller } of probes.values())
+      if (!agentEnabled(values, provider)) controller.abort()
+  })
   handleTrusted(COMMIT_MESSAGE_CHANNELS.generate, (event, request) =>
     answered(generate(event.sender, request))
   )
@@ -194,7 +220,7 @@ export function registerCommitMessageIpc(): void {
     running.get(event.sender.id)?.abort()
   })
   handleTrusted(COMMIT_MESSAGE_CHANNELS.hatfieldOptions, (event, model) =>
-    answered(hatfieldOptions(event.sender, model))
+    hatfieldOptions(event.sender, model)
   )
 }
 
@@ -204,7 +230,8 @@ export function registerCommitMessageIpc(): void {
  */
 export async function endCommitMessageAgents(): Promise<void> {
   quitting = true
-  for (const controller of [...running.values(), ...probes.values()]) controller.abort()
+  for (const controller of running.values()) controller.abort()
+  for (const { controller } of probes.values()) controller.abort()
   await Promise.allSettled(answering)
   await agentsStopped()
 }

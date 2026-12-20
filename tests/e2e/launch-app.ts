@@ -142,6 +142,8 @@ export async function launchApp(options: LaunchOptions = {}): Promise<LaunchedAp
     env: {
       ...process.env,
       CLAUDE_CONFIG_DIR: agentHome,
+      // Settings and the chat start the Claude adapter: without a test's cassette this one just exits.
+      HATFIELD_CHAT_AGENT_SCRIPT: join(root, 'tests/fixtures/acp/acp-replayer.mjs'),
       HISTFILE: join(historyDir, 'history'),
       fish_private_mode: '1',
       ...options.env,

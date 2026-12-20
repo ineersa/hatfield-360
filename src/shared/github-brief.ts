@@ -2,7 +2,7 @@ import { counted, queueGroups, type QueueEntry, unresolvedItem } from './github-
 import type { AttentionItem, AttentionSource } from './github-attention-api'
 import type { AgentProfile } from './agent-api'
 import type { BriefSelection } from './github-brief-api'
-import type { ChatProvider, Settings } from './settings-api'
+import { CHAT_CHOICES, type ChatProvider, type Settings } from './settings-api'
 
 /** The most items one brief covers: the most pressing first, the rest are named as left out. */
 export const BRIEF_ITEM_LIMIT = 20
@@ -81,13 +81,13 @@ export type BriefAgentSelection = {
 
 export function briefAgentOf(values: Settings): BriefAgentSelection {
   const provider = values['chat.provider']
-  const hatfield = provider === 'hatfield'
+  const keys = CHAT_CHOICES[provider]
   return {
     provider,
     enabled: values[`agents.${provider}.enabled`],
     profile: values[`agents.${provider}`],
-    model: hatfield ? values['chat.hatfield.model'] : values['chat.model'],
-    effort: hatfield ? values['chat.hatfield.effort'] : values['chat.effort']
+    model: values[keys.model],
+    effort: values[keys.effort]
   }
 }
 
@@ -98,7 +98,7 @@ const sameStrings = (a: readonly string[], b: readonly string[]): boolean =>
  * Whether two profiles start the same program the same way, their variables by content in any
  * order; compared in place, never copied into text.
  */
-function sameProfile(a: AgentProfile, b: AgentProfile): boolean {
+export function sameProfile(a: AgentProfile, b: AgentProfile): boolean {
   const names = Object.keys(a.env)
   return (
     a.executable === b.executable &&

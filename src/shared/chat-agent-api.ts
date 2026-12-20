@@ -7,6 +7,11 @@ export type ChatConfigOption = {
   options: { value: string; name: string; description: string | null }[]
 }
 
+/** The model and effort choices an agent offers, or why they couldn't be read. */
+export type AgentOptionsOutcome =
+  | { ok: true; options: ChatConfigOption[] }
+  | { ok: false; error: string }
+
 /** The only agent settings the panel shows; others the agent offers are left alone. */
 export const CHAT_CONFIG_IDS = ['mode', 'model', 'effort'] as const
 export type ChatConfigId = (typeof CHAT_CONFIG_IDS)[number]
@@ -115,6 +120,7 @@ export const CHAT_AGENT_CHANNELS = {
   generateMap: 'chat-agent:generate-map',
   mapFile: 'chat-agent:map-file',
   resolvePaths: 'chat-agent:resolve-paths',
+  options: 'chat-agent:options',
   event: 'chat-agent:event'
 } as const
 
@@ -147,5 +153,10 @@ export type ChatAgentApi = {
    * folders, in order; null for one that isn't a file inside them.
    */
   resolveChatPaths: (chatId: string, paths: string[]) => Promise<(string | null)[]>
+  /**
+   * The models and efforts the agent offers, from a short session of its launch profile that is
+   * never prompted; the efforts are those of `model` when the agent offers it.
+   */
+  chatAgentOptions: (provider: ChatProvider, model: string) => Promise<AgentOptionsOutcome>
   subscribeChatEvents: (callback: (event: ChatEvent) => void) => () => void
 }
