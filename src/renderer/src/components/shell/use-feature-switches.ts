@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useDependabotStore } from '@/state/dependabot-store'
 import { useGitHubAttentionStore } from '@/state/github-attention-store'
 import { useGitHubBriefStore } from '@/state/github-brief-store'
+import { forgetGitHubTerminalLinks } from '@/state/github-terminal-link-store'
 import { useRepositoryHealthStore } from '@/state/repository-health-store'
 import { useSettingsStore } from '@/state/settings-store'
 import { useShellLayoutStore } from '@/state/shell-layout-store'
@@ -26,6 +27,8 @@ const CLEAR: Record<(typeof SWITCHED_VIEWS)[number], () => void> = {
     useTaskHistoryStore.setState(useTaskHistoryStore.getInitialState())
   },
   github: () => {
+    // First, so a launch still starting links nothing; the terminals keep running.
+    forgetGitHubTerminalLinks()
     useGitHubBriefStore.getState().close()
     useGitHubAttentionStore.getState().close()
     useDependabotStore.getState().close()

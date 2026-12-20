@@ -344,6 +344,7 @@ const own = (repository: string, number: number, workflow: AuthoredIssue['workfl
   account: { host: 'github.com', login: 'ada' },
   item: {
     key: `github.com/${repository}#${number}`,
+    id: null,
     host: 'github.com',
     repository,
     number,
