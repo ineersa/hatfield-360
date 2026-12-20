@@ -620,7 +620,7 @@ function AuthoredDetails({
             variant="outline"
             account={account}
             repository={item.repository}
-            source={{ item: item.key }}
+            subject={{ kind: 'issue', key: item.key, id: null }}
           />
         ) : null}
         <Button

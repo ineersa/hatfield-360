@@ -462,7 +462,7 @@ function RepositoryRow({
               className="self-start"
               account={group.account}
               repository={group.repository}
-              source={{ security: group.repository }}
+              subject={{ kind: 'security', repository: group.repository }}
             />
           ) : null}
           {group.coverage === 'partial' ? (

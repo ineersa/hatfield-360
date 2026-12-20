@@ -329,7 +329,7 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
               <LaunchAgentSubmenu
                 account={account}
                 repository={item.repository}
-                source={{ item: item.key }}
+                subject={{ kind: item.kind, key: item.key, id: item.id }}
               />
             ) : null}
             <p className="type-hint max-w-64 px-2 py-1.5">{ignoreHint(item)}</p>
@@ -361,7 +361,7 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
                 dropdown
                 account={account}
                 repository={item.repository}
-                source={{ item: item.key }}
+                subject={{ kind: item.kind, key: item.key, id: item.id }}
               />
             ) : null}
             <DropdownMenuLabel className="type-hint max-w-64">{ignoreHint(item)}</DropdownMenuLabel>
@@ -511,7 +511,7 @@ function DetailActions({
           variant="outline"
           account={account}
           repository={item.repository}
-          source={{ item: item.key }}
+          subject={{ kind: item.kind, key: item.key, id: item.id }}
         />
       ) : null}
       <Button

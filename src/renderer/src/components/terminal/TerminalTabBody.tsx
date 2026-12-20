@@ -11,6 +11,7 @@ import { useKeymapStore } from '@/state/keymap-store'
 import { useTerminalStore, type TerminalTab } from '@/state/terminal-store'
 import { clearExited, startPaneShell, type PaneShell } from './pane-shell'
 import { useAgentSessionStore } from '@/state/agent-session-store'
+import { fulfilGitHubLaunch } from '@/state/github-terminal-link-store'
 import { fulfilTaskLaunch, taskLaunchPending } from '@/state/task-terminal-link-store'
 import {
   currentGpuAcceleration,
@@ -114,8 +115,18 @@ export function TerminalTabBody({
         if (key) pane.container.dataset.pendingConversation = key
       }
       // Only the tab's own first launch fulfils its task launch; restarts and splits never do.
-      const taskLaunch =
-        !saved && agent !== undefined && agent === tab.agent ? tab.taskLaunch : undefined
+      const firstAgent = !saved && agent !== undefined && agent === tab.agent ? agent : undefined
+      const taskLaunch = firstAgent === undefined ? undefined : tab.taskLaunch
+      // A GitHub Launch agent's tab: its ticket names the launch, used once.
+      const githubLaunch =
+        firstAgent !== undefined && 'github' in firstAgent.target
+          ? firstAgent.target.github
+          : undefined
+      const launched = (terminalId: string | undefined): void => {
+        if (taskLaunch !== undefined) fulfilTaskLaunch(taskLaunch, terminalId)
+        if (githubLaunch !== undefined) fulfilGitHubLaunch(githubLaunch, terminalId)
+      }
+      const linking = taskLaunch !== undefined || githubLaunch !== undefined
       bindClipboardKeys(pane.terminal)
       bindProgramCopy(pane.terminal)
       shells.set(
@@ -125,16 +136,16 @@ export function TerminalTabBody({
           leaf.cwd,
           () => panes.closePane(pane.id),
           agent,
-          taskLaunch === undefined
-            ? publishActivePane
-            : () => {
+          linking
+            ? () => {
                 publishActivePane()
-                fulfilTaskLaunch(taskLaunch, pane.container.dataset.terminalId)
-              },
+                launched(pane.container.dataset.terminalId)
+              }
+            : publishActivePane,
           Boolean(saved) || Boolean(agent && 'recent' in agent.target),
           saved?.agent?.provider === 'hatfield' ? { first: mountedActive.current } : undefined,
           () => restart(pane, agent),
-          taskLaunch === undefined ? undefined : () => fulfilTaskLaunch(taskLaunch, undefined),
+          linking ? () => launched(undefined) : undefined,
           // A task's Start agent dropped while its tab waited to start (Tasks turned off) starts nothing.
           taskLaunch === undefined ? undefined : () => taskLaunchPending(taskLaunch)
         )
