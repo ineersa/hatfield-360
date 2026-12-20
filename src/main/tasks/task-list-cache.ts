@@ -54,6 +54,10 @@ export type CachedList = {
   sequence: number
 }
 
+/** Read at `readAt`, within TASK_LIST_FRESH_MS of `now`: a clock gone back counts as expired. */
+export const fresh = (readAt: number, now: number): boolean =>
+  now - readAt >= 0 && now - readAt < TASK_LIST_FRESH_MS
+
 /**
  * Whether a board read takes a list from the cache (`fresh`, or `expired` to show while it is
  * read again) or from GitHub (`read`): only a list read under the same confirmation is reused, and
@@ -66,8 +70,7 @@ export function listUse(
   reread: Reread
 ): 'fresh' | 'expired' | 'read' {
   if (entry === undefined || entry.confirmation !== confirmation || reread === 'all') return 'read'
-  const age = now - entry.readAt
-  if (age >= 0 && age < TASK_LIST_FRESH_MS) return 'fresh'
+  if (fresh(entry.readAt, now)) return 'fresh'
   return reread === 'expired' ? 'read' : 'expired'
 }
 

@@ -136,7 +136,7 @@ describe('History through the board’s confirmed listings', () => {
     )
   let folders = [folder]
   const github = historyGitHub(
-    () => Promise.resolve({ folders, added: [], addedProblem: null }),
+    () => Promise.resolve({ folders, added: [], addedProblem: null, accounts: null }),
     home
   )
   const listing = { id: 'ineersa/hatfield-360', confirmation: token }

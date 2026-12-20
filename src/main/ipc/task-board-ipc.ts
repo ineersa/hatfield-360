@@ -12,11 +12,10 @@ import {
   addedTaskSources,
   addTaskProject,
   checkTaskProject,
-  forgetTaskAccounts,
+  forgetRemovedProjects,
   removeTaskProject,
   restoreTaskProject
 } from '../tasks/task-projects'
-import { suggestTaskRepositories } from '../tasks/task-repository-suggestions'
 import { isPlainObject } from '../../shared/plain-object'
 import { handleTrusted } from './trusted-ipc'
 import { worktreesListed } from './worktree-ipc'
@@ -31,14 +30,14 @@ async function workspaceFolders(): Promise<string[]> {
 }
 
 /** The folders whose settings name task repositories, and the projects added to Tasks. */
-export const taskSources: TaskSources = async (accounts) => ({
+export const taskSources: TaskSources = async () => ({
   folders: await workspaceFolders(),
-  ...(await addedTaskSources(accounts))
+  ...(await addedTaskSources())
 })
 
 export function registerTaskBoardIpc(): void {
   onFeatureOff('tasks', forgetTaskBoard)
-  onFeatureOff('tasks', forgetTaskAccounts)
+  onFeatureOff('tasks', forgetRemovedProjects)
   handleTrusted(TASK_BOARD_CHANNELS.read, (_event, request) =>
     whileFeatureOn('tasks', () => readBoard(request))
   )
@@ -51,9 +50,6 @@ export function registerTaskBoardIpc(): void {
         return { status: 'failed', message: 'The issue couldn’t be read.' }
       }
     })
-  )
-  handleTrusted(TASK_BOARD_CHANNELS.suggestRepositories, () =>
-    whileFeatureOn('tasks', suggestTaskRepositories)
   )
   // Local choices only: GitHub, its tracking and every project's settings stay as they are.
   handleTrusted(TASK_BOARD_CHANNELS.checkProject, (_event, request) =>

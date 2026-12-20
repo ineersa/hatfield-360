@@ -3,14 +3,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '../../shared/settings-api'
-import type { Task, TaskRepository } from '../../shared/task-board-api'
+import type { Task, TaskBoardRequest, TaskRepository } from '../../shared/task-board-api'
 import { featureRevisions, runForFeature } from '../settings/feature-context'
 import {
   parseTaskDetails,
   parseTasks,
   addedChecked,
-  addedSince,
   type AddedTaskSource,
+  forgetTaskBoard,
   readCheckedTaskBoard,
   readTaskBoard,
   readTaskDetails,
@@ -302,6 +302,58 @@ describe('readTaskBoard', () => {
   })
 })
 
+describe('readCheckedTaskBoard', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hatfield-task-reuse-')))
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  it('shows the board read last again while its sources and accounts are the same', async () => {
+    const plain = join(root, 'plain')
+    mkdirSync(plain)
+    const read = (
+      accounts: string[] | null,
+      request: TaskBoardRequest = { done: false, reread: 'none' }
+    ) =>
+      readCheckedTaskBoard(
+        () => Promise.resolve({ folders: [plain], added: [], addedProblem: null, accounts }),
+        request,
+        join(root, 'no-home')
+      )
+    const octo = ['github.com octo']
+    forgetTaskBoard()
+    const first = await read(octo)
+    expect(first.unconfigured).toEqual([{ name: 'plain', problem: null }])
+    expect(await read(octo)).toBe(first)
+    // Refresh reads it again, and so does Done when it wasn't read.
+    const refreshed = await read(octo, { done: false, reread: 'all' })
+    expect(refreshed).not.toBe(first)
+    const done = await read(octo, { done: true, reread: 'none' })
+    expect(done).not.toBe(refreshed)
+    expect(await read(octo)).toBe(done)
+    // Another account, or none gh can confirm, is never shown the board read for one.
+    const other = await read(['github.com lin'])
+    expect(other).not.toBe(done)
+    const unconfirmed = await read(null)
+    expect(unconfirmed).not.toBe(other)
+    expect(await read(null)).not.toBe(unconfirmed)
+    // Settings changed since are read.
+    const before = await read(octo)
+    mkdirSync(join(plain, '.hatfield'))
+    writeFileSync(
+      join(plain, '.hatfield', 'settings.yaml'),
+      'extensions:\n  settings:\n    task_workflow:\n      repository: nobody\n'
+    )
+    const changed = await read(octo)
+    expect(changed).not.toBe(before)
+    expect(changed.unconfigured).toEqual([
+      { name: 'plain', problem: 'task_workflow.repository is not [HOST/]OWNER/REPO.' }
+    ])
+    // Tasks turned off forgets it.
+    expect(await read(octo)).toBe(changed)
+    forgetTaskBoard()
+    expect(await read(octo)).not.toBe(changed)
+  })
+})
+
 const STAGES = { read: true, total: 0, dropped: 0, tasks: [] }
 /** A repository as read: `projects` empty when only a pin named it. */
 const row = (
@@ -450,22 +502,6 @@ const details = (
 
 const refused = (json: string) => parseTaskDetails(json, CONFIRMATION, LISTED).status
 
-describe('addedSince', () => {
-  const project = { source: SOURCE, viewer: 'octo', origin: 'added' } as const
-
-  it('finds a project of another account, repository or field than those read, not one gone', () => {
-    const { owner, repo } = SOURCE
-    const spelled = { ...SOURCE, owner: owner.toUpperCase(), repo: repo.toUpperCase() }
-    expect(addedSince([project], [{ ...project, source: spelled, origin: 'imported' }])).toBe(false)
-    expect(addedSince([project], [])).toBe(false)
-    expect(addedSince([], [project])).toBe(true)
-    expect(addedSince([project], [{ ...project, viewer: 'lin' }])).toBe(true)
-    expect(
-      addedSince([project], [{ ...project, source: { ...SOURCE, field: 'Other field' } }])
-    ).toBe(true)
-  })
-})
-
 describe('parseTaskDetails', () => {
   const review = status('IFSSO_review', 'CODE-REVIEW')
 
@@ -558,7 +594,11 @@ describe('readTaskDetails', () => {
     updatedAt: '2026-12-13T04:27:16Z'
   }
   const read = (request: unknown, folders: string[] = [folder], added: AddedTaskSource[] = []) =>
-    readTaskDetails(request, () => Promise.resolve({ folders, added, addedProblem: null }), home)
+    readTaskDetails(
+      request,
+      () => Promise.resolve({ folders, added, addedProblem: null, accounts: null }),
+      home
+    )
   const confirm = (repository: TaskRepository, kept = confirmation) =>
     rememberConfirmed(
       {
@@ -733,7 +773,7 @@ describe('readTaskDetails', () => {
     settings('ineersa/hatfield-360')
     confirm(listed)
     const board = await readCheckedTaskBoard(
-      () => Promise.resolve({ folders: [], added: [], addedProblem: null }),
+      () => Promise.resolve({ folders: [], added: [], addedProblem: null, accounts: null }),
       { done: false, reread: 'none' },
       home
     )

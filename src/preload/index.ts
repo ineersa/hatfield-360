@@ -305,7 +305,6 @@ const desktopApi: DesktopApi = {
   getShellLayout: () => ipcRenderer.invoke(SHELL_LAYOUT_CHANNELS.get),
   saveShellLayout: (layout) => ipcRenderer.invoke(SHELL_LAYOUT_CHANNELS.save, layout),
   readTaskBoard: (request) => ipcRenderer.invoke(TASK_BOARD_CHANNELS.read, request),
-  suggestTaskRepositories: () => ipcRenderer.invoke(TASK_BOARD_CHANNELS.suggestRepositories),
   checkTaskProject: (request) => ipcRenderer.invoke(TASK_BOARD_CHANNELS.checkProject, request),
   addTaskProject: (request) => ipcRenderer.invoke(TASK_BOARD_CHANNELS.addProject, request),
   removeTaskProject: (request) => ipcRenderer.invoke(TASK_BOARD_CHANNELS.removeProject, request),

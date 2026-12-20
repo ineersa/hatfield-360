@@ -2,23 +2,17 @@ import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { TaskScope } from '@/components/tasks/visible-tasks'
 import type {
-  AnsweringAccount,
   Task,
   TaskBoard,
   TaskBoardRequest,
   TaskProjectAddRequest,
   TaskProjectChange,
-  TaskProjectCheck,
-  TaskRepositorySuggestions
+  TaskProjectCheck
 } from '../../../shared/task-board-api'
 import {
   type BoardRepository,
   type DetailsState,
-  NO_CONTEXT,
-  contextAnswered,
   contextKept,
-  contextRead,
-  contextWithout,
   detailsIdentity,
   followingRead,
   keptDetails,
@@ -39,7 +33,7 @@ type TaskBoardState = {
   removed: RemovedProject | null
   /** Why the latest remove or Undo didn't happen. */
   projectError: string | null
-  /** The confirmed context the view shows: a new one for every open, close, scope and account change. */
+  /** The view's opening on its scope: a new one for every open, close and scope change. */
   opening: number
   /** The tasks shown were confirmed for the signed-in account since the view opened. */
   verified: boolean
@@ -68,8 +62,6 @@ type TaskBoardState = {
   setQuery: (query: string) => void
   setHideDone: (hideDone: boolean) => void
   setGroupByProject: (groupByProject: boolean) => void
-  /** Lists the repositories Add project suggests; the store keeps none of them. */
-  suggestRepositories: () => Promise<TaskRepositorySuggestions>
   /** Asks main what adding the typed repository would show; nothing changes. */
   checkProject: (repository: string) => Promise<TaskProjectCheck>
   /** Adds a checked repository, then shows every project with it. */
@@ -89,14 +81,10 @@ type RemovedProject = { undo: string; workspace: boolean }
 
 const PROJECT_FAILED = 'Tasks couldn’t change its projects.'
 
-const ACCOUNT_MOVED = 'gh answers as another account now, or as none: open Add project again.'
-
 let reading = 0
 /** The view's opening a project change belongs to: one answered after the view closed or moved on changes nothing. */
 let session = 0
 let asking = 0
-/** What Add project may go on showing: begun anew with each opening of the view. */
-let context = NO_CONTEXT
 
 export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
   const read = (key: string, reread: TaskBoardRequest['reread']): void => {
@@ -109,14 +97,10 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
         if (generation !== reading || get().key !== key) return
         const repositories = syncedRepositories(board.repositories, get().repositories)
         const scope = get().scope
-        const confirmed = contextRead(context, repositories)
-        context = confirmed ?? contextRead(NO_CONTEXT, repositories) ?? NO_CONTEXT
         // A search typed, or a removal made, for one account's or settings' tasks isn't carried to another's.
         const kept = contextKept(get().repositories, repositories)
         set({
           ...(kept ? {} : { query: '', removed: null }),
-          // Add project's suggestions and check go with the account they were read for.
-          ...(confirmed === null ? { opening: get().opening + 1 } : {}),
           repositories,
           unconfigured: board.unconfigured,
           projectsProblem: board.projectsProblem,
@@ -144,9 +128,8 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
     // Reads and project changes still under way belong to the old scope.
     reading++
     session++
-    context = NO_CONTEXT
+    set({ opening: session })
     set({
-      opening: get().opening + 1,
       key,
       repositories: [],
       unconfigured: [],
@@ -165,27 +148,6 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
   const reread = (): void => {
     const { key } = get()
     if (key !== null) read(key, 'none')
-  }
-  /**
-   * Holds the accounts that answered Add project, opened as `opening`, to those before: another
-   * closes it, with the names listed, typed and checked, and puts the board, which may be the
-   * account's before, behind a new confirmation.
-   */
-  const answered = (opening: number, accounts: readonly AnsweringAccount[]): void => {
-    if (get().opening !== opening) return
-    const confirmed = contextAnswered(context, accounts)
-    context = confirmed ?? NO_CONTEXT
-    if (confirmed !== null) return
-    set({
-      opening: opening + 1,
-      verified: false,
-      repositories: [],
-      details: {},
-      query: '',
-      removed: null,
-      projectError: ACCOUNT_MOVED
-    })
-    reread()
   }
   return {
     key: null,
@@ -206,24 +168,17 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
     open: (key) => {
       follow(key)
       session++
-      context = NO_CONTEXT
-      set({
-        verified: false,
-        removed: null,
-        projectError: null,
-        opening: get().opening + 1
-      })
+      set({ verified: false, removed: null, projectError: null, opening: session })
       read(key, 'none')
     },
     follow,
     close: () => {
       reading++
       session++
-      context = NO_CONTEXT
+      set({ opening: session })
       // Details, the search and an Undo wait for, or go before, the next confirmation as the tasks do;
       // the view's choices stay.
       set({
-        opening: get().opening + 1,
         verified: false,
         loading: false,
         details: {},
@@ -279,41 +234,15 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
         read(key, 'none')
     },
     setGroupByProject: (groupByProject) => set({ groupByProject }),
-    suggestRepositories: async () => {
-      const { opening } = get()
-      const result = await window.desktop.suggestTaskRepositories().catch(
-        () =>
-          ({
-            status: 'problem',
-            message: 'Tasks couldn’t list your repositories.'
-          }) as const
-      )
-      if (result.status === 'listed')
-        // One that listed nothing for a problem confirmed no account.
-        answered(
-          opening,
-          result.accounts.filter((each) => each.problem === null || each.repositories.length > 0)
-        )
-      return result
-    },
-    checkProject: async (repository) => {
-      const { opening } = get()
-      const result = await window.desktop
+    checkProject: (repository) =>
+      window.desktop
         .checkTaskProject({ repository })
-        .catch((): TaskProjectCheck => ({ status: 'problem', message: PROJECT_FAILED }))
-      if (result.status === 'ready')
-        answered(opening, [{ host: result.preview.host, login: result.preview.account }])
-      else if (result.account !== undefined) answered(opening, [result.account])
-      return result
-    },
+        .catch(() => ({ status: 'problem', message: PROJECT_FAILED }) as const),
     addProject: async (request) => {
       const opened = session
-      const { opening } = get()
       const result = await window.desktop
         .addTaskProject(request)
-        .catch((): TaskProjectChange => ({ status: 'problem', message: PROJECT_FAILED }))
-      if (result.status === 'problem' && result.account !== undefined)
-        answered(opening, [result.account])
+        .catch(() => ({ status: 'problem', message: PROJECT_FAILED }) as const)
       // Shown under All projects, where an added project always is.
       if (result.status === 'done' && opened === session) {
         set({ scope: { kind: 'all' }, removed: null, projectError: null })
@@ -331,7 +260,6 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
       const { scope } = get()
       // A read begun before the removal would bring it back: its answer is dropped.
       reading++
-      context = contextWithout(context, id)
       set({
         loading: false,
         repositories: workspace
