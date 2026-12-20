@@ -227,7 +227,7 @@ function TerminalItems({
         <Item
           key={terminal.terminalId}
           // Two lines: a right-click menu's rows are one line high otherwise.
-          className={dropdown ? undefined : 'h-auto py-1'}
+          className={dropdown ? undefined : 'h-auto! py-1'}
           aria-label={`${verb}: ${stateText(terminal)}, ${terminal.place}`}
           onSelect={() => choose(terminal)}
         >
