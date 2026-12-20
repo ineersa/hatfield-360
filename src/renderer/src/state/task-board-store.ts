@@ -13,6 +13,7 @@ import type {
 import {
   type BoardRepository,
   type DetailsState,
+  contextChanged,
   contextKept,
   detailsIdentity,
   followingRead,
@@ -103,8 +104,11 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
         // A search typed, or a removal made, for one account's or settings' tasks isn't carried to another's.
         const kept = contextKept(get().repositories, repositories)
         set({
-          // Add project's suggestions and check go too, with the account they were read for.
-          ...(kept ? {} : { query: '', removed: null, opening: get().opening + 1 }),
+          ...(kept ? {} : { query: '', removed: null }),
+          // Add project's suggestions and check go with the account they were read for.
+          ...(contextChanged(get().repositories, repositories)
+            ? { opening: get().opening + 1 }
+            : {}),
           repositories,
           unconfigured: board.unconfigured,
           projectsProblem: board.projectsProblem,

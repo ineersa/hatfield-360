@@ -63,6 +63,9 @@ async function accountsNow(): Promise<readonly GitHubAccount[]> {
   featureBoundary()
   const signedIn = Array.isArray(listed) ? listed.filter((each) => safeLogin(each.login)) : []
   remembered = Array.isArray(listed) && gh !== null ? signedIn : null
+  // An Undo never outlives its account being the signed-in one.
+  const held = undoable
+  if (held !== null && !signedIn.some((each) => sameAccount(each, held.account))) undoable = null
   return signedIn
 }
 
@@ -76,9 +79,6 @@ export async function addedTaskSources(
   try {
     await store.migrated()
     const signedIn = (accounts === 'remembered' ? remembered : null) ?? (await accountsNow())
-    // An Undo never outlives its account being the signed-in one.
-    const held = undoable
-    if (held !== null && !signedIn.some((each) => sameAccount(each, held.account))) undoable = null
     const lists = await Promise.all(
       signedIn.map(async (account) =>
         (await store.projects(account)).map((project): AddedTaskSource => ({

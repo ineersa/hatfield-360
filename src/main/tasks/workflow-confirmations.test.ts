@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import type { TaskWorkflowSource } from './task-workflow'
-import { confirmationBatches, ignoresFolder, parseConfirmations } from './workflow-confirmations'
+import {
+  confirmationBatches,
+  ignoresFolder,
+  parseConfirmations,
+  sharedFailure
+} from './workflow-confirmations'
 
 const source = (repo: string, host = 'github.com'): TaskWorkflowSource => ({
   host,
@@ -126,6 +131,32 @@ describe('parseConfirmations', () => {
       )
     ).toBeNull()
     expect(parseConfirmations(answer(repositories, [{ type: 'RATE_LIMITED' }]), sources)).toBeNull()
+  })
+})
+
+const failed = (stderr: string, rest = {}) =>
+  sharedFailure({ exitCode: 1, stdout: '', stderr, timedOut: false, ...rest }, 'github.com')
+
+describe('sharedFailure', () => {
+  it('fails every repository only for what is no one’s: sign-in, rate limit, no answer', () => {
+    expect(failed('', { exitCode: 4 })).toMatchObject({ problem: 'signed-out' })
+    expect(failed('API rate limit exceeded')).toMatchObject({ problem: 'unavailable' })
+    expect(failed('could not resolve host: api.github.com')).toMatchObject({
+      problem: 'unavailable'
+    })
+    expect(failed('', { exitCode: null, timedOut: true })).toMatchObject({ problem: 'unavailable' })
+  })
+
+  it('never lays one repository’s failure or refusal on the others', () => {
+    expect(failed('gh: HTTP 502')).toBeNull()
+    expect(failed('gh: Something went wrong while executing your query.')).toBeNull()
+    const mixed = answer({ r0: answered('acme/app'), r1: null }, [
+      { type: 'NOT_FOUND', path: ['r1'] },
+      { message: 'Something went wrong' }
+    ])
+    expect(parseConfirmations(mixed, [source('app'), source('gone')])).toBeNull()
+    expect(failed('', { stdout: mixed })).toBeNull()
+    expect(failed('', { exitCode: 0, stdout: 'not an answer' })).toBeNull()
   })
 })
 

@@ -2,7 +2,7 @@ import { open, realpath } from 'node:fs/promises'
 import { basename, sep } from 'node:path'
 import { mapWithConcurrency } from '../../shared/limited-concurrency'
 import { isPlainObject } from '../../shared/plain-object'
-import { findGh, runGh } from '../git/review'
+import { findGh, type GhRun, runGh } from '../git/review'
 import { featureBoundary } from '../settings/feature-context'
 import {
   fieldPageOf,
@@ -25,11 +25,6 @@ const CONFIRMATION_BATCH = 10
 
 /** How many `gh` run at once. */
 const CONFIRMATION_READS = 4
-
-const UNKNOWN_ANSWER: WorkflowProblem = {
-  problem: 'failed',
-  message: 'GitHub answered in a form this app does not know.'
-}
 
 const confirmationsQuery = (repositories: number): string => {
   const indexes = Array.from({ length: repositories }, (_unused, index) => index)
@@ -129,6 +124,18 @@ export async function ignoresFolder(gh: string): Promise<boolean> {
   }
 }
 
+/**
+ * Why a shared request failed for every repository in it: no sign-in, the rate limit, or no answer
+ * from the host. Null for a failure that may be one repository's doing (a server error, one GitHub
+ * doesn't explain): it says nothing of the others, so each is read on its own.
+ */
+export function sharedFailure(run: GhRun, host: string): WorkflowProblem | null {
+  const found = ghProblem(run, host)
+  const everyones = found.problem === 'signed-out' || found.problem === 'unavailable'
+  const serverError = !run.timedOut && /HTTP 5\d\d/i.test(`${run.stdout}\n${run.stderr}`)
+  return run.exitCode !== 0 && everyones && !serverError ? found : null
+}
+
 /** One request for the sources, all of one host, `gh` and folder; null for those to read on their own. */
 async function confirmBatch(
   batch: readonly LocatedSource[]
@@ -160,8 +167,7 @@ async function confirmBatch(
         batch.map((each) => each.source)
       )
   if (answer !== null) return answer
-  // The request failed as a whole: so it did for each, and none is asked again on its own.
-  const problem = run.exitCode === 0 ? UNKNOWN_ANSWER : ghProblem(run, source.host)
+  const problem = sharedFailure(run, source.host)
   return batch.map(() => problem)
 }
 

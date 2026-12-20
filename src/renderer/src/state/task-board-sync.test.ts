@@ -7,6 +7,7 @@ import {
   type DetailsState,
   detailsIdentity,
   followingRead,
+  contextChanged,
   contextKept,
   keptDetails,
   selectionHolds,
@@ -224,6 +225,20 @@ describe('board context', () => {
       board()
     ])
       expect(contextKept(board(listed('ada'), other), after)).toBe(false)
+  })
+
+  it('is another once a read shows so, never for a passing failure that confirmed nothing', () => {
+    const before = board(listed('ada'), other)
+    expect(contextChanged(before, before)).toBe(false)
+    expect(contextChanged(before, board(failed('unavailable', null), other))).toBe(false)
+    for (const after of [
+      board(listed('lin'), other),
+      board(failed('unavailable', 'lin'), other),
+      board(failed('account-changed', null), other),
+      board(failed('signed-out', null), other),
+      board(other)
+    ])
+      expect(contextChanged(before, after)).toBe(true)
   })
 
   it('keeps a selection only while its repository is listed under the confirmation it was opened under', () => {

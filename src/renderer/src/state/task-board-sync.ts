@@ -164,6 +164,25 @@ export function contextKept(
   return [...confirmedOf(before)].every(([id, confirmation]) => now.get(id) === confirmation)
 }
 
+/**
+ * Whether a read showed a listed repository's context to be another: listed under another
+ * confirmation, not named any more, or refused for a lasting reason. A passing failure (timeout,
+ * rate limit, network) says nothing of it.
+ */
+export function contextChanged(
+  before: readonly BoardRepository[],
+  after: readonly BoardRepository[]
+): boolean {
+  const now = new Map(after.map((repository) => [repository.id, repository]))
+  return [...confirmedOf(before)].some(([id, confirmation]) => {
+    const repository = now.get(id)
+    if (repository === undefined) return true
+    if (repository.status === 'problem' && repository.problem !== 'unavailable') return true
+    // A passing failure before any confirmation names none.
+    return repository.confirmation !== null && repository.confirmation !== confirmation
+  })
+}
+
 /** A task opened on the board, bound to the confirmation its repository was listed under. */
 export type BoardSelection = { key: string; repository: string; confirmation: string }
 
