@@ -352,6 +352,19 @@ describe('readCheckedTaskBoard', () => {
     forgetTaskBoard()
     expect(await read(octo)).not.toBe(changed)
   })
+
+  it('keeps no board whose sources changed while it was read', async () => {
+    const folders = [join(root, 'plain')]
+    const asked: (string[] | null)[] = [['github.com octo'], ['github.com lin']]
+    const sources = () =>
+      Promise.resolve({ folders, added: [], addedProblem: null, accounts: asked.shift() ?? null })
+    const request: TaskBoardRequest = { done: false, reread: 'none' }
+    forgetTaskBoard()
+    const during = await readCheckedTaskBoard(sources, request, join(root, 'no-home'))
+    // Read for octo, it is never shown to lin, who signed in meanwhile.
+    asked.push(['github.com lin'], ['github.com lin'])
+    expect(await readCheckedTaskBoard(sources, request, join(root, 'no-home'))).not.toBe(during)
+  })
 })
 
 const STAGES = { read: true, total: 0, dropped: 0, tasks: [] }

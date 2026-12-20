@@ -61,7 +61,7 @@ export function AddTaskProjectDialog({
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogContent
-        className="sm:max-w-lg"
+        className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-lg"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           if (!closing.current) return

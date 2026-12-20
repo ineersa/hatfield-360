@@ -842,7 +842,7 @@ export async function readCheckedTaskBoard(
     ...(await stillNamed(board, confirmations, now, home)),
     projectsProblem: now.addedProblem
   }
-  const from = await readFrom(now, home)
+  const [from, readOf] = await Promise.all([readFrom(now, home), readFrom(first, home)])
   // Turned off meanwhile, Tasks keeps nothing of it.
   featureBoundary()
   const { repositories } = checked
@@ -850,11 +850,18 @@ export async function readCheckedTaskBoard(
     boardRemembered = begun
     cache.keepRepositories(repositories.map((repository) => repository.id))
     rememberConfirmed(checked, confirmations)
-    // Lists shown expired are read again at once: that board isn't one to reuse.
+    const listed = repositories.flatMap((each) => (each.status === 'listed' ? [each] : []))
+    // Only a board read from the sources as they still are is reused, and lists shown expired are
+    // read again at once; its age is that of its oldest list.
     latest =
-      from === null || repositories.some((each) => each.status === 'listed' && each.expired)
+      from === null || from !== readOf || listed.some((each) => each.expired)
         ? null
-        : { board: checked, from, done: request.done, at: Date.now() }
+        : {
+            board: checked,
+            from,
+            done: request.done,
+            at: Math.min(Date.now(), ...listed.map((each) => Date.parse(each.listedAt)))
+          }
   }
   return checked
 }
