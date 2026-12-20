@@ -325,13 +325,12 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
                 </ContextMenuItem>
               </Fragment>
             ))}
-            {launchable(item) ? (
-              <LaunchAgentSubmenu
-                account={account}
-                repository={item.repository}
-                subject={{ kind: item.kind, key: item.key, id: item.id }}
-              />
-            ) : null}
+            <LaunchAgentSubmenu
+              launchable={launchable(item)}
+              account={account}
+              repository={item.repository}
+              subject={{ kind: item.kind, key: item.key, id: item.id }}
+            />
             <p className="type-hint max-w-64 px-2 py-1.5">{ignoreHint(item)}</p>
           </ContextMenuContent>
         </ContextMenu>
@@ -356,14 +355,13 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
                 </DropdownMenuItem>
               </Fragment>
             ))}
-            {launchable(item) ? (
-              <LaunchAgentSubmenu
-                dropdown
-                account={account}
-                repository={item.repository}
-                subject={{ kind: item.kind, key: item.key, id: item.id }}
-              />
-            ) : null}
+            <LaunchAgentSubmenu
+              launchable={launchable(item)}
+              dropdown
+              account={account}
+              repository={item.repository}
+              subject={{ kind: item.kind, key: item.key, id: item.id }}
+            />
             <DropdownMenuLabel className="type-hint max-w-64">{ignoreHint(item)}</DropdownMenuLabel>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -505,15 +503,14 @@ function DetailActions({
   const pending = useGitHubAttentionStore((state) => state.pending)
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {launchable(item) ? (
-        <LaunchAgentButton
-          size="sm"
-          variant="outline"
-          account={account}
-          repository={item.repository}
-          subject={{ kind: item.kind, key: item.key, id: item.id }}
-        />
-      ) : null}
+      <LaunchAgentButton
+        launchable={launchable(item)}
+        size="sm"
+        variant="outline"
+        account={account}
+        repository={item.repository}
+        subject={{ kind: item.kind, key: item.key, id: item.id }}
+      />
       <Button
         size="sm"
         onClick={() =>

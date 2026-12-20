@@ -455,16 +455,15 @@ function RepositoryRow({
       </button>
       {expanded ? (
         <div className="mb-2 ml-6 flex flex-col">
-          {group.total !== null && group.total > 0 ? (
-            <LaunchAgentButton
-              size="xs"
-              variant="ghost"
-              className="self-start"
-              account={group.account}
-              repository={group.repository}
-              subject={{ kind: 'security', repository: group.repository }}
-            />
-          ) : null}
+          <LaunchAgentButton
+            launchable={group.total !== null && group.total > 0}
+            size="xs"
+            variant="ghost"
+            className="self-start"
+            account={group.account}
+            repository={group.repository}
+            subject={{ kind: 'security', repository: group.repository }}
+          />
           {group.coverage === 'partial' ? (
             <p className="type-hint px-3 py-1 text-warning">
               Not every open alert of this repository could be read: more may be on GitHub.

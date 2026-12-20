@@ -614,15 +614,14 @@ function AuthoredDetails({
         <p className="type-hint">Earlier comments are on GitHub.</p>
       ) : null}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {item.state === 'open' ? (
-          <LaunchAgentButton
-            size="sm"
-            variant="outline"
-            account={account}
-            repository={item.repository}
-            subject={{ kind: 'issue', key: item.key, id: null }}
-          />
-        ) : null}
+        <LaunchAgentButton
+          launchable={item.state === 'open'}
+          size="sm"
+          variant="outline"
+          account={account}
+          repository={item.repository}
+          subject={{ kind: 'issue', key: item.key, id: null }}
+        />
         <Button
           size="sm"
           onClick={() =>

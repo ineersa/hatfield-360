@@ -50,6 +50,11 @@ import type { GitHubAccount } from '../../../../shared/github-attention-api'
 import type { GitHubCheckout, GitHubLaunchSource } from '../../../../shared/github-launch-api'
 
 type LaunchProps = {
+  /**
+   * Whether Launch agent and Link terminal are offered for it now. A terminal linked before stays
+   * reachable either way: the alerts it fixed are gone, or the issue closed, while it runs.
+   */
+  launchable?: boolean
   account: GitHubAccount
   /** `owner/repo` on the account's host: a checkout of it is where the agent can start. */
   repository: string
@@ -369,20 +374,74 @@ function OpenLinkedButton({
   )
 }
 
+/** Unlink terminal as a button, where Launch agent's menu isn't offered: one, or a choice among several. */
+function UnlinkButton({
+  target,
+  size
+}: {
+  target: GitHubTarget
+  size: React.ComponentProps<typeof Button>['size']
+}): React.JSX.Element | null {
+  const linked = useLinkedTerminals(target)
+  const [only] = linked
+  if (only === undefined) return null
+  if (linked.length === 1)
+    return (
+      <Button
+        size={size}
+        variant="ghost"
+        aria-label={`Unlink terminal: ${stateText(only)}, ${only.place}`}
+        title="Unlink terminal"
+        onClick={() => unlinkGitHubTerminal(target, only.terminalId)}
+      >
+        <Unlink aria-hidden />
+      </Button>
+    )
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size={size} variant="ghost" aria-label="Unlink terminal" title="Unlink terminal">
+          <Unlink aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-w-80">
+        <TerminalItems
+          terminals={linked}
+          verb="Unlink terminal"
+          dropdown
+          choose={(terminal) => unlinkGitHubTerminal(target, terminal.terminalId)}
+        />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 /**
  * Launch agent… as a button, with its choices, Link terminal… and Unlink terminal in a menu, and
- * Open linked terminal beside it while a live terminal is linked.
+ * Open linked terminal beside it while a live terminal is linked. Not launchable, only the linked
+ * terminal's Open and Unlink show, if any.
  */
 export function LaunchAgentButton({
   size,
   variant,
   className,
+  launchable = true,
   ...props
 }: LaunchProps &
-  Pick<React.ComponentProps<typeof Button>, 'size' | 'variant' | 'className'>): React.JSX.Element {
+  Pick<
+    React.ComponentProps<typeof Button>,
+    'size' | 'variant' | 'className'
+  >): React.JSX.Element | null {
   const { read, items } = useLaunchChoices(props, true)
   const target = { account: props.account, subject: props.subject }
   const linked = useLinked(target)
+  if (!launchable)
+    return linked ? (
+      <div className={cn('flex flex-wrap items-center gap-1', className)}>
+        <OpenLinkedButton target={target} size={size} />
+        <UnlinkButton target={target} size={size} />
+      </div>
+    ) : null
   return (
     <div className={cn('flex flex-wrap items-center gap-1', className)}>
       {linked ? <OpenLinkedButton target={target} size={size} /> : null}
@@ -407,12 +466,15 @@ export function LaunchAgentButton({
 /** Launch agent…, Link terminal… and the linked terminal's actions in a row's ⋯ (`dropdown`) or right-click menu. */
 export function LaunchAgentSubmenu({
   dropdown = false,
+  launchable = true,
   ...props
-}: LaunchProps & { dropdown?: boolean }): React.JSX.Element {
+}: LaunchProps & { dropdown?: boolean }): React.JSX.Element | null {
   const { read, items } = useLaunchChoices(props, dropdown)
   const target = { account: props.account, subject: props.subject }
   const linked = useLinked(target)
   const { Sub, SubTrigger, SubContent } = partsOf(dropdown)
+  if (!launchable)
+    return linked ? <LinkedTerminalItems target={target} dropdown={dropdown} open /> : null
   return (
     <>
       <Sub onOpenChange={read}>
