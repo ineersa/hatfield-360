@@ -1,93 +1,216 @@
+import type { WebContents } from 'electron'
+import { isAgentProvider, type AgentProvider, type SandboxKey } from '../../shared/agent-api'
 import {
   type GitHubCheckout,
   GITHUB_LAUNCH_CHANNELS,
-  type GitHubLaunchTarget
+  type GitHubLaunchSource
 } from '../../shared/github-launch-api'
 import { isPlainObject } from '../../shared/plain-object'
+import type { GitHubAccount } from '../../shared/github-attention-api'
+import type { WorkspaceView } from '../../shared/workspace-api'
+import { isRepositoryRoot } from '../git/git-repository'
 import { projectCheckouts } from '../git/project-checkouts'
-import { remoteOnGitHub } from '../git/review'
+import { remotesOnGitHub } from '../git/review'
 import { launchPrompt, type LaunchSubject } from '../github/agent-launch-prompt'
 import {
-  forgetOfferedItem,
-  launchableItem,
-  offerItem,
-  requestAccount
-} from '../github/attention-store'
+  keepLaunchesOf,
+  launchCurrent,
+  type PreparedLaunch,
+  prepareLaunch,
+  takeLaunch
+} from '../github/agent-launch-tickets'
+import { listedForLaunch, requestAccount } from '../github/attention-store'
 import { repositoryWithAlerts } from '../github/dependabot-store'
-import { safeRepository } from '../github/github-text'
+import { credentialFreeText, safeRepository } from '../github/github-text'
+import { confirmedGh, knownHost } from '../github/pull-request-attention'
 import { featureBoundary } from '../settings/feature-context'
 import { onFeatureOff, whileFeatureOn } from '../settings/feature-switch'
+import { LaunchRefused } from '../terminal/launch-refused'
+import { workspaceStore } from '../workspace/workspace-store'
 import { handleTrusted } from './trusted-ipc'
 import { workspaceCheckouts } from './workspace-checkouts'
 
-/** The open workspace's checkouts with a remote naming the repository. */
-const checkoutsOf = (
+const INVALID = 'Invalid GitHub launch request.'
+const NOT_LISTED =
+  'It is no longer listed for the signed-in GitHub account. Refresh the GitHub view and launch again.'
+
+/** The workspace as it last changed, for a check that can't wait; null until it does. */
+let workspace: WorkspaceView | null = null
+
+const credentialFree = (text: string): boolean => credentialFreeText(text) === text
+
+/**
+ * The remote that makes `cwd` a checkout of the repository, `origin` first; null when it isn't one.
+ * Only a working tree's own top counts: a folder inside one would answer with its parent's remotes.
+ */
+async function checkoutRemote(
+  cwd: string,
   host: string,
   repository: string
-): Promise<{ generation: number; checkouts: GitHubCheckout[] }> =>
-  workspaceCheckouts(async (projects) =>
-    (await projectCheckouts(projects, (cwd) => remoteOnGitHub(cwd, host, repository))).map(
-      ({ checkout, matched }) => ({ ...checkout, remote: matched })
-    )
-  )
+): Promise<string | null> {
+  // A path or remote name shaped like a credential is never shown, and never shown as another.
+  if (!credentialFree(cwd)) return null
+  const remotes = (await remotesOnGitHub(cwd, host, repository)).filter(credentialFree)
+  const remote = remotes.find((name) => name === 'origin') ?? remotes[0]
+  return remote !== undefined && (await isRepositoryRoot(cwd)) ? remote : null
+}
 
-/** What the launch is for, as main has it for the account gh confirms now; null when it hasn't. */
-async function confirmedSubject(target: Record<string, unknown>): Promise<LaunchSubject | null> {
-  const account = requestAccount(target)
-  const source = target['source']
-  if (account === null || !isPlainObject(source)) throw new Error('Invalid GitHub launch request.')
+/** The open workspace's checkouts of the repository, or only the one at `only`. */
+const checkoutsOf = (
+  host: string,
+  repository: string,
+  only?: string
+): Promise<{ generation: number; checkouts: GitHubCheckout[] }> =>
+  workspaceCheckouts(async (projects) => {
+    const found = await projectCheckouts(
+      projects.filter(({ folder }) => credentialFree(folder)),
+      async (cwd) =>
+        only === undefined || cwd === only ? checkoutRemote(cwd, host, repository) : null
+    )
+    return found.map(({ checkout, matched }) => ({
+      ...checkout,
+      branch: checkout.branch !== null && credentialFree(checkout.branch) ? checkout.branch : null,
+      remote: matched
+    }))
+  })
+
+/** What the launch is for, as main has it listed now, and whether only as an own issue. */
+function subjectNow(
+  account: GitHubAccount,
+  source: GitHubLaunchSource
+): { subject: LaunchSubject; own: boolean } | null {
   const { host } = account
-  if (typeof source['item'] === 'string') {
-    const item = await launchableItem(account, source['item'])
-    return item && { kind: item.kind, host, repository: item.repository, number: item.number }
+  if ('item' in source) {
+    const listed = listedForLaunch(account, source.item)
+    if (listed === null) return null
+    const { kind, repository, number, own } = listed
+    return { subject: { kind, host, repository, number }, own }
   }
-  if (!safeRepository(source['security'])) throw new Error('Invalid GitHub launch request.')
-  const repository = await repositoryWithAlerts(account, source['security'])
-  return repository === null ? null : { kind: 'security', host, repository }
+  const repository = repositoryWithAlerts(account, source.security)
+  return repository === null
+    ? null
+    : { subject: { kind: 'security', host, repository }, own: false }
+}
+
+/** Throws unless the launch may still start as it was chosen; asks nothing, so nothing can change meanwhile. */
+function assertWanted(launch: PreparedLaunch): void {
+  const now = launch.own ? launch : subjectNow(launch.account, launch.source)
+  if (
+    !launchCurrent(launch) ||
+    now === null ||
+    launchPrompt(now.subject) !== launchPrompt(launch.subject)
+  )
+    throw new LaunchRefused(NOT_LISTED)
+  if (
+    workspace !== null &&
+    (workspace.terminalGeneration !== launch.generation ||
+      !workspace.folders.some((folder) => !folder.missing && folder.path === launch.project))
+  )
+    throw new LaunchRefused('The workspace has changed.')
+}
+
+/** The launch the window prepared, taken so it can't start twice. */
+export function takeGitHubLaunch(
+  owner: WebContents,
+  id: string,
+  provider: AgentProvider
+): PreparedLaunch {
+  const launch = takeLaunch(owner, id, provider)
+  if (launch === null)
+    throw new Error(
+      'This launch was already used or is no longer valid. Launch the agent again from the GitHub view.'
+    )
+  return launch
 }
 
 /**
- * Where an agent launched for something the GitHub view shows starts, and its first prompt: both
- * checked and built here, from what main read. Call it while GitHub is on.
+ * Checks the launch as it stands now, around `ready`, which reads what else its terminal needs.
+ * Hands back its prompt, and the check to repeat just before its program starts.
  */
-export async function githubLaunch(
-  target: Record<string, unknown>
-): Promise<Pick<GitHubLaunchTarget, 'project' | 'cwd' | 'generation'> & { prompt: string }> {
-  const subject = await confirmedSubject(target)
-  featureBoundary()
-  if (subject === null)
-    throw new Error(
-      'It is no longer listed for the signed-in GitHub account. Refresh the GitHub view and launch again.'
-    )
-  const { generation, checkouts } = await checkoutsOf(subject.host, subject.repository)
-  if (target['generation'] !== generation) throw new Error('The workspace has changed.')
-  const checkout = checkouts.find(
-    (each) => each.project === target['project'] && each.cwd === target['cwd']
-  )
-  if (checkout === undefined)
-    throw new Error('The folder is no longer a checkout of this repository in the workspace.')
-  return {
-    project: checkout.project,
-    cwd: checkout.cwd,
-    generation,
-    prompt: launchPrompt(subject)
+export function checkedGitHubLaunch<T>(
+  launch: PreparedLaunch,
+  ready: () => Promise<T>
+): Promise<{ ready: T; prompt: string; assertWanted: () => void }> {
+  return whileFeatureOn('github', async () => {
+    assertWanted(launch)
+    const { host, repository } = launch.subject
+    const { generation, checkouts } = await checkoutsOf(host, repository, launch.cwd)
+    if (generation !== launch.generation) throw new Error('The workspace has changed.')
+    if (!checkouts.some((each) => each.project === launch.project && each.cwd === launch.cwd))
+      throw new Error('The folder is no longer a checkout of this repository in the workspace.')
+    const needed = await ready()
+    featureBoundary()
+    // Last, as it takes longest: whoever is signed in now is who the launch is for.
+    if ((await confirmedGh(launch.account)) === null) throw new Error(NOT_LISTED)
+    if ((await workspaceStore.view()).terminalGeneration !== generation)
+      throw new Error('The workspace has changed.')
+    assertWanted(launch)
+    return {
+      ready: needed,
+      prompt: launchPrompt(launch.subject),
+      assertWanted: () => assertWanted(launch)
+    }
+  })
+}
+
+function requestedSource(value: unknown): GitHubLaunchSource {
+  if (isPlainObject(value)) {
+    const { item, security } = value
+    if (typeof item === 'string' && security === undefined) return { item }
+    if (safeRepository(security) && item === undefined) return { security }
   }
+  throw new Error(INVALID)
+}
+
+function requestedSandbox(value: unknown): SandboxKey | undefined {
+  if (value === undefined) return undefined
+  if (!isPlainObject(value) || typeof value.root !== 'string' || typeof value.name !== 'string')
+    throw new Error(INVALID)
+  return { root: value.root, name: value.name }
+}
+
+function prepare(owner: WebContents, request: unknown): string | null {
+  const account = requestAccount(request)
+  if (account === null || !isPlainObject(request)) throw new Error(INVALID)
+  const { provider, generation, project, cwd } = request
+  if (
+    !isAgentProvider(provider) ||
+    typeof generation !== 'number' ||
+    typeof project !== 'string' ||
+    typeof cwd !== 'string'
+  )
+    throw new Error(INVALID)
+  const source = requestedSource(request.source)
+  const sandbox = requestedSandbox(request.sandbox)
+  const listed = subjectNow(account, source)
+  return (
+    listed &&
+    prepareLaunch(owner, {
+      account,
+      source,
+      ...listed,
+      provider,
+      sandbox,
+      generation,
+      project,
+      cwd
+    })
+  )
 }
 
 export function registerGitHubLaunchIpc(): void {
-  onFeatureOff('github', forgetOfferedItem)
-  handleTrusted(GITHUB_LAUNCH_CHANNELS.checkouts, (_event, offer) =>
-    whileFeatureOn('github', () => {
-      const account = requestAccount(offer)
-      if (
-        !isPlainObject(offer) ||
-        account === null ||
-        !safeRepository(offer.repository) ||
-        !isPlainObject(offer.source)
-      )
-        throw new Error('Invalid GitHub launch request.')
-      if (typeof offer.source['item'] === 'string') offerItem(account, offer.source['item'])
-      return checkoutsOf(account.host, offer.repository)
+  workspaceStore.onChange((view) => {
+    workspace = view
+  })
+  onFeatureOff('github', () => keepLaunchesOf([]))
+  handleTrusted(GITHUB_LAUNCH_CHANNELS.checkouts, (_event, host, repository) =>
+    whileFeatureOn('github', async () => {
+      if (typeof host !== 'string' || !knownHost(host) || !safeRepository(repository))
+        throw new Error('Invalid GitHub repository.')
+      return checkoutsOf(host, repository)
     })
+  )
+  handleTrusted(GITHUB_LAUNCH_CHANNELS.prepare, (event, request) =>
+    whileFeatureOn('github', async () => prepare(event.sender, request))
   )
 }

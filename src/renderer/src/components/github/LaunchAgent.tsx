@@ -14,6 +14,10 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { notify } from '@/state/notification-store'
+import { useSettingsStore } from '@/state/settings-store'
+import { viewAvailable } from '@/state/shell-layout-store'
+import { currentTerminalGeneration } from '@/state/terminal-workspace'
 import { useTerminalStore } from '@/state/terminal-store'
 import type { GitHubAccount } from '../../../../shared/github-attention-api'
 import type { GitHubCheckout, GitHubLaunchSource } from '../../../../shared/github-launch-api'
@@ -25,13 +29,40 @@ type LaunchProps = {
   source: GitHubLaunchSource
 }
 
+/**
+ * Starts the agent chosen in a new tab. Main takes the item as listed first: opening the tab leaves
+ * the GitHub view, which forgets some of what it lists.
+ */
+async function startAgent(
+  request: Parameters<typeof window.desktop.prepareGitHubLaunch>[0]
+): Promise<void> {
+  const launch = await window.desktop.prepareGitHubLaunch(request).catch(() => null)
+  const { loaded, values } = useSettingsStore.getState()
+  // GitHub turned off or another workspace opened meanwhile: nothing starts, and nothing needs saying.
+  if (
+    !viewAvailable('github', loaded, values) ||
+    request.generation !== currentTerminalGeneration()
+  )
+    return
+  if (launch === null) {
+    notify({
+      severity: 'warning',
+      title: 'It is no longer listed for the signed-in GitHub account',
+      body: 'Refresh the GitHub view and launch the agent again.'
+    })
+    return
+  }
+  const { provider, cwd } = request
+  useTerminalStore.getState().openTerminal(cwd, { provider, target: { github: launch } })
+}
+
 /** The checkouts of the repository to start an agent in; main writes its prompt from the source. */
 function useLaunchChoices(
   { account, repository, source }: LaunchProps,
   dropdown: boolean
 ): { read: (open: boolean) => void; items: React.JSX.Element } {
   const { checkouts, read } = useAgentCheckouts<GitHubCheckout>(() =>
-    window.desktop.githubCheckouts({ account, repository, source })
+    window.desktop.githubCheckouts(account.host, repository)
   )
   return {
     read: (open) => {
@@ -49,9 +80,13 @@ function useLaunchChoices(
             .join(' · ') || null
         }
         launch={(provider, { project, cwd }, generation, sandbox) =>
-          useTerminalStore.getState().openTerminal(cwd, {
+          void startAgent({
+            account,
+            source,
             provider,
-            target: { github: { account, source, generation, project, cwd } },
+            generation,
+            project,
+            cwd,
             ...(sandbox && { sandbox })
           })
         }

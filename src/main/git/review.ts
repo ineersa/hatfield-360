@@ -87,16 +87,16 @@ export async function originOnGitHub(root: string): Promise<GitHubRemote | null>
   return url.exitCode === 0 ? gitHubRemote(url.stdout) : null
 }
 
-/** The checkout's remote that names `owner/repo` on the host, `origin` first; null when none does. */
-export async function remoteOnGitHub(
+/** The names of the remotes `root` has for `owner/repo` on the host, as git lists them. */
+export async function remotesOnGitHub(
   root: string,
   host: string,
   repository: string
-): Promise<string | null> {
+): Promise<string[]> {
   const listed = await query(root, ['remote', '-v'])
-  if (listed.exitCode !== 0) return null
+  if (listed.exitCode !== 0) return []
   const wanted = repository.toLowerCase()
-  const names = listed.stdout.split('\n').flatMap((line) => {
+  return listed.stdout.split('\n').flatMap((line) => {
     const [, name, url] = /^(\S+)\t(\S+) \(fetch\)/.exec(line) ?? []
     const github = url === undefined ? null : gitHubRemote(url)
     return name !== undefined &&
@@ -105,7 +105,6 @@ export async function remoteOnGitHub(
       ? [name]
       : []
   })
-  return names.find((name) => name === 'origin') ?? names[0] ?? null
 }
 
 const repositoryName = (github: GitHubRemote): string =>

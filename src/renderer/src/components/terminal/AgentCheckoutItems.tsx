@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Spinner } from '@/components/ui/spinner'
@@ -16,11 +16,17 @@ export function useAgentCheckouts<T extends AgentCheckout>(
   find: () => Promise<Found<T>>
 ): { checkouts: Checkouts<T>; read: () => void } {
   const [checkouts, setCheckouts] = useState<Checkouts<T>>({ status: 'reading' })
+  const latest = useRef(0)
   const read = (): void => {
-    setCheckouts({ status: 'reading' })
+    const mine = ++latest.current
+    // Closed and opened again meanwhile: only the latest opening's answer is its choices.
+    const show = (answer: Checkouts<T>): void => {
+      if (mine === latest.current) setCheckouts(answer)
+    }
+    show({ status: 'reading' })
     find()
-      .then((found) => setCheckouts({ status: 'read', ...found }))
-      .catch(() => setCheckouts({ status: 'failed' }))
+      .then((found) => show({ status: 'read', ...found }))
+      .catch(() => show({ status: 'failed' }))
   }
   return { checkouts, read }
 }

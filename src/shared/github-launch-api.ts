@@ -1,4 +1,5 @@
 import type { AgentCheckout } from './agent-checkout'
+import type { AgentProvider, SandboxKey } from './agent-api'
 import type { GitHubAccount } from './github-attention-api'
 
 /** What an agent is launched for: main tells which prompt applies from what it listed itself. */
@@ -8,18 +9,12 @@ export type GitHubLaunchSource =
   /** `owner/repo`, for its open Dependabot alerts. */
   | { security: string }
 
-/** Something the GitHub view shows that Launch agent was opened for. */
-type GitHubLaunchOffer = {
-  account: GitHubAccount
-  /** `owner/repo` on the account's host. */
-  repository: string
-  source: GitHubLaunchSource
-}
-
-/** An agent launch for something the GitHub view shows; never a prompt or a link. */
-export type GitHubLaunchTarget = {
+/** The launch the user chose for something the GitHub view shows; never a prompt or a link. */
+type GitHubLaunchRequest = {
   account: GitHubAccount
   source: GitHubLaunchSource
+  provider: AgentProvider
+  sandbox?: SandboxKey
   /** The workspace the checkout was offered in. */
   generation: number
   project: string
@@ -34,13 +29,20 @@ export type GitHubCheckout = AgentCheckout & {
 
 type GitHubCheckouts = { generation: number; checkouts: GitHubCheckout[] }
 
-export const GITHUB_LAUNCH_CHANNELS = { checkouts: 'github-launch:checkouts' } as const
+export const GITHUB_LAUNCH_CHANNELS = {
+  checkouts: 'github-launch:checkouts',
+  prepare: 'github-launch:prepare'
+} as const
 
 export type GitHubLaunchApi = {
   /**
-   * The workspace folders with a git remote naming the offer's repository, read locally; empty when
-   * none does. Nothing is asked of GitHub. Main holds an own issue offered, as launching leaves
-   * Created by me, which forgets it.
+   * The workspace's checkouts with a git remote naming `owner/repo` on the host, read locally; empty
+   * when none has. Nothing is asked of GitHub.
    */
-  githubCheckouts: (offer: GitHubLaunchOffer) => Promise<GitHubCheckouts>
+  githubCheckouts: (host: string, repository: string) => Promise<GitHubCheckouts>
+  /**
+   * Prepares the launch chosen while its item is still listed, for `launchAgent` to start once in
+   * this window; null when the account's latest read doesn't list the item.
+   */
+  prepareGitHubLaunch: (request: GitHubLaunchRequest) => Promise<string | null>
 }

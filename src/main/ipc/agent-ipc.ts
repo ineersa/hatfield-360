@@ -21,13 +21,12 @@ import { agentSnapshot, trackAgentSessions } from '../agent-status/agent-session
 import { worktreeStore } from '../git/worktree-store'
 import { sandboxRoots } from '../../shared/agent-sandboxes'
 import { agentFolders } from '../../shared/project-repositories'
-import { whileFeatureOn } from '../settings/feature-switch'
 import { settingsStore } from '../settings/settings-store'
 import { gridSize, isTerminalId } from '../terminal/terminal-request'
 import { terminalSessions } from '../terminal/terminal-sessions'
 import { workspaceStore } from '../workspace/workspace-store'
 import { existingDirectory } from './terminal-ipc'
-import { githubLaunch } from './github-launch-ipc'
+import { checkedGitHubLaunch, takeGitHubLaunch } from './github-launch-ipc'
 import { worktreesListed } from './worktree-ipc'
 import { handleTrusted } from './trusted-ipc'
 
@@ -108,7 +107,10 @@ export function registerAgentIpc(): void {
     const size = gridSize(value.cols, value.rows)
     if (!size) throw new Error('Invalid agent terminal size.')
     const { target, provider, sandbox } = value
-    if (sandbox !== undefined && ('worker' in target || 'restore' in target || 'recent' in target))
+    if (
+      sandbox !== undefined &&
+      ('worker' in target || 'restore' in target || 'recent' in target || 'github' in target)
+    )
       throw new Error('A sandbox can only be selected for a new session.')
     if (typeof target.worker === 'string') {
       const ticket = takeWorkerTicket(event.sender, target.worker, provider)
@@ -138,6 +140,32 @@ export function registerAgentIpc(): void {
         settle({ error: error instanceof Error ? error : new Error(String(error)) })
         throw error
       }
+    }
+    if (typeof target.github === 'string') {
+      const chosen = takeGitHubLaunch(event.sender, target.github, provider)
+      const { ready, prompt, assertWanted } = await checkedGitHubLaunch(chosen, async () => {
+        const selection =
+          chosen.sandbox && (await projectSandbox(chosen.sandbox, chosen.project, chosen.cwd))
+        return {
+          profile: await conversationProfile(provider, selection),
+          request: {
+            ...size,
+            cwd: await existingDirectory(chosen.cwd),
+            ...(selection && { sandbox: selection })
+          }
+        }
+      })
+      const added = workerLaunchArgs(provider, { prompt })
+      return launch(
+        event.sender,
+        provider,
+        { ...ready.profile, args: [...ready.profile.args, ...added.options] },
+        chosen.project,
+        { ...ready.request, assertWanted },
+        undefined,
+        undefined,
+        added.last
+      )
     }
     // A harness turned off fails here, before any of its history is read.
     await settingsStore.agentProfile(provider)
@@ -241,37 +269,6 @@ export function registerAgentIpc(): void {
             [...ambiguous],
             [...identities]
           )
-      )
-    }
-    if (isPlainObject(target.github)) {
-      const request = target.github
-      // Everything is checked while GitHub is on; the launch itself is an ordinary one.
-      const start = await whileFeatureOn('github', async () => {
-        const checked = await githubLaunch(request)
-        const selection =
-          sandbox === undefined
-            ? undefined
-            : await projectSandbox(sandbox, checked.project, checked.cwd)
-        const profile = await conversationProfile(provider, selection)
-        const directory = await existingDirectory(checked.cwd)
-        if (checked.generation !== (await workspaceStore.view()).terminalGeneration)
-          throw new Error('The workspace has changed.')
-        return { ...checked, directory, selection, profile }
-      })
-      const added = workerLaunchArgs(provider, { prompt: start.prompt })
-      return launch(
-        event.sender,
-        provider,
-        { ...start.profile, args: [...start.profile.args, ...added.options] },
-        start.project,
-        {
-          ...size,
-          cwd: start.directory,
-          ...(start.selection && { sandbox: start.selection })
-        },
-        undefined,
-        undefined,
-        added.last
       )
     }
     if (isTerminalId(target.sourceTerminalId)) {

@@ -60,6 +60,7 @@ import {
   visibilityOf
 } from './attention-visibility'
 import { changeVisibilityFile, readVisibility } from './attention-visibility-store'
+import { keepLaunchesOf } from './agent-launch-tickets'
 import { credentialFreeText, safeRepository } from './github-text'
 import { ISSUE_DETAILS_QUERY, issueDetails } from './incoming-issues'
 import {
@@ -214,38 +215,24 @@ const listedItem = (state: AccountState, key: string): AttentionItem | undefined
   return [...(pullRequests?.items ?? []), ...incoming.items].find((each) => each.key === key)
 }
 
-/** The own issue Launch agent was last opened for: its identity alone, until GitHub is turned off. */
-let offeredOwn: { account: string; key: string; repository: string; number: number } | null = null
-
 /**
- * Launch agent opened for an item. Its launch leaves Created by me, which forgets the listing before
- * the terminal asks for it, so an own open issue listed now is held for that launch.
+ * A pull request or open issue an agent can be launched for, as the account's latest reads list it
+ * now: in its queue, or among its `own` issues. An issue the latest read didn't see may be closed,
+ * so it isn't one.
  */
-export function offerItem(account: GitHubAccount, key: string): void {
-  const own = authoredItem(account, key)
-  if (own?.state !== 'open') return
-  offeredOwn = { account: accountKey(account), key, repository: own.repository, number: own.number }
-}
-
-export function forgetOfferedItem(): void {
-  offeredOwn = null
-}
-
-/**
- * A pull request or open issue an agent can be launched for, for an account gh must confirm now:
- * listed in its queue, or the own issue Launch agent was opened for. An issue the latest read
- * didn't see may be closed, so it isn't one.
- */
-export async function launchableItem(
+export function listedForLaunch(
   account: GitHubAccount,
   key: string
-): Promise<{ kind: AttentionItem['kind']; repository: string; number: number } | null> {
-  if ((await confirmedGh(account)) === null) return null
-  const state = (await load().catch(() => null))?.get(accountKey(account))
+): { kind: AttentionItem['kind']; repository: string; number: number; own: boolean } | null {
+  const state = accounts?.get(accountKey(account))
   const listed = state === undefined ? undefined : listedItem(state, key)
-  if (listed !== undefined && (listed.kind === 'pull-request' || listed.confirmed)) return listed
-  return offeredOwn?.key === key && offeredOwn.account === accountKey(account)
-    ? { kind: 'issue', repository: offeredOwn.repository, number: offeredOwn.number }
+  if (listed !== undefined && (listed.kind === 'pull-request' || listed.confirmed)) {
+    const { kind, repository, number } = listed
+    return { kind, repository, number, own: false }
+  }
+  const issue = authoredItem(account, key)
+  return issue?.state === 'open'
+    ? { kind: 'issue', repository: issue.repository, number: issue.number, own: true }
     : null
 }
 
@@ -484,14 +471,18 @@ export async function readAttention(): Promise<AttentionView> {
   const gh = await findGh(homedir())
   if (gh === null) {
     forgetAuthoredIssues()
+    keepLaunchesOf([])
     return { status: 'no-gh' }
   }
   const signedIn = await signedInAccounts(gh)
   if ('failed' in signedIn) {
     forgetAuthoredIssues()
+    keepLaunchesOf([])
     return { status: 'failed', message: signedIn.failed }
   }
-  // An account gh no longer confirms takes its own issues with it, a first listing under way too.
+  // An account gh no longer confirms takes its own issues with it, a first listing under way too,
+  // and any launch prepared for it.
+  keepLaunchesOf(signedIn)
   for (const key of new Set([...authored.keys(), ...authoredLatest.keys()]))
     if (!signedIn.some((account) => accountKey(account) === key)) forgetAuthored(key)
   if (signedIn.length === 0) return { status: 'signed-out' }
