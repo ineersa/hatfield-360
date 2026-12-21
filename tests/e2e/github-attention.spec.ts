@@ -202,13 +202,20 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await page.keyboard.press('Escape')
         await expect(page.getByRole('dialog')).toHaveCount(0)
         await expect(aboutAuthored).toBeFocused()
-        await expect(
-          main.getByRole('group', { name: 'Issue state' }).getByRole('button', { name: 'Open' })
-        ).toHaveAttribute('aria-pressed', 'true')
-        await expect(main.getByRole('button', { name: 'Hide workflow tasks' })).toHaveAttribute(
+        const issueState = main.getByRole('group', { name: 'Issue state' })
+        await expect(issueState.getByRole('button', { name: 'Open' })).toHaveAttribute(
           'aria-pressed',
-          'false'
+          'true'
         )
+        const hideTasks = main.getByRole('button', { name: 'Hide workflow tasks' })
+        await expect(hideTasks).toHaveAttribute('aria-pressed', 'true')
+        // Toggling off survives Open/Closed changes within Created by me, and resets on re-entry.
+        await hideTasks.click()
+        await expect(hideTasks).toHaveAttribute('aria-pressed', 'false')
+        await issueState.getByRole('button', { name: 'Closed' }).click()
+        await expect(hideTasks).toHaveAttribute('aria-pressed', 'false')
+        await issueState.getByRole('button', { name: 'Open' }).click()
+        await expect(hideTasks).toHaveAttribute('aria-pressed', 'false')
         await expect(main.getByRole('button', { name: 'Brief me' })).toHaveCount(0)
         const ownSearch = main.getByRole('searchbox', { name: 'Find one of your issues' })
         await expect(ownSearch).toHaveValue('')
@@ -235,6 +242,7 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
         await expect(queueSearch).toHaveValue('queue words')
         await createdByMe.click()
         await expect(ownSearch).toHaveValue('')
+        await expect(hideTasks).toHaveAttribute('aria-pressed', 'true')
         await show.getByRole('button', { name: 'All', exact: true }).click()
         await show.getByRole('button', { name: 'Issues', exact: true }).click()
         await expect(incoming).toHaveAttribute('aria-pressed', 'true')
