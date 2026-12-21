@@ -35,7 +35,7 @@ export function LanguageServerStatus(): React.JSX.Element | null {
       onClick={() => {
         if (!panelOpen) openPanel()
       }}
-      className="truncate rounded-button px-1 text-error hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      className="truncate rounded-button px-1.5 py-1 text-error hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       {label}: show log
     </button>

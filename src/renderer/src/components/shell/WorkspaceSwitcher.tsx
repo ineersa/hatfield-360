@@ -55,7 +55,7 @@ export function WorkspaceSwitcher(): React.JSX.Element | null {
             <button
               type="button"
               aria-label={`Switch Workspace (${workspace.name})`}
-              className="flex min-w-0 items-center gap-1 rounded-button px-1 hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="flex min-w-0 items-center gap-1 rounded-button px-1.5 py-1 hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <span className="truncate">{workspace.name}</span>
               <ChevronUp className="size-3 shrink-0" aria-hidden />

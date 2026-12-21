@@ -16,6 +16,7 @@ import {
   GitPullRequest,
   GitPullRequestDraft,
   MessageSquareReply,
+  SquareTerminal,
   Undo2,
   type LucideIcon
 } from 'lucide-react'
@@ -37,7 +38,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
-import { LaunchAgentButton, LaunchAgentSubmenu } from './LaunchAgent'
+import { LaunchAgentButton, LaunchAgentSubmenu, useLinkedTerminals } from './LaunchAgent'
 import { cn } from '@/lib/class-names'
 import { countedNoun } from '@/lib/counted-noun'
 import { agoText, elapsedSince } from '@/lib/elapsed-time'
@@ -254,6 +255,10 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
   ref
 ) {
   const actions = rowActions(item, setAside, pending, onTriage, onIgnore)
+  const linkedCount = useLinkedTerminals({
+    account,
+    subject: { kind: item.kind, key: item.key, id: item.id }
+  }).length
   const days = Math.floor((now - Date.parse(item.activityAt)) / DAY)
   const { label, Icon, tone } =
     item.kind === 'issue' && item.workflow === 'uncertain'
@@ -308,6 +313,25 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
                 {elapsedSince(Date.parse(item.activityAt), now)}
               </span>
               <span className="flex items-center gap-2">
+                {!expanded && linkedCount > 0 ? (
+                  <span
+                    role="img"
+                    aria-label={
+                      linkedCount === 1 ? '1 linked terminal' : `${linkedCount} linked terminals`
+                    }
+                    title={
+                      linkedCount === 1 ? '1 linked terminal' : `${linkedCount} linked terminals`
+                    }
+                    className="inline-flex shrink-0 items-center gap-0.5 text-link"
+                  >
+                    <SquareTerminal className="size-3.5" strokeWidth={1.75} aria-hidden />
+                    {linkedCount > 1 ? (
+                      <span aria-hidden className="type-hint text-link tabular-nums">
+                        {linkedCount}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
                 <span className="type-hint @3xl:hidden">
                   {elapsedSince(Date.parse(item.activityAt), now)}
                 </span>

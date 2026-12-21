@@ -7,12 +7,14 @@ import {
   accountConfirmed,
   type GitHubTarget,
   type GitHubTerminalLink,
+  type LinkedAttentionReturn,
   linkable,
   linksAfterAlerts,
   linksAfterView,
   linkTerminal,
   sameTarget
 } from './github-terminal-links'
+import { useShellLayoutStore } from './shell-layout-store'
 import { currentTerminalGeneration } from './terminal-workspace'
 import { useTerminalStore } from './terminal-store'
 
@@ -23,11 +25,14 @@ type GitHubTerminalLinkState = {
   /** Kept in this window's memory only: never saved, sent to main or put in a command line. */
   links: GitHubTerminalLink[]
   launches: GitHubLaunch[]
+  /** One-shot Attention row to re-expand on returning from Open linked terminal; memory-only. */
+  returnExpanded: LinkedAttentionReturn | null
 }
 
 export const useGitHubTerminalLinkStore = create<GitHubTerminalLinkState>(() => ({
   links: [],
-  launches: []
+  launches: [],
+  returnExpanded: null
 }))
 
 const set = useGitHubTerminalLinkStore.setState
@@ -39,7 +44,33 @@ const ticketOf = (tab: ReturnType<typeof useTerminalStore.getState>['tabs'][numb
 
 /** GitHub turned off: every link and launch waiting for its terminal goes; the terminals keep running. */
 export function forgetGitHubTerminalLinks(): void {
-  set({ links: [], launches: [] })
+  set({ links: [], launches: [], returnExpanded: null })
+}
+
+/** Records a one-shot return target when jumping to a linked terminal from an expanded Attention row. */
+export function rememberLinkedReturn(target: GitHubTarget, terminalId: string): void {
+  if (target.subject.kind === 'security' || !linkable(target.subject)) {
+    set({ returnExpanded: null })
+    return
+  }
+  const generation = currentTerminalGeneration()
+  if (generation === undefined || !isTerminalLive(terminalId)) {
+    set({ returnExpanded: null })
+    return
+  }
+  const linked = get().links.some(
+    (link) =>
+      link.generation === generation && link.terminalId === terminalId && sameTarget(link, target)
+  )
+  set({
+    returnExpanded: linked
+      ? { account: target.account, subject: target.subject, terminalId, generation }
+      : null
+  })
+}
+
+export function clearLinkedReturn(): void {
+  if (get().returnExpanded !== null) set({ returnExpanded: null })
 }
 
 /** Records a Launch agent whose tab is about to open with `ticket`, in the workspace of `generation`. */
@@ -94,14 +125,23 @@ export function unlinkGitHubTerminal(target: GitHubTarget, terminalId: string): 
   set((state) => ({
     links: state.links.filter(
       (link) => !(link.terminalId === terminalId && sameTarget(link, target))
-    )
+    ),
+    returnExpanded:
+      state.returnExpanded !== null &&
+      state.returnExpanded.terminalId === terminalId &&
+      sameTarget(state.returnExpanded, target)
+        ? null
+        : state.returnExpanded
   }))
 }
 
 // A link lasts as long as its terminal's program: its exit, even in a pane kept open to read,
 // a Restart (a new terminal), the pane's or tab's closing and a workspace switch all end it.
 onTerminalExit((terminalId) =>
-  set((state) => ({ links: state.links.filter((link) => link.terminalId !== terminalId) }))
+  set((state) => ({
+    links: state.links.filter((link) => link.terminalId !== terminalId),
+    returnExpanded: state.returnExpanded?.terminalId === terminalId ? null : state.returnExpanded
+  }))
 )
 
 useTerminalStore.subscribe((terminals, previous) => {
@@ -109,27 +149,64 @@ useTerminalStore.subscribe((terminals, previous) => {
   const live = new Set(Object.values(terminals.tabTerminals).flat())
   const tickets = new Set(terminals.tabs.flatMap((tab) => ticketOf(tab) ?? []))
   const generation = currentTerminalGeneration()
-  const { links, launches } = get()
+  const { links, launches, returnExpanded } = get()
   const kept = links.filter((link) => link.generation === generation && live.has(link.terminalId))
   const waiting = launches.filter(
     (launch) => launch.generation === generation && tickets.has(launch.ticket)
   )
-  if (kept.length !== links.length || waiting.length !== launches.length)
-    set({ links: kept, launches: waiting })
+  const keptReturn =
+    returnExpanded !== null &&
+    returnExpanded.generation === generation &&
+    live.has(returnExpanded.terminalId)
+      ? returnExpanded
+      : null
+  if (
+    kept.length !== links.length ||
+    waiting.length !== launches.length ||
+    keptReturn !== returnExpanded
+  )
+    set({ links: kept, launches: waiting, returnExpanded: keptReturn })
+})
+
+// Unrelated navigation (another view or Settings) cancels the one-shot linked-row return.
+useShellLayoutStore.subscribe((layout, previous) => {
+  if (get().returnExpanded === null) return
+  if (
+    layout.settingsOpen ||
+    (layout.activeView !== previous.activeView &&
+      layout.activeView !== 'agents' &&
+      layout.activeView !== 'github')
+  )
+    set({ returnExpanded: null })
 })
 
 /** Keeps what `after` keeps of the links and of the launches waiting for their terminals. */
 function keep(after: <T extends GitHubTarget>(links: readonly T[]) => T[]): void {
-  const { links, launches } = get()
+  const { links, launches, returnExpanded } = get()
   const kept = after(links)
   const waiting = after(launches)
-  if (kept.length !== links.length || waiting.length !== launches.length)
-    set({ links: kept, launches: waiting })
+  const keptReturn = returnExpanded === null ? null : (after([returnExpanded])[0] ?? null)
+  if (
+    kept.length !== links.length ||
+    waiting.length !== launches.length ||
+    keptReturn !== returnExpanded
+  )
+    set({ links: kept, launches: waiting, returnExpanded: keptReturn })
 }
 
 // Each view of the accounts gh confirms drops what is no longer theirs; closing the view doesn't.
 useGitHubAttentionStore.subscribe((attention, previous) => {
   if (attention.view !== previous.view) keep((links) => linksAfterView(links, attention.view))
+  if (
+    get().returnExpanded !== null &&
+    (attention.destination !== 'attention' ||
+      attention.security ||
+      (attention.filter === 'issues' && attention.issues === 'authored') ||
+      attention.filter !== previous.filter ||
+      attention.query !== previous.query ||
+      attention.scope !== previous.scope)
+  )
+    set({ returnExpanded: null })
 })
 
 // A read of the alerts that GitHub refused for a repository drops its alerts' links.

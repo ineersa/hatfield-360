@@ -7,11 +7,14 @@ import {
   linksAfterAlerts,
   linksAfterView,
   linkTerminal,
+  matchingLinkedReturn,
   sameTarget
 } from './github-terminal-links'
 
 const ada = { host: 'github.com', login: 'ada' }
 const grace = { host: 'github.com', login: 'grace' }
+const onlyT1Live = (id: string) => id === 't1'
+const noneLive = () => false
 
 const issue = (key: string, id: string | null) => ({ kind: 'issue' as const, key, id })
 const alerts = (repository: string, id: string | null) => ({
@@ -148,5 +151,33 @@ describe('GitHub terminal links', () => {
         alertsRead(grace, [{ repository: 'ada/tool', id: null, coverage: 'no-access' }])
       ])
     ).toEqual(links)
+  })
+
+  it('restores a linked Attention row only for the same confirmed account, live link, and visible id', () => {
+    const subject = issue('github.com/ada/tool#7', 'I_1')
+    const pending = { account: ada, subject, terminalId: 't1', generation: 1 }
+    const links = [link('t1', subject, ada)]
+    const visible = [{ account: ada, item: issue('github.com/ada/renamed#7', 'I_1') }]
+
+    expect(matchingLinkedReturn(pending, ready([ada]), links, visible, 1, onlyT1Live)).toBe(
+      'github.com/ada/renamed#7'
+    )
+    // Wrong account, unconfirmed view, dead terminal, unlinked terminal, different generation, hidden item, or changed id.
+    expect(matchingLinkedReturn(pending, ready([grace]), links, visible, 1, onlyT1Live)).toBe(null)
+    expect(matchingLinkedReturn(pending, null, links, visible, 1, onlyT1Live)).toBe(null)
+    expect(matchingLinkedReturn(pending, ready([ada]), links, visible, 1, noneLive)).toBe(null)
+    expect(matchingLinkedReturn(pending, ready([ada]), [], visible, 1, onlyT1Live)).toBe(null)
+    expect(matchingLinkedReturn(pending, ready([ada]), links, visible, 2, onlyT1Live)).toBe(null)
+    expect(matchingLinkedReturn(pending, ready([ada]), links, [], 1, onlyT1Live)).toBe(null)
+    expect(
+      matchingLinkedReturn(
+        pending,
+        ready([ada]),
+        links,
+        [{ account: ada, item: issue('github.com/ada/tool#7', 'I_2') }],
+        1,
+        onlyT1Live
+      )
+    ).toBe(null)
   })
 })

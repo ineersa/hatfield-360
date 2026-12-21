@@ -99,3 +99,48 @@ export function linksAfterAlerts<T extends GitHubTarget>(
 /** Whether a view confirms the account now: only then is anything linked for it shown or made. */
 export const accountConfirmed = (view: AttentionView | null, account: GitHubAccount): boolean =>
   view?.status === 'ready' && view.sources.some((source) => sameAccount(source.account, account))
+
+type AttentionSubject = Extract<GitHubSubject, { kind: 'pull-request' | 'issue' }>
+
+/** One-shot return context from clicking Open linked terminal on an expanded Attention row. */
+export type LinkedAttentionReturn = {
+  account: GitHubAccount
+  subject: AttentionSubject
+  terminalId: string
+  generation: number
+}
+
+/**
+ * Resolves a linked-terminal return to the matching visible Attention row key only when the same
+ * account is confirmed now, the terminal is still live and linked in this workspace, and the same
+ * item (by GitHub id) is currently visible in the Attention queue.
+ */
+export function matchingLinkedReturn(
+  pending: LinkedAttentionReturn | null,
+  view: AttentionView | null,
+  links: readonly GitHubTerminalLink[],
+  visible: readonly {
+    account: GitHubAccount
+    item: { kind: 'pull-request' | 'issue'; key: string; id: string | null }
+  }[],
+  generation: number | undefined,
+  isLive: (terminalId: string) => boolean
+): string | null {
+  if (pending === null || generation === undefined || pending.generation !== generation) return null
+  if (!accountConfirmed(view, pending.account) || !isLive(pending.terminalId)) return null
+  const stillLinked = links.some(
+    (link) =>
+      link.generation === generation &&
+      link.terminalId === pending.terminalId &&
+      sameTarget(link, pending)
+  )
+  if (!stillLinked) return null
+  const entry = visible.find(
+    (each) =>
+      sameAccount(each.account, pending.account) &&
+      each.item.kind === pending.subject.kind &&
+      each.item.id !== null &&
+      each.item.id === pending.subject.id
+  )
+  return entry?.item.key ?? null
+}

@@ -31,7 +31,9 @@ import { cn } from '@/lib/class-names'
 import { useGitHubAttentionStore } from '@/state/github-attention-store'
 import {
   beginGitHubLaunch,
+  clearLinkedReturn,
   linkGitHubTerminal,
+  rememberLinkedReturn,
   unlinkGitHubTerminal,
   useGitHubTerminalLinkStore
 } from '@/state/github-terminal-link-store'
@@ -148,11 +150,13 @@ function useLinked(target: GitHubTarget): boolean {
   )
 }
 
-/** The live terminals linked to the target, in the order they were linked. */
-function useLinkedTerminals(target: GitHubTarget): TerminalPlace[] {
+/** The live terminals linked to the target for a confirmed account, in link order. */
+export function useLinkedTerminals(target: GitHubTarget): TerminalPlace[] {
   const links = useGitHubTerminalLinkStore((state) => state.links)
+  const view = useGitHubAttentionStore((state) => state.view)
   const { placeOf } = useTerminalPlaces()
   const generation = currentTerminalGeneration()
+  if (!accountConfirmed(view, target.account)) return []
   return links.flatMap((link) =>
     link.generation === generation && sameTarget(link, target)
       ? (placeOf(link.terminalId) ?? [])
@@ -161,7 +165,19 @@ function useLinkedTerminals(target: GitHubTarget): TerminalPlace[] {
 }
 
 function openLinked(target: GitHubTarget, terminalId: string): void {
-  if (isTerminalLive(terminalId) && selectTerminal(terminalId)) return
+  if (isTerminalLive(terminalId)) {
+    const attention = useGitHubAttentionStore.getState()
+    const fromExpandedAttention =
+      target.subject.kind !== 'security' &&
+      attention.destination === 'attention' &&
+      !attention.security &&
+      !(attention.filter === 'issues' && attention.issues === 'authored') &&
+      attention.expanded === target.subject.key
+    if (fromExpandedAttention) rememberLinkedReturn(target, terminalId)
+    else clearLinkedReturn()
+    if (selectTerminal(terminalId)) return
+    clearLinkedReturn()
+  }
   unlinkGitHubTerminal(target, terminalId)
   notify({ severity: 'warning', title: 'Terminal is no longer available' })
 }

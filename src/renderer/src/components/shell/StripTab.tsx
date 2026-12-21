@@ -57,7 +57,7 @@ export function StripTab({
               onClick={onActivate}
               className={cn(
                 'flex min-w-0 flex-1 items-center gap-2 leading-none outline-none focus-visible:underline',
-                compact ? 'px-3 focus-visible:bg-hover' : 'pr-2 pl-3.5'
+                compact ? 'px-3 focus-visible:bg-hover' : 'pr-1 pl-3.5'
               )}
             >
               {icon}
@@ -73,11 +73,11 @@ export function StripTab({
             tabIndex={active ? 0 : -1}
             onClick={onClose}
             className={cn(
-              'group/close flex shrink-0 items-center pr-2 text-muted-foreground hover:text-foreground focus-visible:opacity-100',
+              'group/close flex shrink-0 items-center justify-center px-1.5 text-muted-foreground hover:text-foreground focus-visible:opacity-100',
               active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
             )}
           >
-            <span className="flex size-5 items-center justify-center rounded-button group-hover/close:bg-hover">
+            <span className="flex size-small-icon-button items-center justify-center rounded-button group-hover/close:bg-hover">
               <X className="size-3.5" aria-hidden />
             </span>
           </button>

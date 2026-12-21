@@ -352,6 +352,9 @@ export function TaskBoard(): React.JSX.Element {
   })
   const scopeLabel = scoped?.name ?? (scope.kind === 'all' ? 'All projects' : 'Current workspace')
 
+  const warmConfirming =
+    !verified && state.error === null && state.key === key && state.repositories.length > 0
+
   let content: React.ReactNode
   if (workspaceEmpty && verified && repositories.length === 0) return <WelcomeScreen />
   if (view === 'history')
@@ -366,7 +369,37 @@ export function TaskBoard(): React.JSX.Element {
         refreshBoard={refresh}
       />
     )
-  if (!verified && state.error === null)
+  // Reopening a cached scope keeps the stage columns steady while the account is reconfirmed,
+  // using only static stage names and anonymous placeholders so no prior account data can show.
+  if (warmConfirming)
+    content = (
+      <div
+        role="status"
+        aria-label="Confirming account for Tasks"
+        className={cn(COLUMNS, 'items-start px-6 pb-6')}
+      >
+        {stages.map((stage) => {
+          const { Icon, glyph, label, surface } = TASK_STAGES[stage]
+          return (
+            <section
+              key={stage}
+              aria-label={label}
+              className={cn('flex flex-col gap-2 rounded-island p-2', surface)}
+            >
+              <div className="flex items-center gap-2 px-1">
+                <Icon className={cn('size-4 shrink-0', glyph)} strokeWidth={2} aria-hidden />
+                <h3 className="type-section-title flex-1 truncate">{label}</h3>
+              </div>
+              <div aria-hidden className="flex flex-col gap-2">
+                <div className="h-control rounded-component bg-hover opacity-50" />
+                <div className="h-control rounded-component bg-hover opacity-30" />
+              </div>
+            </section>
+          )
+        })}
+      </div>
+    )
+  else if (!verified && state.error === null)
     content = (
       <EmptyState title="Reading tasks…">
         <Spinner />
@@ -566,10 +599,14 @@ export function TaskBoard(): React.JSX.Element {
         </span>
       </header>
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-6 pb-3">
-        <span className="type-body mr-2 tabular-nums">
-          {activeCount} active
-          {hideDone ? null : <span className="type-hint"> · {doneCount} recent done</span>}
-        </span>
+        {warmConfirming ? (
+          <span className="type-hint mr-2">Confirming account…</span>
+        ) : (
+          <span className="type-body mr-2 tabular-nums">
+            {activeCount} active
+            {hideDone ? null : <span className="type-hint"> · {doneCount} recent done</span>}
+          </span>
+        )}
         <Button
           variant="ghost"
           size="sm"

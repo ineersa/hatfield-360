@@ -4,6 +4,7 @@ import { ResetButton } from './ResetButton'
 
 // The dropdown can't hold an empty value, which stands for the agent's own default.
 const EMPTY = '(default)'
+const LOADING = '(loading)'
 
 /** Hatfield's saved choice when its own default is used. */
 export const HATFIELD_DEFAULT = { value: '', name: 'Hatfield default' }
@@ -13,7 +14,9 @@ export function SettingPicker({
   settingKey,
   label,
   choices,
-  shown
+  shown,
+  loading = false,
+  triggerClassName
 }: {
   settingKey:
     | 'chat.model'
@@ -28,27 +31,39 @@ export function SettingPicker({
   choices: readonly { value: string; name: string }[]
   /** The value shown when it isn't the saved one, such as the default a saved value falls back to. */
   shown?: string
+  /** Options are being read from the agent: prevents a one-option menu and raw-id flash. */
+  loading?: boolean
+  triggerClassName?: string
 }): React.JSX.Element {
   const saved = useSettingsStore((state) => state.values[settingKey])
   const editable = useSettingsStore((state) => state.editable)
   const update = useSettingsStore((state) => state.update)
   const current = shown ?? saved
-  // A saved value missing from the list, such as while Hatfield's are read, still shows as itself.
-  const listed = choices.some((choice) => choice.value === current)
-    ? choices
-    : [...choices, { value: current, name: current }]
+  const matched = choices.some((choice) => choice.value === current)
+  // While loading an option whose friendly label isn't in `choices` yet, show a neutral placeholder
+  // instead of flashing the raw saved id.
+  const placeholder = loading && !matched
+  const listed = placeholder
+    ? [{ value: LOADING, name: 'Loading…' }]
+    : matched
+      ? choices
+      : [...choices, { value: current, name: current }]
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <span className="type-description">{label}</span>
       <div className="flex min-w-0 items-center gap-2">
         <ConfigPicker
           label={label}
-          value={current === '' ? EMPTY : current}
+          value={placeholder ? LOADING : current === '' ? EMPTY : current}
           choices={listed.map((choice) =>
             choice.value === '' ? { ...choice, value: EMPTY } : choice
           )}
-          disabled={!editable}
-          onChange={(value) => void update(settingKey, value === EMPTY ? '' : value)}
+          disabled={!editable || loading}
+          {...(triggerClassName === undefined ? {} : { triggerClassName })}
+          onChange={(value) => {
+            if (value === LOADING) return
+            void update(settingKey, value === EMPTY ? '' : value)
+          }}
         />
         <ResetButton settingKey={settingKey} label={label} />
       </div>

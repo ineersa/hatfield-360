@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -16,6 +16,11 @@ import type {
   TaskProjectPreview,
   TaskRepositorySuggestions
 } from '../../../../shared/task-board-api'
+import {
+  nextSelectableIndex,
+  type SuggestedRepository,
+  suggestedRepositories
+} from './add-project-suggestions'
 
 /** What adding the checked repository will show, in the user's words. */
 function PreviewText({ preview }: { preview: TaskProjectPreview }): React.JSX.Element {
@@ -103,6 +108,8 @@ function RepositoryField({
   onBrowse: () => void
 }): React.JSX.Element {
   const suggestRepositories = useTaskBoardStore((state) => state.suggestRepositories)
+  const board = useTaskBoardStore((state) => state.repositories)
+  const verified = useTaskBoardStore((state) => state.verified)
   // Held by the open dialog alone, and asked for once: typing filters it here.
   const [suggestions, setSuggestions] = useState<TaskRepositorySuggestions | null>(null)
   const [active, setActive] = useState<number | null>(null)
@@ -121,16 +128,16 @@ function RepositoryField({
       current = false
     }
   }, [suggestRepositories])
-  const typed = value.trim().toLowerCase()
-  const rows =
-    suggestions?.status === 'listed'
-      ? suggestions.accounts
-          .flatMap((each) => each.repositories)
-          .filter((name) => name.toLowerCase().includes(typed))
-      : []
+  const typed = value.trim()
+  const rows = useMemo(
+    () => suggestedRepositories(suggestions, board, verified, value),
+    [suggestions, board, verified, value]
+  )
   const open = browsing && rows.length > 0
-  const current = open && active !== null ? rows[active] : undefined
-  const pick = (name: string): void => {
+  const selected = open && active !== null ? rows[active] : undefined
+  const current = selected?.added === false ? selected : undefined
+  const pick = ({ name, added }: SuggestedRepository): void => {
+    if (added) return
     setActive(null)
     onChange(name, true)
   }
@@ -140,13 +147,7 @@ function RepositoryField({
       event.preventDefault()
       if (!browsing) onBrowse()
       else if (rows.length > 0)
-        setActive(
-          event.key === 'ArrowDown'
-            ? Math.min(rows.length - 1, (active ?? -1) + 1)
-            : active === null || active === 0
-              ? null
-              : active - 1
-        )
+        setActive(nextSelectableIndex(rows, active, event.key === 'ArrowDown' ? 1 : -1))
     } else if (event.key === 'Enter' && current !== undefined) {
       event.preventDefault()
       pick(current)
@@ -158,6 +159,12 @@ function RepositoryField({
       : suggestions.status === 'problem'
         ? [suggestions.message]
         : suggestions.accounts.flatMap((each) => (each.problem === null ? [] : [each.problem]))
+  const emptyStatus =
+    rows.length > 0
+      ? null
+      : typed !== ''
+        ? 'No listed repository matches. Check repository looks it up as typed.'
+        : 'No tracked repositories listed. Type owner/repo and use Check repository.'
   return (
     <div className="flex min-h-0 min-w-0 flex-col gap-1">
       <label className="type-body flex flex-col gap-1">
@@ -187,25 +194,28 @@ function RepositoryField({
           aria-label="Repositories"
           className="flex max-h-60 min-h-list-row flex-col overflow-y-auto rounded-component border border-input-border p-1"
         >
-          {rows.map((name, index) => (
+          {rows.map((each, index) => (
             <li
-              key={name}
+              key={each.name}
               id={`${listId}-${index}`}
               role="option"
-              aria-selected={name === current}
-              title={name}
+              aria-selected={each === current}
+              aria-disabled={each.added || undefined}
+              title={each.name}
               ref={
-                name === current ? (row) => row?.scrollIntoView({ block: 'nearest' }) : undefined
+                each === current ? (row) => row?.scrollIntoView({ block: 'nearest' }) : undefined
               }
               // Focus stays in the field, where the keys are.
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => pick(name)}
+              onClick={() => pick(each)}
               className={cn(
-                'type-body flex h-list-row shrink-0 cursor-default items-center truncate rounded-component px-2 hover:bg-row-hover',
-                name === current && 'bg-popover-selection text-popover-selection-foreground'
+                'type-body flex h-list-row shrink-0 cursor-default items-center gap-2 rounded-component px-2',
+                each.added ? 'text-muted-foreground' : 'hover:bg-row-hover',
+                each === current && 'bg-popover-selection text-popover-selection-foreground'
               )}
             >
-              {name}
+              <span className="min-w-0 flex-1 truncate">{each.name}</span>
+              {each.added ? <span className="type-hint shrink-0">Added</span> : null}
             </li>
           ))}
         </ul>
@@ -219,7 +229,9 @@ function RepositoryField({
             </span>
           ) : problems.length > 0 ? (
             `${problems.join(' ')} Type the full name instead.`
-          ) : null}
+          ) : (
+            emptyStatus
+          )}
         </p>
       ) : null}
       <p id={hintId} className={cn('type-hint', open && 'sr-only')}>
