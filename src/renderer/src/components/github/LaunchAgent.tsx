@@ -28,7 +28,7 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/class-names'
-import { useGitHubAttentionStore } from '@/state/github-attention-store'
+import { showsOrdinaryQueue, useGitHubAttentionStore } from '@/state/github-attention-store'
 import {
   beginGitHubLaunch,
   clearLinkedReturn,
@@ -139,19 +139,23 @@ function useLaunchChoices(
   }
 }
 
-/** Whether the target has a link to show: its account confirmed now, in this workspace. */
-function useLinked(target: GitHubTarget): boolean {
-  const links = useGitHubTerminalLinkStore((state) => state.links)
-  const view = useGitHubAttentionStore((state) => state.view)
+/** How many terminals are linked to the target: its account confirmed now, in this workspace. */
+export function useLinked(target: GitHubTarget): number {
   const generation = currentTerminalGeneration()
-  return (
-    accountConfirmed(view, target.account) &&
-    links.some((link) => link.generation === generation && sameTarget(link, target))
+  const count = useGitHubTerminalLinkStore((state) =>
+    generation === undefined
+      ? 0
+      : state.links.filter((link) => link.generation === generation && sameTarget(link, target))
+          .length
   )
+  const confirmed = useGitHubAttentionStore(
+    (state) => count > 0 && accountConfirmed(state.view, target.account)
+  )
+  return confirmed ? count : 0
 }
 
 /** The live terminals linked to the target for a confirmed account, in link order. */
-export function useLinkedTerminals(target: GitHubTarget): TerminalPlace[] {
+function useLinkedTerminals(target: GitHubTarget): TerminalPlace[] {
   const links = useGitHubTerminalLinkStore((state) => state.links)
   const view = useGitHubAttentionStore((state) => state.view)
   const { placeOf } = useTerminalPlaces()
@@ -167,13 +171,12 @@ export function useLinkedTerminals(target: GitHubTarget): TerminalPlace[] {
 function openLinked(target: GitHubTarget, terminalId: string): void {
   if (isTerminalLive(terminalId)) {
     const attention = useGitHubAttentionStore.getState()
-    const fromExpandedAttention =
+    if (
       target.subject.kind !== 'security' &&
-      attention.destination === 'attention' &&
-      !attention.security &&
-      !(attention.filter === 'issues' && attention.issues === 'authored') &&
+      showsOrdinaryQueue(attention) &&
       attention.expanded === target.subject.key
-    if (fromExpandedAttention) rememberLinkedReturn(target, terminalId)
+    )
+      rememberLinkedReturn(target, terminalId)
     else clearLinkedReturn()
     if (selectTerminal(terminalId)) return
     clearLinkedReturn()
@@ -483,7 +486,7 @@ export function LaunchAgentButton({
   >): React.JSX.Element | null {
   const { read, items } = useLaunchChoices(props, true)
   const target = { account: props.account, subject: props.subject }
-  const linked = useLinked(target)
+  const linked = useLinked(target) > 0
   const controls = useRef<HTMLDivElement>(null)
   if (!launchable)
     return linked ? (
@@ -529,7 +532,7 @@ export function LaunchAgentSubmenu({
 }: LaunchProps & { dropdown?: boolean }): React.JSX.Element | null {
   const { read, items } = useLaunchChoices(props, dropdown)
   const target = { account: props.account, subject: props.subject }
-  const linked = useLinked(target)
+  const linked = useLinked(target) > 0
   const { Sub, SubTrigger, SubContent } = partsOf(dropdown)
   if (!launchable)
     return linked ? <LinkedTerminalItems target={target} dropdown={dropdown} open /> : null

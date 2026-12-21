@@ -38,7 +38,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
-import { LaunchAgentButton, LaunchAgentSubmenu, useLinkedTerminals } from './LaunchAgent'
+import { LaunchAgentButton, LaunchAgentSubmenu, useLinked } from './LaunchAgent'
 import { cn } from '@/lib/class-names'
 import { countedNoun } from '@/lib/counted-noun'
 import { agoText, elapsedSince } from '@/lib/elapsed-time'
@@ -255,10 +255,11 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
   ref
 ) {
   const actions = rowActions(item, setAside, pending, onTriage, onIgnore)
-  const linkedCount = useLinkedTerminals({
+  const linkedCount = useLinked({
     account,
     subject: { kind: item.kind, key: item.key, id: item.id }
-  }).length
+  })
+  const linkedLabel = linkedCount > 0 ? countedNoun(linkedCount, 'linked terminal') : undefined
   const days = Math.floor((now - Date.parse(item.activityAt)) / DAY)
   const { label, Icon, tone } =
     item.kind === 'issue' && item.workflow === 'uncertain'
@@ -313,15 +314,11 @@ export const AttentionRow = forwardRef<HTMLButtonElement, RowProps>(function Att
                 {elapsedSince(Date.parse(item.activityAt), now)}
               </span>
               <span className="flex items-center gap-2">
-                {!expanded && linkedCount > 0 ? (
+                {!expanded && linkedLabel !== undefined ? (
                   <span
                     role="img"
-                    aria-label={
-                      linkedCount === 1 ? '1 linked terminal' : `${linkedCount} linked terminals`
-                    }
-                    title={
-                      linkedCount === 1 ? '1 linked terminal' : `${linkedCount} linked terminals`
-                    }
+                    aria-label={linkedLabel}
+                    title={linkedLabel}
                     className="inline-flex shrink-0 items-center gap-0.5 text-link"
                   >
                     <SquareTerminal className="size-3.5" strokeWidth={1.75} aria-hidden />

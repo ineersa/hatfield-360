@@ -21,6 +21,7 @@ import {
   attentionRefresh,
   defaultCollapsed,
   type QueueSection,
+  showsOrdinaryQueue,
   useAttentionView,
   useGitHubAttentionStore
 } from '@/state/github-attention-store'
@@ -633,25 +634,23 @@ export function AttentionQueue(): React.JSX.Element {
   // Created by me lists the user's own issues, not tracked repositories': it never queues.
   const authored = filter === 'issues' && !security && issues === 'authored'
 
-  // Returning from Open linked terminal re-expands that row once, only if the same confirmed
-  // account still lists it visibly and its terminal is still live and linked.
+  // Returning from Open linked terminal re-expands that row once and scrolls it into view without
+  // stealing focus, only if the same confirmed account still lists it visibly and its link is live.
   useEffect(() => {
     if (returnExpanded === null || view === null) return
-    if (security || authored || expanded !== null) {
+    if (!showsOrdinaryQueue(store()) || expanded !== null) {
       clearLinkedReturn()
       return
     }
-    const key = matchingLinkedReturn(
-      returnExpanded,
-      view,
-      links,
-      visible,
-      currentTerminalGeneration(),
-      isTerminalLive
-    )
+    const key = isTerminalLive(returnExpanded.terminalId)
+      ? matchingLinkedReturn(returnExpanded, view, links, visible, currentTerminalGeneration())
+      : null
     clearLinkedReturn()
-    if (key !== null) store().setExpanded(key)
-  }, [returnExpanded, view, security, authored, expanded, links, visible, store])
+    if (key !== null) {
+      store().setExpanded(key)
+      rows.current.get(key)?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [returnExpanded, view, expanded, links, visible, store])
   // Incoming's count: confirmed issues in the scope, not set aside or possibly tasks.
   const incomingGroups = queueGroups(sources, scope, 'issues', '', workspace, now)
   const incomingCount = [

@@ -100,41 +100,30 @@ export function linksAfterAlerts<T extends GitHubTarget>(
 export const accountConfirmed = (view: AttentionView | null, account: GitHubAccount): boolean =>
   view?.status === 'ready' && view.sources.some((source) => sameAccount(source.account, account))
 
-type AttentionSubject = Extract<GitHubSubject, { kind: 'pull-request' | 'issue' }>
-
-/** One-shot return context from clicking Open linked terminal on an expanded Attention row. */
-export type LinkedAttentionReturn = {
-  account: GitHubAccount
-  subject: AttentionSubject
-  terminalId: string
-  generation: number
-}
-
 /**
  * Resolves a linked-terminal return to the matching visible Attention row key only when the same
- * account is confirmed now, the terminal is still live and linked in this workspace, and the same
- * item (by GitHub id) is currently visible in the Attention queue.
+ * account is confirmed now, the exact link is still present in this workspace, and the same item
+ * (by GitHub id) is currently visible in the Attention queue.
  */
 export function matchingLinkedReturn(
-  pending: LinkedAttentionReturn | null,
+  pending: GitHubTerminalLink | null,
   view: AttentionView | null,
   links: readonly GitHubTerminalLink[],
   visible: readonly {
     account: GitHubAccount
     item: { kind: 'pull-request' | 'issue'; key: string; id: string | null }
   }[],
-  generation: number | undefined,
-  isLive: (terminalId: string) => boolean
+  generation: number | undefined
 ): string | null {
-  if (pending === null || generation === undefined || pending.generation !== generation) return null
-  if (!accountConfirmed(view, pending.account) || !isLive(pending.terminalId)) return null
-  const stillLinked = links.some(
-    (link) =>
-      link.generation === generation &&
-      link.terminalId === pending.terminalId &&
-      sameTarget(link, pending)
+  if (
+    pending === null ||
+    pending.subject.kind === 'security' ||
+    generation === undefined ||
+    pending.generation !== generation ||
+    !accountConfirmed(view, pending.account) ||
+    !links.includes(pending)
   )
-  if (!stillLinked) return null
+    return null
   const entry = visible.find(
     (each) =>
       sameAccount(each.account, pending.account) &&
