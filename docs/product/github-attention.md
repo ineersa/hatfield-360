@@ -74,7 +74,7 @@ A person is anyone other than the signed-in user and bots (`Bot` accounts and `[
 
 1. **Changes requested**: a reviewer's latest review requests changes, or GitHub's review decision does when that reviewer is past the 100 latest reviews read (the details then say not every review was read). The author's own reply or push doesn't clear it; only a new review from that reviewer does.
 2. **New reply**: a comment, review or inline comment from a person, newer than the author's latest comment, review or head commit. Approvals don't count as replies, nor does a request for changes its reviewer has since approved.
-3. **Checks failing**: the head commit's check rollup is failing.
+3. **Checks failing**: the head commit's check rollup is failing, unless every check was read and the only adverse result is cancellation beside passing or skipped checks (shown as cancelled, neither passing nor failing).
 4. **Merge conflicts**: GitHub reports the pull request conflicting.
 
 **Waiting on others**: drafts, checks running, approved, awaiting review. Mergeability GitHub hasn't worked out yet, and commits without checks, are shown as such, never as a problem or a pass.

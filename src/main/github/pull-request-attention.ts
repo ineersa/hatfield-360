@@ -11,7 +11,13 @@ import {
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { findGh, runGh } from '../git/review'
-import { type CheckState, checksVerdict, runState, statusState } from './check-evidence'
+import {
+  cancelledPullRequestChecks,
+  type CheckState,
+  checksVerdict,
+  runState,
+  statusState
+} from './check-evidence'
 import { credentialFreeText, safeNodeId, safeRepository } from './github-text'
 
 /** github.com and `<tenant>.ghe.com`, the hosts the Git view's pull request actions know too. */
@@ -462,9 +468,12 @@ function checksOf(rollup: unknown, head: string): (AttentionChecks & { ids: stri
   }
   const state = ROLLUP_STATES[rollup['state']]
   if (state === undefined) return null
+  const complete = !contexts.more
+  const verdict = cancelledPullRequestChecks(rollup['state'], states, complete)
+    ? 'cancelled'
+    : checksVerdict(rollup['state'], states, complete)
   // Failing checks past those read still mark the commit, so a new push that fails comes back.
-  if (state === 'failing' && ids.length === 0) ids.push(`head:${head}`)
-  const verdict = checksVerdict(rollup['state'], states, !contexts.more)
+  if (state === 'failing' && verdict !== 'cancelled' && ids.length === 0) ids.push(`head:${head}`)
   return { state, failing, total: contexts.total, partial: contexts.more, verdict, ids }
 }
 
@@ -551,12 +560,14 @@ function pullRequestItem(node: unknown, account: GitHubAccount): PullRequestItem
   const approved =
     reviewDecision === 'APPROVED' || (reviewDecision === null && approvedBy.length > 0)
 
+  const checksFailing = checks.state === 'failing' && checks.verdict !== 'cancelled'
+
   const reason: AttentionReason =
     changeRequests.length > 0
       ? 'changes-requested'
       : newReply !== null
         ? 'new-reply'
-        : checks.state === 'failing'
+        : checksFailing
           ? 'checks-failing'
           : conflicting
             ? 'conflicts'
@@ -612,7 +623,7 @@ function pullRequestItem(node: unknown, account: GitHubAccount): PullRequestItem
     marks: {
       responseAt: external?.at ?? null,
       changeRequests,
-      failingChecks: checks.state === 'failing' ? failingChecks : [],
+      failingChecks: checksFailing ? failingChecks : [],
       conflicting
     }
   }

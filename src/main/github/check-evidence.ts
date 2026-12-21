@@ -76,3 +76,20 @@ export function checksVerdict(
   if (!complete || checks.length === 0) return 'unknown'
   return has('passed') ? 'passing' : 'skipped'
 }
+
+/**
+ * Whether a complete failing pull-request rollup is explained solely by cancelled check(s) beside
+ * passing or skipped checks, with no failed, running or unknown checks.
+ */
+export function cancelledPullRequestChecks(
+  rollup: string,
+  checks: readonly CheckState[],
+  complete: boolean
+): boolean {
+  return (
+    complete &&
+    (rollup === 'FAILURE' || rollup === 'ERROR') &&
+    checks.includes('cancelled') &&
+    checks.every((state) => state === 'passed' || state === 'skipped' || state === 'cancelled')
+  )
+}
