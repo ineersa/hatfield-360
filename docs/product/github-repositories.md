@@ -20,14 +20,14 @@ A repository that is tracked and holds the user's pull requests is one row, judg
 - **Contributions: the user's own pull requests.** Each pull request's head commit, from the same read as Attention. With several pull requests the most pressing verdict leads. The row says _Your PR #n_ or _N PRs of yours_, never the default branch.
 - Both are judged by the same rules (`src/main/github/check-evidence.ts`), on the rollup and the checks read:
   - **Failing**: a check read failed (failure, timeout, startup failure, or a status in failure or error).
-  - **Cancelled**: the rollup fails, every check was read, and each that didn't pass was cancelled; one skipped beside them makes it Not confirmed.
+  - **Cancelled**: the rollup fails, every check was read, and each that didn't pass was cancelled (on a default branch, one skipped beside them makes it Not confirmed; on a pull request, skipped checks beside a cancellation still count as Cancelled).
   - **Running**: the rollup is pending or a check read is still running.
   - **Passing**: the rollup succeeds, every check was read, one passed, and none was cancelled or in a state this app doesn't know.
   - **Only skipped**: the rollup succeeds and every check, all read, was skipped, neutral or stale.
   - **No checks**: no checks are reported. This isn't a pass, and doesn't say whether Actions is off.
   - **Not confirmed**: anything else: a failure no check read names, checks past those read, a check that waits on someone (action required), or checks that contradict the rollup.
   - A repository with no default branch says so.
-- Attention's own reasons and failing checks are unchanged: the verdict is an extra field of the same read.
+- Attention treats such a cancelled pull request as cancelled rather than Checks failing; other reasons and failing checks stay as before.
 - The details tell an **Actions run** (a check run of a GitHub Actions workflow run), another app's **check**, and a commit **status** apart, and link each only to the Actions run's page or the HEAD commit's page on the account's host, built from ids GitHub gave; a check provider's own link is never used.
 
 ## Security

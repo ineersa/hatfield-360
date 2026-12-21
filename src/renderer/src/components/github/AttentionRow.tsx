@@ -116,6 +116,7 @@ function checksLine(item: PullRequestItem): string {
   if (checks.state === 'none') return 'No checks'
   if (checks.state === 'running') return 'Checks running'
   if (checks.state === 'passing') return `${countedNoun(checks.total, 'check')} passing`
+  if (checks.verdict === 'cancelled') return 'Checks cancelled'
   if (checks.failing.length === 0) return 'Checks failing'
   const names = checks.failing.slice(0, 2).join(', ')
   const more = checks.failing.length > 2 ? ` and ${checks.failing.length - 2} more` : ''

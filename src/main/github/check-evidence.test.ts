@@ -103,8 +103,6 @@ describe('check evidence', () => {
       [{ rollup: 'SUCCESS', checks: ['SUCCESS', 'SKIPPED'] }, 'passing'],
       [{ rollup: 'PENDING', checks: [null, 'SUCCESS'] }, 'running'],
       [{ rollup: 'FAILURE', checks: ['CANCELLED', 'SUCCESS'] }, 'cancelled'],
-      // A skipped check beside a cancelled one isn't a cancellation.
-      [{ rollup: 'FAILURE', checks: ['CANCELLED', 'SKIPPED'] }, 'unknown'],
       // Past the checks read, a failure may hide.
       [{ rollup: 'FAILURE', checks: ['CANCELLED'], total: 80 }, 'unknown'],
       [{ rollup: 'SUCCESS', checks: ['SKIPPED', 'NEUTRAL'] }, 'skipped'],
@@ -124,6 +122,12 @@ describe('check evidence', () => {
         expected
       ])
     }
+  })
+
+  it('keeps skipped beside cancelled unknown on a default branch, but cancelled on a pull request', () => {
+    const mixed: Evidence = { rollup: 'FAILURE', checks: ['CANCELLED', 'SKIPPED', 'SUCCESS'] }
+    expect(headVerdict(mixed)).toBe('unknown')
+    expect(pullRequestChecks(mixed)?.verdict).toBe('cancelled')
   })
 
   it('leaves the queue’s failing checks as they were: a check waiting on an action isn’t one', () => {

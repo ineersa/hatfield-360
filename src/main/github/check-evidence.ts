@@ -61,15 +61,18 @@ export const ROLLUP_STATES: ReadonlySet<string> = new Set([
 export function checksVerdict(
   rollup: string,
   checks: readonly CheckState[],
-  complete: boolean
+  complete: boolean,
+  { allowSkippedWithCancelled = false }: { allowSkippedWithCancelled?: boolean } = {}
 ): ChecksVerdict {
   const has = (state: CheckState): boolean => checks.includes(state)
   const notPassed = checks.filter((state) => state !== 'passed')
   if (has('failed')) return 'failing'
-  if (rollup === 'FAILURE' || rollup === 'ERROR')
-    return complete && notPassed.length > 0 && notPassed.every((state) => state === 'cancelled')
-      ? 'cancelled'
-      : 'unknown'
+  if (rollup === 'FAILURE' || rollup === 'ERROR') {
+    const cancelled = allowSkippedWithCancelled
+      ? has('cancelled') && notPassed.every((state) => state === 'cancelled' || state === 'skipped')
+      : notPassed.length > 0 && notPassed.every((state) => state === 'cancelled')
+    return complete && cancelled ? 'cancelled' : 'unknown'
+  }
   if (rollup === 'PENDING' || rollup === 'EXPECTED' || has('running')) return 'running'
   if (rollup !== 'SUCCESS' || has('cancelled') || has('unknown')) return 'unknown'
   // Checks past those read may be anything: success is only taken on all of them.
