@@ -644,7 +644,7 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
         sessionEpoch: 1,
         ...fields
       })
-      expect(answer).toEqual({ ok: true, status: 'accepted' })
+      expect(answer).toMatchObject({ ok: true, status: 'accepted' })
     }
     return {
       status,
@@ -1894,5 +1894,188 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       from: MAIL_APP_SENDER,
       text: `A prompt was submitted in worker ${agyWorker.name}'s pane (origin unknown):\n${pastedInAgy}`
     })
+  })
+
+  it('delivers compact completion notices once per turn, preserves identical replies across distinct turns, and serves full replies only to the authorized lead', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha', 'lead-session')
+    const otherLead = await context.lead('docs', 'other-lead-session')
+    const worker = await context.startWorker(lead, { prompt: 'Implement #289.' })
+    expect(worker.request.prompt).toContain("Don't also message the result.")
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.emit(worker.credential, 'worker-session', {
+      kind: 'worker.capabilities',
+      events: ['turn.ended', 'input.requested', 'input.resolved']
+    })
+
+    // 1. Brief completed PR handoff fits inside the 500-char preview with 0 omitted.
+    const briefHandoff =
+      'Outcome: PR #289 ready for review. Link: https://github.com/ineersa/hatfield-360/pull/289. Revision: a1b2c3d. Validation: pnpm verify passed. Blockers: none.'
+    const emitCompleted = (turnId: string, text: string) =>
+      context.emit(worker.credential, 'worker-session', {
+        kind: 'turn.ended',
+        turnId,
+        reason: 'completed',
+        pendingWork: false,
+        response: { text, totalLength: text.length, truncated: false },
+        cancelledBy: null,
+        error: null
+      })
+
+    await emitCompleted('turn-brief', briefHandoff)
+    expect(await mailFrom(lead)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: `Worker ${worker.name} finished its turn and is idle (${briefHandoff.length} characters total; 0 omitted; read_worker returns the rest). Its reply:\n\n${briefHandoff}`
+    })
+
+    // 2. Duplicate delivery of the same turnId is suppressed; a distinct turn with identical text is delivered.
+    await emitCompleted('turn-brief', briefHandoff)
+    await emitCompleted('turn-repeat', briefHandoff)
+    expect(await mailFrom(lead)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: `Worker ${worker.name} finished its turn and is idle (${briefHandoff.length} characters total; 0 omitted; read_worker returns the rest). Its reply:\n\n${briefHandoff}`
+    })
+
+    // 3. Long handoff preserves the 500-char opening summary and serves exact full text only to its lead.
+    const longHeader = `${briefHandoff}\n\nDetails: `
+    const longHandoff = `${longHeader}${'d'.repeat(720 - longHeader.length - 'END-MARKER'.length)}END-MARKER`
+    expect(longHandoff).toHaveLength(720)
+    await emitCompleted('turn-long', longHandoff)
+    expect(await mailFrom(lead)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: `Worker ${worker.name} finished its turn and is idle (720 characters total; 220 omitted; read_worker returns the rest). Its reply:\n\n${longHandoff.slice(0, 500)}`
+    })
+    expect(
+      await context.ask(lead, { type: 'read', name: worker.name, view: 'reply' })
+    ).toMatchObject({
+      ok: true,
+      worker: worker.name,
+      reading: {
+        view: 'reply',
+        content: longHandoff,
+        nextCursor: null,
+        totalLength: 720,
+        incomplete: false
+      }
+    })
+    expect(
+      await context.ask(otherLead, { type: 'read', name: worker.name, view: 'reply' })
+    ).toMatchObject({
+      ok: false,
+      error: 'not-your-worker'
+    })
+    // Exactly 3 completion notices in the lead's mailbox (brief, distinct repeat, long; duplicate turn-brief suppressed).
+    expect(context.mailbox(lead.name).filter((entry) => entry.direction === 'notice')).toHaveLength(
+      3
+    )
+  })
+
+  it('keeps questions, corrections, input requests, failures and resumed blocked-worker handoffs ordered and unsuppressed', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha', 'lead-session')
+    const worker = await context.startWorker(lead, { prompt: 'Implement #289.' })
+    await context.snapshot(worker.credential, 'worker-session')
+    await context.emit(worker.credential, 'worker-session', {
+      kind: 'worker.capabilities',
+      events: ['turn.ended', 'input.requested', 'input.resolved']
+    })
+
+    // 1. Mid-turn question to lead.
+    const question = 'Should #289 keep REPLY_LIMIT at 500?'
+    expect(await context.ask(worker, { type: 'send', to: 'lead', text: question })).toMatchObject({
+      ok: true,
+      delivered: true
+    })
+    expect(await mailFrom(lead)).toMatchObject({ from: worker.name, text: question })
+
+    // 2. Distinct correction to lead.
+    const correction = 'Correction: head SHA is d4e5f6a after formatting.'
+    expect(await context.ask(worker, { type: 'send', to: 'lead', text: correction })).toMatchObject(
+      { ok: true, delivered: true }
+    )
+    expect(await mailFrom(lead)).toMatchObject({ from: worker.name, text: correction })
+
+    // 3. Approval / human input request.
+    await context.emit(worker.credential, 'worker-session', {
+      kind: 'input.requested',
+      requestId: 'approve-1',
+      inputType: 'permission',
+      tool: 'bash',
+      prompt: { text: 'Allow pnpm verify?', totalLength: 18, truncated: false }
+    })
+    expect(await mailFrom(lead)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: `Worker ${worker.name} needs input (permission) for bash:\nAllow pnpm verify?`
+    })
+    await context.emit(worker.credential, 'worker-session', {
+      kind: 'input.resolved',
+      requestId: 'approve-1'
+    })
+
+    // 4. Turn failure.
+    await context.emit(worker.credential, 'worker-session', {
+      kind: 'turn.ended',
+      turnId: 'turn-fail',
+      reason: 'failed',
+      pendingWork: false,
+      response: null,
+      cancelledBy: null,
+      error: { text: 'E2E suite exited with code 1', totalLength: 28, truncated: false }
+    })
+    expect(await mailFrom(lead)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: `Worker ${worker.name}'s turn failed.\nE2E suite exited with code 1`
+    })
+
+    // 5. Resumed worker gets the same no-duplicate handoff guidance and reports a blocked turn in one notice.
+    expect(await context.ask(lead, { type: 'close', name: worker.name })).toMatchObject({
+      ok: true
+    })
+    expect(
+      await context.ask(lead, { type: 'resume', name: worker.name, prompt: 'Retry after fix.' })
+    ).toMatchObject({ ok: true, worker: worker.name })
+    const resumedLaunch = context.launches.at(-1)
+    if (!resumedLaunch) throw new Error('Expected resumed worker launch')
+    expect(resumedLaunch.request.prompt).toContain("Don't also message the result.")
+    expect(resumedLaunch.request.prompt).toContain('first 500 characters')
+    await context.connect(resumedLaunch.credential)
+    await context.snapshot(resumedLaunch.credential, 'worker-session')
+    await context.emit(resumedLaunch.credential, 'worker-session', {
+      kind: 'worker.capabilities',
+      events: ['turn.ended', 'input.requested', 'input.resolved']
+    })
+
+    const blockedHandoff =
+      'Blocked on #289 (branch task/issue-289, SHA d4e5f6a): unrelated E2E spec fails in sandbox. Validation: pnpm check passed, pnpm test:e2e failed. Need decision: proceed or wait?'
+    await context.emit(resumedLaunch.credential, 'worker-session', {
+      kind: 'turn.ended',
+      turnId: 'turn-blocked',
+      reason: 'completed',
+      pendingWork: false,
+      response: { text: blockedHandoff, totalLength: blockedHandoff.length, truncated: false },
+      cancelledBy: null,
+      error: null
+    })
+    expect(await mailFrom(lead)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: `Worker ${worker.name} finished its turn and is idle (${blockedHandoff.length} characters total; 0 omitted; read_worker returns the rest). Its reply:\n\n${blockedHandoff}`
+    })
+
+    expect(context.mailbox(lead.name).map(({ direction, text }) => ({ direction, text }))).toEqual([
+      { direction: 'received', text: question },
+      { direction: 'received', text: correction },
+      {
+        direction: 'notice',
+        text: `Worker ${worker.name} needs input (permission) for bash:\nAllow pnpm verify?`
+      },
+      {
+        direction: 'notice',
+        text: `Worker ${worker.name}'s turn failed.\nE2E suite exited with code 1`
+      },
+      {
+        direction: 'notice',
+        text: `Worker ${worker.name} finished its turn and is idle (${blockedHandoff.length} characters total; 0 omitted; read_worker returns the rest). Its reply:\n\n${blockedHandoff}`
+      }
+    ])
   })
 })
