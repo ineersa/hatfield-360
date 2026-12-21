@@ -58,7 +58,7 @@ function AgentSummary(): React.JSX.Element | null {
             disabled={needsInput === 0}
             onClick={jumpToNextWaitingAgent}
             className={cn(
-              'flex items-center gap-1 rounded-button px-1 enabled:hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              'flex items-center gap-1 rounded-button px-1.5 py-1 enabled:hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
               needsInput > 0 && 'text-warning'
             )}
           >
@@ -87,7 +87,7 @@ export function StatusBar(): React.JSX.Element {
   }, [loadAppInfo])
 
   return (
-    <footer className="type-status flex min-h-status-bar shrink-0 items-center justify-end gap-3 px-3 py-0.5">
+    <footer className="type-status flex min-h-status-bar shrink-0 items-center justify-end gap-3 px-3">
       <div className="mr-auto flex min-w-0 items-center gap-3">
         <WorkspaceSwitcher />
         <AgentSummary />

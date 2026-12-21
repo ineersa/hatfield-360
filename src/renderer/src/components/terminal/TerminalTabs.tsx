@@ -298,7 +298,7 @@ export function TerminalTabs({ hidden }: { hidden: boolean }): React.JSX.Element
             <button
               type="button"
               aria-label="New Session"
-              className="-ml-0.5 flex h-icon-button shrink-0 items-center justify-center rounded-button px-0.5 text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=open]:bg-hover"
+              className="flex h-icon-button min-w-6 shrink-0 items-center justify-center rounded-button px-1 text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=open]:bg-hover"
             >
               <ChevronDown className="size-3.5" aria-hidden />
             </button>

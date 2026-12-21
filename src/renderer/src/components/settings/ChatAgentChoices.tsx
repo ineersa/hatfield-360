@@ -116,17 +116,23 @@ function ProviderChoices({
       ? 'New chats use it if your own Claude Code settings offer it, else the default.'
       : 'New chats use the default.'
   const ownDefault = provider === 'hatfield' ? [HATFIELD_DEFAULT] : []
+  const modelLoading = enabled && reading && outcome === null
+  const effortLoading = enabled && reading
   return (
     <div ref={element} className="flex flex-col gap-2 pt-3">
       <div className="flex flex-wrap gap-x-4 gap-y-2">
         <SettingPicker
           settingKey={keys.model}
           label="Model"
+          loading={modelLoading}
+          triggerClassName="w-56 max-w-full justify-between"
           choices={[...ownDefault, ...(outcome?.models ?? []), ...(modelHidden ? [HIDDEN] : [])]}
         />
         <SettingPicker
           settingKey={keys.effort}
           label="Reasoning effort"
+          loading={effortLoading}
+          triggerClassName="w-40 max-w-full justify-between"
           choices={[...ownDefault, ...efforts, ...(effortHidden ? [HIDDEN] : [])]}
         />
       </div>

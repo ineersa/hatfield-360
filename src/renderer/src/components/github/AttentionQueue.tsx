@@ -13,6 +13,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
+import { isTerminalLive } from '@/components/terminal/terminal-tab-controllers'
 import { cn } from '@/lib/class-names'
 import { agoText } from '@/lib/elapsed-time'
 import { refreshAttention } from '@/state/dependabot-store'
@@ -20,10 +21,14 @@ import {
   attentionRefresh,
   defaultCollapsed,
   type QueueSection,
+  showsOrdinaryQueue,
   useAttentionView,
   useGitHubAttentionStore
 } from '@/state/github-attention-store'
 import { useGitHubBriefStore } from '@/state/github-brief-store'
+import { clearLinkedReturn, useGitHubTerminalLinkStore } from '@/state/github-terminal-link-store'
+import { matchingLinkedReturn } from '@/state/github-terminal-links'
+import { currentTerminalGeneration } from '@/state/terminal-workspace'
 import {
   counted,
   hiddenRepositoryId,
@@ -541,6 +546,8 @@ export function AttentionQueue(): React.JSX.Element {
   const pending = useGitHubAttentionStore((state) => state.pending)
   const focus = useGitHubAttentionStore((state) => state.focus)
   const now = useGitHubAttentionStore((state) => state.now)
+  const links = useGitHubTerminalLinkStore((state) => state.links)
+  const returnExpanded = useGitHubTerminalLinkStore((state) => state.returnExpanded)
   const store = useGitHubAttentionStore.getState
   const rows = useRef(new Map<string, HTMLButtonElement>())
   const list = useRef<HTMLDivElement>(null)
@@ -626,6 +633,24 @@ export function AttentionQueue(): React.JSX.Element {
     )
   // Created by me lists the user's own issues, not tracked repositories': it never queues.
   const authored = filter === 'issues' && !security && issues === 'authored'
+
+  // Returning from Open linked terminal re-expands that row once and scrolls it into view without
+  // stealing focus, only if the same confirmed account still lists it visibly and its link is live.
+  useEffect(() => {
+    if (returnExpanded === null || view === null) return
+    if (!showsOrdinaryQueue(store()) || expanded !== null) {
+      clearLinkedReturn()
+      return
+    }
+    const key = isTerminalLive(returnExpanded.terminalId)
+      ? matchingLinkedReturn(returnExpanded, view, links, visible, currentTerminalGeneration())
+      : null
+    clearLinkedReturn()
+    if (key !== null) {
+      store().setExpanded(key)
+      rows.current.get(key)?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [returnExpanded, view, expanded, links, visible, store])
   // Incoming's count: confirmed issues in the scope, not set aside or possibly tasks.
   const incomingGroups = queueGroups(sources, scope, 'issues', '', workspace, now)
   const incomingCount = [

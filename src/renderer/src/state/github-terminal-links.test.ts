@@ -7,6 +7,7 @@ import {
   linksAfterAlerts,
   linksAfterView,
   linkTerminal,
+  matchingLinkedReturn,
   sameTarget
 } from './github-terminal-links'
 
@@ -148,5 +149,35 @@ describe('GitHub terminal links', () => {
         alertsRead(grace, [{ repository: 'ada/tool', id: null, coverage: 'no-access' }])
       ])
     ).toEqual(links)
+  })
+
+  it('restores a linked Attention row only for the same confirmed account, present link, and visible id', () => {
+    const subject = issue('github.com/ada/tool#7', 'I_1')
+    const pending = link('t1', subject, ada)
+    const links = [pending]
+    const visible = [{ account: ada, item: issue('github.com/ada/renamed#7', 'I_1') }]
+
+    expect(matchingLinkedReturn(pending, ready([ada]), links, visible, 1)).toBe(
+      'github.com/ada/renamed#7'
+    )
+    // Wrong account, unconfirmed view, copied link not in links, removed link, different generation,
+    // security link, hidden item, or changed id.
+    expect(matchingLinkedReturn(pending, ready([grace]), links, visible, 1)).toBe(null)
+    expect(matchingLinkedReturn(pending, null, links, visible, 1)).toBe(null)
+    expect(matchingLinkedReturn({ ...pending }, ready([ada]), links, visible, 1)).toBe(null)
+    expect(matchingLinkedReturn(pending, ready([ada]), [], visible, 1)).toBe(null)
+    expect(matchingLinkedReturn(pending, ready([ada]), links, visible, 2)).toBe(null)
+    const security = link('t1', alerts('ada/tool', 'R_1'), ada)
+    expect(matchingLinkedReturn(security, ready([ada]), [security], visible, 1)).toBe(null)
+    expect(matchingLinkedReturn(pending, ready([ada]), links, [], 1)).toBe(null)
+    expect(
+      matchingLinkedReturn(
+        pending,
+        ready([ada]),
+        links,
+        [{ account: ada, item: issue('github.com/ada/tool#7', 'I_2') }],
+        1
+      )
+    ).toBe(null)
   })
 })
