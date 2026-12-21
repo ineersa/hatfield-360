@@ -11,8 +11,21 @@ import { AgentMailServer } from './agent-mail-server'
 import { peerNamesFile } from './peer-names-file'
 import type { SavedConversation, WorkerHost, WorkerLaunch, WorkerRecord } from './worker-host'
 import { COPY_NOTE, resumedWorkerPrompt, workerJoinedNotice } from './worker-notices'
+import { workerRecordsFile } from './worker-records-file'
 
 type Line = Record<string, unknown>
+
+function parseStatusReading(answer: Line): Line {
+  const { reading } = answer
+  if (typeof reading !== 'object' || reading === null || !('content' in reading))
+    throw new Error(`Expected reading in ${JSON.stringify(answer)}`)
+  if (typeof reading.content !== 'string')
+    throw new Error(`Expected string content in ${JSON.stringify(reading)}`)
+  const parsed: unknown = JSON.parse(reading.content)
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+    throw new Error(`Expected object status JSON: ${reading.content}`)
+  return { ...parsed }
+}
 
 async function connectClient(path: string) {
   const socket = createConnection(path)
@@ -668,6 +681,9 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       },
       namesPath,
       records: () => structuredClone(records),
+      replaceRecords: (next: WorkerRecord[]) => {
+        records = structuredClone(next)
+      },
       peer: (launchId: string) => mail.peer(launchId),
       folders,
       history,
@@ -694,7 +710,8 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
         provider: 'claude',
         sessionId: 'worker-session',
         folder: 'docs',
-        path: '/work/docs'
+        path: '/work/docs',
+        requested: { model: null, reasoning: null }
       }
     ])
     await context.restartMail(true)
@@ -2077,5 +2094,358 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
         text: `Worker ${worker.name} finished its turn and is idle (${blockedHandoff.length} characters total; 0 omitted; read_worker returns the rest). Its reply:\n\n${blockedHandoff}`
       }
     ])
+  })
+
+  it('reports requested vs effective settings, background counts, and ownership across start, resume and older records', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha', 'lead-session')
+    const otherLead = await context.lead('docs', 'other-lead-session')
+
+    // 1. Explicit requested model & effort on start_worker; provider reports different effective model & effort.
+    const started = await context.ask(lead, {
+      type: 'start',
+      provider: 'hatfield',
+      folder: 'docs',
+      prompt: 'Run checks.',
+      model: 'opus',
+      reasoning: 'high'
+    })
+    expect(started).toMatchObject({
+      ok: true,
+      provider: 'hatfield',
+      requested: { model: 'opus', reasoning: 'high' }
+    })
+    const launched = context.launches.at(-1)
+    if (!launched || typeof started.worker !== 'string') throw new Error('Expected worker launch')
+    const workerName = started.worker
+    await context.connect(launched.credential)
+    await context.snapshot(launched.credential, 'worker-session', {
+      provider: 'hatfield',
+      turn: { id: 't1', status: 'working' },
+      activeSubagents: 0,
+      backgroundScripts: 1,
+      schedules: null,
+      tool: 'bash',
+      model: 'claude-opus-4-6',
+      reasoning: 'max'
+    })
+    const readStatus = async (caller: Client, name: string) => {
+      const answer = await context.ask(caller, { type: 'read', name, view: 'status' })
+      expect(answer).toMatchObject({ ok: true, worker: name })
+      return parseStatusReading(answer)
+    }
+    const status = await readStatus(lead, workerName)
+    expect(status).toMatchObject({
+      provider: 'hatfield',
+      requested: { model: 'opus', reasoning: 'high' },
+      model: 'claude-opus-4-6',
+      reasoning: 'max',
+      state: 'working',
+      running: 'bash',
+      background: { subagents: 0, scripts: 1, schedules: null }
+    })
+    expect(status).not.toHaveProperty('mismatch')
+    expect(status).not.toHaveProperty('task')
+    expect(status.unavailable).toContain('background.schedules')
+    expect(status.unavailable).not.toContain('model')
+    expect(status.unavailable).not.toContain('reasoning')
+    expect(status.unavailable).not.toContain('requested')
+
+    // Unauthorized lead cannot read another lead's worker status.
+    expect(
+      await context.ask(otherLead, { type: 'read', name: workerName, view: 'status' })
+    ).toMatchObject({ ok: false, error: 'not-your-worker' })
+
+    // 2. Default start (no model/reasoning) records explicit nulls, distinct from unknown older records.
+    const defaultStart = await context.ask(lead, {
+      type: 'start',
+      provider: 'claude',
+      folder: 'docs',
+      prompt: 'Check docs.'
+    })
+    expect(defaultStart).toMatchObject({
+      ok: true,
+      provider: 'claude',
+      requested: { model: null, reasoning: null }
+    })
+    const defaultWorkerName = String(defaultStart.worker)
+    const defaultStatus = await readStatus(lead, defaultWorkerName)
+    expect(defaultStatus).toMatchObject({
+      provider: 'claude',
+      requested: { model: null, reasoning: null },
+      model: null,
+      reasoning: null,
+      background: { subagents: null, scripts: null, schedules: null }
+    })
+    expect(defaultStatus.unavailable).toEqual(
+      expect.arrayContaining([
+        'model',
+        'reasoning',
+        'background.subagents',
+        'background.scripts',
+        'background.schedules'
+      ])
+    )
+    expect(defaultStatus.unavailable).not.toContain('requested')
+
+    // 3. Close and resume without model/reasoning keeps earlier requested values in both receipt and status.
+    expect(await context.ask(lead, { type: 'close', name: workerName })).toMatchObject({ ok: true })
+    const resumed = await context.ask(lead, { type: 'resume', name: workerName })
+    expect(resumed).toMatchObject({
+      ok: true,
+      worker: workerName,
+      provider: 'hatfield',
+      requested: { model: 'opus', reasoning: 'high' }
+    })
+    expect(await readStatus(lead, workerName)).toMatchObject({
+      provider: 'hatfield',
+      requested: { model: 'opus', reasoning: 'high' }
+    })
+
+    // 4. Resume overriding only reasoning keeps the earlier requested model.
+    expect(await context.ask(lead, { type: 'close', name: workerName })).toMatchObject({ ok: true })
+    const overridden = await context.ask(lead, {
+      type: 'resume',
+      name: workerName,
+      reasoning: 'low'
+    })
+    expect(overridden).toMatchObject({
+      ok: true,
+      worker: workerName,
+      provider: 'hatfield',
+      requested: { model: 'opus', reasoning: 'low' }
+    })
+    expect(await readStatus(lead, workerName)).toMatchObject({
+      provider: 'hatfield',
+      requested: { model: 'opus', reasoning: 'low' }
+    })
+
+    // 5. Restart preserves requested settings for new records; an older record without requested stays null (unknown).
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'lead-session')
+    const restoredWorker = await context.restore('docs', 'worker-session', [], 'hatfield')
+    expect(restoredWorker.name).toBe(workerName)
+    expect(await readStatus(restoredLead, workerName)).toMatchObject({
+      provider: 'hatfield',
+      requested: { model: 'opus', reasoning: 'low' }
+    })
+  })
+
+  it('keeps older worker records without requested settings distinct from defaults on restart and resume', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha', 'lead-session')
+    const worker = await context.startWorker(lead, { prompt: 'Legacy work.' })
+    await context.snapshot(worker.credential, 'legacy-session')
+    await context.ask(lead, { type: 'close', name: worker.name })
+    // Simulate a closed-workers.json written before `requested` existed.
+    const raw = context.records()
+    delete raw[0]?.requested
+    const dir = await mkdtemp(join(tmpdir(), 'h360-legacy-records-'))
+    cleanups.push(() => rm(dir, { recursive: true, force: true }))
+    const storePath = join(dir, 'closed-workers.json')
+    await writeFile(storePath, JSON.stringify(raw))
+    const loaded = await workerRecordsFile(() => storePath).load()
+    expect(loaded[0]).not.toHaveProperty('requested')
+    context.replaceRecords(loaded)
+
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'lead-session')
+    expect(await context.ask(restoredLead, { type: 'resume', name: worker.name })).toMatchObject({
+      ok: true,
+      worker: worker.name,
+      provider: 'claude',
+      requested: null
+    })
+    const read = await context.ask(restoredLead, {
+      type: 'read',
+      name: worker.name,
+      view: 'status'
+    })
+    const statusJson = parseStatusReading(read)
+    expect(statusJson.requested).toBeNull()
+    expect(statusJson.unavailable).toContain('requested')
+    expect(context.records()[0]).not.toHaveProperty('requested')
+
+    // Resuming an older record with only model does not fabricate "none requested" for unrecorded reasoning.
+    expect(await context.ask(restoredLead, { type: 'close', name: worker.name })).toMatchObject({
+      ok: true
+    })
+    expect(
+      await context.ask(restoredLead, { type: 'resume', name: worker.name, model: 'sonnet' })
+    ).toMatchObject({
+      ok: true,
+      worker: worker.name,
+      provider: 'claude',
+      requested: null
+    })
+    expect(context.records()[0]).not.toHaveProperty('requested')
+
+    // Passing both model and reasoning explicitly records the full requested pair.
+    expect(await context.ask(restoredLead, { type: 'close', name: worker.name })).toMatchObject({
+      ok: true
+    })
+    expect(
+      await context.ask(restoredLead, {
+        type: 'resume',
+        name: worker.name,
+        model: 'sonnet',
+        reasoning: 'medium'
+      })
+    ).toMatchObject({
+      ok: true,
+      worker: worker.name,
+      provider: 'claude',
+      requested: { model: 'sonnet', reasoning: 'medium' }
+    })
+    expect(context.records()[0]?.requested).toEqual({ model: 'sonnet', reasoning: 'medium' })
+  })
+
+  it('keeps status and notices aligned across background work, unknown background, stale snapshots, input, failure and exit', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha', 'lead-session')
+    const worker = await context.startWorker(lead, {
+      provider: 'hatfield',
+      prompt: 'Validate.'
+    })
+    await context.snapshot(worker.credential, 'worker-session', {
+      provider: 'hatfield',
+      turn: { id: 't1', status: 'working' },
+      activeSubagents: 0,
+      backgroundScripts: 1,
+      schedules: []
+    })
+    await context.emit(worker.credential, 'worker-session', {
+      kind: 'worker.capabilities',
+      events: ['turn.ended', 'input.requested', 'input.resolved', 'session.ended']
+    })
+
+    const readStatus = async () => {
+      const answer = await context.ask(lead, { type: 'read', name: worker.name, view: 'status' })
+      expect(answer).toMatchObject({ ok: true })
+      return parseStatusReading(answer)
+    }
+
+    // 1. Background command outlives turn: turn.ended with pendingWork=true stays working, no premature idle notice.
+    await context.emit(worker.credential, 'worker-session', {
+      kind: 'turn.ended',
+      turnId: 't1',
+      reason: 'completed',
+      pendingWork: true,
+      response: { text: 'Validation running in background.', totalLength: 33, truncated: false },
+      cancelledBy: null,
+      error: null
+    })
+    expect(await readStatus()).toMatchObject({
+      state: 'working',
+      pendingWork: true,
+      background: { subagents: 0, scripts: 1, schedules: 0 }
+    })
+
+    // 2. Input request during pending background work is delivered immediately.
+    await context.emit(worker.credential, 'worker-session', {
+      kind: 'input.requested',
+      requestId: 'req-1',
+      inputType: 'permission',
+      tool: 'bash',
+      prompt: { text: 'Allow test run?', totalLength: 15, truncated: false }
+    })
+    expect(await mailFrom(lead)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: `Worker ${worker.name} needs input (permission) for bash:\nAllow test run?`
+    })
+    expect(await readStatus()).toMatchObject({ state: 'needs-input', inputCount: 1 })
+    await context.emit(worker.credential, 'worker-session', {
+      kind: 'input.resolved',
+      requestId: 'req-1'
+    })
+
+    // 3. Background command finishes -> settles ONCE as idle, and stale working snapshot does not revert it.
+    await context.snapshot(worker.credential, 'worker-session', {
+      provider: 'hatfield',
+      turn: { id: 't1', status: 'completed' },
+      activeSubagents: 0,
+      backgroundScripts: 0,
+      schedules: []
+    })
+    expect(await mailFrom(lead)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: `Worker ${worker.name} finished its turn and is idle (33 characters total; 0 omitted; read_worker returns the rest). Its reply:\n\nValidation running in background.`
+    })
+    await context.snapshot(worker.credential, 'worker-session', {
+      provider: 'hatfield',
+      turn: { id: 't1', status: 'working' },
+      activeSubagents: 0,
+      backgroundScripts: 0,
+      schedules: []
+    })
+    expect(await readStatus()).toMatchObject({ state: 'idle', pendingWork: false })
+
+    // 4. Unknown background work (pendingWork: null) sends one non-idle notice and status agrees (state: unknown).
+    await context.snapshot(worker.credential, 'worker-session', {
+      provider: 'hatfield',
+      turn: { id: 't2', status: 'working' },
+      activeSubagents: null,
+      backgroundScripts: null,
+      schedules: null
+    })
+    await context.emit(worker.credential, 'worker-session', {
+      kind: 'turn.ended',
+      turnId: 't2',
+      reason: 'completed',
+      pendingWork: null,
+      response: { text: 'Turn two done.', totalLength: 14, truncated: false },
+      cancelledBy: null,
+      error: null
+    })
+    expect(await mailFrom(lead)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: `Worker ${worker.name} finished its turn; background work is not reported (14 characters total; 0 omitted; read_worker returns the rest). Its reply:\n\nTurn two done.`
+    })
+    const unknownStatus = await readStatus()
+    expect(unknownStatus).toMatchObject({
+      state: 'unknown',
+      pendingWork: null,
+      background: { subagents: null, scripts: null, schedules: null }
+    })
+    expect(unknownStatus.unavailable).toContain('pendingWork')
+
+    // Later zero-background snapshot updates status to idle with NO second notice.
+    await context.snapshot(worker.credential, 'worker-session', {
+      provider: 'hatfield',
+      turn: { id: 't2', status: 'completed' },
+      activeSubagents: 0,
+      backgroundScripts: 0,
+      schedules: []
+    })
+    expect(await readStatus()).toMatchObject({
+      state: 'idle',
+      pendingWork: false,
+      background: { subagents: 0, scripts: 0, schedules: 0 }
+    })
+
+    // 5. Failure is immediate, and process exit with no reported reason does not invent one.
+    await context.emit(worker.credential, 'worker-session', {
+      kind: 'turn.ended',
+      turnId: 't3',
+      reason: 'failed',
+      pendingWork: false,
+      response: null,
+      cancelledBy: null,
+      error: { text: 'Test failed', totalLength: 11, truncated: false }
+    })
+    expect(await mailFrom(lead)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: `Worker ${worker.name}'s turn failed.\nTest failed`
+    })
+    context.status.markExited(worker.credential.launchId)
+    expect(await mailFrom(lead)).toMatchObject({
+      from: MAIL_APP_SENDER,
+      text: `Worker ${worker.name} closed. resume_worker reopens it with its conversation. Exit: not reported. Last reported error: Test failed`
+    })
+    expect(await readStatus()).toMatchObject({
+      state: 'closed',
+      exitReason: null,
+      lastError: { text: 'Test failed', totalLength: 11, truncated: false }
+    })
   })
 })

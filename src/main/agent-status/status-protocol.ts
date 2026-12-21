@@ -14,6 +14,10 @@ const text =
   (limit: number) =>
   (value: unknown): value is string =>
     typeof value === 'string' && !/\p{Surrogate}/u.test(value) && Array.from(value).length <= limit
+const nonEmptyText =
+  (limit: number) =>
+  (value: unknown): value is string =>
+    text(limit)(value) && Array.from(value).length >= 1
 const oneOf =
   <const T extends string>(...values: T[]) =>
   (value: unknown): value is T =>
@@ -74,7 +78,11 @@ const snapshotFields = {
 }
 const context = shape({ usedTokens: epochMs, windowTokens: nullable(sequence) })
 export type SessionContext = { usedTokens: number; windowTokens: number | null }
-type SnapshotDetails = { context?: SessionContext | null; model?: string | null }
+type SnapshotDetails = {
+  context?: SessionContext | null
+  model?: string | null
+  reasoning?: string | null
+}
 export type SessionTelemetry = Validated<typeof snapshotFields> &
   SnapshotDetails & { schedules: Schedule[] | null }
 const boolean = (value: unknown): value is boolean => typeof value === 'boolean'
@@ -206,7 +214,8 @@ function validRequest(value: Record<string, unknown>): value is Request {
           title: nullable(text(1024)),
           schedules: nullable(schedules),
           context: nullable(context),
-          model: nullable(text(200))
+          model: nullable(text(200)),
+          reasoning: nullable(nonEmptyText(64))
         }
       : value.kind === 'session.ended'
         ? { reason: nullable(text(128)), error: nullable(boundedText) }

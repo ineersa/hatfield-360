@@ -2,19 +2,34 @@ import { readFile } from 'node:fs/promises'
 import { writeFileAtomic } from '../files/atomic-write'
 import { isPlainObject } from '../../shared/plain-object'
 import { conversationKey } from '../../shared/recent-conversation'
-import type { WorkerRecord } from './worker-host'
-import { isProvider } from './agent-mail-protocol'
+import type { WorkerRecord, WorkerRequestedSettings } from './worker-host'
+import { isLaunchOption, isProvider } from './agent-mail-protocol'
 
 const text = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 4096
+
+const requestedOption = (value: unknown): value is string | null =>
+  value === null || isLaunchOption(value)
+
+function requestedSettings(value: unknown): WorkerRequestedSettings | undefined {
+  if (!isPlainObject(value)) return undefined
+  const keys = Object.keys(value)
+  if (keys.length !== 2 || !Object.hasOwn(value, 'model') || !Object.hasOwn(value, 'reasoning'))
+    return undefined
+  return requestedOption(value.model) && requestedOption(value.reasoning)
+    ? { model: value.model, reasoning: value.reasoning }
+    : undefined
+}
 
 function record(value: unknown): WorkerRecord | undefined {
   if (!isPlainObject(value)) return undefined
   const { lead, name, provider, sessionId, folder, path } = value
   if (!isProvider(provider)) return undefined
-  return text(lead) && text(name) && text(sessionId) && text(folder) && text(path)
-    ? { lead, name, provider, sessionId, folder, path }
-    : undefined
+  if (!(text(lead) && text(name) && text(sessionId) && text(folder) && text(path))) return undefined
+  if (!Object.hasOwn(value, 'requested') || value.requested === undefined)
+    return { lead, name, provider, sessionId, folder, path }
+  const requested = requestedSettings(value.requested)
+  return requested ? { lead, name, provider, sessionId, folder, path, requested } : undefined
 }
 
 /** Worker relations survive an abrupt exit; unreadable state must never be overwritten. */

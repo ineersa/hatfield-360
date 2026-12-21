@@ -1,4 +1,8 @@
-import { MAIL_LEAD_ADDRESS } from './agent-mail-protocol'
+import {
+  MAIL_LEAD_ADDRESS,
+  type MailProvider,
+  type MailWorkerRequested
+} from './agent-mail-protocol'
 
 const REPLY_LIMIT = 500
 
@@ -53,20 +57,48 @@ export function resumedWorkerPrompt(task: string, lead: string): string {
 export function turnCompletedNotice(
   worker: string,
   response: string | undefined,
-  totalLength?: number
+  totalLength?: number,
+  background: 'idle' | 'unknown' = 'idle'
 ): string {
-  if (response === undefined)
-    return `Worker ${worker} finished its turn and is idle. The provider does not report its reply.`
+  const status =
+    background === 'idle'
+      ? `Worker ${worker} finished its turn and is idle`
+      : `Worker ${worker} finished its turn; background work is not reported`
+  if (response === undefined) return `${status}. The provider does not report its reply.`
   const characters = Array.from(response)
   const length = totalLength ?? characters.length
   const shown = characters.slice(0, REPLY_LIMIT).join('')
   if (totalLength === undefined)
-    return `Worker ${worker} finished its turn and is idle. Legacy preview (${characters.length} characters reported; full length unavailable). Its reply:\n\n${shown}`
-  return `Worker ${worker} finished its turn and is idle (${length} characters total; ${Math.max(0, length - Array.from(shown).length)} omitted; read_worker returns the rest). Its reply:\n\n${shown}`
+    return `${status}. Legacy preview (${characters.length} characters reported; full length unavailable). Its reply:\n\n${shown}`
+  return `${status} (${length} characters total; ${Math.max(0, length - Array.from(shown).length)} omitted; read_worker returns the rest). Its reply:\n\n${shown}`
 }
 
 export function workerClosedNotice(worker: string, resumable: boolean): string {
   return resumable
     ? `Worker ${worker} closed. resume_worker reopens it with its conversation.`
     : `Worker ${worker} closed before its session started, so it can't be resumed.`
+}
+
+/** Tool receipt for start_worker and resume_worker, naming provider and requested settings without claiming provider confirmation. */
+export function workerReceipt(
+  action: 'start' | 'open-session' | 'resume',
+  worker: string,
+  provider?: MailProvider,
+  requested?: MailWorkerRequested | null
+): string {
+  const providerPart = provider ? ` (${provider})` : ''
+  let requestedPart = ''
+  if (requested === null) {
+    requestedPart =
+      ' Requested settings: not recorded (older worker record; existing conversation settings apply).'
+  } else if (requested !== undefined) {
+    const model = requested.model ?? 'default (none requested)'
+    const effort = requested.reasoning ?? 'default (none requested)'
+    requestedPart = ` Requested settings: model ${model}, effort ${effort}.`
+  }
+  const verifyPart = ' Use read_worker for reported effective settings.'
+  if (action === 'resume')
+    return `Resumed worker ${worker}${providerPart}.${requestedPart}${verifyPart}`
+  const verb = action === 'start' ? 'Started worker' : 'Opened the conversation as worker'
+  return `${verb} ${worker}${providerPart}.${requestedPart} You get a notice when its turn finishes; message it by that name.${verifyPart}`
 }

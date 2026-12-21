@@ -196,6 +196,7 @@ export class WorkerObservation {
   capabilities: string[] = []
   #context: SessionContext | null = null
   #model: string | null = null
+  #reasoning: string | null = null
   #session: string | null = null
   #epoch: number | null = null
 
@@ -216,9 +217,11 @@ export class WorkerObservation {
                     )
             },
       model: this.#model,
+      reasoning: this.#reasoning,
       unavailable: [
         ...(context === null ? ['contextUsed'] : []),
-        ...(this.#model === null ? ['model'] : [])
+        ...(this.#model === null ? ['model'] : []),
+        ...(this.#reasoning === null ? ['reasoning'] : [])
       ]
     }
   }
@@ -241,6 +244,11 @@ export class WorkerObservation {
   ended = false
   endNotified = false
   pendingWork: boolean | null = null
+  background: { subagents: number | null; scripts: number | null; schedules: number | null } = {
+    subagents: null,
+    scripts: null,
+    schedules: null
+  }
   turnStartedAt: number | null = null
   state: MailAgent['state'] | undefined
   #turn: string | null = null
@@ -249,6 +257,21 @@ export class WorkerObservation {
   #inputs = new Set<string>()
   #backgroundKinds = new Set<'subagents' | 'scripts' | 'schedules'>()
   #suppressed: { turn: string; background: boolean } | null = null
+
+  /** State for read_worker status: unknown background work after a finished turn is not reported as idle. */
+  get statusState(): MailAgent['state'] | 'unknown' | undefined {
+    if (this.state === 'idle' && this.#terminal !== null && this.pendingWork === null)
+      return 'unknown'
+    return this.state
+  }
+
+  #snapshotPositive(): boolean {
+    return (
+      (this.background.subagents ?? 0) > 0 ||
+      (this.background.scripts ?? 0) > 0 ||
+      (this.background.schedules ?? 0) > 0
+    )
+  }
 
   retained(): WorkerObservation {
     const copy = new WorkerObservation()
@@ -265,6 +288,8 @@ export class WorkerObservation {
   closed(reason?: string, error?: string): void {
     this.#context = null
     this.#model = null
+    this.#reasoning = null
+    this.background = { subagents: null, scripts: null, schedules: null }
     this.ended = true
     this.state = 'idle'
     this.turnStartedAt = null
@@ -325,12 +350,13 @@ export class WorkerObservation {
     }
     this.#suppressed = null
     remember(this.#settled, turn)
-    if (this.pendingWork === false) this.#backgroundKinds.clear()
+    this.#backgroundKinds.clear()
     if (reason === 'completed')
       return turnCompletedNotice(
         name,
         this.reply?.text,
-        this.replyLengthKnown ? this.reply?.totalLength : undefined
+        this.replyLengthKnown ? this.reply?.totalLength : undefined,
+        this.pendingWork === false ? 'idle' : 'unknown'
       )
     if (reason === 'cancelled')
       return `Worker ${name}'s turn was cancelled by ${cancelledBy ?? 'an unreported source'}.`
@@ -348,6 +374,8 @@ export class WorkerObservation {
     if (this.#session !== event.sessionId || this.#epoch !== event.sessionEpoch) {
       this.#context = null
       this.#model = null
+      this.#reasoning = null
+      this.background = { subagents: null, scripts: null, schedules: null }
       this.#session = event.sessionId
       this.#epoch = event.sessionEpoch
     }
@@ -362,6 +390,15 @@ export class WorkerObservation {
       case 'session.snapshot': {
         this.#context = event.context ?? null
         this.#model = event.model ?? null
+        this.#reasoning = event.reasoning ?? null
+        this.background = {
+          subagents: event.activeSubagents,
+          scripts: event.backgroundScripts,
+          schedules:
+            event.schedules === undefined || event.schedules === null
+              ? null
+              : event.schedules.length
+        }
         const turn = event.turn
         const positive =
           (event.activeSubagents ?? 0) > 0 ||
@@ -382,17 +419,22 @@ export class WorkerObservation {
         if ((event.backgroundScripts ?? 0) > 0) this.#backgroundKinds.add('scripts')
         if ((event.schedules?.length ?? 0) > 0) this.#backgroundKinds.add('schedules')
         const schedulesEmpty = Array.isArray(event.schedules) && event.schedules.length === 0
-        const empty =
+        const allZero =
           !positive &&
-          ((event.activeSubagents === 0 && event.backgroundScripts === 0 && schedulesEmpty) ||
-            (this.#backgroundKinds.size > 0 &&
-              [...this.#backgroundKinds].every((kind) =>
-                kind === 'subagents'
-                  ? event.activeSubagents === 0
-                  : kind === 'scripts'
-                    ? event.backgroundScripts === 0
-                    : schedulesEmpty
-              )))
+          event.activeSubagents === 0 &&
+          event.backgroundScripts === 0 &&
+          schedulesEmpty
+        const empty =
+          allZero ||
+          (!positive &&
+            this.#backgroundKinds.size > 0 &&
+            [...this.#backgroundKinds].every((kind) =>
+              kind === 'subagents'
+                ? event.activeSubagents === 0
+                : kind === 'scripts'
+                  ? event.backgroundScripts === 0
+                  : schedulesEmpty
+            ))
         if (event.attention || this.input || this.inputOverflow) this.state = 'needs-input'
         else if (
           turn?.status === 'working' &&
@@ -401,8 +443,18 @@ export class WorkerObservation {
           !this.inputOverflow
         )
           this.state = 'working'
-        else if (this.#terminal === turn?.id && !this.input && !this.inputOverflow)
+        else if (
+          this.#terminal === turn?.id &&
+          turn.status !== 'working' &&
+          !this.input &&
+          !this.inputOverflow
+        ) {
+          if (!this.#suppressed) {
+            if (positive) this.pendingWork = true
+            else if (allZero) this.pendingWork = false
+          }
           this.state = positive || this.pendingWork === true ? 'working' : 'idle'
+        }
         if (
           legacy &&
           turn &&
@@ -453,7 +505,7 @@ export class WorkerObservation {
           !positive &&
           (empty || !suppressed.background)
         ) {
-          this.pendingWork = false
+          if (empty) this.pendingWork = false
           notice = this.#finish(name, turn.id, 'completed', false, null)
         }
         break
@@ -491,7 +543,9 @@ export class WorkerObservation {
         this.replyTurn = event.turnId
         this.replyReason = event.reason
         this.replyLengthKnown = true
-        this.pendingWork = event.pendingWork
+        // Preserve running background work from the latest snapshot when turn.ended cannot observe it.
+        this.pendingWork =
+          event.pendingWork === null && this.#snapshotPositive() ? true : event.pendingWork
         this.lastError = event.error
         notice = this.#finish(name, event.turnId, event.reason, queued, event.cancelledBy)
         break

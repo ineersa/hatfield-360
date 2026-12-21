@@ -121,4 +121,38 @@ describe('workerRecordsFile', () => {
     await expect(records.load()).rejects.toThrow('Invalid worker record')
     await expect(records.save([])).rejects.toThrow('refusing to overwrite')
   })
+
+  it('persists requested settings while keeping older records without requested distinct from defaults', async () => {
+    const path = await file()
+    const withRequested = {
+      ...otter,
+      requested: { model: 'claude-sonnet', reasoning: 'high' }
+    }
+    const defaultsOnly = {
+      ...otter,
+      name: 'heron-404',
+      sessionId: 'defaults-session',
+      requested: { model: null, reasoning: null }
+    }
+    const legacy = {
+      ...otter,
+      name: 'lynx-333',
+      sessionId: 'legacy-session'
+    }
+    const store = workerRecordsFile(() => path)
+    await store.save([withRequested, defaultsOnly, legacy])
+    const loaded = await workerRecordsFile(() => path).load()
+    expect(loaded).toEqual([withRequested, defaultsOnly, legacy])
+    expect(loaded[2]).not.toHaveProperty('requested')
+  })
+
+  it('rejects malformed requested settings without overwriting the records file', async () => {
+    const path = await file()
+    const bad = JSON.stringify([{ ...otter, requested: { model: '--bad-flag', reasoning: null } }])
+    await writeFile(path, bad)
+    const store = workerRecordsFile(() => path)
+    await expect(store.load()).rejects.toThrow('Invalid worker record')
+    await expect(store.save([])).rejects.toThrow('refusing to overwrite')
+    expect(await readFile(path, 'utf8')).toBe(bad)
+  })
 })

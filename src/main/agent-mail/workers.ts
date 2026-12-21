@@ -19,7 +19,13 @@ import { LeadOwnership } from './lead-ownership'
 import { readPage, scalarLength, scalarSlice } from './worker-reading'
 import { readHatfieldReply, readWorkerTranscript } from './worker-transcript'
 import type { MailNames } from './mail-names'
-import type { SavedConversation, WorkerHost, WorkerLaunch, WorkerRecord } from './worker-host'
+import type {
+  SavedConversation,
+  WorkerHost,
+  WorkerLaunch,
+  WorkerRecord,
+  WorkerRequestedSettings
+} from './worker-host'
 import {
   resumedWorkerPrompt,
   workerClosedNotice,
@@ -47,6 +53,8 @@ type OpenWorker = {
   closedByLead: boolean
   /** Whether its conversation has been told it is a worker: false for one resumed or reopened without the lead's prompt, or switched in its pane. */
   briefed: boolean
+  /** Model and effort explicitly requested via start_worker/resume_worker; null when unknown (older record). */
+  requested: WorkerRequestedSettings | null
   observation?: WorkerObservation
   observedEpoch?: number
   lastLaunch?: LaunchStatus
@@ -447,6 +455,10 @@ export class Workers {
     const releaseHold = this.#mail.names.hold(name)
     try {
       const leadName = this.#mail.names.of(caller)
+      const requested: WorkerRequestedSettings = {
+        model: request.model ?? null,
+        reasoning: request.reasoning ?? null
+      }
       return await this.#launch(
         request.id,
         lead,
@@ -461,6 +473,7 @@ export class Workers {
               { resume: session, prompt: resumedWorkerPrompt(request.prompt, leadName) }),
           ...options(request)
         },
+        requested,
         session
       )
     } finally {
@@ -507,6 +520,14 @@ export class Workers {
     this.#closed?.attached(record.name, true)
     const releaseHold = this.#mail.names.hold(record.name)
     try {
+      const requested: WorkerRequestedSettings | null = record.requested
+        ? {
+            model: request.model ?? record.requested.model,
+            reasoning: request.reasoning ?? record.requested.reasoning
+          }
+        : request.model !== undefined && request.reasoning !== undefined
+          ? { model: request.model, reasoning: request.reasoning }
+          : null
       const result = await this.#launch(
         request.id,
         lead,
@@ -522,6 +543,7 @@ export class Workers {
           // Without them the conversation keeps its own, which the user may have changed in its pane.
           ...options(request)
         },
+        requested,
         record.sessionId
       )
       if (!result.ok) this.#closed?.attached(record.name, false)
@@ -622,7 +644,8 @@ export class Workers {
         )
       )
     }
-    const state = target.process === 'exited' ? 'closed' : this.#mail.state(target)
+    const state =
+      target.process === 'exited' ? 'closed' : (observation.statusState ?? this.#mail.state(target))
     const events = [
       'turn.ended',
       'input.requested',
@@ -632,12 +655,15 @@ export class Workers {
       'session.transcript'
     ]
     const content = JSON.stringify({
+      provider: worker.provider,
+      requested: worker.requested,
       state,
       running: state === 'working' || state === 'needs-input' ? (telemetry?.tool ?? null) : null,
       turnElapsedMs:
         observation.turnStartedAt === null ? null : Date.now() - observation.turnStartedAt,
       contextUsed: observation.reportedStatus.contextUsed,
       model: observation.reportedStatus.model,
+      reasoning: observation.reportedStatus.reasoning,
       cwd: target.cwd,
       lastNotice:
         observation.lastNotice === null ? null : scalarSlice(observation.lastNotice, 0, 500)?.text,
@@ -645,14 +671,20 @@ export class Workers {
         observation.lastNotice === null ? null : scalarLength(observation.lastNotice),
       reports: observation.capabilities,
       unavailable: [
+        ...(worker.requested === null ? ['requested'] : []),
         ...observation.reportedStatus.unavailable,
         ...events.filter((event) => !observation.capabilities.includes(event)),
+        ...(observation.background.subagents === null ? ['background.subagents'] : []),
+        ...(observation.background.scripts === null ? ['background.scripts'] : []),
+        ...(observation.background.schedules === null ? ['background.schedules'] : []),
+        ...(observation.pendingWork === null ? ['pendingWork'] : []),
         ...(observation.input?.prompt === null ? ['input.prompt'] : []),
         ...(observation.input?.tool === null ? ['input.tool'] : []),
         ...(observation.lastError === null ? ['lastError'] : []),
         ...(stored === null ? ['reply'] : [])
       ],
       pendingWork: observation.pendingWork,
+      background: observation.background,
       exitReason: observation.exitReason,
       lastError:
         observation.lastError === null
@@ -768,6 +800,7 @@ export class Workers {
     lead: { host: WorkerHost; session: string },
     name: string,
     launch: WorkerLaunch,
+    requested: WorkerRequestedSettings | null,
     sessionId?: string
   ): Promise<Result> {
     let launchId: string
@@ -790,6 +823,7 @@ export class Workers {
       stoppedTurn: undefined,
       closedByLead: false,
       briefed: sessionId === undefined || launch.prompt !== undefined,
+      requested,
       observation:
         this.#retired.get(name)?.worker.observation?.retained() ?? new WorkerObservation()
     }
@@ -807,7 +841,14 @@ export class Workers {
       this.closed(launchId, name)
       this.#mail.names.release(launchId)
     }
-    return { type: 'result', id, ok: true, worker: name }
+    return {
+      type: 'result',
+      id,
+      ok: true,
+      worker: name,
+      provider: worker.provider,
+      requested: worker.requested
+    }
   }
 
   #settle(launchId: string, status: LaunchStatus): void {
@@ -1009,6 +1050,7 @@ export class Workers {
         stoppedTurn: undefined,
         closedByLead: false,
         briefed: true,
+        requested: record.requested ?? null,
         observation:
           this.#retired.get(record.name)?.worker.observation?.retained() ?? new WorkerObservation()
       })
@@ -1048,11 +1090,19 @@ export class Workers {
   }
 
   #record(worker: OpenWorker, name: string): void {
-    const { lead, provider, folder, path, sessionId } = worker
+    const { lead, provider, folder, path, sessionId, requested } = worker
     if (!sessionId) return
     const key = conversationKey({ provider, providerSessionId: sessionId, cwd: path })
     if (key) this.#mail.names.rebind(key, name)
-    const record = { lead, name, provider, sessionId, folder, path }
+    const record: WorkerRecord = {
+      lead,
+      name,
+      provider,
+      sessionId,
+      folder,
+      path,
+      ...(requested === null ? {} : { requested })
+    }
     this.#closed?.add(record)
     for (const id of this.#restoring.keys()) {
       if (this.#open.get(id) !== worker) continue

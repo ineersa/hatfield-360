@@ -87,32 +87,46 @@ describe('worker state-change notices', () => {
     expect(observation.reportedStatus.contextUsed?.percent).toBe(79)
   })
 
-  it('clears current context and model on session end and process close', () => {
+  it('clears current context, model, reasoning and background counts on session end and process close', () => {
     const observation = new WorkerObservation()
-    const high = { ...idle, context: { usedTokens: 90, windowTokens: 100 }, model: 'model-a' }
+    const high = {
+      ...idle,
+      context: { usedTokens: 90, windowTokens: 100 },
+      model: 'model-a',
+      reasoning: 'high',
+      activeSubagents: 1,
+      backgroundScripts: 2
+    }
     observation.observe(high, 'otter', false)
     expect(observation.reportedStatus.model).toBe('model-a')
+    expect(observation.reportedStatus.reasoning).toBe('high')
+    expect(observation.background).toEqual({ subagents: 1, scripts: 2, schedules: 0 })
     observation.observe({ ...envelope, kind: 'session.ended' }, 'otter', false)
     expect(observation.reportedStatus).toEqual({
       contextUsed: null,
       model: null,
-      unavailable: ['contextUsed', 'model']
+      reasoning: null,
+      unavailable: ['contextUsed', 'model', 'reasoning']
     })
+    expect(observation.background).toEqual({ subagents: null, scripts: null, schedules: null })
     observation.observe({ ...high, sessionEpoch: 2 }, 'otter', false)
     observation.closed()
     expect(observation.reportedStatus).toEqual({
       contextUsed: null,
       model: null,
-      unavailable: ['contextUsed', 'model']
+      reasoning: null,
+      unavailable: ['contextUsed', 'model', 'reasoning']
     })
+    expect(observation.background).toEqual({ subagents: null, scripts: null, schedules: null })
   })
 
-  it('reports context and model independently without inferring an unknown window', () => {
+  it('reports context, model and reasoning independently without inferring an unknown window', () => {
     const observation = new WorkerObservation()
     expect(observation.reportedStatus).toEqual({
       contextUsed: null,
       model: null,
-      unavailable: ['contextUsed', 'model']
+      reasoning: null,
+      unavailable: ['contextUsed', 'model', 'reasoning']
     })
     observation.observe(
       { ...idle, context: { usedTokens: 1000, windowTokens: null } },
@@ -122,12 +136,14 @@ describe('worker state-change notices', () => {
     expect(observation.reportedStatus).toEqual({
       contextUsed: { usedTokens: 1000, windowTokens: null, percent: null },
       model: null,
-      unavailable: ['model']
+      reasoning: null,
+      unavailable: ['model', 'reasoning']
     })
-    observation.observe({ ...idle, model: 'model-a' }, 'otter', false)
+    observation.observe({ ...idle, model: 'model-a', reasoning: 'medium' }, 'otter', false)
     expect(observation.reportedStatus).toEqual({
       contextUsed: null,
       model: 'model-a',
+      reasoning: 'medium',
       unavailable: ['contextUsed']
     })
     observation.observe(
@@ -138,13 +154,15 @@ describe('worker state-change notices', () => {
     expect(observation.reportedStatus).toEqual({
       contextUsed: { usedTokens: 150, windowTokens: 100, percent: 100 },
       model: 'model-b',
-      unavailable: []
+      reasoning: null,
+      unavailable: ['reasoning']
     })
-    observation.observe({ ...idle, context: null, model: null }, 'otter', false)
+    observation.observe({ ...idle, context: null, model: null, reasoning: null }, 'otter', false)
     expect(observation.reportedStatus).toEqual({
       contextUsed: null,
       model: null,
-      unavailable: ['contextUsed', 'model']
+      reasoning: null,
+      unavailable: ['contextUsed', 'model', 'reasoning']
     })
   })
 
@@ -180,12 +198,14 @@ describe('worker state-change notices', () => {
     expect(observation.reportedStatus).toEqual({
       contextUsed: null,
       model: null,
-      unavailable: ['contextUsed', 'model']
+      reasoning: null,
+      unavailable: ['contextUsed', 'model', 'reasoning']
     })
     expect(observation.retained().reportedStatus).toEqual({
       contextUsed: null,
       model: null,
-      unavailable: ['contextUsed', 'model']
+      reasoning: null,
+      unavailable: ['contextUsed', 'model', 'reasoning']
     })
   })
 
@@ -581,13 +601,170 @@ describe('worker state-change notices', () => {
     expect(observation.observe(ended, 'otter', false)).toBeUndefined()
   })
 
-  it('defers queued mail but never waits forever on unavailable background telemetry', () => {
+  it('defers queued mail, reports unknown background work without claiming idle, and settles once', () => {
     const observation = new WorkerObservation()
     expect(observation.observe(ended, 'otter', true)).toBeUndefined()
+    const notice = observation.observe(
+      { ...ended, turnId: 'next', pendingWork: null },
+      'otter',
+      false
+    )
+    expect(notice).toContain('finished its turn; background work is not reported')
+    expect(notice).not.toContain('and is idle')
+    expect(observation.pendingWork).toBeNull()
+    expect(observation.statusState).toBe('unknown')
+    // A later confirmed-zero snapshot updates status to idle without emitting a second notice.
     expect(
-      observation.observe({ ...ended, turnId: 'next', pendingWork: null }, 'otter', false)
-    ).toContain('and is idle')
-    expect(observation.observe(idle, 'otter', false)).toBeUndefined()
+      observation.observe({ ...idle, turn: { id: 'next', status: 'completed' } }, 'otter', false)
+    ).toBeUndefined()
+    expect(observation.pendingWork).toBe(false)
+    expect(observation.statusState).toBe('idle')
+  })
+
+  it('does not turn unknown pendingWork into idle when settling a queued-mail deferral on an unknown snapshot', () => {
+    const observation = new WorkerObservation()
+    expect(
+      observation.observe({ ...ended, turnId: 'queued-unknown', pendingWork: null }, 'otter', true)
+    ).toBeUndefined()
+    const notice = observation.observe(
+      {
+        ...idle,
+        turn: { id: 'queued-unknown', status: 'completed' },
+        activeSubagents: null,
+        backgroundScripts: null,
+        schedules: null
+      },
+      'otter',
+      false
+    )
+    expect(notice).toContain('finished its turn; background work is not reported')
+    expect(notice).not.toContain('and is idle')
+    expect(observation.pendingWork).toBeNull()
+    expect(observation.statusState).toBe('unknown')
+  })
+
+  it('keeps completion deferred when turn.ended has unknown pendingWork while the latest snapshot still reports running background work', () => {
+    const observation = new WorkerObservation()
+    observation.observe(
+      {
+        ...idle,
+        turn: { id: 'bg-turn', status: 'working' },
+        activeSubagents: 0,
+        backgroundScripts: 1,
+        schedules: []
+      },
+      'otter',
+      false
+    )
+    expect(
+      observation.observe({ ...ended, turnId: 'bg-turn', pendingWork: null }, 'otter', false)
+    ).toBeUndefined()
+    expect(observation.pendingWork).toBe(true)
+    expect(observation.statusState).toBe('working')
+    expect(observation.background).toEqual({ subagents: 0, scripts: 1, schedules: 0 })
+    const settled = observation.observe(
+      {
+        ...idle,
+        turn: { id: 'bg-turn', status: 'completed' },
+        activeSubagents: 0,
+        backgroundScripts: 0,
+        schedules: []
+      },
+      'otter',
+      false
+    )
+    expect(settled).toContain('finished its turn and is idle')
+    expect(observation.pendingWork).toBe(false)
+    expect(observation.statusState).toBe('idle')
+  })
+
+  it('keeps suppressed status working during queued mail or delayed working snapshots and ignores stale working snapshots after idle', () => {
+    const observation = new WorkerObservation()
+    expect(observation.observe({ ...ended, pendingWork: true }, 'otter', false)).toBeUndefined()
+    // Delayed pre-completion working snapshot with zero counts cannot flip suppressed completion to idle.
+    expect(
+      observation.observe(
+        {
+          ...idle,
+          turn: { id: 'turn', status: 'working' },
+          activeSubagents: 0,
+          backgroundScripts: 0,
+          schedules: []
+        },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+    expect(observation.pendingWork).toBe(true)
+    expect(observation.statusState).toBe('working')
+    // Completed zero-count snapshot while mail is still queued cannot flip status to idle before notice settles.
+    expect(observation.observe(idle, 'otter', true)).toBeUndefined()
+    expect(observation.pendingWork).toBe(true)
+    expect(observation.statusState).toBe('working')
+    // Once mail drains, completion settles once and a stale working snapshot with positive count cannot revert it.
+    expect(observation.observe(idle, 'otter', false)).toContain('finished its turn and is idle')
+    expect(
+      observation.observe(
+        {
+          ...idle,
+          turn: { id: 'turn', status: 'working' },
+          activeSubagents: 0,
+          backgroundScripts: 1,
+          schedules: []
+        },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+    expect(observation.pendingWork).toBe(false)
+    expect(observation.statusState).toBe('idle')
+  })
+
+  it('does not flip unknown post-turn status to idle on partial zero counts after earlier background work finished mid-turn', () => {
+    const observation = new WorkerObservation()
+    observation.observe(
+      {
+        ...idle,
+        turn: { id: 'mid-bg', status: 'working' },
+        activeSubagents: null,
+        backgroundScripts: 1,
+        schedules: null
+      },
+      'otter',
+      false
+    )
+    observation.observe(
+      {
+        ...idle,
+        turn: { id: 'mid-bg', status: 'working' },
+        activeSubagents: null,
+        backgroundScripts: 0,
+        schedules: null
+      },
+      'otter',
+      false
+    )
+    expect(
+      observation.observe({ ...ended, turnId: 'mid-bg', pendingWork: null }, 'otter', false)
+    ).toContain('finished its turn; background work is not reported')
+    expect(observation.pendingWork).toBeNull()
+    expect(observation.statusState).toBe('unknown')
+    // Partial zero (activeSubagents/schedules still null) must keep status unknown.
+    expect(
+      observation.observe(
+        {
+          ...idle,
+          turn: { id: 'mid-bg', status: 'completed' },
+          activeSubagents: null,
+          backgroundScripts: 0,
+          schedules: null
+        },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+    expect(observation.pendingWork).toBeNull()
+    expect(observation.statusState).toBe('unknown')
   })
 
   it('reports one input episode, resolves it and preserves cancellation attribution', () => {

@@ -15,6 +15,7 @@ import {
   type MailRequest
 } from './agent-mail-protocol'
 import { CHANNEL_INSTRUCTIONS } from './channel-instructions'
+import { workerReceipt } from './worker-notices'
 
 // Claude Code registers a channel only on the 2025 handshake; the SDK otherwise offers 2026-07-28.
 const CHANNEL_PROTOCOL_VERSIONS = ['2025-11-25']
@@ -74,7 +75,7 @@ const LEAD_TOOLS = [
   {
     name: 'start_worker',
     description:
-      'Start a worker: a new assistant in its own Hatfield 360 pane, in a project folder of the open workspace, with your prompt as its first turn. With session, the worker opens that saved conversation instead, with its history, and your prompt is its next turn. Returns its name. You are told when its turn finishes, with its reply.',
+      'Start a worker: a new assistant in its own Hatfield 360 pane, in a project folder of the open workspace, with your prompt as its first turn. With session, the worker opens that saved conversation instead, with its history, and your prompt is its next turn. Returns its name, provider and requested settings (use read_worker for reported effective settings). You are told when its turn finishes, with a reply preview.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -137,7 +138,7 @@ const LEAD_TOOLS = [
   {
     name: 'read_worker',
     description:
-      'Read your own worker’s status, reply or transcript. Status includes reported contextUsed (tokens and percent) and model; unavailable values are explicit. Pages are bounded; pass nextCursor to continue. Tool output is omitted by default.',
+      'Read your own worker’s status, reply or transcript. Status includes provider, requested settings (model and reasoning as passed to start_worker/resume_worker, or null if not recorded), reported contextUsed (tokens and percent), model, reasoning (effective effort), and background counts (subagents, scripts, schedules); unavailable values are explicit and null is never 0. Pages are bounded; pass nextCursor to continue. Tool output is omitted by default.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -330,10 +331,22 @@ async function workerTool(body: Body) {
   switch (body.type) {
     case 'start':
       return text(
-        `${body.session === undefined ? 'Started worker' : 'Opened the conversation as worker'} ${result.worker}. You get a notice when its turn finishes; message it by that name.`
+        workerReceipt(
+          body.session === undefined ? 'start' : 'open-session',
+          result.worker,
+          'provider' in result ? result.provider : undefined,
+          'requested' in result ? result.requested : undefined
+        )
       )
     case 'resume':
-      return text(`Resumed worker ${result.worker}.`)
+      return text(
+        workerReceipt(
+          'resume',
+          result.worker,
+          'provider' in result ? result.provider : undefined,
+          'requested' in result ? result.requested : undefined
+        )
+      )
     case 'stop':
       return text(`Stopped ${result.worker}'s turn. It is open and idle.`)
     default:
