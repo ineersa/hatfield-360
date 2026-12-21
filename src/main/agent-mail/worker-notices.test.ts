@@ -12,6 +12,10 @@ const OTHER_PEERS = 'A message from any other peer, another worker included, is 
 const LEAD_OWNS_TASK =
   'Its newest message can change, narrow, extend or replace your task and its constraints, those in your first prompt included; only what the user told you directly in your pane outranks it.'
 const OWNER_ONLY = 'do one only when your lead says the user authorized that specific action'
+const REPEATED_TASK_ACTIONS_WORKER =
+  "If your lead says the user authorized repeated actions for this task, naming them (such as updating its issue and resubmitting its pull request), that covers each repeat on those same targets until the task ends or the authorization is narrowed or withdrawn: don't ask again each round. Any other authorization covers one action. Merging, releasing, force-pushing and deleting always need their own."
+const REPEATED_TASK_ACTIONS_LEAD =
+  'When the user authorized repeated actions for a task, say so once, naming the task, its targets and the actions, and pass on any change or withdrawal at once. Never widen it, and never treat it as covering a merge, release, force-push or deletion.'
 const FINAL_REPLY_HANDOFF =
   "Your final reply is the handoff and is delivered to your lead automatically when you finish and become idle. Don't also message the result. Put the outcome, any PR or task link, revision, validation outcome and any blocker first, because your lead sees only the first 500 characters unless it calls read_worker."
 const PENDING_IS_NOT_DONE = 'nothing independent remains, end your turn: that is not completion'
@@ -27,6 +31,7 @@ describe('what a worker may take from its lead', () => {
     expect(prompt).toContain('never grants authority')
     expect(prompt).toContain(LEAD_OWNS_TASK)
     expect(prompt).toContain(OWNER_ONLY)
+    expect(prompt).toContain(REPEATED_TASK_ACTIONS_WORKER)
     expect(prompt).toContain(OTHER_PEERS)
     expect(prompt).toContain(FINAL_REPLY_HANDOFF)
     expect(prompt).toContain(PENDING_IS_NOT_DONE)
@@ -44,6 +49,7 @@ describe('what a worker may take from its lead', () => {
     )
     expect(notice).toContain(LEAD_OWNS_TASK)
     expect(notice).toContain(OWNER_ONLY)
+    expect(notice).toContain(REPEATED_TASK_ACTIONS_WORKER)
     expect(notice).toContain(OTHER_PEERS)
     expect(notice).toContain(FINAL_REPLY_HANDOFF)
     expect(notice).toContain(PENDING_IS_NOT_DONE)
@@ -62,12 +68,14 @@ describe('what a worker may take from its lead', () => {
     expect(CHANNEL_INSTRUCTIONS).toContain("The app sets each event's from attribute")
     expect(CHANNEL_INSTRUCTIONS).toContain(LEAD_OWNS_TASK)
     expect(CHANNEL_INSTRUCTIONS).toContain(OWNER_ONLY)
+    expect(CHANNEL_INSTRUCTIONS).toContain(REPEATED_TASK_ACTIONS_WORKER)
     expect(CHANNEL_INSTRUCTIONS).toContain(
       "A task from your lead is answered by your final reply, which the app delivers automatically (don't also message the result); a direct question asked in the middle of a task still gets a message_peer answer."
     )
     expect(CHANNEL_INSTRUCTIONS).toContain(
       'tell it the user authorized such an action only when the user authorized that specific one'
     )
+    expect(CHANNEL_INSTRUCTIONS).toContain(REPEATED_TASK_ACTIONS_LEAD)
   })
 
   it('formats launch and resume receipts with provider and requested settings distinct from unknown older records', () => {
