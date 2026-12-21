@@ -33,6 +33,20 @@ const checkRun = (databaseId: number, conclusion: string) => ({
   name: `check-${databaseId}`,
   conclusion
 })
+const rollupOf = (
+  conclusions: string[],
+  options: { state?: string; totalCount?: unknown } = {}
+) => ({
+  state: options.state ?? 'FAILURE',
+  contexts: {
+    ...('totalCount' in options
+      ? options.totalCount === undefined
+        ? {}
+        : { totalCount: options.totalCount }
+      : { totalCount: conclusions.length }),
+    nodes: conclusions.map((conclusion, index) => checkRun(index + 1, conclusion))
+  }
+})
 
 /** A search node shaped as `gh api graphql` returns it for the attention query. */
 function pullRequest(fields: {
@@ -272,135 +286,79 @@ describe('attentionItems', () => {
   })
 
   it('treats a complete PR failure rollup explained by cancelled and skipped checks as cancelled, not failing', () => {
-    const cancelledOnlyNodes = [
-      ...Array.from({ length: 31 }, (_, i) => checkRun(i + 1, 'SUCCESS')),
-      checkRun(32, 'SKIPPED'),
-      checkRun(33, 'SKIPPED'),
-      checkRun(34, 'CANCELLED')
+    const reportedMix = [
+      ...Array.from({ length: 31 }, () => 'SUCCESS'),
+      'SKIPPED',
+      'SKIPPED',
+      'CANCELLED'
     ]
-    const clean = only(
-      pullRequest({
-        rollup: { state: 'FAILURE', contexts: { totalCount: 34, nodes: cancelledOnlyNodes } }
-      })
-    )
-    expect(clean).toMatchObject({
+    expect(only(pullRequest({ rollup: rollupOf(reportedMix) }))).toMatchObject({
       group: 'waiting',
       reason: 'awaiting-review',
       checks: { state: 'failing', verdict: 'cancelled', failing: [], total: 34, partial: false },
       marks: { failingChecks: [] }
     })
-
-    // Independent reasons (conflicts, review requests) still keep the PR in Needs you without a failure mark.
-    const conflicting = only(
-      pullRequest({
-        mergeable: 'CONFLICTING',
-        rollup: { state: 'FAILURE', contexts: { totalCount: 34, nodes: cancelledOnlyNodes } }
-      })
-    )
-    expect(conflicting).toMatchObject({
+    // Independent reasons (e.g. conflicts) still keep the PR in Needs you without a failure mark.
+    expect(
+      only(pullRequest({ mergeable: 'CONFLICTING', rollup: rollupOf(reportedMix) }))
+    ).toMatchObject({
       group: 'needs-you',
       reason: 'conflicts',
       checks: { verdict: 'cancelled', failing: [] },
       marks: { failingChecks: [], conflicting: true }
     })
-
-    // Real failures (timeouts or status errors) alongside a cancellation remain failing.
-    const timedOut = only(
-      pullRequest({
-        rollup: {
-          state: 'FAILURE',
-          contexts: {
-            totalCount: 3,
-            nodes: [checkRun(1, 'SUCCESS'), checkRun(2, 'CANCELLED'), checkRun(3, 'TIMED_OUT')]
-          }
-        }
-      })
-    )
-    expect(timedOut).toMatchObject({
+    // Genuine failures alongside cancellation (timeout, status error) remain failing.
+    expect(
+      only(pullRequest({ rollup: rollupOf(['SUCCESS', 'CANCELLED', 'TIMED_OUT']) }))
+    ).toMatchObject({
       group: 'needs-you',
       reason: 'checks-failing',
       checks: { verdict: 'failing', failing: ['check-3'] },
       marks: { failingChecks: ['run:3'] }
     })
-
-    const statusError = only(
-      pullRequest({
-        rollup: {
-          state: 'ERROR',
-          contexts: {
-            totalCount: 2,
-            nodes: [
-              checkRun(1, 'CANCELLED'),
-              {
-                __typename: 'StatusContext',
-                id: 'S2',
-                context: 'ci/gate',
-                state: 'ERROR',
-                createdAt: '2026-12-10T09:30:00Z'
-              }
-            ]
+    expect(
+      only(
+        pullRequest({
+          rollup: {
+            state: 'ERROR',
+            contexts: {
+              totalCount: 2,
+              nodes: [
+                checkRun(1, 'CANCELLED'),
+                {
+                  __typename: 'StatusContext',
+                  id: 'S2',
+                  context: 'ci/gate',
+                  state: 'ERROR',
+                  createdAt: '2026-12-10T09:30:00Z'
+                }
+              ]
+            }
           }
-        }
-      })
-    )
-    expect(statusError).toMatchObject({
+        })
+      )
+    ).toMatchObject({
       group: 'needs-you',
       reason: 'checks-failing',
       checks: { verdict: 'failing', failing: ['ci/gate'] },
       marks: { failingChecks: ['status:S2:2026-12-10T09:30:00Z'] }
     })
-
-    // Incomplete or unexplained failure rollups remain conservative.
-    const partial = only(
-      pullRequest({
-        rollup: {
-          state: 'FAILURE',
-          contexts: {
-            totalCount: 60,
-            nodes: [checkRun(1, 'SUCCESS'), checkRun(2, 'SKIPPED'), checkRun(3, 'CANCELLED')]
-          }
-        }
+    // Partial, missing/null/mismatched totals or unexplained rollups remain conservative.
+    for (const rollup of [
+      rollupOf(['SUCCESS', 'SKIPPED', 'CANCELLED'], { totalCount: 60 }),
+      rollupOf(['CANCELLED'], { totalCount: undefined }),
+      rollupOf(['CANCELLED', 'SKIPPED'], { totalCount: null }),
+      rollupOf(['CANCELLED', 'SUCCESS'], { totalCount: 1 }),
+      rollupOf(['CANCELLED', 'ACTION_REQUIRED']),
+      rollupOf(['SUCCESS', 'SKIPPED'])
+    ]) {
+      expect(only(pullRequest({ rollup }))).toMatchObject({
+        group: 'needs-you',
+        reason: 'checks-failing',
+        checks: { verdict: 'unknown', failing: [] },
+        marks: { failingChecks: ['head:abc123'] }
       })
-    )
-    expect(partial).toMatchObject({
-      group: 'needs-you',
-      reason: 'checks-failing',
-      checks: { verdict: 'unknown', failing: [], total: 60, partial: true },
-      marks: { failingChecks: ['head:abc123'] }
-    })
-
-    const actionRequired = only(
-      pullRequest({
-        rollup: {
-          state: 'FAILURE',
-          contexts: {
-            totalCount: 2,
-            nodes: [checkRun(1, 'CANCELLED'), checkRun(2, 'ACTION_REQUIRED')]
-          }
-        }
-      })
-    )
-    expect(actionRequired).toMatchObject({
-      group: 'needs-you',
-      reason: 'checks-failing',
-      checks: { verdict: 'unknown', failing: [] },
-      marks: { failingChecks: ['head:abc123'] }
-    })
-
-    const withoutCancellation = only(
-      pullRequest({
-        rollup: {
-          state: 'FAILURE',
-          contexts: { totalCount: 2, nodes: [checkRun(1, 'SUCCESS'), checkRun(2, 'SKIPPED')] }
-        }
-      })
-    )
-    expect(withoutCancellation).toMatchObject({
-      group: 'needs-you',
-      reason: 'checks-failing',
-      checks: { verdict: 'unknown', failing: [] },
-      marks: { failingChecks: ['head:abc123'] }
-    })
+    }
   })
 
   it('moves waiting work untouched for 14 days to Quiet, but never something that needs the author', () => {

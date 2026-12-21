@@ -11,13 +11,7 @@ import {
 } from '../../shared/github-attention-api'
 import { isPlainObject } from '../../shared/plain-object'
 import { findGh, runGh } from '../git/review'
-import {
-  cancelledPullRequestChecks,
-  type CheckState,
-  checksVerdict,
-  runState,
-  statusState
-} from './check-evidence'
+import { type CheckState, checksVerdict, runState, statusState } from './check-evidence'
 import { credentialFreeText, safeNodeId, safeRepository } from './github-text'
 
 /** github.com and `<tenant>.ghe.com`, the hosts the Git view's pull request actions know too. */
@@ -439,7 +433,8 @@ function checksOf(rollup: unknown, head: string): (AttentionChecks & { ids: stri
   if (rollup === null)
     return { state: 'none', failing: [], total: 0, partial: false, verdict: 'none', ids: [] }
   if (!isPlainObject(rollup) || !text(rollup['state'])) return null
-  const contexts = connection(rollup['contexts'])
+  const rawContexts = rollup['contexts']
+  const contexts = connection(rawContexts)
   if (contexts === null) return null
   const failing: string[] = []
   const ids: string[] = []
@@ -468,10 +463,11 @@ function checksOf(rollup: unknown, head: string): (AttentionChecks & { ids: stri
   }
   const state = ROLLUP_STATES[rollup['state']]
   if (state === undefined) return null
-  const complete = !contexts.more
-  const verdict = cancelledPullRequestChecks(rollup['state'], states, complete)
-    ? 'cancelled'
-    : checksVerdict(rollup['state'], states, complete)
+  // Missing, null or mismatched totalCount never proves every check was read.
+  const complete = isPlainObject(rawContexts) && rawContexts['totalCount'] === contexts.nodes.length
+  const verdict = checksVerdict(rollup['state'], states, complete, {
+    allowSkippedWithCancelled: true
+  })
   // Failing checks past those read still mark the commit, so a new push that fails comes back.
   if (state === 'failing' && verdict !== 'cancelled' && ids.length === 0) ids.push(`head:${head}`)
   return { state, failing, total: contexts.total, partial: contexts.more, verdict, ids }
