@@ -54,29 +54,28 @@ export function useTerminalPlaces(): {
 }
 
 /** What the terminal's agent last reported; a shell, or an agent that hasn't said, claims nothing. */
-export function TerminalState({ terminal }: { terminal: TerminalPlace }): React.JSX.Element {
+export function TerminalState({
+  terminal,
+  showName = false
+}: {
+  terminal: TerminalPlace
+  showName?: boolean
+}): React.JSX.Element {
   const state = terminal.session ? sessionState(terminal.session) : null
   const status = state === null ? null : statuses[state]
-  if (status === null)
-    return (
-      <span className="flex min-w-0 items-center gap-1">
-        {terminal.session ? (
-          <AgentProviderIcon provider={terminal.session.provider} className="size-3.5 shrink-0" />
-        ) : (
-          <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        )}
-        <span className="truncate">
-          {terminal.session ? AGENT_PROVIDERS[terminal.session.provider] : 'Shell'}
-        </span>
-      </span>
-    )
+  const label =
+    showName || !terminal.session ? terminal.name : AGENT_PROVIDERS[terminal.session.provider]
   return (
     <span className="flex min-w-0 items-center gap-1">
-      <status.icon className={cn('size-3.5 shrink-0', status.color)} aria-hidden />
-      <span className="truncate">
-        {terminal.session ? `${AGENT_PROVIDERS[terminal.session.provider]} · ` : ''}
-        {status.label}
-      </span>
+      {status ? (
+        <status.icon className={cn('size-3.5 shrink-0', status.color)} aria-hidden />
+      ) : terminal.session ? (
+        <AgentProviderIcon provider={terminal.session.provider} className="size-3.5 shrink-0" />
+      ) : (
+        <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      )}
+      <span className="truncate">{label}</span>
+      {status && <span className="shrink-0">· {status.label}</span>}
     </span>
   )
 }

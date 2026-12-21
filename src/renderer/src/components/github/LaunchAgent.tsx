@@ -227,7 +227,7 @@ function focusOutside(gone: HTMLElement): void {
   }
 }
 
-/** One menu item per terminal: its agent's state over its tab and pane. */
+/** One menu item per terminal: its conversation and state over its tab and pane. */
 function TerminalItems({
   terminals,
   verb,
@@ -250,8 +250,8 @@ function TerminalItems({
           aria-label={`${verb}: ${stateText(terminal)}, ${terminal.place}`}
           onSelect={() => choose(terminal)}
         >
-          <span className="flex min-w-0 flex-col">
-            <TerminalState terminal={terminal} />
+          <span className="flex min-w-0 max-w-72 flex-col" title={terminal.name}>
+            <TerminalState terminal={terminal} showName />
             <span className="type-hint truncate">{terminal.place}</span>
           </span>
         </Item>
