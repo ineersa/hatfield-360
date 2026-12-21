@@ -14,6 +14,7 @@ import {
   linkTerminal,
   sameTarget
 } from './github-terminal-links'
+import { sameScope } from '../../../shared/github-attention'
 import { useShellLayoutStore } from './shell-layout-store'
 import { currentTerminalGeneration } from './terminal-workspace'
 import { useTerminalStore } from './terminal-store'
@@ -202,9 +203,10 @@ useGitHubAttentionStore.subscribe((attention, previous) => {
     (attention.destination !== 'attention' ||
       attention.security ||
       (attention.filter === 'issues' && attention.issues === 'authored') ||
-      attention.filter !== previous.filter ||
-      attention.query !== previous.query ||
-      attention.scope !== previous.scope)
+      (attention.view !== null &&
+        (attention.filter !== previous.filter ||
+          attention.query !== previous.query ||
+          !sameScope(attention.scope, previous.scope))))
   )
     set({ returnExpanded: null })
 })
