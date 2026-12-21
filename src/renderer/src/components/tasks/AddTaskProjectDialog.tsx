@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -16,7 +16,6 @@ import type {
   TaskProjectPreview,
   TaskRepositorySuggestions
 } from '../../../../shared/task-board-api'
-import { matchingSuggestions, type Suggestion, suggestionGaps } from './repository-suggestions'
 
 /** What adding the checked repository will show, in the user's words. */
 function PreviewText({ preview }: { preview: TaskProjectPreview }): React.JSX.Element {
@@ -87,22 +86,10 @@ export function AddTaskProjectDialog({
   )
 }
 
-/** The most rows drawn: typing narrows the rest. */
-const ROWS = 100
-
-/** How much of the list the typed text leaves, in words: never as a count of all there are. */
-function coverage(matches: number, value: string): string {
-  if (matches > ROWS) return `First ${ROWS} of ${matches} listed: type to narrow them.`
-  if (matches > 0) return `${matches} ${matches === 1 ? 'repository' : 'repositories'} listed.`
-  return value.trim() === ''
-    ? 'GitHub lists no repository with issues for this account.'
-    : 'No listed repository matches. Check repository looks it up as typed.'
-}
-
 /**
- * The repository's name, typed or picked from those the signed-in accounts read on GitHub, listed
- * below while `browsing`. Enter picks a row only once the arrow keys are on it: it otherwise goes to
- * the form, with the name as typed.
+ * The repository's name, typed or picked from those GitHub Attention tracks for the signed-in
+ * accounts, listed below while `browsing` and filtered as Attention's own search does. Enter picks
+ * a row only once the arrow keys are on it: it otherwise goes to the form, with the name as typed.
  */
 function RepositoryField({
   value,
@@ -116,7 +103,6 @@ function RepositoryField({
   onBrowse: () => void
 }): React.JSX.Element {
   const suggestRepositories = useTaskBoardStore((state) => state.suggestRepositories)
-  const board = useTaskBoardStore((state) => state.repositories)
   // Held by the open dialog alone, and asked for once: typing filters it here.
   const [suggestions, setSuggestions] = useState<TaskRepositorySuggestions | null>(null)
   const [active, setActive] = useState<number | null>(null)
@@ -135,20 +121,18 @@ function RepositoryField({
       current = false
     }
   }, [suggestRepositories])
-  const matches = useMemo(
-    () =>
-      suggestions?.status === 'listed'
-        ? matchingSuggestions(suggestions.accounts, board, value)
-        : [],
-    [suggestions, board, value]
-  )
-  const rows = matches.slice(0, ROWS)
+  const typed = value.trim().toLowerCase()
+  const rows =
+    suggestions?.status === 'listed'
+      ? suggestions.accounts
+          .flatMap((each) => each.repositories)
+          .filter((name) => name.toLowerCase().includes(typed))
+      : []
   const open = browsing && rows.length > 0
   const current = open && active !== null ? rows[active] : undefined
-  const pick = ({ id, added }: Suggestion): void => {
-    if (added) return
+  const pick = (name: string): void => {
     setActive(null)
-    onChange(id, true)
+    onChange(name, true)
   }
   const onKeyDown = (event: React.KeyboardEvent): void => {
     if (event.nativeEvent.isComposing) return
@@ -168,7 +152,12 @@ function RepositoryField({
       pick(current)
     }
   }
-  const gaps = suggestions === null ? null : suggestionGaps(suggestions)
+  const problems =
+    suggestions === null
+      ? []
+      : suggestions.status === 'problem'
+        ? [suggestions.message]
+        : suggestions.accounts.flatMap((each) => (each.problem === null ? [] : [each.problem]))
   return (
     <div className="flex min-h-0 min-w-0 flex-col gap-1">
       <label className="type-body flex flex-col gap-1">
@@ -191,61 +180,47 @@ function RepositoryField({
           }}
         />
       </label>
-      {browsing ? (
-        <>
-          {open ? (
-            <ul
-              id={listId}
-              role="listbox"
-              aria-label="Repositories"
-              className="flex max-h-60 min-h-list-row flex-col overflow-y-auto rounded-component border border-input-border p-1"
+      {open ? (
+        <ul
+          id={listId}
+          role="listbox"
+          aria-label="Repositories"
+          className="flex max-h-60 min-h-list-row flex-col overflow-y-auto rounded-component border border-input-border p-1"
+        >
+          {rows.map((name, index) => (
+            <li
+              key={name}
+              id={`${listId}-${index}`}
+              role="option"
+              aria-selected={name === current}
+              title={name}
+              ref={
+                name === current ? (row) => row?.scrollIntoView({ block: 'nearest' }) : undefined
+              }
+              // Focus stays in the field, where the keys are.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => pick(name)}
+              className={cn(
+                'type-body flex h-list-row shrink-0 cursor-default items-center truncate rounded-component px-2 hover:bg-row-hover',
+                name === current && 'bg-popover-selection text-popover-selection-foreground'
+              )}
             >
-              {rows.map((each, index) => (
-                <li
-                  key={each.id}
-                  id={`${listId}-${index}`}
-                  role="option"
-                  aria-selected={each === current}
-                  aria-disabled={each.added || undefined}
-                  title={each.id}
-                  ref={
-                    each === current
-                      ? (row) => row?.scrollIntoView({ block: 'nearest' })
-                      : undefined
-                  }
-                  // Focus stays in the field, where the keys are.
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => pick(each)}
-                  className={cn(
-                    'type-body flex h-list-row shrink-0 cursor-default items-center gap-2 rounded-component px-2',
-                    each.added ? 'text-muted-foreground' : 'hover:bg-row-hover',
-                    each === current && 'bg-popover-selection text-popover-selection-foreground'
-                  )}
-                >
-                  <span className="min-w-0 flex-1 truncate">{each.id}</span>
-                  {each.added ? <span className="shrink-0">Added</span> : null}
-                </li>
-              ))}
-            </ul>
+              {name}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {browsing ? (
+        <p role="status" className="type-hint">
+          {suggestions === null ? (
+            <span className="flex items-center gap-2">
+              <Spinner className="size-3.5" aria-hidden />
+              Listing your repositories…
+            </span>
+          ) : problems.length > 0 ? (
+            `${problems.join(' ')} Type the full name instead.`
           ) : null}
-          <p role="status" className="type-hint">
-            {suggestions === null ? (
-              <span className="flex items-center gap-2">
-                <Spinner className="size-3.5" aria-hidden />
-                Listing your repositories…
-              </span>
-            ) : (
-              [
-                // With nothing listed, what is left out says why: the account may have some.
-                ...(suggestions.status === 'listed' &&
-                (gaps === null || matches.length > 0 || value.trim() !== '')
-                  ? [coverage(matches.length, value)]
-                  : []),
-                ...(gaps === null ? [] : [gaps])
-              ].join(' ')
-            )}
-          </p>
-        </>
+        </p>
       ) : null}
       <p id={hintId} className={cn('type-hint', open && 'sr-only')}>
         owner/repo, or host/owner/repo on a ghe.com tenant. The workflow field is found

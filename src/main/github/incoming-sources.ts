@@ -386,22 +386,14 @@ export function repositoryRead(input: {
 }
 
 /**
- * Reads the account's incoming issues: the repositories it owns (forks with issues on included,
- * archived ones and those without issues left out) and those it tracks besides, none it stopped, in batches of
- * {@link ISSUE_BATCH} (see {@link incomingPlan}). A repository whose read fails keeps what was read
- * before, flagged.
+ * The repositories the account owns, most recently updated first, as GitHub lists them to it: at
+ * most {@link OWNED_MAX_PAGES} pages, and how many there are.
  */
-export async function refreshIncoming(
+export async function discoverOwned(
   gh: string,
   cwd: string,
-  account: GitHubAccount,
-  previous: IncomingState,
-  tracking: Tracking,
-  classify: (repository: string) => Classification,
-  now: string,
-  /** Asked before each request: GitHub isn't asked about one whose tracking changed meanwhile. */
-  stillTracked: (repository: string) => boolean = () => true
-): Promise<IncomingState | { failed: AttentionProblem }> {
+  account: GitHubAccount
+): Promise<{ owned: OwnedRepository[]; total: number } | { failed: AttentionProblem }> {
   const owned: OwnedRepository[] = []
   let total = 0
   let after: string | null = null
@@ -424,6 +416,29 @@ export async function refreshIncoming(
     after = read.next
     if (after === null) break
   }
+  return { owned, total }
+}
+
+/**
+ * Reads the account's incoming issues: the repositories it owns (forks with issues on included,
+ * archived ones and those without issues left out) and those it tracks besides, none it stopped, in batches of
+ * {@link ISSUE_BATCH} (see {@link incomingPlan}). A repository whose read fails keeps what was read
+ * before, flagged.
+ */
+export async function refreshIncoming(
+  gh: string,
+  cwd: string,
+  account: GitHubAccount,
+  previous: IncomingState,
+  tracking: Tracking,
+  classify: (repository: string) => Classification,
+  now: string,
+  /** Asked before each request: GitHub isn't asked about one whose tracking changed meanwhile. */
+  stillTracked: (repository: string) => boolean = () => true
+): Promise<IncomingState | { failed: AttentionProblem }> {
+  const discovered = await discoverOwned(gh, cwd, account)
+  if ('failed' in discovered) return discovered
+  const { owned, total } = discovered
   const { repositories, toRead } = incomingPlan({
     owned,
     total,

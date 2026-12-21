@@ -163,7 +163,7 @@ type IssueFieldPage = {
 export const ISSUE_FIELD_NODE = `__typename ...on IssueFieldSingleSelect{id name options{id name}}...on IssueFieldMultiSelect{id name}...on IssueFieldText{id name}...on IssueFieldNumber{id name}...on IssueFieldDate{id name}`
 
 /** What a page of a repository's `issueFields` is read with, as {@link fieldPageOf} reads it. */
-export const ISSUE_FIELDS = `pageInfo{hasNextPage endCursor}nodes{${ISSUE_FIELD_NODE}}`
+const ISSUE_FIELDS = `pageInfo{hasNextPage endCursor}nodes{${ISSUE_FIELD_NODE}}`
 
 const ISSUE_FIELDS_QUERY = `query($owner:String!,$name:String!,$cursor:String){viewer{login}repository(owner:$owner,name:$name){nameWithOwner viewerCanSeeIssueFields issueFields(first:100,after:$cursor){${ISSUE_FIELDS}}}}`
 
@@ -203,7 +203,7 @@ const ISSUE_FIELD_PAGE = 100
  * A page of a repository's issue fields, as `viewer` read it; as {@link parseIssueFieldPage} says it.
  * One that doesn't say the account sees them, or where more of them are, is none.
  */
-export function fieldPageOf(viewer: string, repository: unknown): IssueFieldPage | 'hidden' | null {
+function fieldPageOf(viewer: string, repository: unknown): IssueFieldPage | 'hidden' | null {
   if (!isPlainObject(repository)) return null
   if (!text(repository['nameWithOwner'])) return null
   if (repository['viewerCanSeeIssueFields'] === false) return 'hidden'
@@ -308,12 +308,12 @@ export function workflowStageOf(
   return TASK_STATUSES.find((status) => status === selected.name) ?? 'unknown'
 }
 
-export const inaccessible = (host: string): WorkflowProblem => ({
+const inaccessible = (host: string): WorkflowProblem => ({
   problem: 'inaccessible',
   message: `The signed-in account can't read the repository on ${host}.`
 })
 
-export const hiddenFields = (source: TaskRepositoryName): WorkflowProblem => ({
+const hiddenFields = (source: TaskRepositoryName): WorkflowProblem => ({
   problem: 'inaccessible',
   message: `The signed-in account can't see ${source.owner}/${source.repo}'s issue fields.`
 })

@@ -720,7 +720,8 @@ export type HealthTargets =
   | {
       status: 'ready'
       gh: string
-      accounts: { account: GitHubAccount; repositories: string[] }[]
+      /** `discovered`: discovery has listed the account's own repositories before. */
+      accounts: { account: GitHubAccount; repositories: string[]; discovered: boolean }[]
     }
 
 /**
@@ -745,7 +746,8 @@ export async function healthTargets(): Promise<HealthTargets> {
     gh,
     accounts: signedIn.map((account) => ({
       account,
-      repositories: targetsOf(stateFor(states, account), trackingFor(account))
+      repositories: targetsOf(stateFor(states, account), trackingFor(account)),
+      discovered: stateFor(states, account).incoming.syncedAt !== null
     }))
   }
 }

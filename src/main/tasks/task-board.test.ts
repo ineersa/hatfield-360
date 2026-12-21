@@ -3,18 +3,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '../../shared/settings-api'
-import type { Task, TaskRepository } from '../../shared/task-board-api'
+import type { Task, TaskBoard, TaskBoardRequest, TaskRepository } from '../../shared/task-board-api'
 import { featureRevisions, runForFeature } from '../settings/feature-context'
 import {
   parseTaskDetails,
   parseTasks,
   addedChecked,
-  addedSince,
   type AddedTaskSource,
+  forgetTaskBoard,
   readCheckedTaskBoard,
   readTaskBoard,
   readTaskDetails,
   rememberConfirmed,
+  reusableFrom,
   settledStages,
   stillNamed,
   taskExcerpt
@@ -302,6 +303,93 @@ describe('readTaskBoard', () => {
   })
 })
 
+describe('readCheckedTaskBoard', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hatfield-task-reuse-')))
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  it('shows the board read last again while its sources and accounts are the same', async () => {
+    const plain = join(root, 'plain')
+    mkdirSync(plain)
+    const read = (
+      accounts: string[] | null,
+      request: TaskBoardRequest = { done: false, reread: 'none' }
+    ) =>
+      readCheckedTaskBoard(
+        () => Promise.resolve({ folders: [plain], added: [], addedProblem: null, accounts }),
+        request,
+        join(root, 'no-home')
+      )
+    const octo = ['github.com octo']
+    forgetTaskBoard()
+    const first = await read(octo)
+    expect(first.unconfigured).toEqual([{ name: 'plain', problem: null }])
+    expect(await read(octo)).toBe(first)
+    // Refresh reads it again, and so does Done when it wasn't read.
+    const refreshed = await read(octo, { done: false, reread: 'all' })
+    expect(refreshed).not.toBe(first)
+    const done = await read(octo, { done: true, reread: 'none' })
+    expect(done).not.toBe(refreshed)
+    expect(await read(octo)).toBe(done)
+    // Another account, or none gh can confirm, is never shown the board read for one.
+    const other = await read(['github.com lin'])
+    expect(other).not.toBe(done)
+    const unconfirmed = await read(null)
+    expect(unconfirmed).not.toBe(other)
+    expect(await read(null)).not.toBe(unconfirmed)
+    // Settings changed since are read.
+    const before = await read(octo)
+    mkdirSync(join(plain, '.hatfield'))
+    writeFileSync(
+      join(plain, '.hatfield', 'settings.yaml'),
+      'extensions:\n  settings:\n    task_workflow:\n      repository: nobody\n'
+    )
+    const changed = await read(octo)
+    expect(changed).not.toBe(before)
+    expect(changed.unconfigured).toEqual([
+      { name: 'plain', problem: 'task_workflow.repository is not [HOST/]OWNER/REPO.' }
+    ])
+    // Tasks turned off forgets it.
+    expect(await read(octo)).toBe(changed)
+    forgetTaskBoard()
+    expect(await read(octo)).not.toBe(changed)
+  })
+
+  it('keeps no board whose sources changed while it was read', async () => {
+    const folders = [join(root, 'plain')]
+    const asked: (string[] | null)[] = [['github.com octo'], ['github.com lin']]
+    const sources = () =>
+      Promise.resolve({ folders, added: [], addedProblem: null, accounts: asked.shift() ?? null })
+    const request: TaskBoardRequest = { done: false, reread: 'none' }
+    forgetTaskBoard()
+    const during = await readCheckedTaskBoard(sources, request, join(root, 'no-home'))
+    // Read for octo, it is never shown to lin, who signed in meanwhile.
+    asked.push(['github.com lin'], ['github.com lin'])
+    expect(await readCheckedTaskBoard(sources, request, join(root, 'no-home'))).not.toBe(during)
+  })
+
+  it('keeps no board whose settings changed while it was read', async () => {
+    const folder = join(root, 'changing')
+    mkdirSync(join(folder, '.hatfield'), { recursive: true })
+    const file = join(folder, '.hatfield', 'settings.yaml')
+    writeFileSync(file, 'extensions:\n  settings:\n    task_workflow:\n      repository: nobody\n')
+    let calls = 0
+    const sources = () => {
+      // Removed once the board was read from them.
+      if (++calls === 2) rmSync(file)
+      return Promise.resolve({
+        folders: [folder],
+        added: [],
+        addedProblem: null,
+        accounts: ['github.com octo']
+      })
+    }
+    const request: TaskBoardRequest = { done: false, reread: 'none' }
+    forgetTaskBoard()
+    const during = await readCheckedTaskBoard(sources, request, join(root, 'no-home'))
+    expect(await readCheckedTaskBoard(sources, request, join(root, 'no-home'))).not.toBe(during)
+  })
+})
+
 const STAGES = { read: true, total: 0, dropped: 0, tasks: [] }
 /** A repository as read: `projects` empty when only a pin named it. */
 const row = (
@@ -347,6 +435,40 @@ const addedFor = (id: string, viewer: string): AddedTaskSource => {
     origin: 'imported'
   }
 }
+
+const boardOf = (...repositories: TaskRepository[]): TaskBoard => ({
+  repositories,
+  unconfigured: [],
+  projectsProblem: null,
+  readAt: '2026-12-13T12:10:00Z'
+})
+const listedAt = (repository: TaskRepository, at: string): TaskRepository =>
+  repository.status === 'listed' ? { ...repository, listedAt: at } : repository
+describe('reusableFrom', () => {
+  const NOW = Date.parse('2026-12-13T12:10:00Z')
+
+  it('ages a board by its oldest list, and keeps none showing expired lists or an unconfirmed account', () => {
+    const older = listedAt(row('acme/app', ['app'], { viewer: 'ada' }), '2026-12-13T12:01:00Z')
+    const newer = listedAt(row('acme/web', ['web'], { viewer: 'ada' }), '2026-12-13T12:06:00Z')
+    const failed = row('acme/old', ['old'], { problem: 'unavailable', viewer: 'lin' })
+    const ada = ['github.com ada']
+    expect(reusableFrom(boardOf(newer, older, failed), ada, NOW)).toBe(
+      Date.parse('2026-12-13T12:01:00Z')
+    )
+    expect(reusableFrom(boardOf(failed), ada, NOW)).toBe(NOW)
+    // Read by a folder's own gh as another account than the one gh confirms.
+    expect(reusableFrom(boardOf(older), ['github.com lin'], NOW)).toBeNull()
+    expect(reusableFrom(boardOf(older), ['acme.ghe.com ada'], NOW)).toBeNull()
+    const expired = row('acme/app', ['app'], { viewer: 'ada' })
+    expect(
+      reusableFrom(
+        boardOf(older, expired.status === 'listed' ? { ...expired, expired: true } : expired),
+        ada,
+        NOW
+      )
+    ).toBeNull()
+  })
+})
 
 describe('addedChecked', () => {
   const board = {
@@ -450,22 +572,6 @@ const details = (
 
 const refused = (json: string) => parseTaskDetails(json, CONFIRMATION, LISTED).status
 
-describe('addedSince', () => {
-  const project = { source: SOURCE, viewer: 'octo', origin: 'added' } as const
-
-  it('finds a project of another account, repository or field than those read, not one gone', () => {
-    const { owner, repo } = SOURCE
-    const spelled = { ...SOURCE, owner: owner.toUpperCase(), repo: repo.toUpperCase() }
-    expect(addedSince([project], [{ ...project, source: spelled, origin: 'imported' }])).toBe(false)
-    expect(addedSince([project], [])).toBe(false)
-    expect(addedSince([], [project])).toBe(true)
-    expect(addedSince([project], [{ ...project, viewer: 'lin' }])).toBe(true)
-    expect(
-      addedSince([project], [{ ...project, source: { ...SOURCE, field: 'Other field' } }])
-    ).toBe(true)
-  })
-})
-
 describe('parseTaskDetails', () => {
   const review = status('IFSSO_review', 'CODE-REVIEW')
 
@@ -558,7 +664,11 @@ describe('readTaskDetails', () => {
     updatedAt: '2026-12-13T04:27:16Z'
   }
   const read = (request: unknown, folders: string[] = [folder], added: AddedTaskSource[] = []) =>
-    readTaskDetails(request, () => Promise.resolve({ folders, added, addedProblem: null }), home)
+    readTaskDetails(
+      request,
+      () => Promise.resolve({ folders, added, addedProblem: null, accounts: null }),
+      home
+    )
   const confirm = (repository: TaskRepository, kept = confirmation) =>
     rememberConfirmed(
       {
@@ -733,7 +843,7 @@ describe('readTaskDetails', () => {
     settings('ineersa/hatfield-360')
     confirm(listed)
     const board = await readCheckedTaskBoard(
-      () => Promise.resolve({ folders: [], added: [], addedProblem: null }),
+      () => Promise.resolve({ folders: [], added: [], addedProblem: null, accounts: null }),
       { done: false, reread: 'none' },
       home
     )

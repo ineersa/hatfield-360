@@ -53,7 +53,7 @@ export const TASK_STAGE_LIMIT = 40
 export const RECENT_DONE_LIMIT = 20
 
 /** How long a confirmed read's lists are shown without being read again. */
-export const TASK_LIST_FRESH_MS = 3 * 60_000
+export const TASK_LIST_FRESH_MS = 5 * 60_000
 
 /** Why a configured repository's tasks couldn't be read. */
 export type TaskSourceProblem =
@@ -186,17 +186,13 @@ export const TASK_BOARD_CHANNELS = {
   restoreProject: 'task-board:restore-project'
 } as const
 
-/** The repositories suggested for one signed-in account, most recently pushed first. */
-export type SuggestedRepositories = {
+/** The repositories suggested for one signed-in account: those GitHub Attention tracks for it. */
+type SuggestedRepositories = {
   host: string
   login: string
   /** As Add project takes them: `owner/repo`, or `host/owner/repo` on a ghe.com tenant. */
   repositories: string[]
-  /** The account reads more repositories than were listed. */
-  more: boolean
-  /** GitHub held some of those asked for back, or they can't be shown. */
-  partial: boolean
-  /** Why listing stopped before its end. */
+  /** Why its own repositories couldn't be listed. */
   problem: string | null
 }
 
@@ -258,8 +254,9 @@ export type TaskBoardApi = {
   /** Reads one task's issue body, for the account and field the board last confirmed. */
   readTaskDetails: (request: TaskDetailsRequest) => Promise<TaskDetailsResult>
   /**
-   * Lists repositories the signed-in accounts read on GitHub, for Add project to suggest: bounded,
-   * read-only and kept nowhere in main. Which of them has a task workflow only a check tells.
+   * Lists the repositories GitHub Attention tracks for the signed-in accounts, for Add project to
+   * suggest: its own, found once when Attention hasn't yet, and kept nowhere. Which of them has a
+   * task workflow only a check tells.
    */
   suggestTaskRepositories: () => Promise<TaskRepositorySuggestions>
   /**

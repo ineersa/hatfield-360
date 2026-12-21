@@ -21,13 +21,13 @@ const entry: CachedList = { confirmation: KEY, stages: {}, readAt: READ_AT, sequ
 describe('listUse', () => {
   it('reuses a list of the same confirmation while fresh, then shows it expired to read again', () => {
     expect(listUse(entry, KEY, READ_AT, 'none')).toBe('fresh')
-    // Three minutes: 179 999 ms is fresh, 180 000 ms isn't.
-    expect(listUse(entry, KEY, READ_AT + 179_999, 'none')).toBe('fresh')
-    expect(listUse(entry, KEY, READ_AT + 180_000, 'none')).toBe('expired')
+    // Five minutes: 299 999 ms is fresh, 300 000 ms isn’t.
+    expect(listUse(entry, KEY, READ_AT + 299_999, 'none')).toBe('fresh')
+    expect(listUse(entry, KEY, READ_AT + 300_000, 'none')).toBe('expired')
     // A clock gone back can't make a list younger.
     expect(listUse(entry, KEY, READ_AT - 1, 'none')).toBe('expired')
     // The background read takes expired lists from GitHub, never fresh ones.
-    expect(listUse(entry, KEY, READ_AT + 180_000, 'expired')).toBe('read')
+    expect(listUse(entry, KEY, READ_AT + 300_000, 'expired')).toBe('read')
     expect(listUse(entry, KEY, READ_AT + 1, 'expired')).toBe('fresh')
     // Refresh reads every list.
     expect(listUse(entry, KEY, READ_AT + 1, 'all')).toBe('read')

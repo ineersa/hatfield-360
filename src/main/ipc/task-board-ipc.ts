@@ -12,7 +12,7 @@ import {
   addedTaskSources,
   addTaskProject,
   checkTaskProject,
-  forgetTaskAccounts,
+  forgetRemovedProjects,
   removeTaskProject,
   restoreTaskProject
 } from '../tasks/task-projects'
@@ -31,14 +31,14 @@ async function workspaceFolders(): Promise<string[]> {
 }
 
 /** The folders whose settings name task repositories, and the projects added to Tasks. */
-export const taskSources: TaskSources = async (accounts) => ({
+export const taskSources: TaskSources = async () => ({
   folders: await workspaceFolders(),
-  ...(await addedTaskSources(accounts))
+  ...(await addedTaskSources())
 })
 
 export function registerTaskBoardIpc(): void {
   onFeatureOff('tasks', forgetTaskBoard)
-  onFeatureOff('tasks', forgetTaskAccounts)
+  onFeatureOff('tasks', forgetRemovedProjects)
   handleTrusted(TASK_BOARD_CHANNELS.read, (_event, request) =>
     whileFeatureOn('tasks', () => readBoard(request))
   )
