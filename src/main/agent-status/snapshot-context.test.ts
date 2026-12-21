@@ -19,25 +19,30 @@ const snapshot: Extract<StatusEvent, { kind: 'session.snapshot' }> = {
 }
 const request = { ...snapshot, token: 'token' }
 
-describe('snapshot context and model protocol', () => {
+describe('snapshot context, model and reasoning protocol', () => {
   it('accepts optional, null and independently reported values', () => {
     for (const fields of [
       {},
-      { context: null, model: null },
-      { context: { usedTokens: 0, windowTokens: null } },
-      { context: { usedTokens: Number.MAX_SAFE_INTEGER, windowTokens: 1 }, model: '🦦'.repeat(200) }
+      { context: null, model: null, reasoning: null },
+      { context: { usedTokens: 0, windowTokens: null }, reasoning: 'high' },
+      {
+        context: { usedTokens: Number.MAX_SAFE_INTEGER, windowTokens: 1 },
+        model: '🦦'.repeat(200),
+        reasoning: '🦦'.repeat(64)
+      }
     ])
       expect(parseStatusRequest({ ...request, ...fields })).toMatchObject({
         kind: 'session.snapshot'
       })
   })
 
-  it('rejects malformed context objects, unsafe counts and invalid model text', () => {
+  it('rejects malformed context objects, unsafe counts and invalid model or reasoning text', () => {
     expect(
       parseStatusRequest({
         ...request,
         context: { usedTokens: 1, windowTokens: 100 },
-        model: 'model-a'
+        model: 'model-a',
+        reasoning: 'medium'
       })
     ).toMatchObject({ kind: 'session.snapshot' })
     for (const context of [
@@ -55,6 +60,8 @@ describe('snapshot context and model protocol', () => {
       expect(parseStatusRequest({ ...request, context })).toBe('invalid')
     for (const model of [42, 'x'.repeat(201), '\ud800'])
       expect(parseStatusRequest({ ...request, model })).toBe('invalid')
+    for (const reasoning of ['', 42, 'x'.repeat(65), '\ud800'])
+      expect(parseStatusRequest({ ...request, reasoning })).toBe('invalid')
   })
 
   it('advertises support only on accepted or duplicate existing capability probes', () => {
@@ -77,12 +84,12 @@ describe('snapshot context and model protocol', () => {
     expect(state.accept(probe, 'probe')).toEqual({
       ok: true,
       status: 'accepted',
-      capabilities: ['snapshot.context']
+      capabilities: ['snapshot.context', 'snapshot.reasoning']
     })
     expect(state.accept(probe, 'probe')).toEqual({
       ok: true,
       status: 'duplicate',
-      capabilities: ['snapshot.context']
+      capabilities: ['snapshot.context', 'snapshot.reasoning']
     })
     expect(state.accept({ ...probe, eventId: 'stale' }, 'stale')).toEqual({
       ok: true,
@@ -93,14 +100,24 @@ describe('snapshot context and model protocol', () => {
   it('retains reported values but clears them on an omitted subsequent snapshot', () => {
     const state = new StatusState()
     state.accept(
-      { ...snapshot, context: { usedTokens: 90, windowTokens: 100 }, model: 'model-a' },
+      {
+        ...snapshot,
+        context: { usedTokens: 90, windowTokens: 100 },
+        model: 'model-a',
+        reasoning: 'high'
+      },
       'first'
     )
     expect(state.snapshot()?.telemetry).toMatchObject({
       context: { usedTokens: 90, windowTokens: 100 },
-      model: 'model-a'
+      model: 'model-a',
+      reasoning: 'high'
     })
     state.accept({ ...snapshot, sequence: 2, eventId: 'second' }, 'second')
-    expect(state.snapshot()?.telemetry).toMatchObject({ context: null, model: null })
+    expect(state.snapshot()?.telemetry).toMatchObject({
+      context: null,
+      model: null,
+      reasoning: null
+    })
   })
 })

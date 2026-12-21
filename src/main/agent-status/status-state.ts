@@ -19,7 +19,9 @@ export class StatusState {
 
   accept(event: StatusEvent, digest: string): StatusReply {
     const support =
-      event.kind === 'worker.capabilities' ? { capabilities: ['snapshot.context'] } : {}
+      event.kind === 'worker.capabilities'
+        ? { capabilities: ['snapshot.context', 'snapshot.reasoning'] }
+        : {}
     const previous = this.#recent.get(event.eventId)
     if (previous !== undefined)
       return previous === digest
@@ -67,7 +69,8 @@ export class StatusState {
           tool,
           schedules,
           context: event.context ?? null,
-          model: event.model ?? null
+          model: event.model ?? null,
+          reasoning: event.reasoning ?? null
         }
       }
       return undefined

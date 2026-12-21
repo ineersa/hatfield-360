@@ -11,6 +11,12 @@ export const MAIL_LEAD_ADDRESS = 'lead'
 
 export type MailProvider = 'hatfield' | 'claude' | 'agy'
 
+/** Model and effort explicitly passed to start_worker or resume_worker; null member means none requested. */
+export type MailWorkerRequested = {
+  model: string | null
+  reasoning: string | null
+}
+
 export type MailAgent = {
   name: string
   provider: MailProvider | null
@@ -138,8 +144,15 @@ export type MailReply =
       recent?: MailRecentSession[]
     }
   | { type: 'result'; id: number; ok: true; messageId: string; delivered: boolean }
-  /** Start, resume, stop and close answer with the worker's name. */
-  | { type: 'result'; id: number; ok: true; worker: string }
+  /** Start, resume, stop and close answer with the worker's name; start and resume also report provider and requested settings. */
+  | {
+      type: 'result'
+      id: number
+      ok: true
+      worker: string
+      provider?: MailProvider
+      requested?: MailWorkerRequested | null
+    }
   | { type: 'result'; id: number; ok: true; worker: string; reading: WorkerRead }
   | { type: 'result'; id: number; ok: false; error: MailError }
   | { type: 'mail'; message: MailMessage }
@@ -179,7 +192,7 @@ const isPrompt = (value: unknown): value is string =>
 const isName = (value: unknown): value is string =>
   typeof value === 'string' && value.trim() !== '' && value.length <= 256
 // Model and reasoning become command-line arguments, so they stay plain identifiers that can't read as an option.
-const isOption = (value: unknown): value is string =>
+export const isLaunchOption = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/.test(value)
 
 const hasOnly = (input: Record<string, unknown>, keys: string[]) =>
@@ -193,8 +206,8 @@ const optional = (
 
 function launchOptions(input: Record<string, unknown>): { model?: string; reasoning?: string } {
   return {
-    ...(isOption(input.model) ? { model: input.model } : {}),
-    ...(isOption(input.reasoning) ? { reasoning: input.reasoning } : {})
+    ...(isLaunchOption(input.model) ? { model: input.model } : {}),
+    ...(isLaunchOption(input.reasoning) ? { reasoning: input.reasoning } : {})
   }
 }
 
@@ -285,8 +298,8 @@ export function parseMailRequest(input: unknown): MailRequest | null {
         !isName(input.folder) ||
         !isPrompt(input.prompt) ||
         !optional(input, 'session', isName) ||
-        !optional(input, 'model', isOption) ||
-        !optional(input, 'reasoning', isOption)
+        !optional(input, 'model', isLaunchOption) ||
+        !optional(input, 'reasoning', isLaunchOption)
       )
         return null
       return {
@@ -303,8 +316,8 @@ export function parseMailRequest(input: unknown): MailRequest | null {
         !hasOnly(input, ['type', 'id', 'name', 'prompt', 'model', 'reasoning']) ||
         !isName(input.name) ||
         !optional(input, 'prompt', isPrompt) ||
-        !optional(input, 'model', isOption) ||
-        !optional(input, 'reasoning', isOption)
+        !optional(input, 'model', isLaunchOption) ||
+        !optional(input, 'reasoning', isLaunchOption)
       )
         return null
       return {
@@ -366,6 +379,15 @@ const isRecentSession = (value: unknown): value is MailRecentSession =>
   typeof value.folder === 'string' &&
   (value.title === null || typeof value.title === 'string') &&
   typeof value.lastActivity === 'string'
+
+const isRequested = (value: unknown): value is MailWorkerRequested | null =>
+  value === null ||
+  (isRecord(value) &&
+    Object.keys(value).length === 2 &&
+    Object.hasOwn(value, 'model') &&
+    Object.hasOwn(value, 'reasoning') &&
+    (value.model === null || isLaunchOption(value.model)) &&
+    (value.reasoning === null || isLaunchOption(value.reasoning)))
 
 const isError = (value: unknown): value is MailError => MAIL_ERRORS.includes(value)
 
@@ -437,8 +459,21 @@ export function parseMailReply(input: unknown): MailReply | null {
       }
     }
   }
-  if (typeof input.worker === 'string')
-    return { type: 'result', id, ok: true, worker: input.worker }
+  if (typeof input.worker === 'string') {
+    if (
+      (input.provider !== undefined && !isProvider(input.provider)) ||
+      (input.requested !== undefined && !isRequested(input.requested))
+    )
+      return null
+    return {
+      type: 'result',
+      id,
+      ok: true,
+      worker: input.worker,
+      ...(input.provider === undefined ? {} : { provider: input.provider }),
+      ...(input.requested === undefined ? {} : { requested: input.requested })
+    }
+  }
   return typeof input.messageId === 'string' && typeof input.delivered === 'boolean'
     ? { type: 'result', id, ok: true, messageId: input.messageId, delivered: input.delivered }
     : null

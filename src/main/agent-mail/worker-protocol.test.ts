@@ -101,4 +101,65 @@ describe('worker observability protocol', () => {
       }
     })
   })
+
+  it('parses optional provider and requested settings on start and resume replies while accepting older replies', () => {
+    expect(parseMailReply({ type: 'result', id: 3, ok: true, worker: 'otter-217' })).toEqual({
+      type: 'result',
+      id: 3,
+      ok: true,
+      worker: 'otter-217'
+    })
+    expect(
+      parseMailReply({
+        type: 'result',
+        id: 4,
+        ok: true,
+        worker: 'otter-217',
+        provider: 'hatfield',
+        requested: { model: 'gpt-5', reasoning: 'high' }
+      })
+    ).toEqual({
+      type: 'result',
+      id: 4,
+      ok: true,
+      worker: 'otter-217',
+      provider: 'hatfield',
+      requested: { model: 'gpt-5', reasoning: 'high' }
+    })
+    expect(
+      parseMailReply({
+        type: 'result',
+        id: 5,
+        ok: true,
+        worker: 'otter-217',
+        provider: 'claude',
+        requested: null
+      })
+    ).toEqual({
+      type: 'result',
+      id: 5,
+      ok: true,
+      worker: 'otter-217',
+      provider: 'claude',
+      requested: null
+    })
+    expect(
+      parseMailReply({
+        type: 'result',
+        id: 6,
+        ok: true,
+        worker: 'otter-217',
+        provider: 'unknown-provider'
+      })
+    ).toBeNull()
+    expect(
+      parseMailReply({
+        type: 'result',
+        id: 7,
+        ok: true,
+        worker: 'otter-217',
+        requested: { model: '--bad', reasoning: null }
+      })
+    ).toBeNull()
+  })
 })

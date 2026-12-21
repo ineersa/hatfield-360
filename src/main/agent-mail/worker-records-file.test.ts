@@ -121,4 +121,61 @@ describe('workerRecordsFile', () => {
     await expect(records.load()).rejects.toThrow('Invalid worker record')
     await expect(records.save([])).rejects.toThrow('refusing to overwrite')
   })
+
+  it('persists requested settings while keeping older records without requested distinct from defaults', async () => {
+    const path = await file()
+    const withRequested = {
+      ...otter,
+      requested: { model: 'claude-sonnet', reasoning: 'high' }
+    }
+    const defaultsOnly = {
+      ...otter,
+      name: 'heron-404',
+      sessionId: 'defaults-session',
+      requested: { model: null, reasoning: null }
+    }
+    const legacy = {
+      ...otter,
+      name: 'lynx-333',
+      sessionId: 'legacy-session'
+    }
+    const store = workerRecordsFile(() => path)
+    await store.save([withRequested, defaultsOnly, legacy])
+    const loaded = await workerRecordsFile(() => path).load()
+    expect(loaded).toEqual([withRequested, defaultsOnly, legacy])
+    expect(loaded[2]).not.toHaveProperty('requested')
+  })
+
+  it('treats malformed requested settings as absent without dropping the record or blocking saves', async () => {
+    const path = await file()
+    const heron = {
+      ...otter,
+      name: 'heron-404',
+      sessionId: 'heron-session',
+      requested: { model: 'sonnet', reasoning: 'high' }
+    }
+    await writeFile(
+      path,
+      JSON.stringify([
+        { ...otter, requested: { model: 'x' } },
+        heron,
+        {
+          ...otter,
+          name: 'lynx-333',
+          sessionId: 'lynx-session',
+          requested: { model: '--bad-flag', reasoning: null }
+        }
+      ])
+    )
+    const store = workerRecordsFile(() => path)
+    const loaded = await store.load()
+    expect(loaded).toEqual([
+      otter,
+      heron,
+      { ...otter, name: 'lynx-333', sessionId: 'lynx-session' }
+    ])
+    expect(loaded[0]).not.toHaveProperty('requested')
+    expect(loaded[2]).not.toHaveProperty('requested')
+    await expect(store.save(loaded)).resolves.toBeUndefined()
+  })
 })

@@ -1,4 +1,4 @@
-import type { MailProvider } from './agent-mail-protocol'
+import type { MailProvider, MailWorkerRequested } from './agent-mail-protocol'
 
 /** A folder of the open workspace, by the name the workspace shows. */
 type WorkspaceFolder = { name: string; path: string }
@@ -16,6 +16,8 @@ export type WorkerLaunch = {
   resume?: string
 }
 
+export type WorkerRequestedSettings = MailWorkerRequested
+
 /** A durable lead-worker relation, whether its worker is open or closed. */
 export type WorkerRecord = {
   lead: string
@@ -25,6 +27,8 @@ export type WorkerRecord = {
   /** The workspace folder's name, for showing, and its path, which says where the conversation lives. */
   folder: string
   path: string
+  /** Omitted on older records written before requested settings were tracked (unknown, not "none requested"). */
+  requested?: WorkerRequestedSettings
 }
 
 /** A conversation of Recent history, which start_worker can open as a worker. */
