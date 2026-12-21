@@ -26,10 +26,10 @@ function record(value: unknown): WorkerRecord | undefined {
   const { lead, name, provider, sessionId, folder, path } = value
   if (!isProvider(provider)) return undefined
   if (!(text(lead) && text(name) && text(sessionId) && text(folder) && text(path))) return undefined
-  if (!Object.hasOwn(value, 'requested') || value.requested === undefined)
-    return { lead, name, provider, sessionId, folder, path }
   const requested = requestedSettings(value.requested)
-  return requested ? { lead, name, provider, sessionId, folder, path, requested } : undefined
+  return requested
+    ? { lead, name, provider, sessionId, folder, path, requested }
+    : { lead, name, provider, sessionId, folder, path }
 }
 
 /** Worker relations survive an abrupt exit; unreadable state must never be overwritten. */

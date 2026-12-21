@@ -256,7 +256,7 @@ export class WorkerObservation {
   #settled = new Set<string>()
   #inputs = new Set<string>()
   #backgroundKinds = new Set<'subagents' | 'scripts' | 'schedules'>()
-  #suppressed: { turn: string; background: boolean } | null = null
+  #suppressed: { turn: string; background: boolean; inferred: boolean } | null = null
 
   /** State for read_worker status: unknown background work after a finished turn is not reported as idle. */
   get statusState(): MailAgent['state'] | 'unknown' | undefined {
@@ -329,7 +329,8 @@ export class WorkerObservation {
     turn: string,
     reason: 'completed' | 'failed' | 'cancelled',
     queued: boolean,
-    cancelledBy: string | null
+    cancelledBy: string | null,
+    inferred = false
   ): string | undefined {
     this.#turn = turn
     this.#terminal = turn
@@ -345,7 +346,7 @@ export class WorkerObservation {
       reason === 'completed' &&
       (this.pendingWork === true || queued || this.input !== null || this.inputOverflow)
     ) {
-      this.#suppressed = { turn, background: this.pendingWork === true }
+      this.#suppressed = { turn, background: this.pendingWork === true, inferred }
       return undefined
     }
     this.#suppressed = null
@@ -503,9 +504,10 @@ export class WorkerObservation {
           !this.inputOverflow &&
           !queued &&
           !positive &&
-          (empty || !suppressed.background)
+          (empty || !suppressed.background || suppressed.inferred)
         ) {
           if (empty) this.pendingWork = false
+          else if (suppressed.inferred) this.pendingWork = null
           notice = this.#finish(name, turn.id, 'completed', false, null)
         }
         break
@@ -538,17 +540,18 @@ export class WorkerObservation {
             notice = this.#finish(name, this.#suppressed.turn, 'completed', false, null)
         }
         break
-      case 'turn.ended':
+      case 'turn.ended': {
         this.reply = event.response
         this.replyTurn = event.turnId
         this.replyReason = event.reason
         this.replyLengthKnown = true
         // Preserve running background work from the latest snapshot when turn.ended cannot observe it.
-        this.pendingWork =
-          event.pendingWork === null && this.#snapshotPositive() ? true : event.pendingWork
+        const inferred = event.pendingWork === null && this.#snapshotPositive()
+        this.pendingWork = inferred ? true : event.pendingWork
         this.lastError = event.error
-        notice = this.#finish(name, event.turnId, event.reason, queued, event.cancelledBy)
+        notice = this.#finish(name, event.turnId, event.reason, queued, event.cancelledBy, inferred)
         break
+      }
       case 'session.ended':
         if (this.ended) break
         this.closed(event.reason ?? undefined)

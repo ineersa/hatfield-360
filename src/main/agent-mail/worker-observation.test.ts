@@ -676,6 +676,125 @@ describe('worker state-change notices', () => {
     expect(settled).toContain('finished its turn and is idle')
     expect(observation.pendingWork).toBe(false)
     expect(observation.statusState).toBe('idle')
+    expect(
+      observation.observe(
+        {
+          ...idle,
+          turn: { id: 'bg-turn', status: 'completed' },
+          activeSubagents: 0,
+          backgroundScripts: 0,
+          schedules: []
+        },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+  })
+
+  it('releases an inferred hold on backgroundScripts when a later completed snapshot drops to unknown instead of explicit zero', () => {
+    const observation = new WorkerObservation()
+    observation.observe(
+      {
+        ...idle,
+        turn: { id: 'inferred-scripts', status: 'working' },
+        activeSubagents: 0,
+        backgroundScripts: 1,
+        schedules: []
+      },
+      'otter',
+      false
+    )
+    expect(
+      observation.observe(
+        { ...ended, turnId: 'inferred-scripts', pendingWork: null },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+    expect(observation.pendingWork).toBe(true)
+    expect(observation.statusState).toBe('working')
+    const released = observation.observe(
+      {
+        ...idle,
+        turn: { id: 'inferred-scripts', status: 'completed' },
+        activeSubagents: 0,
+        backgroundScripts: null,
+        schedules: []
+      },
+      'otter',
+      false
+    )
+    expect(released).toContain('finished its turn; background work is not reported')
+    expect(released).not.toContain('and is idle')
+    expect(observation.pendingWork).toBeNull()
+    expect(observation.statusState).toBe('unknown')
+    expect(
+      observation.observe(
+        {
+          ...idle,
+          turn: { id: 'inferred-scripts', status: 'completed' },
+          activeSubagents: 0,
+          backgroundScripts: null,
+          schedules: []
+        },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+  })
+
+  it('releases an inferred hold on activeSubagents when a later completed snapshot drops to unknown', () => {
+    const observation = new WorkerObservation()
+    observation.observe(
+      {
+        ...idle,
+        turn: { id: 'inferred-subagents', status: 'working' },
+        activeSubagents: 1,
+        backgroundScripts: null,
+        schedules: null
+      },
+      'otter',
+      false
+    )
+    expect(
+      observation.observe(
+        { ...ended, turnId: 'inferred-subagents', pendingWork: null },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+    expect(observation.pendingWork).toBe(true)
+    expect(observation.statusState).toBe('working')
+    const released = observation.observe(
+      {
+        ...idle,
+        turn: { id: 'inferred-subagents', status: 'completed' },
+        activeSubagents: null,
+        backgroundScripts: null,
+        schedules: null
+      },
+      'otter',
+      false
+    )
+    expect(released).toContain('finished its turn; background work is not reported')
+    expect(released).not.toContain('and is idle')
+    expect(observation.pendingWork).toBeNull()
+    expect(observation.statusState).toBe('unknown')
+    expect(
+      observation.observe(
+        {
+          ...idle,
+          turn: { id: 'inferred-subagents', status: 'completed' },
+          activeSubagents: 0,
+          backgroundScripts: 0,
+          schedules: []
+        },
+        'otter',
+        false
+      )
+    ).toBeUndefined()
+    expect(observation.pendingWork).toBe(false)
+    expect(observation.statusState).toBe('idle')
   })
 
   it('keeps suppressed status working during queued mail or delayed working snapshots and ignores stale working snapshots after idle', () => {

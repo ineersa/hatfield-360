@@ -79,7 +79,7 @@ describe('what a worker may take from its lead', () => {
     expect(
       workerReceipt('open-session', 'otter-217', 'hatfield', { model: null, reasoning: null })
     ).toBe(
-      'Opened the conversation as worker otter-217 (hatfield). Requested settings: model default (none requested), effort default (none requested). You get a notice when its turn finishes; message it by that name. Use read_worker for reported effective settings.'
+      'Opened the conversation as worker otter-217 (hatfield). Requested settings: model none requested, effort none requested. You get a notice when its turn finishes; message it by that name. Use read_worker for reported effective settings.'
     )
     expect(workerReceipt('resume', 'otter-217', 'hatfield', null)).toBe(
       'Resumed worker otter-217 (hatfield). Requested settings: not recorded (older worker record; existing conversation settings apply). Use read_worker for reported effective settings.'

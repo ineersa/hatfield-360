@@ -92,8 +92,8 @@ export function workerReceipt(
     requestedPart =
       ' Requested settings: not recorded (older worker record; existing conversation settings apply).'
   } else if (requested !== undefined) {
-    const model = requested.model ?? 'default (none requested)'
-    const effort = requested.reasoning ?? 'default (none requested)'
+    const model = requested.model ?? 'none requested'
+    const effort = requested.reasoning ?? 'none requested'
     requestedPart = ` Requested settings: model ${model}, effort ${effort}.`
   }
   const verifyPart = ' Use read_worker for reported effective settings.'

@@ -146,13 +146,36 @@ describe('workerRecordsFile', () => {
     expect(loaded[2]).not.toHaveProperty('requested')
   })
 
-  it('rejects malformed requested settings without overwriting the records file', async () => {
+  it('treats malformed requested settings as absent without dropping the record or blocking saves', async () => {
     const path = await file()
-    const bad = JSON.stringify([{ ...otter, requested: { model: '--bad-flag', reasoning: null } }])
-    await writeFile(path, bad)
+    const heron = {
+      ...otter,
+      name: 'heron-404',
+      sessionId: 'heron-session',
+      requested: { model: 'sonnet', reasoning: 'high' }
+    }
+    await writeFile(
+      path,
+      JSON.stringify([
+        { ...otter, requested: { model: 'x' } },
+        heron,
+        {
+          ...otter,
+          name: 'lynx-333',
+          sessionId: 'lynx-session',
+          requested: { model: '--bad-flag', reasoning: null }
+        }
+      ])
+    )
     const store = workerRecordsFile(() => path)
-    await expect(store.load()).rejects.toThrow('Invalid worker record')
-    await expect(store.save([])).rejects.toThrow('refusing to overwrite')
-    expect(await readFile(path, 'utf8')).toBe(bad)
+    const loaded = await store.load()
+    expect(loaded).toEqual([
+      otter,
+      heron,
+      { ...otter, name: 'lynx-333', sessionId: 'lynx-session' }
+    ])
+    expect(loaded[0]).not.toHaveProperty('requested')
+    expect(loaded[2]).not.toHaveProperty('requested')
+    await expect(store.save(loaded)).resolves.toBeUndefined()
   })
 })
