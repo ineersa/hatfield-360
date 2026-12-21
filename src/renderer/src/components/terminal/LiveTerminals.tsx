@@ -61,21 +61,25 @@ export function TerminalState({
   terminal: TerminalPlace
   showName?: boolean
 }): React.JSX.Element {
-  const state = terminal.session ? sessionState(terminal.session) : null
+  const { session } = terminal
+  const state = session ? sessionState(session) : null
   const status = state === null ? null : statuses[state]
-  const label =
-    showName || !terminal.session ? terminal.name : AGENT_PROVIDERS[terminal.session.provider]
+  const label = session
+    ? showName
+      ? agentSessionIdentity(session).name
+      : AGENT_PROVIDERS[session.provider]
+    : 'Shell'
   return (
     <span className="flex min-w-0 items-center gap-1">
-      {status ? (
-        <status.icon className={cn('size-3.5 shrink-0', status.color)} aria-hidden />
-      ) : terminal.session ? (
-        <AgentProviderIcon provider={terminal.session.provider} className="size-3.5 shrink-0" />
-      ) : (
+      {!session ? (
         <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      ) : showName || !status ? (
+        <AgentProviderIcon provider={session.provider} className="size-3.5 shrink-0" />
+      ) : (
+        <status.icon className={cn('size-3.5 shrink-0', status.color)} aria-hidden />
       )}
       <span className="truncate">{label}</span>
-      {status && <span className="shrink-0">· {status.label}</span>}
+      {status && <span className={cn('shrink-0', showName && status.color)}>· {status.label}</span>}
     </span>
   )
 }
