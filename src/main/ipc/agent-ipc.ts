@@ -3,12 +3,15 @@ import { findSavedConversation, listRecentCatalog } from '../workspace/recent-ca
 import { BrowserWindow } from 'electron'
 import {
   AGENT_CHANNELS,
+  AGENT_PROVIDERS,
   type AgentNotification,
   type AgentProfile,
   type AgentProvider,
   type SandboxKey,
   isAgentProvider
 } from '../../shared/agent-api'
+import { agentEnabled } from '../../shared/settings-api'
+import type { WorkspaceView } from '../../shared/workspace-api'
 import { overridesConversation, workerLaunchArgs } from '../agent-mail/worker-launch-args'
 import {
   answerWorkerClose,
@@ -22,11 +25,18 @@ import { worktreeStore } from '../git/worktree-store'
 import { sandboxRoots } from '../../shared/agent-sandboxes'
 import { agentFolders } from '../../shared/project-repositories'
 import { settingsStore } from '../settings/settings-store'
+import { featureBoundary } from '../settings/feature-context'
+import { whileFeatureOn } from '../settings/feature-switch'
+import { checkedTaskLaunch } from '../tasks/task-board'
+import { taskDestinations } from '../tasks/task-destinations'
+import { LaunchRefused } from '../terminal/launch-refused'
 import { gridSize, isTerminalId } from '../terminal/terminal-request'
 import { terminalSessions } from '../terminal/terminal-sessions'
 import { workspaceStore } from '../workspace/workspace-store'
 import { existingDirectory } from './terminal-ipc'
 import { checkedGitHubLaunch, takeGitHubLaunch } from './github-launch-ipc'
+import { taskSources } from './task-board-ipc'
+import { workspaceCheckouts } from './workspace-checkouts'
 import { worktreesListed } from './worktree-ipc'
 import { handleTrusted } from './trusted-ipc'
 
@@ -84,6 +94,10 @@ async function conversationProfile(
 }
 
 export function registerAgentIpc(): void {
+  let latestWorkspace: WorkspaceView | null = null
+  workspaceStore.onChange((view) => {
+    latestWorkspace = view
+  })
   const launch = trackAgentSessions(
     (owner) => owner.send(AGENT_CHANNELS.changed, agentSnapshot(owner)),
     (owner, notice) => {
@@ -112,6 +126,15 @@ export function registerAgentIpc(): void {
       ('worker' in target || 'restore' in target || 'recent' in target || 'github' in target)
     )
       throw new Error('A sandbox can only be selected for a new session.')
+    if (
+      'task' in target &&
+      ('worker' in target ||
+        'github' in target ||
+        'restore' in target ||
+        'recent' in target ||
+        'sourceTerminalId' in target)
+    )
+      throw new Error('Invalid agent launch request.')
     if (typeof target.worker === 'string') {
       const ticket = takeWorkerTicket(event.sender, target.worker, provider)
       if (!ticket) throw new Error('This worker is no longer wanted.')
@@ -166,6 +189,69 @@ export function registerAgentIpc(): void {
         undefined,
         added.last
       )
+    }
+    if ('task' in target) {
+      if (
+        typeof target.project !== 'string' ||
+        typeof target.cwd !== 'string' ||
+        typeof target.generation !== 'number'
+      )
+        throw new Error('Invalid agent launch request.')
+      const { project, cwd: requestedCwd, generation, task } = target
+      return whileFeatureOn('tasks', async () => {
+        const { repository, prompt, holds } = await checkedTaskLaunch(task, taskSources)
+        const { generation: current, checkouts } = await workspaceCheckouts((projects) =>
+          taskDestinations(repository, projects)
+        )
+        if (current !== generation) throw new Error('The workspace has changed.')
+        if (!checkouts.some((each) => each.project === project && each.cwd === requestedCwd))
+          throw new Error('The folder is no longer one of this task’s projects.')
+        const selection =
+          sandbox === undefined ? undefined : await projectSandbox(sandbox, project, requestedCwd)
+        const profile = await conversationProfile(provider, selection)
+        const cwd = await existingDirectory(requestedCwd)
+        const view = await workspaceStore.view()
+        latestWorkspace ??= view
+        if (view.terminalGeneration !== generation) throw new Error('The workspace has changed.')
+        featureBoundary()
+        if (!holds())
+          throw new Error(
+            'The task is no longer listed for this account. Refresh the board and try again.'
+          )
+        const assertWanted = (): void => {
+          featureBoundary()
+          if (!agentEnabled(settingsStore.valuesNow(), provider))
+            throw new LaunchRefused(
+              `${AGENT_PROVIDERS[provider]} is turned off in Settings, so nothing is started.`
+            )
+          if (!holds())
+            throw new LaunchRefused(
+              'The task is no longer listed for this account. Refresh the board and try again.'
+            )
+          if (
+            latestWorkspace !== null &&
+            (latestWorkspace.terminalGeneration !== generation ||
+              !latestWorkspace.folders.some((folder) => !folder.missing && folder.path === project))
+          )
+            throw new LaunchRefused('The workspace has changed.')
+        }
+        const added = workerLaunchArgs(provider, { prompt })
+        return launch(
+          event.sender,
+          provider,
+          { ...profile, args: [...profile.args, ...added.options] },
+          project,
+          {
+            ...size,
+            cwd,
+            ...(selection && { sandbox: selection }),
+            assertWanted
+          },
+          undefined,
+          undefined,
+          added.last
+        )
+      })
     }
     // A harness turned off fails here, before any of its history is read.
     await settingsStore.agentProfile(provider)

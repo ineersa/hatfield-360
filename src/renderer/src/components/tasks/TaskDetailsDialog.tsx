@@ -166,9 +166,7 @@ export function TaskDetailsDialog({
               <Detail term={repository.projects.length === 1 ? 'Project' : 'Projects'}>
                 {repository.projects.join(', ')}
               </Detail>
-              {terminals ? (
-                <TaskTerminalsDetail repository={repository} number={entry.task.number} />
-              ) : null}
+              {terminals ? <TaskTerminalsDetail repository={repository} task={entry.task} /> : null}
               <Detail term="Assigned to">
                 {entry.task.assignees.length === 0 ? 'No one' : entry.task.assignees.join(', ')}
               </Detail>

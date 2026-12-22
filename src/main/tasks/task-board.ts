@@ -32,6 +32,7 @@ import {
   listUse,
   taskListCache
 } from './task-list-cache'
+import { taskLaunchPrompt } from './task-launch-prompt'
 import {
   ghProblem,
   otherOptions,
@@ -683,6 +684,8 @@ type Listed = {
   tasks: Set<string>
   name: string
   projects: readonly string[]
+  /** Set when kept across a passing failure rather than confirmed on the latest read. */
+  stale?: true
 }
 
 const listedTask = (number: number, stage: WorkflowStage, updatedAt: string): string =>
@@ -726,7 +729,7 @@ export function rememberConfirmed(
       })
     } else if (repository.problem === 'unavailable' && repository.confirmation !== null) {
       const before = earlier.get(key)
-      if (before?.token === repository.confirmation) confirmed.set(key, before)
+      if (before?.token === repository.confirmation) confirmed.set(key, { ...before, stale: true })
     }
   }
 }
@@ -1018,6 +1021,37 @@ export async function readListedBody(
   if (!holds()) return unavailable
   if (!(await stillEligible(confirmation, await sources(), home))) return unavailable
   return holds() ? details : unavailable
+}
+
+const TASK_NOT_LISTED =
+  'The task is no longer listed for this account. Refresh the board and try again.'
+
+/**
+ * Validates a task launch request against the latest confirmed board listing and current sources,
+ * returning its verified repository id, fixed stage prompt, and a synchronous listing check.
+ * Refuses anything not freshly listed on the board (including History-only rows) or no longer eligible.
+ */
+export async function checkedTaskLaunch(
+  request: unknown,
+  sources: TaskSources,
+  home?: string
+): Promise<{ repository: string; prompt: string; holds: () => boolean }> {
+  const asked = detailsRequest(request)
+  if (asked === null) throw new Error('Invalid task request.')
+  const listed = listedFor(asked)
+  if (listed === null || listed.stale) throw new Error(TASK_NOT_LISTED)
+  const holds = (): boolean => {
+    const current = listedFor(asked)
+    return current?.token === listed.token && !current.stale
+  }
+  if (!(await stillEligible(listed.confirmation, await sources(), home)) || !holds())
+    throw new Error(TASK_NOT_LISTED)
+  const { host, owner, repo } = listed.confirmation.source
+  return {
+    repository: repositoryId(listed.confirmation.source),
+    prompt: taskLaunchPrompt({ host, owner, repo, number: asked.number, stage: asked.stage }),
+    holds
+  }
 }
 
 /**

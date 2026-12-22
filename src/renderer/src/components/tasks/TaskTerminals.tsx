@@ -35,12 +35,30 @@ import { currentTerminalGeneration } from '@/state/terminal-workspace'
 import { useTerminalStore } from '@/state/terminal-store'
 import type { AgentProvider, SandboxKey } from '../../../../shared/agent-api'
 import type { AgentCheckout } from '../../../../shared/agent-checkout'
+import type { Task, TaskDetailsRequest } from '../../../../shared/task-board-api'
 import type { BoardTask } from './visible-tasks'
 
 /** The task as its repository's confirmed, current read names it; null while that isn't so. */
 function confirmedTask(repository: BoardRepository | undefined, number: number): TaskRef | null {
   if (repository?.status !== 'listed' || repository.stale !== undefined) return null
   return { repository: repository.id, viewer: repository.viewer, number }
+}
+
+/** The confirmed task listing identity main validates before launching an agent for it. */
+function confirmedLaunchRequest(
+  repository: BoardRepository | undefined,
+  task: Task
+): TaskDetailsRequest | null {
+  if (repository?.status !== 'listed' || repository.stale !== undefined) return null
+  return {
+    repository: repository.id,
+    number: task.number,
+    confirmation: repository.confirmation,
+    viewer: repository.viewer,
+    field: repository.field,
+    stage: task.stage,
+    updatedAt: task.updatedAt
+  }
 }
 
 function openTerminal(terminalId: string): void {
@@ -126,20 +144,37 @@ const sameDestination = (a: AgentCheckout, b: AgentCheckout): boolean =>
 
 /**
  * Starts the provider's agent, as Settings configures it, in a new tab at the destination, and
- * ties its terminal to the task once it starts. The destination is checked again first.
+ * ties its terminal to the task once it starts. The destination and listing are checked again first.
  */
 async function startAgent(
-  task: TaskRef,
+  request: TaskDetailsRequest,
   provider: AgentProvider,
   destination: AgentCheckout,
   sandbox?: SandboxKey
 ): Promise<void> {
+  const task: TaskRef = {
+    repository: request.repository,
+    viewer: request.viewer,
+    number: request.number
+  }
   const asked = taskLaunchEpoch()
-  const fresh = await window.desktop.taskDestinations(task.repository).catch(() => null)
+  const fresh = await window.desktop.taskDestinations(request.repository).catch(() => null)
   // Tasks turned off meanwhile, even if back on: nothing starts, and nothing needs saying.
   if (!launchStillWanted(asked)) return
   const board = useTaskBoardStore.getState()
-  if (!board.verified || taskAccess(task, board.repositories) !== 'confirmed') {
+  const stillListed = board.repositories.some(
+    (each) =>
+      each.status === 'listed' &&
+      each.stale === undefined &&
+      each.id === request.repository &&
+      each.confirmation === request.confirmation &&
+      each.viewer === request.viewer &&
+      each.field === request.field &&
+      each.stages[request.stage].tasks.some(
+        (eachTask) => eachTask.number === request.number && eachTask.updatedAt === request.updatedAt
+      )
+  )
+  if (!board.verified || taskAccess(task, board.repositories) !== 'confirmed' || !stillListed) {
     notify({ severity: 'warning', title: 'The task is no longer confirmed for this account' })
     return
   }
@@ -160,7 +195,12 @@ async function startAgent(
     destination.cwd,
     {
       provider,
-      target: { project: destination.project, cwd: destination.cwd },
+      target: {
+        project: destination.project,
+        cwd: destination.cwd,
+        generation: fresh.generation,
+        task: request
+      },
       ...(sandbox && { sandbox })
     },
     false,
@@ -168,10 +208,10 @@ async function startAgent(
   )
 }
 
-function StartAgentMenu({ task }: { task: TaskRef }): React.JSX.Element {
+function StartAgentMenu({ request }: { request: TaskDetailsRequest }): React.JSX.Element {
   const { checkouts, read } = useAgentCheckouts(() =>
     window.desktop
-      .taskDestinations(task.repository)
+      .taskDestinations(request.repository)
       .then(({ generation, destinations }) => ({ generation, checkouts: destinations }))
   )
   return (
@@ -190,7 +230,7 @@ function StartAgentMenu({ task }: { task: TaskRef }): React.JSX.Element {
           none="No project in this workspace uses this repository"
           note={({ branch }) => branch}
           launch={(provider, destination, _generation, sandbox) =>
-            void startAgent(task, provider, destination, sandbox)
+            void startAgent(request, provider, destination, sandbox)
           }
         />
       </DropdownMenuContent>
@@ -266,14 +306,15 @@ function LinkTerminalMenu({ task }: { task: TaskRef }): React.JSX.Element {
 /** The task reader's Terminals: those linked, to open or unlink, and Start agent or Link terminal. */
 export function TaskTerminalsDetail({
   repository,
-  number
+  task
 }: {
   repository: BoardRepository
-  number: number
+  task: Task
 }): React.JSX.Element | null {
-  const task = confirmedTask(repository, number)
-  const linked = useLinkedTerminals(task)
-  if (task === null) return null
+  const ref = confirmedTask(repository, task.number)
+  const request = confirmedLaunchRequest(repository, task)
+  const linked = useLinkedTerminals(ref)
+  if (ref === null || request === null) return null
   return (
     <div className="flex flex-col gap-1">
       <dt className="type-hint">Terminals</dt>
@@ -307,8 +348,8 @@ export function TaskTerminalsDetail({
           </ul>
         )}
         <span className="flex flex-wrap gap-1">
-          <StartAgentMenu task={task} />
-          <LinkTerminalMenu task={task} />
+          <StartAgentMenu request={request} />
+          <LinkTerminalMenu task={ref} />
         </span>
       </dd>
     </div>
