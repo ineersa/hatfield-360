@@ -210,6 +210,11 @@ export function CodeEditor({
     editor.current?.updateOptions({ readOnly })
   }, [readOnly])
 
+  // Shown again, the editor takes its size at once: until Monaco notices by itself, Find can't take the focus.
+  useEffect(() => {
+    if (!hidden && ready && themed) editor.current?.layout()
+  }, [hidden, ready, themed])
+
   useEffect(() => {
     if (focusRequest > 0) editor.current?.focus()
   }, [focusRequest])
