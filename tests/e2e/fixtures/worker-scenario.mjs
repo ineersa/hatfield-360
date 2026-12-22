@@ -96,8 +96,8 @@ if (options.length === 2 && options[1] === WORKER_SESSION) {
 } else if (!lead) {
   const resumed = options[0] === '--resume'
   const expected = resumed
-    ? // A resume without a model or reasoning adds neither: the conversation keeps its own.
-      ['--resume', WORKER_SESSION]
+    ? // Claude's conversation keeps its model but not its effort, so a resume repeats the requested one.
+      ['--resume', WORKER_SESSION, '--effort', 'low']
     : ['--model', 'haiku', '--effort', 'low']
   const prompt = options[expected.length]
   // A resumed conversation may never have seen the first prompt, so its new turn says again that it is a worker.
