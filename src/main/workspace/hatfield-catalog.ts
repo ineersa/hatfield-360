@@ -181,7 +181,9 @@ function catalogFailure(error: unknown): string {
   const detail = tail ? `: ${tail}` : ''
   if (fields.get('killed') === true && signal === 'SIGTERM')
     return `no answer within ${CATALOG_TIMEOUT_MS / 1000} seconds`
-  if (code === 127) return `the configured command could not be started, exit 127${detail}`
+  // Bash 3.2, macOS's, exits 126 for a missing file.
+  if (code === 126 || code === 127)
+    return `the configured command could not be started, exit ${code}${detail}`
   if (typeof code === 'number') return `exit ${code}${detail}`
   if (typeof signal === 'string') return `stopped by ${signal}${detail}`
   return error.message

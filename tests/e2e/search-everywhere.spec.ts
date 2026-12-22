@@ -39,7 +39,7 @@ async function makeProject(): Promise<[string, () => Promise<void>]> {
     await mkdir(dirname(join(app, path)), { recursive: true })
     await writeFile(join(app, path), text)
   }
-  execFileSync('git', ['init', '-q', app])
+  execFileSync('git', ['init', '-q', '-b', 'main', app])
   return [app, cleanup]
 }
 

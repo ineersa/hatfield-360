@@ -4,7 +4,7 @@ import {
   type ElectronApplication,
   type Page
 } from '@playwright/test'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseTree, type ParseError } from 'jsonc-parser'
@@ -14,9 +14,9 @@ const root = resolve(__dirname, '../..')
 const packagedExecutable = process.env.E2E_EXECUTABLE
 const launchTarget = packagedExecutable ? { executablePath: packagedExecutable } : { args: [root] }
 
-/** A fresh temp directory, removed by the returned cleanup. */
+/** A fresh temp directory by its real path (macOS's temp folder is behind a symlink), removed by the returned cleanup. */
 export async function makeTempDir(prefix: string): Promise<[string, () => Promise<void>]> {
-  const dir = await mkdtemp(join(tmpdir(), `hatfield-e2e-${prefix}-`))
+  const dir = await realpath(await mkdtemp(join(tmpdir(), `hatfield-e2e-${prefix}-`)))
   return [dir, () => rm(dir, { recursive: true, force: true })]
 }
 

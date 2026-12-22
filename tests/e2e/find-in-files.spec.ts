@@ -25,7 +25,7 @@ async function makeProject(): Promise<[string, () => Promise<void>]> {
   await mkdir(join(app, 'src'), { recursive: true })
   await mkdir(join(app, 'dist'))
   await mkdir(join(app, 'node_modules', 'lib'), { recursive: true })
-  execFileSync('git', ['init', '-q', app])
+  execFileSync('git', ['init', '-q', '-b', 'main', app])
   await writeFile(join(app, '.gitignore'), 'dist/\n')
   await writeFile(join(app, 'src', 'a.ts'), 'export const needle = 1\n')
   await writeFile(
