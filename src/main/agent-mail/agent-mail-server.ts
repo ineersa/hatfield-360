@@ -60,8 +60,8 @@ export class AgentMailServer {
   #loaded: Promise<void> | undefined
   #path: Promise<string | undefined> | undefined
   #sweep: NodeJS.Timeout | undefined
-  /** The one connection per launch that mail is pushed to. */
-  readonly #receivers = new Map<string, Socket>()
+  /** Each launch's receiving connections, oldest first: the first open one gets the mail, the others stand by. */
+  readonly #receivers = new Map<string, Set<Socket>>()
   /** Every accepted connection, so stopping closes them all, including ones that never said hello. */
   readonly #sockets = new Set<Socket>()
   /** Each launch's authenticated connections, receiving or send-only, closed together when it closes. */
@@ -274,10 +274,14 @@ export class AgentMailServer {
       cwd: launch.cwd,
       title: launch.session?.title ?? null,
       state: this.#state(launch),
-      receiving: this.#receivers.has(launch.launchId),
+      receiving: this.#receiver(launch.launchId) !== undefined,
       you: launch.launchId === caller,
       ...this.#workers.describe(launch, caller, live)
     }
+  }
+
+  #receiver(launchId: string): Socket | undefined {
+    return [...(this.#receivers.get(launchId) ?? [])].find((socket) => socket.writable)
   }
 
   #closed(launchId: string, reason?: string, error?: string): void {
@@ -359,9 +363,9 @@ export class AgentMailServer {
     fromLaunch: string | null,
     shown = message.text
   ): boolean {
-    const receiver = this.#receivers.get(launchId)
+    const receiver = this.#receiver(launchId)
     const toName = this.#names.of(launchId)
-    const delivered = receiver !== undefined && !receiver.destroyed
+    const delivered = receiver !== undefined
     this.#history.add(toName, {
       id: message.id,
       direction:
@@ -401,7 +405,7 @@ export class AgentMailServer {
       this.#sockets.delete(socket)
       if (!launchId) return
       this.#launchSockets.get(launchId)?.delete(socket)
-      if (this.#receivers.get(launchId) === socket) this.#receivers.delete(launchId)
+      this.#receivers.get(launchId)?.delete(socket)
     })
     socket.on('data', (chunk: Buffer) => {
       buffered = Buffer.concat([buffered, chunk])
@@ -454,8 +458,10 @@ export class AgentMailServer {
         worker: this.#workers.leadSessionOf(request.launchId) !== undefined
       })
       if (request.receive === false) return request.launchId
-      this.#receivers.get(request.launchId)?.destroy()
-      this.#receivers.set(request.launchId, socket)
+      const receivers = this.#receivers.get(request.launchId) ?? new Set<Socket>()
+      receivers.add(socket)
+      this.#receivers.set(request.launchId, receivers)
+      // Mail only waits while no receiving connection is open, so a standby finds none here.
       const queue = this.#pending.get(request.launchId) ?? []
       this.#pending.delete(request.launchId)
       for (const entry of queue) {
