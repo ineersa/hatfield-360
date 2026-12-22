@@ -180,10 +180,17 @@ export function TerminalTabBody({
         leaves.set(id, leaf)
       }
       // Main keeps an ended pane's saved agent, so the pane resumes like one restored at startup.
+      // A non-resumable restart never re-sends a one-time task prompt.
       const agent: AgentLaunch | undefined =
         launched && leaf.agent?.providerSessionId && owner !== undefined
           ? { provider: launched.provider, target: { restore: { generation: owner, paneId: id } } }
-          : launched
+          : launched && 'task' in launched.target
+            ? {
+                provider: launched.provider,
+                target: { project: launched.target.project, cwd: launched.target.cwd },
+                ...(launched.sandbox && { sandbox: launched.sandbox })
+              }
+            : launched
       shells.get(pane.id)?.dispose()
       // The ended terminal's ID stays until the new one starts: checkpoints meanwhile keep the
       // pane's saved agent.

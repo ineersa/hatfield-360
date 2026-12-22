@@ -32,6 +32,7 @@ import {
   listUse,
   taskListCache
 } from './task-list-cache'
+import { taskLaunchPrompt } from './task-launch-prompt'
 import {
   ghProblem,
   otherOptions,
@@ -170,6 +171,10 @@ const safeBranch = (value: unknown): value is string =>
 const repositoryUrl = (source: TaskWorkflowSource): string =>
   `https://${source.host}/${source.owner}/${source.repo}`
 
+/** A task's canonical GitHub issue page, built only from validated source fields and issue number. */
+const issueUrl = (source: TaskWorkflowSource, number: number): string =>
+  `${repositoryUrl(source)}/issues/${number}`
+
 /**
  * Whether issue field values put the issue in the stage. With more values than were read, the
  * stage's may be among the rest: the stage asked for stands.
@@ -200,7 +205,7 @@ export function taskOf(
     number,
     title: credentialFreeText(title),
     excerpt: '',
-    url: `${repositoryUrl(source)}/issues/${number}`,
+    url: issueUrl(source, number),
     closed: state === 'CLOSED',
     updatedAt,
     stage,
@@ -683,6 +688,10 @@ type Listed = {
   tasks: Set<string>
   name: string
   projects: readonly string[]
+  /** Set when kept across a passing failure rather than confirmed on the latest read. */
+  stale?: true
+  /** Set when the latest board read reused lists past TASK_LIST_FRESH_MS. */
+  expired?: true
 }
 
 const listedTask = (number: number, stage: WorkflowStage, updatedAt: string): string =>
@@ -722,11 +731,12 @@ export function rememberConfirmed(
         token: repository.confirmation,
         tasks,
         name: repository.name,
-        projects: repository.projects
+        projects: repository.projects,
+        ...(repository.expired ? { expired: true as const } : {})
       })
     } else if (repository.problem === 'unavailable' && repository.confirmation !== null) {
       const before = earlier.get(key)
-      if (before?.token === repository.confirmation) confirmed.set(key, before)
+      if (before?.token === repository.confirmation) confirmed.set(key, { ...before, stale: true })
     }
   }
 }
@@ -1018,6 +1028,44 @@ export async function readListedBody(
   if (!holds()) return unavailable
   if (!(await stillEligible(confirmation, await sources(), home))) return unavailable
   return holds() ? details : unavailable
+}
+
+export const TASK_NOT_LISTED =
+  'The task is no longer listed for this account. Refresh the board and try again.'
+
+/**
+ * Validates a task launch request against the latest fresh board listing, the currently confirmed
+ * gh account, and eligible sources, returning its verified repository id, fixed stage prompt, and
+ * a synchronous listing check. Refuses invalid, History-only, stale, expired, unconfirmed-account
+ * or ineligible tasks.
+ */
+export async function checkedTaskLaunch(
+  request: unknown,
+  sources: SourcesNow | TaskSources,
+  home?: string
+): Promise<{ repository: string; prompt: string; holds: () => boolean }> {
+  const asked = detailsRequest(request)
+  if (asked === null) throw new Error('Invalid task request.')
+  const listed = listedFor(asked)
+  if (listed === null || listed.stale || listed.expired) throw new Error(TASK_NOT_LISTED)
+  const holds = (): boolean => {
+    const current = listedFor(asked)
+    return current?.token === listed.token && !current.stale && !current.expired
+  }
+  const now = typeof sources === 'function' ? await sources() : sources
+  const { source, viewer } = listed.confirmation
+  if (
+    now.accounts === null ||
+    !now.accounts.includes(`${source.host} ${viewer}`) ||
+    !(await stillEligible(listed.confirmation, now, home)) ||
+    !holds()
+  )
+    throw new Error(TASK_NOT_LISTED)
+  return {
+    repository: repositoryId(source),
+    prompt: taskLaunchPrompt(issueUrl(source, asked.number), asked.stage),
+    holds
+  }
 }
 
 /**

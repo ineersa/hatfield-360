@@ -99,13 +99,28 @@ function subjectNow(
     : { subject: { kind: 'security', host, repository }, own: false }
 }
 
+/** Throws unless the agent is still on and its project still in the same open workspace; asks nothing. */
+export function assertLaunchable({
+  provider,
+  generation,
+  project
+}: Pick<PreparedLaunch, 'provider' | 'generation' | 'project'>): void {
+  // The profile was read before gh was asked: its agent may have been turned off since.
+  if (!agentEnabled(settingsStore.valuesNow(), provider))
+    throw new LaunchRefused(
+      `${AGENT_PROVIDERS[provider]} is turned off in Settings, so nothing is started.`
+    )
+  if (
+    workspace !== null &&
+    (workspace.terminalGeneration !== generation ||
+      !workspace.folders.some((folder) => !folder.missing && folder.path === project))
+  )
+    throw new LaunchRefused('The workspace has changed.')
+}
+
 /** Throws unless the launch may still start as it was chosen; asks nothing, so nothing can change meanwhile. */
 function assertWanted(launch: PreparedLaunch): void {
-  // The profile was read before gh was asked: its agent may have been turned off since.
-  if (!agentEnabled(settingsStore.valuesNow(), launch.provider))
-    throw new LaunchRefused(
-      `${AGENT_PROVIDERS[launch.provider]} is turned off in Settings, so nothing is started.`
-    )
+  assertLaunchable(launch)
   const now = launch.own ? launch : subjectNow(launch.account, launch.source)
   if (
     !launchCurrent(launch) ||
@@ -113,12 +128,6 @@ function assertWanted(launch: PreparedLaunch): void {
     launchPrompt(now.subject) !== launchPrompt(launch.subject)
   )
     throw new LaunchRefused(NOT_LISTED)
-  if (
-    workspace !== null &&
-    (workspace.terminalGeneration !== launch.generation ||
-      !workspace.folders.some((folder) => !folder.missing && folder.path === launch.project))
-  )
-    throw new LaunchRefused('The workspace has changed.')
 }
 
 /** The launch the window prepared, taken so it can't start twice. */

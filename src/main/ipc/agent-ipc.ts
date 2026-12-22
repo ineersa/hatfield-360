@@ -1,6 +1,6 @@
 import { conversationKey, type RecentCatalog } from '../../shared/recent-conversation'
 import { findSavedConversation, listRecentCatalog } from '../workspace/recent-catalog'
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, type WebContents } from 'electron'
 import {
   AGENT_CHANNELS,
   type AgentNotification,
@@ -22,11 +22,18 @@ import { worktreeStore } from '../git/worktree-store'
 import { sandboxRoots } from '../../shared/agent-sandboxes'
 import { agentFolders } from '../../shared/project-repositories'
 import { settingsStore } from '../settings/settings-store'
+import { featureBoundary } from '../settings/feature-context'
+import { whileFeatureOn } from '../settings/feature-switch'
+import { checkedTaskLaunch, TASK_NOT_LISTED } from '../tasks/task-board'
+import { taskDestinations } from '../tasks/task-destinations'
+import { LaunchRefused } from '../terminal/launch-refused'
 import { gridSize, isTerminalId } from '../terminal/terminal-request'
 import { terminalSessions } from '../terminal/terminal-sessions'
 import { workspaceStore } from '../workspace/workspace-store'
 import { existingDirectory } from './terminal-ipc'
-import { checkedGitHubLaunch, takeGitHubLaunch } from './github-launch-ipc'
+import { assertLaunchable, checkedGitHubLaunch, takeGitHubLaunch } from './github-launch-ipc'
+import { taskSources } from './task-board-ipc'
+import { workspaceCheckouts } from './workspace-checkouts'
 import { worktreesListed } from './worktree-ipc'
 import { handleTrusted } from './trusted-ipc'
 
@@ -94,6 +101,32 @@ export function registerAgentIpc(): void {
       } satisfies AgentNotification)
     }
   )
+  const launchPrompted = (
+    owner: WebContents,
+    provider: AgentProvider,
+    profile: AgentProfile,
+    project: string,
+    request: {
+      cwd: string
+      cols: number
+      rows: number
+      sandbox?: SandboxKey
+      assertWanted: () => void
+    },
+    prompt: string
+  ) => {
+    const added = workerLaunchArgs(provider, { prompt })
+    return launch(
+      owner,
+      provider,
+      { ...profile, args: [...profile.args, ...added.options] },
+      project,
+      request,
+      undefined,
+      undefined,
+      added.last
+    )
+  }
   handleTrusted(AGENT_CHANNELS.get, (event) => agentSnapshot(event.sender))
   handleTrusted(AGENT_CHANNELS.recent, (_event, generation) => recentCatalog(generation))
   handleTrusted(AGENT_CHANNELS.workerClose, (event, ticket, closed) => {
@@ -112,6 +145,15 @@ export function registerAgentIpc(): void {
       ('worker' in target || 'restore' in target || 'recent' in target || 'github' in target)
     )
       throw new Error('A sandbox can only be selected for a new session.')
+    if (
+      'task' in target &&
+      ('worker' in target ||
+        'github' in target ||
+        'restore' in target ||
+        'recent' in target ||
+        'sourceTerminalId' in target)
+    )
+      throw new Error('Invalid agent launch request.')
     if (typeof target.worker === 'string') {
       const ticket = takeWorkerTicket(event.sender, target.worker, provider)
       if (!ticket) throw new Error('This worker is no longer wanted.')
@@ -155,17 +197,53 @@ export function registerAgentIpc(): void {
           }
         }
       })
-      const added = workerLaunchArgs(provider, { prompt })
-      return launch(
+      return launchPrompted(
         event.sender,
         provider,
-        { ...ready.profile, args: [...ready.profile.args, ...added.options] },
+        ready.profile,
         chosen.project,
         { ...ready.request, assertWanted },
-        undefined,
-        undefined,
-        added.last
+        prompt
       )
+    }
+    if ('task' in target) {
+      if (
+        typeof target.project !== 'string' ||
+        typeof target.cwd !== 'string' ||
+        typeof target.generation !== 'number' ||
+        !Number.isSafeInteger(target.generation)
+      )
+        throw new Error('Invalid agent launch request.')
+      const { project, cwd: requestedCwd, generation, task } = target
+      return whileFeatureOn('tasks', async () => {
+        const { repository, prompt, holds } = await checkedTaskLaunch(task, taskSources)
+        const { generation: current, checkouts } = await workspaceCheckouts((projects) =>
+          taskDestinations(repository, projects)
+        )
+        if (current !== generation) throw new Error('The workspace has changed.')
+        if (!checkouts.some((each) => each.project === project && each.cwd === requestedCwd))
+          throw new Error('The folder is no longer one of this task’s projects.')
+        const selection =
+          sandbox === undefined ? undefined : await projectSandbox(sandbox, project, requestedCwd)
+        const profile = await conversationProfile(provider, selection)
+        const cwd = await existingDirectory(requestedCwd)
+        if ((await workspaceStore.view()).terminalGeneration !== generation)
+          throw new Error('The workspace has changed.')
+        // Repeated just before the program starts, as anything may change until then.
+        const assertWanted = (): void => {
+          featureBoundary()
+          assertLaunchable({ provider, generation, project })
+          if (!holds()) throw new LaunchRefused(TASK_NOT_LISTED)
+        }
+        return launchPrompted(
+          event.sender,
+          provider,
+          profile,
+          project,
+          { ...size, cwd, ...(selection && { sandbox: selection }), assertWanted },
+          prompt
+        )
+      })
     }
     // A harness turned off fails here, before any of its history is read.
     await settingsStore.agentProfile(provider)
