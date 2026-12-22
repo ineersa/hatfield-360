@@ -4,6 +4,7 @@ import {
   mkdir,
   readFile,
   rename,
+  realpath,
   rm,
   symlink,
   writeFile
@@ -20,7 +21,7 @@ afterEach(async () => {
     await rm(directory, { recursive: true, force: true })
 })
 async function transcript(provider: 'claude' | 'hatfield', source: string | Buffer) {
-  const root = await mkdtemp(join(tmpdir(), 'h360-transcript-'))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'h360-transcript-')))
   directories.push(root)
   const cwd = join(root, 'project')
   const config = join(root, 'config')

@@ -35,6 +35,8 @@ test('the GitHub view opens beside the others, keeps an older layout, and withou
   // git, sh and the login shell, nothing else: no gh, wherever the system keeps one.
   const [bin, cleanBin] = await makeTempDir('bin')
   for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  // A login shell, as macOS starts, puts the system's own folders on the PATH first.
+  await writeFile(join(home, '.bash_profile'), `PATH='${bin}'\n`)
   // A layout saved before the GitHub view existed.
   await writeFile(
     join(userData, 'window-state.json'),
@@ -423,6 +425,8 @@ test('Manage repositories opens in the main area over the destination and scope,
   // git, sh and the login shell, nothing else: no gh, so nothing is read or tracked.
   const [bin, cleanBin] = await makeTempDir('bin')
   for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  // A login shell, as macOS starts, puts the system's own folders on the PATH first.
+  await writeFile(join(home, '.bash_profile'), `PATH='${bin}'\n`)
   // The GitHub view's file as an earlier version left it: pins, one with a workflow field.
   const legacy = `${JSON.stringify({
     version: 1,

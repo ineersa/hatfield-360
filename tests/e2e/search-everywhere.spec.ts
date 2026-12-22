@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { editor, item, showView, tab } from './editor-page'
+import { DOCUMENT_END, editor, item, showView, tab } from './editor-page'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
 
@@ -39,7 +39,7 @@ async function makeProject(): Promise<[string, () => Promise<void>]> {
     await mkdir(dirname(join(app, path)), { recursive: true })
     await writeFile(join(app, path), text)
   }
-  execFileSync('git', ['init', '-q', app])
+  execFileSync('git', ['init', '-q', '-b', 'main', app])
   return [app, cleanup]
 }
 
@@ -85,7 +85,7 @@ test('Search Everywhere finds a file from a path fragment and Enter opens it; Es
         await expect(editor(page)).toHaveClass(/\bfocused\b/)
 
         // Text selected in the editor is what it searches for.
-        await page.keyboard.press('ControlOrMeta+End')
+        await page.keyboard.press(DOCUMENT_END)
         await page.keyboard.press('ArrowUp')
         await page.keyboard.press('Home')
         await page.keyboard.press('Shift+End')

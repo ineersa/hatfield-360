@@ -2,7 +2,18 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { chmod, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { clickMenuItem } from './app-menu'
-import { editor, item, lines, openFile, showView, tab, tabs, typeAtEnd } from './editor-page'
+import {
+  DOCUMENT_END,
+  DOCUMENT_START,
+  editor,
+  item,
+  lines,
+  openFile,
+  showView,
+  tab,
+  tabs,
+  typeAtEnd
+} from './editor-page'
 import {
   makeTempDir,
   requireFolderPermissions,
@@ -41,7 +52,8 @@ async function makeProject(): Promise<[string, () => Promise<void>]> {
 /** Opens the editor's context menu, checks its background and closes it. */
 async function expectMenuBackground(page: Page, color: string): Promise<void> {
   await lines(page).click({ button: 'right' })
-  await expect(page.getByRole('menuitem', { name: /Go to Definition/ })).toBeVisible()
+  // Always in the menu, unlike the entries a language server adds once it runs.
+  await expect(page.getByRole('menuitem', { name: /Command Palette/ })).toBeVisible()
   // Monaco paints the menu on its scrolling element.
   await expect(page.locator('.monaco-menu-container > .monaco-scrollable-element')).toHaveCSS(
     'background-color',
@@ -467,7 +479,7 @@ test('after a restart the Files view has the same folders expanded and tabs open
         await lines(page).getByText('function outer()').click()
         await page.keyboard.press('ControlOrMeta+Minus')
         await expect(folded(page)).toHaveCount(1)
-        await page.keyboard.press('ControlOrMeta+End')
+        await page.keyboard.press(DOCUMENT_END)
         await expect(activeLine(page)).toHaveText('123')
         scrolledTop = await scrollTop(page)
         expect(scrolledTop).toBeLessThan(0)
@@ -497,7 +509,7 @@ test('after a restart the Files view has the same folders expanded and tabs open
         expect(await scrollTop(page)).toBe(scrolledTop)
         // Back at the top, `outer` is still folded: its body isn't shown.
         await lines(page).click()
-        await page.keyboard.press('ControlOrMeta+Home')
+        await page.keyboard.press(DOCUMENT_START)
         await expect(folded(page)).toHaveCount(1)
         await expect(lines(page)).toContainText('export const after0 = 0')
         await expect(lines(page)).not.toContainText('const value0 = 0')

@@ -22,7 +22,8 @@ const readWindowState = async (userData: string): Promise<unknown> =>
 
 test('the window size, position and layout come back after a restart', async () => {
   const [userData, cleanUserData] = await makeTempDir('user-data')
-  const bounds = { x: 120, y: 90, width: 900, height: 650 }
+  // Fits a small display's work area, which the reopened window is moved into.
+  const bounds = { x: 120, y: 90, width: 900, height: 500 }
   const applied = { ...bounds }
   let initial = { ...bounds }
   try {

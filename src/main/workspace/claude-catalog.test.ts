@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
@@ -36,7 +36,7 @@ async function writeSession(
 }
 
 test('loads existing Claude sessions and filters by workspace scope and provider activity', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'claude-catalog-'))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'claude-catalog-')))
   const previous = process.env.CLAUDE_CONFIG_DIR
   const config = join(root, 'config')
   process.env.CLAUDE_CONFIG_DIR = config

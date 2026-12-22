@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -55,7 +55,7 @@ const folder = (path: string) => ({
 })
 
 test("lists the workspace's own AGY conversations, newest first, leaving out subagents and old ones", async () => {
-  const root = await mkdtemp(join(tmpdir(), 'agy-catalog-'))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'agy-catalog-')))
   roots.push(root)
   const project = join(root, 'project')
   const linked = join(root, 'linked')

@@ -321,6 +321,8 @@ test('History says why a project with a task workflow wasn’t read, rather than
   await mkdir(bin)
   // git, sh and the login shell, nothing else: no gh, wherever the system keeps one.
   for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  // A login shell, as macOS starts, puts the system's own folders on the PATH first.
+  await writeFile(join(home, '.bash_profile'), `PATH='${bin}'\n`)
   await writeFile(
     join(app, '.hatfield', 'settings.yaml'),
     'extensions:\n  settings:\n    task_workflow:\n      repository: acme/app\n'
@@ -388,6 +390,8 @@ test('Tasks imports pins with a workflow field once as its own projects, and cha
   await mkdir(bin)
   // git, sh and the login shell, nothing else: no gh, so no account is confirmed or asked.
   for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  // A login shell, as macOS starts, puts the system's own folders on the PATH first.
+  await writeFile(join(home, '.bash_profile'), `PATH='${bin}'\n`)
   const [userData, cleanUserData] = await seedWorkspace([{ path: plain, kind: 'project' }])
   // The GitHub view's file as an earlier version left it: a pin with a workflow field, one without.
   const attention = `${JSON.stringify({

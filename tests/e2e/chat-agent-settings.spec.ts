@@ -225,10 +225,12 @@ test('a saved model and effort shaped like credentials reach no window and are n
     expect(seen).not.toContain(key)
     expect(await file()).toMatchObject(unsafe)
 
-    await model(page).click()
-    await expect(page.getByRole('option', { name: HATFIELD_MODEL })).toBeVisible()
+    // With the keys: the list grows as it scrolls up to the option, which can move it from under a click.
+    await expect(model(page)).toBeEnabled()
+    await model(page).press('Enter')
+    await expect(page.getByRole('option', { name: 'Hidden' })).toBeFocused()
     await saveScreenshot(page, 'chat-agent-settings-hidden')
-    await page.getByRole('option', { name: HATFIELD_MODEL }).click()
+    await page.getByRole('option', { name: HATFIELD_MODEL }).press('Enter')
     await expect(model(page)).toHaveText(HATFIELD_MODEL)
     await expect(defaults(page)).toContainText(
       'The saved reasoning effort looks like a credential, so it isn’t shown.'

@@ -10,10 +10,12 @@ import {
   utimes,
   writeFile
 } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { GITHUB_AUTH_ENV } from '../github/attention-brief'
+import type { ShellCommand } from '../terminal/default-shell'
 import {
   briefAgentCommand,
   chatAgentCommand,
@@ -23,6 +25,10 @@ import {
 
 /** Bash with startup files, whatever the developer's own shell is. */
 const BASH = { file: '/bin/bash', args: [] }
+/** As macOS starts it, where Bash 3.2 closes the low file descriptors. */
+const LOGIN_BASH = { file: '/bin/bash', args: ['-l'] }
+/** The default shell of macOS, as it starts there. */
+const LOGIN_ZSH = { file: '/bin/zsh', args: ['-l'] }
 
 function run(
   file: string,
@@ -92,6 +98,45 @@ console.log(JSON.stringify({
     })
   })
 
+  it('carries the protocol through a login Bash too', async () => {
+    await withRoot(async (root) => {
+      for (const name of ['.bash_profile', '.bashrc'])
+        await writeFile(join(root, name), 'echo startup-noise\nread -r eaten || true\n')
+      const shim = await writeClaudeShim(
+        { executable: '/bin/cat', args: ['-'] },
+        join(root, 'shims'),
+        LOGIN_BASH
+      )
+      const input = '{"protocol":"first message"}\n'
+      const env = { ...process.env, HOME: root, SHLVL: undefined }
+      const { stdout, stderr, code } = await run(shim, [], { cwd: root, env, input })
+      expect(code).toBe(0)
+      expect(stdout).toBe(input)
+      expect(stderr).toContain('startup-noise')
+    })
+  })
+
+  it.skipIf(!existsSync(LOGIN_ZSH.file))(
+    'carries the protocol through a login zsh too',
+    async () => {
+      await withRoot(async (root) => {
+        for (const name of ['.zprofile', '.zshrc'])
+          await writeFile(join(root, name), 'echo startup-noise\nread -r eaten || true\n')
+        const shim = await writeClaudeShim(
+          { executable: '/bin/cat', args: ['-'] },
+          join(root, 'shims'),
+          LOGIN_ZSH
+        )
+        const input = '{"protocol":"first message"}\n'
+        const env = { ...process.env, HOME: root, ZDOTDIR: root, SHLVL: undefined }
+        const { stdout, stderr, code } = await run(shim, [], { cwd: root, env, input })
+        expect(code).toBe(0)
+        expect(stdout).toBe(input)
+        expect(stderr).toContain('startup-noise')
+      })
+    }
+  )
+
   it('gives concurrent writers of one profile the same file, and removes week-old shims of other profiles', async () => {
     await withRoot(async (root) => {
       const shims = join(root, 'shims')
@@ -139,25 +184,36 @@ console.log(JSON.stringify({
     root: string,
     profile: (script: string) => { executable: string; args: string[] },
     path?: string,
-    acpOptions?: string[]
+    acpOptions?: string[],
+    shell: ShellCommand = BASH,
+    // Unset as in an app opened from the desktop; a terminal sets it.
+    shlvl?: string
   ): Promise<unknown> {
     const home = join(root, 'home')
     const cwd = join(root, 'project')
     const script = join(root, 'hatfield.mjs')
     await mkdir(home)
     await mkdir(cwd)
-    await writeFile(join(home, '.bashrc'), 'echo startup-noise\ncd /\nread -r eaten || true\n')
+    // A login Bash reads the second, a login zsh the last two.
+    for (const name of ['.bashrc', '.bash_profile', '.zprofile', '.zshrc'])
+      await writeFile(join(home, name), 'echo startup-noise\ncd /\nread -r eaten || true\n')
     await writeFile(script, ECHO)
     const command = hatfieldAgentCommand(
       { ...profile(script), env: { FROM_PROFILE: 'yes' } },
       cwd,
       '1.0.0',
-      BASH,
+      shell,
       acpOptions
     )
     const { stdout, stderr, code } = await run(command.file, command.args, {
       cwd,
-      env: { ...command.env, HOME: home, ...(path === undefined ? {} : { PATH: path }) },
+      env: {
+        ...command.env,
+        HOME: home,
+        ZDOTDIR: home,
+        SHLVL: shlvl,
+        ...(path === undefined ? {} : { PATH: path })
+      },
       input: '{"protocol":"first message"}\n'
     })
     expect(code).toBe(0)
@@ -180,6 +236,47 @@ console.log(JSON.stringify({
       })
     })
   })
+
+  it.each([undefined, '1'])(
+    'carries the protocol through a login Bash too, SHLVL %s',
+    async (shlvl) => {
+      await withRoot(async (root) => {
+        expect(
+          await started(
+            root,
+            (script) => ({ executable: process.execPath, args: [script] }),
+            undefined,
+            undefined,
+            LOGIN_BASH,
+            shlvl
+          )
+        ).toMatchObject({
+          args: ['acp', '--temporary'],
+          stdin: '{"protocol":"first message"}\n'
+        })
+      })
+    }
+  )
+
+  it.skipIf(!existsSync(LOGIN_ZSH.file))(
+    'carries the protocol through a login zsh too',
+    async () => {
+      await withRoot(async (root) => {
+        expect(
+          await started(
+            root,
+            (script) => ({ executable: process.execPath, args: [script] }),
+            undefined,
+            undefined,
+            LOGIN_ZSH
+          )
+        ).toMatchObject({
+          args: ['acp', '--temporary'],
+          stdin: '{"protocol":"first message"}\n'
+        })
+      })
+    }
+  )
 
   it('runs a plain profile found on the shell PATH with acp --temporary', async () => {
     await withRoot(async (root) => {

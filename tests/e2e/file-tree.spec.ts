@@ -706,10 +706,15 @@ test('rows are selected as ranges and all at once, and can be renamed and moved 
           'a.md',
           'd.md'
         ])
-        expect((await readdir(join(dataHome, 'Trash', 'files'))).toSorted()).toEqual([
-          'b.md',
-          'c.md'
-        ])
+        expect((await readdir(root)).toSorted()).toEqual(['a.md', 'd.md', 'drafts'])
+        // Monaco keeps two empty alerts of its own once an editor has shown.
+        await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toHaveText([])
+        // macOS keeps its trash in the user's own folder, which other programs may not read.
+        if (process.platform === 'linux')
+          expect((await readdir(join(dataHome, 'Trash', 'files'))).toSorted()).toEqual([
+            'b.md',
+            'c.md'
+          ])
 
         // F2 edits the name in place; Escape keeps it, Enter renames.
         await item(page, 'd.md').click()

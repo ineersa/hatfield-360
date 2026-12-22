@@ -45,6 +45,8 @@ test('a slow page frame leaves a line in the performance log in the app data fol
           / renderer frame \d+ ms · view files · after click "Files" \d+ ms before/
         )
         await showView(page, 'Files')
+        // The click's own frame ends first: an action inside the slow frame isn't one before it.
+        await page.evaluate('new Promise((done) => requestAnimationFrame(() => setTimeout(done)))')
         await page.evaluate(block, 300)
         const frameLine = await frame
         expect(await readFile(join(logs, 'performance.log'), 'utf8')).toContain(frameLine)
