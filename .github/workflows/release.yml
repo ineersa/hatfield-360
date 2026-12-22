@@ -25,7 +25,8 @@ jobs:
       fail-fast: false
       matrix:
         # Windows isn't supported: some features need Unix sockets and folder modes.
-        os: [ubuntu-latest, macos-latest]
+        # Fixed, not latest: node-pty is compiled here, and a newer system's build doesn't load on older ones.
+        os: [ubuntu-24.04, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
