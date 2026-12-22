@@ -1,4 +1,13 @@
-import { appendFile, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  appendFile,
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -11,7 +20,7 @@ afterEach(async () => {
     await rm(directory, { recursive: true, force: true })
 })
 async function transcript(provider: 'claude' | 'hatfield', source: string | Buffer) {
-  const root = await mkdtemp(join(tmpdir(), 'h360-transcript-'))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'h360-transcript-')))
   directories.push(root)
   const cwd = join(root, 'project')
   const config = join(root, 'config')

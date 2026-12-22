@@ -1,10 +1,11 @@
 import {
   _electron as electron,
   expect,
+  test,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseTree, type ParseError } from 'jsonc-parser'
@@ -20,12 +21,12 @@ const launchTarget = packagedExecutable ? { executablePath: packagedExecutable }
  */
 export const trashableTempDir = process.platform === 'linux' ? '/var/tmp' : tmpdir()
 
-/** A fresh directory in `parent`, removed by the returned cleanup. */
+/** A fresh directory in `parent` by its real path (macOS's temp folder is behind a symlink), removed by the returned cleanup. */
 export async function makeTempDir(
   prefix: string,
   parent = tmpdir()
 ): Promise<[string, () => Promise<void>]> {
-  const dir = await mkdtemp(join(parent, `hatfield-e2e-${prefix}-`))
+  const dir = await realpath(await mkdtemp(join(parent, `hatfield-e2e-${prefix}-`)))
   return [dir, () => rm(dir, { recursive: true, force: true })]
 }
 
@@ -195,6 +196,16 @@ export async function withApp(
   try {
     await body(app, page)
   } catch (error) {
+    // The app is gone before Playwright could capture it; the release workflow uploads these.
+    await page
+      .evaluate(
+        `JSON.stringify({ hasFocus: document.hasFocus(), activeElement: document.activeElement?.cloneNode().outerHTML })`
+      )
+      .then((focus) => writeFile(test.info().outputPath('focus.json'), String(focus)))
+      .catch(() => {})
+    await page
+      .screenshot({ path: test.info().outputPath('failure.png'), timeout: 5_000 })
+      .catch(() => {})
     await abandon()
     throw error
   }

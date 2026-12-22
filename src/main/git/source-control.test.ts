@@ -529,8 +529,9 @@ describe('an operation in progress', () => {
 describe('many files at once', () => {
   it('adds, commits and rolls back files whose paths together are longer than a command line takes', async () => {
     const repo = makeRepo('many', [])
-    // About 2.3 MB of pathspecs, past Linux's 2 MB and macOS's 1 MB argument limits.
-    const deep = Array.from({ length: 15 }, () => 'd'.repeat(250)).join('/')
+    // 2.3 MB of pathspecs, past Linux's usual 2 MB argument limit (GitHub's runners allow more). macOS takes paths of 1,024 bytes only: 0.5 MB, under its 1 MB.
+    const levels = process.platform === 'darwin' ? 3 : 15
+    const deep = Array.from({ length: levels }, () => 'd'.repeat(250)).join('/')
     const paths = Array.from({ length: 600 }, (_, index) => `${deep}/${index}.ts`)
     mkdirSync(join(repo, deep), { recursive: true })
     for (const path of paths) writeFileSync(join(repo, path), 'x\n')

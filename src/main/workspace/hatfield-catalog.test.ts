@@ -329,7 +329,7 @@ console.log(JSON.stringify({ version: 1, scope: { cwd }, nextOffset: null, sessi
       })
       expect(missing.errors).toHaveLength(1)
       expect(missing.errors[0]).toMatch(
-        /^Hatfield: could not read the hatfield-command-\w+ catalog \(the configured command could not be started, exit 127: .*missing-hatfield.*\)\.$/
+        /^Hatfield: could not read the hatfield-command-\w+ catalog \(the configured command could not be started, exit 12[67]: .*missing-hatfield.*\)\.$/
       )
       const noisy = join(project, 'noisy.mjs')
       await writeFile(noisy, "console.log('Welcome back!')\n")

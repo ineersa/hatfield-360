@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { editor, lines, openFile, showView, tab } from './editor-page'
+import { DOCUMENT_START, editor, lines, openFile, showView, tab } from './editor-page'
 import { commitFixture, git, gitOutput } from './git-repository'
 import { saveScreenshot, withApp } from './launch-app'
 import { settingsWritten } from './settings-file'
@@ -31,7 +31,7 @@ test("git blame shows the caret's line's commit at its end, follows the caret an
         await showView(page, 'Files')
         await openFile(page, 'app main', 'notes.txt')
         await lines(page).click()
-        await page.keyboard.press('ControlOrMeta+Home')
+        await page.keyboard.press(DOCUMENT_START)
         await expect(note(page)).toHaveCount(0)
 
         await page.keyboard.press('Control+Backquote')

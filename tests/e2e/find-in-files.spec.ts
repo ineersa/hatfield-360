@@ -2,7 +2,16 @@ import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { chmod, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { editor, item, lines, openFile, showView, tab, typeAtEnd } from './editor-page'
+import {
+  DOCUMENT_START,
+  editor,
+  item,
+  lines,
+  openFile,
+  showView,
+  tab,
+  typeAtEnd
+} from './editor-page'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
 
@@ -25,7 +34,7 @@ async function makeProject(): Promise<[string, () => Promise<void>]> {
   await mkdir(join(app, 'src'), { recursive: true })
   await mkdir(join(app, 'dist'))
   await mkdir(join(app, 'node_modules', 'lib'), { recursive: true })
-  execFileSync('git', ['init', '-q', app])
+  execFileSync('git', ['init', '-q', '-b', 'main', app])
   await writeFile(join(app, '.gitignore'), 'dist/\n')
   await writeFile(join(app, 'src', 'a.ts'), 'export const needle = 1\n')
   await writeFile(
@@ -131,7 +140,7 @@ test("the key searches for the editor's selection from the Files view", async ()
         await openFile(page, 'app main', 'src', 'a.ts')
         await expect(tab(page, 'a.ts')).toHaveAttribute('aria-selected', 'true')
         await lines(page).click()
-        await page.keyboard.press('ControlOrMeta+Home')
+        await page.keyboard.press(DOCUMENT_START)
         await page.keyboard.press('Shift+End')
         await page.keyboard.press('ControlOrMeta+Shift+KeyF')
         await expect(searchText(page)).toHaveValue('export const needle = 1')

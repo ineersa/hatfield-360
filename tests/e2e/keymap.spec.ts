@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { parse } from 'jsonc-parser'
 import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { lines, openFile, showView, tab, tabs } from './editor-page'
+import { DOCUMENT_START, lines, openFile, showView, tab, tabs } from './editor-page'
 import { makeTempDir, saveScreenshot, withApp } from './launch-app'
 import { seedWorkspace } from './workspace-seed'
 
@@ -178,7 +178,7 @@ test('a key the terminal shares acts where the keys are; editor tabs close and s
 
         // The terminal's key runs the editor's action in the editor: Duplicate on macOS,
         // Shrink Selection elsewhere.
-        await page.keyboard.press('ControlOrMeta+Home')
+        await page.keyboard.press(DOCUMENT_START)
         await page.keyboard.press('End')
         if (mac) {
           await page.keyboard.press(keys.splitRight)
