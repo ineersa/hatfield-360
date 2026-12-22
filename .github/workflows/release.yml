@@ -55,7 +55,8 @@ jobs:
       - name: Smoke-test the packaged app
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a pnpm exec playwright test --config config/playwright.config.mts
+            # Without -noreset, Xvfb restarts whenever its last window closes and refuses an app starting then.
+            xvfb-run -a --server-args='-screen 0 1280x1024x24 -noreset' pnpm exec playwright test --config config/playwright.config.mts
           else
             pnpm exec playwright test --config config/playwright.config.mts
           fi
