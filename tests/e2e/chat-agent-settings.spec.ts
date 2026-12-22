@@ -226,6 +226,7 @@ test('a saved model and effort shaped like credentials reach no window and are n
     expect(await file()).toMatchObject(unsafe)
 
     // With the keys: the list grows as it scrolls up to the option, which can move it from under a click.
+    await expect(model(page)).toBeEnabled()
     await model(page).press('Enter')
     await expect(page.getByRole('option', { name: 'Hidden' })).toBeFocused()
     await saveScreenshot(page, 'chat-agent-settings-hidden')
