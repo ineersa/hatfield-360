@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tab as editorTab } from './editor-page'
 import { changes, commitFixture, git, gitOutput, row, showGit } from './git-repository'
-import { makeTempDir, saveScreenshot, withApp } from './launch-app'
+import { makeTempDir, saveScreenshot, trashableTempDir, withApp } from './launch-app'
 import { CLIPBOARD_TAG, keepUserClipboard } from './user-clipboard'
 import { writeFakeHunk } from './fake-hunk'
 
@@ -242,14 +242,14 @@ test('rollback restores changed files and deletes added ones once confirmed', as
 })
 
 test('Unversioned Files selects untracked files to add, and rows have menus to act on them', async () => {
-  const fixture = await commitFixture()
+  const fixture = await commitFixture(trashableTempDir)
   const { repo } = fixture
   await writeFile(join(repo, 'a.txt'), 'a.txt two\n')
   await writeFile(join(repo, 'b.txt'), 'b.txt two\n')
   await writeFile(join(repo, 'x [1].txt'), 'x\n')
   await writeFile(join(repo, 'y.txt'), 'y\n')
   // The system trash is kept in this folder, never the user's own.
-  const [dataHome, cleanDataHome] = await makeTempDir('data-home')
+  const [dataHome, cleanDataHome] = await makeTempDir('data-home', trashableTempDir)
   try {
     await withApp(
       async (_app, page) => {
