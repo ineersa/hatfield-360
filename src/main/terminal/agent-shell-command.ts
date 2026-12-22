@@ -33,12 +33,13 @@ export function parkedStdio(shell: ShellCommand): { park: ShellCommand; restore:
   // Bash 3.2, macOS's, closes 3 and 4 when it starts as an interactive login shell, but not 20 and 21.
   const loginBash = basename(shell.file) === 'bash' && shell.args.includes('-l')
   const [out, input] = loginBash ? [20, 21] : [3, 4]
-  // sh may be dash, which takes one digit only; bash -p reads no startup file.
-  const [file, flags] = loginBash ? [shell.file, '-pc'] : ['/bin/sh', '-c']
+  // sh may be dash, which takes one digit only. Bash reads no startup file with both: -p skips BASH_ENV,
+  // --norc the .bashrc it reads when stdin is a socket and SHLVL is unset, as in an app opened from Finder.
+  const [file, flags] = loginBash ? [shell.file, ['--norc', '-pc']] : ['/bin/sh', ['-c']]
   return {
     park: {
       file,
-      args: [flags, `exec ${out}>&1 ${input}<&0 1>&2 0</dev/null; exec "$@"`, 'hatfield-360']
+      args: [...flags, `exec ${out}>&1 ${input}<&0 1>&2 0</dev/null; exec "$@"`, 'hatfield-360']
     },
     restore: ` 1>&${out} ${out}>&- 0<&${input} ${input}<&-`
   }

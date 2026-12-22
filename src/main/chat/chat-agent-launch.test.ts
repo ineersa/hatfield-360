@@ -100,14 +100,15 @@ console.log(JSON.stringify({
 
   it('carries the protocol through a login Bash too', async () => {
     await withRoot(async (root) => {
-      await writeFile(join(root, '.bash_profile'), 'echo startup-noise\nread -r eaten || true\n')
+      for (const name of ['.bash_profile', '.bashrc'])
+        await writeFile(join(root, name), 'echo startup-noise\nread -r eaten || true\n')
       const shim = await writeClaudeShim(
         { executable: '/bin/cat', args: ['-'] },
         join(root, 'shims'),
         LOGIN_BASH
       )
       const input = '{"protocol":"first message"}\n'
-      const env = { ...process.env, HOME: root }
+      const env = { ...process.env, HOME: root, SHLVL: undefined }
       const { stdout, stderr, code } = await run(shim, [], { cwd: root, env, input })
       expect(code).toBe(0)
       expect(stdout).toBe(input)
@@ -127,7 +128,7 @@ console.log(JSON.stringify({
           LOGIN_ZSH
         )
         const input = '{"protocol":"first message"}\n'
-        const env = { ...process.env, HOME: root, ZDOTDIR: root }
+        const env = { ...process.env, HOME: root, ZDOTDIR: root, SHLVL: undefined }
         const { stdout, stderr, code } = await run(shim, [], { cwd: root, env, input })
         expect(code).toBe(0)
         expect(stdout).toBe(input)
@@ -184,7 +185,9 @@ console.log(JSON.stringify({
     profile: (script: string) => { executable: string; args: string[] },
     path?: string,
     acpOptions?: string[],
-    shell: ShellCommand = BASH
+    shell: ShellCommand = BASH,
+    // Unset as in an app opened from the desktop; a terminal sets it.
+    shlvl?: string
   ): Promise<unknown> {
     const home = join(root, 'home')
     const cwd = join(root, 'project')
@@ -208,6 +211,7 @@ console.log(JSON.stringify({
         ...command.env,
         HOME: home,
         ZDOTDIR: home,
+        SHLVL: shlvl,
         ...(path === undefined ? {} : { PATH: path })
       },
       input: '{"protocol":"first message"}\n'
@@ -233,22 +237,26 @@ console.log(JSON.stringify({
     })
   })
 
-  it('carries the protocol through a login Bash too', async () => {
-    await withRoot(async (root) => {
-      expect(
-        await started(
-          root,
-          (script) => ({ executable: process.execPath, args: [script] }),
-          undefined,
-          undefined,
-          LOGIN_BASH
-        )
-      ).toMatchObject({
-        args: ['acp', '--temporary'],
-        stdin: '{"protocol":"first message"}\n'
+  it.each([undefined, '1'])(
+    'carries the protocol through a login Bash too, SHLVL %s',
+    async (shlvl) => {
+      await withRoot(async (root) => {
+        expect(
+          await started(
+            root,
+            (script) => ({ executable: process.execPath, args: [script] }),
+            undefined,
+            undefined,
+            LOGIN_BASH,
+            shlvl
+          )
+        ).toMatchObject({
+          args: ['acp', '--temporary'],
+          stdin: '{"protocol":"first message"}\n'
+        })
       })
-    })
-  })
+    }
+  )
 
   it.skipIf(!existsSync(LOGIN_ZSH.file))(
     'carries the protocol through a login zsh too',
