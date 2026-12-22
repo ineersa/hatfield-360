@@ -98,7 +98,8 @@ test(
       await expect(scope).toBeVisible()
       await page.keyboard.type('needle draft')
       await expect(field).toHaveValue('needle draft')
-      await page.keyboard.press('Shift+ControlOrMeta+ArrowLeft')
+      const mac = process.platform === 'darwin'
+      await page.keyboard.press(mac ? 'Shift+Alt+ArrowLeft' : 'Shift+Control+ArrowLeft')
 
       await field.click({ button: 'right' })
       await expect(menuItems(page)).toHaveText([/^Cut/, /^Copy/, /^Paste/, /^Select All/])
@@ -108,8 +109,9 @@ test(
       expect(await clipboardText(electronApp)).toBe('draft')
       await expect(field).toBeFocused()
 
-      // The keyboard opens the same menu at the focused field.
-      await page.keyboard.press('Shift+F10')
+      // The keyboard opens the same menu at the focused field; macOS has no key for it.
+      if (mac) await field.click({ button: 'right' })
+      else await page.keyboard.press('Shift+F10')
       await expect(menuItems(page)).toHaveText([/^Cut/, /^Copy/, /^Paste/, /^Select All/])
       await expect(menu(page).getByRole('menuitem', { name: /^Copy/ })).toBeDisabled()
       await menu(page)

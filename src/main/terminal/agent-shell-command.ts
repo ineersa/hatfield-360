@@ -13,8 +13,8 @@ export function expandHome(value: string, home = homedir()): string {
 
 type AgentShellOptions = {
   /**
-   * For a protocol on stdio: the caller parks the real stdout on file descriptor 3 and stdin on 4,
-   * so startup files print to stderr and read nothing, and the program gets both back.
+   * For a protocol on stdio: the caller starts the shell with `parkedStdio`'s `park`, so startup
+   * files print to stderr and read nothing, and the program gets the real stdout and stdin back.
    */
   quietStartup?: boolean
   /**
@@ -23,6 +23,25 @@ type AgentShellOptions = {
    * hook that exports them again on `cd`.
    */
   unsetEnv?: readonly string[]
+}
+
+/**
+ * Keeps the real stdout and stdin on spare descriptors while the shell's startup files run: `park`
+ * goes before the shell's command line, `restore` after the program's words.
+ */
+export function parkedStdio(shell: ShellCommand): { park: ShellCommand; restore: string } {
+  // Bash 3.2, macOS's, closes 3 and 4 when it starts as an interactive login shell, but not 20 and 21.
+  const loginBash = basename(shell.file) === 'bash' && shell.args.includes('-l')
+  const [out, input] = loginBash ? [20, 21] : [3, 4]
+  // sh may be dash, which takes one digit only; bash -p reads no startup file.
+  const [file, flags] = loginBash ? [shell.file, '-pc'] : ['/bin/sh', '-c']
+  return {
+    park: {
+      file,
+      args: [flags, `exec ${out}>&1 ${input}<&0 1>&2 0</dev/null; exec "$@"`, 'hatfield-360']
+    },
+    restore: ` 1>&${out} ${out}>&- 0<&${input} ${input}<&-`
+  }
 }
 
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -59,7 +78,7 @@ export function agentShellCommand(
       !isAbsolute(executable) && /[\\/]/.test(executable) ? resolve(cwd, executable) : executable
     return { file, args }
   }
-  const restore = quietStartup ? ' 1>&3 3>&- 0<&4 4<&-' : ''
+  const restore = quietStartup ? parkedStdio(shell).restore : ''
   const without = withoutVariables(unsetEnv, executable)
   switch (basename(shell.file)) {
     case 'bash':

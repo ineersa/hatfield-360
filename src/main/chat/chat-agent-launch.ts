@@ -4,8 +4,8 @@ import { dirname, isAbsolute, join } from 'node:path'
 import type { AgentProfile } from '../../shared/agent-api'
 import type { ChatProvider } from '../../shared/settings-api'
 import { GITHUB_AUTH_ENV } from '../github/attention-brief'
-import { agentShellCommand, expandHome } from '../terminal/agent-shell-command'
-import type { ShellCommand } from '../terminal/default-shell'
+import { agentShellCommand, expandHome, parkedStdio } from '../terminal/agent-shell-command'
+import { defaultShell, type ShellCommand } from '../terminal/default-shell'
 import { findOnShellPath } from '../terminal/shell-lookup'
 import { terminalEnvironment } from '../terminal/terminal-environment'
 
@@ -79,7 +79,7 @@ async function removeStaleShims(directory: string, current: string): Promise<voi
 export async function writeClaudeShim(
   profile: Pick<AgentProfile, 'executable' | 'args'>,
   directory: string,
-  shell?: ShellCommand,
+  shell = defaultShell(process.env, process.platform),
   /** More variables startup files must not pass on, such as gh's tokens. */
   unsetEnv: readonly string[] = []
 ): Promise<string> {
@@ -88,17 +88,13 @@ export async function writeClaudeShim(
     // Startup files may export an API key, which would bill the API.
     unsetEnv: [...BILLING_KEYS, ...unsetEnv]
   })
-  const words = [command.file, ...command.args].map((word) =>
+  // Startup files must neither print to stdout nor read stdin: both carry the agent protocol.
+  const { park } = parkedStdio(shell)
+  const words = [park.file, ...park.args, command.file, ...command.args].map((word) =>
     // The folder the adapter started the shim in, fixed before startup files can cd elsewhere.
     word === SESSION_FOLDER ? '"$PWD"' : quoted(word)
   )
-  const script = [
-    '#!/bin/sh',
-    // Startup files must neither print to stdout nor read stdin: both carry the agent protocol.
-    'exec 3>&1 4<&0 1>&2 0</dev/null',
-    `exec ${words.join(' ')} "$@"`,
-    ''
-  ].join('\n')
+  const script = ['#!/bin/sh', `exec ${words.join(' ')} "$@"`, ''].join('\n')
   const name = `claude-${createHash('sha256').update(script).digest('hex').slice(0, 16)}`
   const path = join(directory, name)
   await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -155,7 +151,7 @@ export function hatfieldAgentCommand(
   profile: AgentProfile,
   cwd: string,
   appVersion: string,
-  shell?: ShellCommand,
+  shell = defaultShell(process.env, process.platform),
   /** More `hatfield acp` options, such as `--tools=read`. */
   acpOptions: string[] = [],
   /** Variables Hatfield must not get, from the app, the profile or a startup file. */
@@ -177,17 +173,8 @@ export function hatfieldAgentCommand(
   for (const key of unsetEnv) delete env[key]
   if (process.platform === 'win32') return { ...command, env }
   // Startup files must neither print to stdout nor read stdin: both carry the agent protocol.
-  return {
-    file: '/bin/sh',
-    args: [
-      '-c',
-      'exec 3>&1 4<&0 1>&2 0</dev/null; exec "$@"',
-      'hatfield-360',
-      command.file,
-      ...command.args
-    ],
-    env
-  }
+  const { park } = parkedStdio(shell)
+  return { file: park.file, args: [...park.args, command.file, ...command.args], env }
 }
 
 /**

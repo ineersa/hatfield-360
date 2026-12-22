@@ -296,7 +296,11 @@ test('Unversioned Files selects untracked files to add, and rows have menus to a
         await contextMenu(page, 'y.txt', 'Delete…')
         await page.getByRole('button', { name: 'Move to Trash' }).click()
         await expect(row(page, 'y.txt')).toHaveCount(0)
-        expect(await readdir(join(dataHome, 'Trash', 'files'))).toEqual(['y.txt'])
+        expect(existsSync(join(repo, 'y.txt'))).toBe(false)
+        await expect(page.getByRole('alert')).toHaveCount(0)
+        // macOS keeps its trash in the user's own folder, which other programs may not read.
+        const readsTrash = process.platform === 'linux'
+        if (readsTrash) expect(await readdir(join(dataHome, 'Trash', 'files'))).toEqual(['y.txt'])
 
         // Add to VCS lists the last untracked file as added, and Unversioned Files goes.
         await contextMenu(page, '.gitignore', 'Add to VCS')
@@ -312,10 +316,12 @@ test('Unversioned Files selects untracked files to add, and rows have menus to a
           .click()
         await expect(row(page, 'b.txt')).toHaveAccessibleDescription('deleted')
         expect(existsSync(join(repo, 'b.txt'))).toBe(false)
-        expect((await readdir(join(dataHome, 'Trash', 'files'))).toSorted()).toEqual([
-          'b.txt',
-          'y.txt'
-        ])
+        await expect(page.getByRole('alert')).toHaveCount(0)
+        if (readsTrash)
+          expect((await readdir(join(dataHome, 'Trash', 'files'))).toSorted()).toEqual([
+            'b.txt',
+            'y.txt'
+          ])
       },
       { userDataDir: fixture.userData, env: { ...fixture.env, XDG_DATA_HOME: dataHome } }
     )

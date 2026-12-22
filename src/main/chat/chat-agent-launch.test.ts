@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { GITHUB_AUTH_ENV } from '../github/attention-brief'
+import type { ShellCommand } from '../terminal/default-shell'
 import {
   briefAgentCommand,
   chatAgentCommand,
@@ -23,6 +24,8 @@ import {
 
 /** Bash with startup files, whatever the developer's own shell is. */
 const BASH = { file: '/bin/bash', args: [] }
+/** As macOS starts it, where Bash 3.2 closes the low file descriptors. */
+const LOGIN_BASH = { file: '/bin/bash', args: ['-l'] }
 
 function run(
   file: string,
@@ -92,6 +95,23 @@ console.log(JSON.stringify({
     })
   })
 
+  it('carries the protocol through a login Bash too', async () => {
+    await withRoot(async (root) => {
+      await writeFile(join(root, '.bash_profile'), 'echo startup-noise\nread -r eaten || true\n')
+      const shim = await writeClaudeShim(
+        { executable: '/bin/cat', args: ['-'] },
+        join(root, 'shims'),
+        LOGIN_BASH
+      )
+      const input = '{"protocol":"first message"}\n'
+      const env = { ...process.env, HOME: root }
+      const { stdout, stderr, code } = await run(shim, [], { cwd: root, env, input })
+      expect(code).toBe(0)
+      expect(stdout).toBe(input)
+      expect(stderr).toContain('startup-noise')
+    })
+  })
+
   it('gives concurrent writers of one profile the same file, and removes week-old shims of other profiles', async () => {
     await withRoot(async (root) => {
       const shims = join(root, 'shims')
@@ -139,20 +159,23 @@ console.log(JSON.stringify({
     root: string,
     profile: (script: string) => { executable: string; args: string[] },
     path?: string,
-    acpOptions?: string[]
+    acpOptions?: string[],
+    shell: ShellCommand = BASH
   ): Promise<unknown> {
     const home = join(root, 'home')
     const cwd = join(root, 'project')
     const script = join(root, 'hatfield.mjs')
     await mkdir(home)
     await mkdir(cwd)
-    await writeFile(join(home, '.bashrc'), 'echo startup-noise\ncd /\nread -r eaten || true\n')
+    // A login Bash reads the second.
+    for (const name of ['.bashrc', '.bash_profile'])
+      await writeFile(join(home, name), 'echo startup-noise\ncd /\nread -r eaten || true\n')
     await writeFile(script, ECHO)
     const command = hatfieldAgentCommand(
       { ...profile(script), env: { FROM_PROFILE: 'yes' } },
       cwd,
       '1.0.0',
-      BASH,
+      shell,
       acpOptions
     )
     const { stdout, stderr, code } = await run(command.file, command.args, {
@@ -176,6 +199,23 @@ console.log(JSON.stringify({
         args: ["it's wrapped", 'acp', '--temporary'],
         cwd: join(root, 'project'),
         env: 'yes',
+        stdin: '{"protocol":"first message"}\n'
+      })
+    })
+  })
+
+  it('carries the protocol through a login Bash too', async () => {
+    await withRoot(async (root) => {
+      expect(
+        await started(
+          root,
+          (script) => ({ executable: process.execPath, args: [script] }),
+          undefined,
+          undefined,
+          LOGIN_BASH
+        )
+      ).toMatchObject({
+        args: ['acp', '--temporary'],
         stdin: '{"protocol":"first message"}\n'
       })
     })

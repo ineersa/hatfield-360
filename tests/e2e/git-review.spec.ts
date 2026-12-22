@@ -134,6 +134,8 @@ test('without gh, Review Pull Request… on a GitHub repository says what to ins
   const { repo } = fixture
   const [bin, cleanBin] = await fakeHunkPath()
   const [home, cleanHome] = await makeTempDir('home')
+  // A login shell, as macOS starts, puts the system's own folders on the PATH first.
+  await writeFile(join(home, '.bash_profile'), `PATH='${bin}'\n`)
   git(repo, 'remote', 'set-url', 'origin', 'git@github.com:example/app.git')
   try {
     await withApp(
@@ -197,6 +199,8 @@ test('Review Pull Request… lists the open pull requests, narrowed by a filter'
   const { repo } = fixture
   const [bin, cleanBin] = await fakeHunkPath()
   const [home, cleanHome] = await makeTempDir('home')
+  // A login shell, as macOS starts, puts the system's own folders on the PATH first.
+  await writeFile(join(home, '.bash_profile'), `PATH='${bin}'\n`)
   git(repo, 'remote', 'set-url', 'origin', 'git@github.com:example/app.git')
   const pullRequests = [
     {

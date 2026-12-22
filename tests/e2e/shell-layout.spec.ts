@@ -138,6 +138,10 @@ test("the Git panel's Commit and Stash tabs keep their names above its toolbar, 
   })
 })
 
+/** The panel's width beside a 120 px main area; the activity bars and gaps take the other 118 px. */
+const widestPanel = async (page: Page): Promise<number> =>
+  Number(await page.evaluate('window.innerWidth')) - 120 - 118
+
 async function mainWidth(page: Page, view: string): Promise<number> {
   const box = await page.getByRole('main', { name: view }).boundingBox()
   if (!box) throw new Error(`${view} main area is not rendered`)
@@ -169,7 +173,7 @@ test('side panel resizes by dragging and by keyboard, from 180 px up to a 120 px
     await page.keyboard.press('ArrowRight')
     await expect(handle).toHaveAttribute('aria-valuenow', '196')
     await page.keyboard.press('End')
-    expect(await panelWidth(page, 'Agents')).toBeGreaterThan(900)
+    expect(await panelWidth(page, 'Agents')).toBe(await widestPanel(page))
     expect(await mainWidth(page, 'Agents')).toBe(120)
 
     // Dragging past the window edge stops at the same limit.
@@ -198,7 +202,7 @@ test('a narrow window shrinks the side panel so the main area stays on screen', 
     await resizeHandle(page, 'Agents').focus()
     await page.keyboard.press('End')
     const chosenWidth = await panelWidth(page, 'Agents')
-    expect(chosenWidth).toBeGreaterThan(900)
+    expect(chosenWidth).toBe(await widestPanel(page))
 
     await setWindowWidth(600)
     // Window managers may adjust the requested size by a few pixels; check against what was applied.

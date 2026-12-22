@@ -59,6 +59,8 @@ test('Tasks and GitHub turn off and on independently: their views go, main refus
   // git and the shells, nothing else: no gh, wherever the system keeps one.
   const [bin, cleanBin] = await makeTempDir('bin')
   for (const name of ['git', 'sh', 'bash']) await symlink(onPath(name), join(bin, name))
+  // A login shell, as macOS starts, puts the system's own folders on the PATH first.
+  await writeFile(join(home, '.bash_profile'), `PATH='${bin}'\n`)
   const env = { PATH: bin, HOME: home, SHELL: join(bin, 'bash') }
   await writeFile(join(userData, 'window-state.json'), layout('github'))
   try {

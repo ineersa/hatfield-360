@@ -25,9 +25,14 @@ export async function openFile(page: Page, ...path: string[]): Promise<void> {
   await item(page, path.at(-1) ?? '').dblclick()
 }
 
+/** Move the caret to the start and end of the text: macOS has these on the arrow keys, not Home and End. */
+const mac = process.platform === 'darwin'
+export const DOCUMENT_START = mac ? 'Meta+ArrowUp' : 'Control+Home'
+export const DOCUMENT_END = mac ? 'Meta+ArrowDown' : 'Control+End'
+
 /** Puts the caret at the end of the text and types there. */
 export async function typeAtEnd(page: Page, text: string): Promise<void> {
   await lines(page).click()
-  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.press(DOCUMENT_END)
   await page.keyboard.type(text)
 }
