@@ -12,10 +12,17 @@ import {
   symlink,
   writeFile
 } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DirectoryListing } from '../../src/shared/file-tree-api'
 import { editor, lines, openFile, tab } from './editor-page'
-import { makeTempDir, requireFolderPermissions, saveScreenshot, withApp } from './launch-app'
+import {
+  makeTempDir,
+  requireFolderPermissions,
+  saveScreenshot,
+  trashableTempDir,
+  withApp
+} from './launch-app'
 import { CLIPBOARD_TAG, keepUserClipboard } from './user-clipboard'
 import { seedWorkspace } from './workspace-seed'
 
@@ -35,9 +42,9 @@ function git(cwd: string, ...args: string[]): void {
   )
 }
 
-/** A folder for test projects, resolved as git prints it. */
-async function makeProjectsDir(): Promise<[string, () => Promise<void>]> {
-  const [dir, cleanup] = await makeTempDir('projects')
+/** A folder for test projects in `parent`, resolved as git prints it. */
+async function makeProjectsDir(parent = tmpdir()): Promise<[string, () => Promise<void>]> {
+  const [dir, cleanup] = await makeTempDir('projects', parent)
   return [await realpath(dir), cleanup]
 }
 
@@ -660,12 +667,12 @@ test('Select Opened File reveals the active tab in the tree, from the button or 
 const selected = (page: Page) => tree(page).locator('[role=treeitem][aria-selected=true]')
 
 test('rows are selected as ranges and all at once, and can be renamed and moved to the trash', async () => {
-  const [projects, cleanProjects] = await makeProjectsDir()
+  const [projects, cleanProjects] = await makeProjectsDir(trashableTempDir)
   const root = join(projects, 'notes')
   await mkdir(join(root, 'drafts'), { recursive: true })
   for (const name of ['a.md', 'b.md', 'c.md', 'd.md']) await writeFile(join(root, name), name)
   // The system trash is kept in this folder, never the user's own.
-  const [dataHome, cleanDataHome] = await makeTempDir('data-home')
+  const [dataHome, cleanDataHome] = await makeTempDir('data-home', trashableTempDir)
   const [userData, cleanUserData] = await seedWorkspace([{ path: root, kind: 'folder' }])
   try {
     await withApp(
