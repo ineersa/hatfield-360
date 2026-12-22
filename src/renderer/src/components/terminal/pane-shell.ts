@@ -68,6 +68,8 @@ type PaneProgram = {
   onStartFailed?: (error: unknown) => void
   /** Offered on the pane once it ended without closing: runs the program again there. */
   onRestart?: () => void
+  /** False for one-shot launches that must be started again from their view after a start refusal. */
+  restartOnStartFailure?: boolean
 }
 
 /**
@@ -153,7 +155,11 @@ export function startPaneProgram(pane: ManagedPane, program: PaneProgram): PaneS
       .catch((error: unknown) => {
         if (disposed) return
         exited = true
-        showExited(pane, `The ${program.name} couldn't start`, program.onRestart)
+        showExited(
+          pane,
+          `The ${program.name} couldn't start`,
+          program.restartOnStartFailure === false ? undefined : program.onRestart
+        )
         program.onStartFailed?.(error)
         terminal.write(
           `\x1b[31mThe ${program.name} couldn't start: ${mainErrorMessage(error)}\x1b[0m\r\n`
@@ -234,6 +240,7 @@ export function startPaneShell(
     onEnded: onShellEnded,
     ...(onStarted ? { onStarted } : {}),
     ...(onRestart ? { onRestart } : {}),
+    ...(agent && 'task' in agent.target ? { restartOnStartFailure: false } : {}),
     onFailedExit: (exit) => {
       if (restoring && agent)
         notify({

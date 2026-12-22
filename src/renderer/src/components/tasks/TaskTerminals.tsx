@@ -19,14 +19,13 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { notify } from '@/state/notification-store'
-import type { BoardRepository } from '@/state/task-board-sync'
+import { type BoardRepository, taskDetailsRequest } from '@/state/task-board-sync'
 import { useTaskBoardStore } from '@/state/task-board-store'
 import {
   beginTaskLaunch,
-  launchStillWanted,
   linkOf,
   linkTask,
-  taskLaunchEpoch,
+  tasksAvailable,
   unlinkTerminal,
   useTaskTerminalLinkStore
 } from '@/state/task-terminal-link-store'
@@ -42,23 +41,6 @@ import type { BoardTask } from './visible-tasks'
 function confirmedTask(repository: BoardRepository | undefined, number: number): TaskRef | null {
   if (repository?.status !== 'listed' || repository.stale !== undefined) return null
   return { repository: repository.id, viewer: repository.viewer, number }
-}
-
-/** The confirmed task listing identity main validates before launching an agent for it. */
-function confirmedLaunchRequest(
-  repository: BoardRepository | undefined,
-  task: Task
-): TaskDetailsRequest | null {
-  if (repository?.status !== 'listed' || repository.stale !== undefined) return null
-  return {
-    repository: repository.id,
-    number: task.number,
-    confirmation: repository.confirmation,
-    viewer: repository.viewer,
-    field: repository.field,
-    stage: task.stage,
-    updatedAt: task.updatedAt
-  }
 }
 
 function openTerminal(terminalId: string): void {
@@ -139,58 +121,25 @@ export function TaskTerminalJump({ entry }: { entry: BoardTask }): React.JSX.Ele
   )
 }
 
-const sameDestination = (a: AgentCheckout, b: AgentCheckout): boolean =>
-  a.project === b.project && a.cwd === b.cwd
-
 /**
  * Starts the provider's agent, as Settings configures it, in a new tab at the destination, and
- * ties its terminal to the task once it starts. The destination and listing are checked again first.
+ * ties its terminal to the task once it starts. Main rechecks the task, account and destination.
  */
-async function startAgent(
+function startAgent(
   request: TaskDetailsRequest,
   provider: AgentProvider,
   destination: AgentCheckout,
+  generation: number,
   sandbox?: SandboxKey
-): Promise<void> {
-  const task: TaskRef = {
-    repository: request.repository,
-    viewer: request.viewer,
-    number: request.number
-  }
-  const asked = taskLaunchEpoch()
-  const fresh = await window.desktop.taskDestinations(request.repository).catch(() => null)
-  // Tasks turned off meanwhile, even if back on: nothing starts, and nothing needs saying.
-  if (!launchStillWanted(asked)) return
+): void {
+  // Tasks turned off or workspace switched since the menu opened: nothing starts.
+  if (!tasksAvailable() || generation !== currentTerminalGeneration()) return
   const board = useTaskBoardStore.getState()
-  const stillListed = board.repositories.some(
-    (each) =>
-      each.status === 'listed' &&
-      each.stale === undefined &&
-      each.id === request.repository &&
-      each.confirmation === request.confirmation &&
-      each.viewer === request.viewer &&
-      each.field === request.field &&
-      each.stages[request.stage].tasks.some(
-        (eachTask) => eachTask.number === request.number && eachTask.updatedAt === request.updatedAt
-      )
-  )
-  if (!board.verified || taskAccess(task, board.repositories) !== 'confirmed' || !stillListed) {
+  if (!board.verified || taskAccess(request, board.repositories) !== 'confirmed') {
     notify({ severity: 'warning', title: 'The task is no longer confirmed for this account' })
     return
   }
-  if (
-    fresh === null ||
-    fresh.generation !== currentTerminalGeneration() ||
-    !fresh.destinations.some((each) => sameDestination(each, destination))
-  ) {
-    notify({
-      severity: 'warning',
-      title: 'The folder is no longer one of this task’s projects',
-      body: 'Choose where to start the agent again.'
-    })
-    return
-  }
-  const token = beginTaskLaunch(task, fresh.generation)
+  const token = beginTaskLaunch(request, generation)
   useTerminalStore.getState().openTerminal(
     destination.cwd,
     {
@@ -198,7 +147,7 @@ async function startAgent(
       target: {
         project: destination.project,
         cwd: destination.cwd,
-        generation: fresh.generation,
+        generation,
         task: request
       },
       ...(sandbox && { sandbox })
@@ -229,8 +178,8 @@ function StartAgentMenu({ request }: { request: TaskDetailsRequest }): React.JSX
           reading="Finding the task’s projects…"
           none="No project in this workspace uses this repository"
           note={({ branch }) => branch}
-          launch={(provider, destination, _generation, sandbox) =>
-            void startAgent(request, provider, destination, sandbox)
+          launch={(provider, destination, generation, sandbox) =>
+            startAgent(request, provider, destination, generation, sandbox)
           }
         />
       </DropdownMenuContent>
@@ -311,10 +260,9 @@ export function TaskTerminalsDetail({
   repository: BoardRepository
   task: Task
 }): React.JSX.Element | null {
-  const ref = confirmedTask(repository, task.number)
-  const request = confirmedLaunchRequest(repository, task)
-  const linked = useLinkedTerminals(ref)
-  if (ref === null || request === null) return null
+  const request = repository.stale === undefined ? taskDetailsRequest(repository, task) : null
+  const linked = useLinkedTerminals(request)
+  if (request === null) return null
   return (
     <div className="flex flex-col gap-1">
       <dt className="type-hint">Terminals</dt>
@@ -349,7 +297,7 @@ export function TaskTerminalsDetail({
         )}
         <span className="flex flex-wrap gap-1">
           <StartAgentMenu request={request} />
-          <LinkTerminalMenu task={ref} />
+          <LinkTerminalMenu task={request} />
         </span>
       </dd>
     </div>

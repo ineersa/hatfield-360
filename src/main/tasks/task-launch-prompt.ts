@@ -1,14 +1,5 @@
 import type { WorkflowStage } from '../../shared/task-board-api'
 
-/** What a task launch is for, as main's confirmed board read holds it. */
-type TaskLaunchSubject = {
-  host: string
-  owner: string
-  repo: string
-  number: number
-  stage: WorkflowStage
-}
-
 const STAGE_ACTION: Record<WorkflowStage, string> = {
   TODO: 'This task is in TODO: implement it and run the required validation.',
   'IN-PROGRESS':
@@ -19,15 +10,14 @@ const STAGE_ACTION: Record<WorkflowStage, string> = {
 }
 
 /**
- * The fixed first prompt of an agent started from a task on the Tasks board. Only the canonical
- * issue URL and the fixed action for its listed stage vary: issue titles, bodies and comments are
- * never included, so the agent reads them with its own access.
+ * The fixed first prompt of an agent started from a task on the Tasks board. Only the verified
+ * canonical issue URL and the fixed action for its listed stage vary: issue titles, bodies and
+ * comments are never included, so the agent reads them with its own access.
  */
-export function taskLaunchPrompt(subject: TaskLaunchSubject): string {
-  const url = `https://${subject.host}/${subject.owner}/${subject.repo}/issues/${subject.number}`
+export function taskLaunchPrompt(url: string, stage: WorkflowStage): string {
   return [
     `Read task ${url} (including its acceptance criteria and current workflow status) using your own access, and follow the project instructions and task workflow.`,
-    STAGE_ACTION[subject.stage],
+    STAGE_ACTION[stage],
     'Before acting, verify the task and its current status; if the task cannot be verified or its current state contradicts this request, stop and report instead of proceeding.',
     'Do not merge or release without explicit approval.'
   ].join(' ')

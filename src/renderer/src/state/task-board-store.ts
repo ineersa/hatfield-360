@@ -23,6 +23,7 @@ import {
   followingRead,
   keptDetails,
   syncedRepositories,
+  taskDetailsRequest,
   taskScopeKey
 } from './task-board-sync'
 import { useWorkspaceStore } from './workspace-store'
@@ -238,8 +239,9 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
     },
     readDetails: (repository, task, retry = false) => {
       const identity = detailsIdentity(repository, task)
+      const detailsRequest = taskDetailsRequest(repository, task)
       const { key, verified } = get()
-      if (identity === null || key === null || !verified || repository.status !== 'listed') return
+      if (identity === null || detailsRequest === null || key === null || !verified) return
       const held = get().details[identity]
       if (held !== undefined && !(retry && held.status === 'failed')) return
       const request = ++asking
@@ -251,15 +253,7 @@ export const useTaskBoardStore = create<TaskBoardState>((set, get) => {
         set({ details: { ...get().details, [identity]: result } })
       }
       window.desktop
-        .readTaskDetails({
-          repository: repository.id,
-          number: task.number,
-          confirmation: repository.confirmation,
-          viewer: repository.viewer,
-          field: repository.field,
-          stage: task.stage,
-          updatedAt: task.updatedAt
-        })
+        .readTaskDetails(detailsRequest)
         .then(settle)
         .catch(() => settle({ status: 'failed', message: 'The issue couldn’t be read.' }))
     },

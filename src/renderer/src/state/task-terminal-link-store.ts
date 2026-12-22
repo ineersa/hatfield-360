@@ -42,16 +42,10 @@ export const useTaskTerminalLinkStore = create<TaskTerminalLinkState>(() => ({
 const set = useTaskTerminalLinkStore.setState
 const get = useTaskTerminalLinkStore.getState
 
-/** Counts the times Tasks was turned off: a Start agent asked for before never opens a tab after. */
-let epoch = 0
-
-/** Marks a Start agent's start: hand it back to {@link launchStillWanted} before the tab opens. */
-export const taskLaunchEpoch = (): number => epoch
-
-/** Whether a Start agent begun at `asked` may still open its tab: Tasks is on and wasn't turned off since. */
-export function launchStillWanted(asked: number): boolean {
+/** Whether Tasks is on now, so a Start agent or Open Linked Task may go on. */
+export function tasksAvailable(): boolean {
   const { loaded, values } = useSettingsStore.getState()
-  return asked === epoch && viewAvailable('tasks', loaded, values)
+  return viewAvailable('tasks', loaded, values)
 }
 
 /**
@@ -59,7 +53,6 @@ export function launchStillWanted(asked: number): boolean {
  * The terminals keep running, untied.
  */
 export function forgetTaskLinks(): void {
-  epoch++
   set({ links: [], launches: [], reveal: null })
 }
 
@@ -126,7 +119,7 @@ export function beginTaskLaunch(task: TaskRef, generation: number): string {
 
 /** Whether the tab's Start agent is still wanted now: Tasks is on and hasn't dropped it. */
 export const taskLaunchPending = (token: string): boolean =>
-  launchStillWanted(epoch) &&
+  tasksAvailable() &&
   get().launches.some(
     (launch) => launch.token === token && launch.generation === currentTerminalGeneration()
   )
@@ -148,7 +141,7 @@ export function fulfilTaskLaunch(token: string, terminalId: string | undefined):
 /** Open Linked Task: shows the Tasks view, which opens the task once a fresh read confirms it. */
 export function revealLinkedTask(terminalId: string): void {
   // With Tasks off there is no task to show; its links are gone with it.
-  if (!launchStillWanted(epoch)) return
+  if (!tasksAvailable()) return
   const link = linkOf(get().links, terminalId)
   const generation = currentTerminalGeneration()
   if (link === undefined || link.generation !== generation || !isTerminalLive(terminalId)) {

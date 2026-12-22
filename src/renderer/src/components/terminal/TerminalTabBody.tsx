@@ -180,11 +180,11 @@ export function TerminalTabBody({
         leaves.set(id, leaf)
       }
       // Main keeps an ended pane's saved agent, so the pane resumes like one restored at startup.
-      // An already-started task launch without a resumable conversation restarts without a new prompt.
+      // A non-resumable restart never re-sends a one-time task prompt.
       const agent: AgentLaunch | undefined =
         launched && leaf.agent?.providerSessionId && owner !== undefined
           ? { provider: launched.provider, target: { restore: { generation: owner, paneId: id } } }
-          : launched && 'task' in launched.target && pane.container.dataset.terminalId !== undefined
+          : launched && 'task' in launched.target
             ? {
                 provider: launched.provider,
                 target: { project: launched.target.project, cwd: launched.target.cwd },

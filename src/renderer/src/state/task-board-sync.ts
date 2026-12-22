@@ -4,6 +4,7 @@ import {
   type AnsweringAccount,
   type Task,
   type TaskBoardRequest,
+  type TaskDetailsRequest,
   type TaskDetailsResult,
   type TaskRepository,
   WORKFLOW_STAGES
@@ -100,6 +101,23 @@ export function withReadExcerpts(
     return { ...repository, stages }
   })
 }
+
+/** The task listing identity main validates for reading details or starting an agent. */
+export const taskDetailsRequest = (
+  repository: BoardRepository,
+  task: Task
+): TaskDetailsRequest | null =>
+  repository.status === 'listed'
+    ? {
+        repository: repository.id,
+        number: task.number,
+        confirmation: repository.confirmation,
+        viewer: repository.viewer,
+        field: repository.field,
+        stage: task.stage,
+        updatedAt: task.updatedAt
+      }
+    : null
 
 /**
  * What a task's details were read for: the confirmation, account and field its repository was

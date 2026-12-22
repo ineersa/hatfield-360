@@ -1,17 +1,14 @@
 import { conversationKey, type RecentCatalog } from '../../shared/recent-conversation'
 import { findSavedConversation, listRecentCatalog } from '../workspace/recent-catalog'
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, type WebContents } from 'electron'
 import {
   AGENT_CHANNELS,
-  AGENT_PROVIDERS,
   type AgentNotification,
   type AgentProfile,
   type AgentProvider,
   type SandboxKey,
   isAgentProvider
 } from '../../shared/agent-api'
-import { agentEnabled } from '../../shared/settings-api'
-import type { WorkspaceView } from '../../shared/workspace-api'
 import { overridesConversation, workerLaunchArgs } from '../agent-mail/worker-launch-args'
 import {
   answerWorkerClose,
@@ -27,14 +24,14 @@ import { agentFolders } from '../../shared/project-repositories'
 import { settingsStore } from '../settings/settings-store'
 import { featureBoundary } from '../settings/feature-context'
 import { whileFeatureOn } from '../settings/feature-switch'
-import { checkedTaskLaunch } from '../tasks/task-board'
+import { checkedTaskLaunch, TASK_NOT_LISTED } from '../tasks/task-board'
 import { taskDestinations } from '../tasks/task-destinations'
 import { LaunchRefused } from '../terminal/launch-refused'
 import { gridSize, isTerminalId } from '../terminal/terminal-request'
 import { terminalSessions } from '../terminal/terminal-sessions'
 import { workspaceStore } from '../workspace/workspace-store'
 import { existingDirectory } from './terminal-ipc'
-import { checkedGitHubLaunch, takeGitHubLaunch } from './github-launch-ipc'
+import { assertLaunchable, checkedGitHubLaunch, takeGitHubLaunch } from './github-launch-ipc'
 import { taskSources } from './task-board-ipc'
 import { workspaceCheckouts } from './workspace-checkouts'
 import { worktreesListed } from './worktree-ipc'
@@ -94,10 +91,6 @@ async function conversationProfile(
 }
 
 export function registerAgentIpc(): void {
-  let latestWorkspace: WorkspaceView | null = null
-  workspaceStore.onChange((view) => {
-    latestWorkspace = view
-  })
   const launch = trackAgentSessions(
     (owner) => owner.send(AGENT_CHANNELS.changed, agentSnapshot(owner)),
     (owner, notice) => {
@@ -108,6 +101,32 @@ export function registerAgentIpc(): void {
       } satisfies AgentNotification)
     }
   )
+  const launchPrompted = (
+    owner: WebContents,
+    provider: AgentProvider,
+    profile: AgentProfile,
+    project: string,
+    request: {
+      cwd: string
+      cols: number
+      rows: number
+      sandbox?: SandboxKey
+      assertWanted: () => void
+    },
+    prompt: string
+  ) => {
+    const added = workerLaunchArgs(provider, { prompt })
+    return launch(
+      owner,
+      provider,
+      { ...profile, args: [...profile.args, ...added.options] },
+      project,
+      request,
+      undefined,
+      undefined,
+      added.last
+    )
+  }
   handleTrusted(AGENT_CHANNELS.get, (event) => agentSnapshot(event.sender))
   handleTrusted(AGENT_CHANNELS.recent, (_event, generation) => recentCatalog(generation))
   handleTrusted(AGENT_CHANNELS.workerClose, (event, ticket, closed) => {
@@ -178,23 +197,21 @@ export function registerAgentIpc(): void {
           }
         }
       })
-      const added = workerLaunchArgs(provider, { prompt })
-      return launch(
+      return launchPrompted(
         event.sender,
         provider,
-        { ...ready.profile, args: [...ready.profile.args, ...added.options] },
+        ready.profile,
         chosen.project,
         { ...ready.request, assertWanted },
-        undefined,
-        undefined,
-        added.last
+        prompt
       )
     }
     if ('task' in target) {
       if (
         typeof target.project !== 'string' ||
         typeof target.cwd !== 'string' ||
-        typeof target.generation !== 'number'
+        typeof target.generation !== 'number' ||
+        !Number.isSafeInteger(target.generation)
       )
         throw new Error('Invalid agent launch request.')
       const { project, cwd: requestedCwd, generation, task } = target
@@ -210,46 +227,21 @@ export function registerAgentIpc(): void {
           sandbox === undefined ? undefined : await projectSandbox(sandbox, project, requestedCwd)
         const profile = await conversationProfile(provider, selection)
         const cwd = await existingDirectory(requestedCwd)
-        const view = await workspaceStore.view()
-        latestWorkspace ??= view
-        if (view.terminalGeneration !== generation) throw new Error('The workspace has changed.')
-        featureBoundary()
-        if (!holds())
-          throw new Error(
-            'The task is no longer listed for this account. Refresh the board and try again.'
-          )
+        if ((await workspaceStore.view()).terminalGeneration !== generation)
+          throw new Error('The workspace has changed.')
+        // Repeated just before the program starts, as anything may change until then.
         const assertWanted = (): void => {
           featureBoundary()
-          if (!agentEnabled(settingsStore.valuesNow(), provider))
-            throw new LaunchRefused(
-              `${AGENT_PROVIDERS[provider]} is turned off in Settings, so nothing is started.`
-            )
-          if (!holds())
-            throw new LaunchRefused(
-              'The task is no longer listed for this account. Refresh the board and try again.'
-            )
-          if (
-            latestWorkspace !== null &&
-            (latestWorkspace.terminalGeneration !== generation ||
-              !latestWorkspace.folders.some((folder) => !folder.missing && folder.path === project))
-          )
-            throw new LaunchRefused('The workspace has changed.')
+          assertLaunchable({ provider, generation, project })
+          if (!holds()) throw new LaunchRefused(TASK_NOT_LISTED)
         }
-        const added = workerLaunchArgs(provider, { prompt })
-        return launch(
+        return launchPrompted(
           event.sender,
           provider,
-          { ...profile, args: [...profile.args, ...added.options] },
+          profile,
           project,
-          {
-            ...size,
-            cwd,
-            ...(selection && { sandbox: selection }),
-            assertWanted
-          },
-          undefined,
-          undefined,
-          added.last
+          { ...size, cwd, ...(selection && { sandbox: selection }), assertWanted },
+          prompt
         )
       })
     }
