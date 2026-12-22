@@ -395,6 +395,62 @@ describe.skipIf(process.platform === 'win32')('agent mail socket', () => {
     malformed.send({ type: 'hello', ...betaLaunch, receive: 'no' })
     expect(await malformed.next()).toEqual({ type: 'hello', ok: false, error: 'invalid' })
   })
+  it('keeps the first receiving connection of a launch as its receiver while a later one opens and closes', async () => {
+    const { launch, agent } = await setup()
+    const alphaLaunch = launch('alpha')
+    const beta = await agent(launch('beta'))
+    const alpha = await agent(alphaLaunch)
+    const nested = await agent(alphaLaunch)
+    expect(nested.name).toBe(alpha.name)
+    beta.send({ type: 'send', id: 1, to: alpha.name, text: 'while nested' })
+    expect(await beta.next()).toMatchObject({ id: 1, ok: true, delivered: true })
+    expect(await alpha.next()).toMatchObject({ type: 'mail', message: { text: 'while nested' } })
+    // Mail pushed to the standby would arrive ahead of this result.
+    nested.send({ type: 'send', id: 1, to: beta.name, text: 'from nested' })
+    expect(await nested.next()).toMatchObject({ type: 'result', id: 1, ok: true })
+    expect(await beta.next()).toMatchObject({ type: 'mail', message: { from: alpha.name } })
+
+    nested.socket.end()
+    await once(nested.socket, 'close')
+    beta.send({ type: 'send', id: 2, to: alpha.name, text: 'after nested' })
+    expect(await beta.next()).toMatchObject({ id: 2, ok: true, delivered: true })
+    expect(await alpha.next()).toMatchObject({ type: 'mail', message: { text: 'after nested' } })
+  })
+
+  it('hands the mail to the oldest standby still open when the receiver closes, and queues it when none is', async () => {
+    const { launch, agent, mail, status } = await setup()
+    const alphaLaunch = launch('alpha')
+    const beta = await agent(launch('beta'))
+    const alpha = await agent(alphaLaunch)
+    const closedStandby = await agent(alphaLaunch)
+    const oldest = await agent(alphaLaunch)
+    const newest = await agent(alphaLaunch)
+    const receiving = () => mail.roster().find((entry) => entry.project === 'alpha')?.receiving
+    for (const { socket } of [closedStandby, alpha]) {
+      socket.end()
+      await once(socket, 'close')
+    }
+    expect(receiving()).toBe(true)
+    beta.send({ type: 'send', id: 1, to: alpha.name, text: 'to the standby' })
+    expect(await beta.next()).toMatchObject({ id: 1, ok: true, delivered: true })
+    expect(await oldest.next()).toMatchObject({ type: 'mail', message: { text: 'to the standby' } })
+
+    for (const { socket } of [newest, oldest]) {
+      socket.end()
+      await once(socket, 'close')
+    }
+    expect(receiving()).toBe(false)
+    beta.send({ type: 'send', id: 2, to: alpha.name, text: 'held' })
+    expect(await beta.next()).toMatchObject({ id: 2, ok: true, delivered: false })
+    const reconnected = await agent(alphaLaunch)
+    const standby = await agent(alphaLaunch)
+    expect(await reconnected.next()).toMatchObject({ type: 'mail', message: { text: 'held' } })
+
+    const closed = [once(reconnected.socket, 'close'), once(standby.socket, 'close')]
+    status.revokeLaunch(alphaLaunch.launchId)
+    await Promise.all(closed)
+  })
+
   it('closes every connection of a launch when it closes, and all of them when stopping', async () => {
     const { launch, agent, path, status, mail } = await setup()
     const alphaLaunch = launch('alpha')
