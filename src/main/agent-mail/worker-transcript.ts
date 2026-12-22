@@ -1,6 +1,6 @@
 import { open, realpath, type FileHandle } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import { TextDecoder } from 'node:util'
 import type { MailProvider, WorkerRead } from './agent-mail-protocol'
@@ -149,12 +149,9 @@ async function trustedLocation(
     throw new TranscriptFailure('Trusted provider data location is unavailable.')
   const inside = relative(await realpath(dataDir), resolved)
   if (provider === 'claude') {
-    // Claude names the folder after its working directory, which is the resolved one (macOS /var).
-    const resolvedCwd = await realpath(cwd).catch(() => cwd)
-    return [cwd, resolvedCwd].some(
-      (folder) =>
-        inside === join('projects', folder.replace(/[^a-zA-Z0-9]/g, '-'), `${session}.jsonl`)
-    )
+    // Claude moves the transcript to another project folder when the session enters a worktree.
+    const parts = inside.split(sep)
+    return parts.length === 3 && parts[0] === 'projects' && parts[2] === `${session}.jsonl`
   }
   const logs = join('brain', session, '.system_generated', 'logs')
   return (

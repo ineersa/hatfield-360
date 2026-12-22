@@ -3,6 +3,7 @@ import {
   mkdtemp,
   mkdir,
   readFile,
+  rename,
   realpath,
   rm,
   symlink,
@@ -78,34 +79,50 @@ it('invalidates a transcript cursor when omitted tool records change the source'
   ).toBeNull()
 })
 
-it('refuses a Claude transcript outside the trusted project directory', async () => {
+async function readMovedClaude(place: (config: string, folder: string) => string) {
   const { cwd, config, path } = await transcript('claude', claudeText)
-  expect(
-    (
-      await readWorkerTranscript(
-        path,
-        'claude',
-        '42',
-        join(cwd, 'other'),
-        false,
-        undefined,
-        4000,
-        config
-      )
-    )?.content
-  ).toBe('Transcript location does not match the worker session.')
-})
+  const moved = place(config, dirname(path))
+  await mkdir(dirname(moved), { recursive: true })
+  await rename(path, moved)
+  return (await readWorkerTranscript(moved, 'claude', '42', cwd, false, undefined, 4000, config))
+    ?.content
+}
 
-it('reads a Claude transcript named after the resolved folder of a worker in a symlinked one', async () => {
-  const { cwd, config, path } = await transcript('claude', claudeText)
-  const link = join(dirname(cwd), 'linked')
-  await symlink(cwd, link)
+it('reads a Claude transcript kept under the name of a worktree that is gone', async () => {
   expect(
-    (await readWorkerTranscript(path, 'claude', '42', link, false, undefined, 4000, config))
-      ?.content
+    await readMovedClaude((config) => join(config, 'projects', '-worktrees-issue-1', '42.jsonl'))
   ).toBe(
     '{"role":"assistant","text":"Fixed it","turn":null}\n{"role":"user","text":"Fix it","turn":null}\n'
   )
+})
+
+it("refuses another Claude session's file", async () => {
+  expect(await readMovedClaude((_config, folder) => join(folder, '43.jsonl'))).toBe(
+    'Transcript location does not match the worker session.'
+  )
+})
+
+it('refuses a Claude file outside the projects folder', async () => {
+  expect(await readMovedClaude((config) => join(config, 'backups', 'project', '42.jsonl'))).toBe(
+    'Transcript location does not match the worker session.'
+  )
+})
+
+it('refuses a Claude file nested below a project folder', async () => {
+  expect(await readMovedClaude((_config, folder) => join(folder, 'subagents', '42.jsonl'))).toBe(
+    'Transcript location does not match the worker session.'
+  )
+})
+
+it('refuses a Claude transcript link that leaves the data folder', async () => {
+  const { cwd, config, path } = await transcript('claude', claudeText)
+  const outside = join(dirname(config), 'elsewhere', 'projects', 'project', '42.jsonl')
+  await mkdir(dirname(outside), { recursive: true })
+  await rename(path, outside)
+  await symlink(outside, path)
+  expect(
+    (await readWorkerTranscript(path, 'claude', '42', cwd, false, undefined, 4000, config))?.content
+  ).toBe('Transcript location does not match the worker session.')
 })
 
 it('reads committed history before an incomplete UTF-8 tail and marks it incomplete', async () => {
