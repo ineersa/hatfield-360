@@ -14,9 +14,18 @@ const root = resolve(__dirname, '../..')
 const packagedExecutable = process.env.E2E_EXECUTABLE
 const launchTarget = packagedExecutable ? { executablePath: packagedExecutable } : { args: [root] }
 
-/** A fresh temp directory, removed by the returned cleanup. */
-export async function makeTempDir(prefix: string): Promise<[string, () => Promise<void>]> {
-  const dir = await mkdtemp(join(tmpdir(), `hatfield-e2e-${prefix}-`))
+/**
+ * Where a test that moves files to the trash keeps both its project and its XDG_DATA_HOME: GLib
+ * refuses to trash from a RAM disk, which /tmp can be, or across filesystems.
+ */
+export const trashableTempDir = process.platform === 'linux' ? '/var/tmp' : tmpdir()
+
+/** A fresh directory in `parent`, removed by the returned cleanup. */
+export async function makeTempDir(
+  prefix: string,
+  parent = tmpdir()
+): Promise<[string, () => Promise<void>]> {
+  const dir = await mkdtemp(join(parent, `hatfield-e2e-${prefix}-`))
   return [dir, () => rm(dir, { recursive: true, force: true })]
 }
 

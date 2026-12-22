@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { makeTempDir } from './launch-app'
 
@@ -20,13 +21,13 @@ export function git(cwd: string, ...args: string[]): void {
   )
 }
 
-/** A repository (`app` on `main` by default) with one commit, in a fresh folder (resolved, as git prints it). */
-export async function makeRepo({ name = 'app', branch = 'main' } = {}): Promise<{
+/** A repository (`app` on `main` by default) with one commit, in a fresh folder of `parent` (resolved, as git prints it). */
+export async function makeRepo({ name = 'app', branch = 'main', parent = tmpdir() } = {}): Promise<{
   projects: string
   repo: string
   cleanup: () => Promise<void>
 }> {
-  const [dir, cleanup] = await makeTempDir('projects')
+  const [dir, cleanup] = await makeTempDir('projects', parent)
   const projects = await realpath(dir)
   const repo = join(projects, name)
   git(projects, 'init', '-q', '-b', branch, repo)
@@ -40,16 +41,17 @@ export const gitOutput = (cwd: string, ...args: string[]): string =>
 
 /**
  * The repository `app` with a.txt, b.txt and c.txt committed and pushed to a bare `remote.git`,
- * a workspace holding it, and a git config of its own for the commits the app makes.
+ * a workspace holding it, and a git config of its own for the commits the app makes, all in a fresh
+ * folder of `parent`.
  */
-export async function commitFixture(): Promise<{
+export async function commitFixture(parent = tmpdir()): Promise<{
   repo: string
   remote: string
   userData: string
   env: Record<string, string>
   cleanup: () => Promise<void>
 }> {
-  const { projects, repo, cleanup } = await makeRepo()
+  const { projects, repo, cleanup } = await makeRepo({ parent })
   const remote = join(projects, 'remote.git')
   git(projects, 'init', '-q', '--bare', '-b', 'main', remote)
   for (const name of ['a.txt', 'b.txt', 'c.txt']) await writeFile(join(repo, name), `${name} one\n`)
