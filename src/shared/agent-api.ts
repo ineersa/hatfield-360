@@ -1,4 +1,5 @@
 import type { RecentCatalog } from './recent-conversation'
+import type { TaskDetailsRequest } from './task-board-api'
 import type { TerminalSession } from './terminal-api'
 
 export const AGENT_PROVIDERS = { hatfield: 'Hatfield', claude: 'Claude', agy: 'AGY' } as const
@@ -15,6 +16,8 @@ export type AgentProfile = {
 }
 type AgentTarget =
   | { project: string; cwd: string }
+  /** A launch started from a task on the Tasks board: main checks the task and builds its prompt. */
+  | { project: string; cwd: string; generation: number; task: TaskDetailsRequest }
   | { sourceTerminalId: string }
   | { recent: { generation: number; key: string } }
   | { restore: { generation: number; paneId: string } }
