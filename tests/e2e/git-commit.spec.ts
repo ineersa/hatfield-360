@@ -297,7 +297,8 @@ test('Unversioned Files selects untracked files to add, and rows have menus to a
         await page.getByRole('button', { name: 'Move to Trash' }).click()
         await expect(row(page, 'y.txt')).toHaveCount(0)
         expect(existsSync(join(repo, 'y.txt'))).toBe(false)
-        await expect(page.getByRole('alert')).toHaveCount(0)
+        // Monaco keeps two empty alerts of its own once a diff has shown.
+        await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toHaveText([])
         // macOS keeps its trash in the user's own folder, which other programs may not read.
         const readsTrash = process.platform === 'linux'
         if (readsTrash) expect(await readdir(join(dataHome, 'Trash', 'files'))).toEqual(['y.txt'])
@@ -316,7 +317,7 @@ test('Unversioned Files selects untracked files to add, and rows have menus to a
           .click()
         await expect(row(page, 'b.txt')).toHaveAccessibleDescription('deleted')
         expect(existsSync(join(repo, 'b.txt'))).toBe(false)
-        await expect(page.getByRole('alert')).toHaveCount(0)
+        await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toHaveText([])
         if (readsTrash)
           expect((await readdir(join(dataHome, 'Trash', 'files'))).toSorted()).toEqual([
             'b.txt',

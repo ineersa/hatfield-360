@@ -1,6 +1,7 @@
 import {
   _electron as electron,
   expect,
+  test,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
@@ -186,6 +187,16 @@ export async function withApp(
   try {
     await body(app, page)
   } catch (error) {
+    // The app is gone before Playwright could capture it; the release workflow uploads these.
+    await page
+      .evaluate(
+        `JSON.stringify({ hasFocus: document.hasFocus(), activeElement: document.activeElement?.cloneNode().outerHTML })`
+      )
+      .then((focus) => writeFile(test.info().outputPath('focus.json'), String(focus)))
+      .catch(() => {})
+    await page
+      .screenshot({ path: test.info().outputPath('failure.png'), timeout: 5_000 })
+      .catch(() => {})
     await abandon()
     throw error
   }

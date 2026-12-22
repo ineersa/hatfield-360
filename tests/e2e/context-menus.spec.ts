@@ -280,7 +280,8 @@ test('search results and terminal tabs have their own items', { tag: CLIPBOARD_T
     // A Find in Files result opens and copies its file.
     await expect(page.getByRole('complementary', { name: 'Agents panel' })).toBeVisible()
     await page.keyboard.press('ControlOrMeta+Shift+KeyF')
-    await page.keyboard.type('needle')
+    // In one go: a pause between letters searches twice, and the second search closes the menu.
+    await page.keyboard.insertText('needle')
     const result = page
       .getByRole('listbox', { name: 'Results' })
       .getByRole('option', { name: /a\.ts line 1/ })

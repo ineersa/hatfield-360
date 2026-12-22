@@ -52,7 +52,8 @@ async function makeProject(): Promise<[string, () => Promise<void>]> {
 /** Opens the editor's context menu, checks its background and closes it. */
 async function expectMenuBackground(page: Page, color: string): Promise<void> {
   await lines(page).click({ button: 'right' })
-  await expect(page.getByRole('menuitem', { name: /Go to Definition/ })).toBeVisible()
+  // Always in the menu, unlike the entries a language server adds once it runs.
+  await expect(page.getByRole('menuitem', { name: /Command Palette/ })).toBeVisible()
   // Monaco paints the menu on its scrolling element.
   await expect(page.locator('.monaco-menu-container > .monaco-scrollable-element')).toHaveCSS(
     'background-color',
