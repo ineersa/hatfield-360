@@ -10,8 +10,11 @@ const options = (page: Page) =>
   popup(page).getByRole('listbox', { name: 'Branches' }).getByRole('option')
 const option = (page: Page, name: string) => options(page).filter({ hasText: name })
 const search = (page: Page) => popup(page).getByRole('combobox', { name: 'Search branches' })
-const openBranches = (page: Page) =>
-  changes(page).getByRole('button', { name: 'Branches of app' }).click()
+/** Opens the popup and waits for its list: until then its keys do nothing. */
+async function openBranches(page: Page): Promise<void> {
+  await changes(page).getByRole('button', { name: 'Branches of app' }).click()
+  await expect(options(page).first()).toBeVisible()
+}
 /** The Switch dialog asking to confirm a switch to `name`. */
 const confirmSwitch = (page: Page, name: string) =>
   page.getByRole('alertdialog', { name: `Switch to ${name}?` })
