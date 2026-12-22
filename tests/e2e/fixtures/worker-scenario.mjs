@@ -83,7 +83,8 @@ if (process.env.H360_WORKER_TEST_CATALOG) {
     })}\n`
   )
 }
-if (options.length === 2 && options[1] === WORKER_SESSION) {
+if (options[0] === '--resume' && options[1] === WORKER_SESSION && !last.length) {
+  print(`Restored with: ${options.slice(2).join(' ')}.`)
   // The first hello may precede the lead's restore; the roster later reports the settled relation.
   const mail = createConnection({ path: mailPath }, () =>
     mail.write(`${JSON.stringify({ type: 'hello', launchId, token })}\n`)

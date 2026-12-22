@@ -2348,6 +2348,28 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     )
   })
 
+  it('answers a reopened worker conversation with the requested settings its provider would lose', async () => {
+    const context = await setup()
+    const relation = { lead: '["claude","lead-session",null]', folder: 'docs', path: '/work/docs' }
+    const requested = { model: 'opus', reasoning: 'medium' }
+    context.replaceRecords([
+      { ...relation, name: 'otter-101', provider: 'claude', sessionId: 'claude-worker', requested },
+      { ...relation, name: 'otter-102', provider: 'agy', sessionId: 'agy-worker', requested },
+      { ...relation, name: 'otter-103', provider: 'hatfield', sessionId: '42', requested },
+      { ...relation, name: 'otter-104', provider: 'claude', sessionId: 'older-worker' }
+    ])
+    await context.restartMail(true)
+    const reopened = (provider: MailProvider, sessionId: string, cwd = '/work/docs') =>
+      context.reopened(`${sessionId}-launch`, { provider, sessionId, cwd })
+
+    expect(reopened('claude', 'claude-worker')).toEqual({ reasoning: 'medium' })
+    expect(reopened('agy', 'agy-worker')).toEqual({ model: 'opus', reasoning: 'medium' })
+    expect(reopened('hatfield', '42')).toEqual({})
+    expect(reopened('claude', 'older-worker')).toEqual({})
+    expect(reopened('claude', 'lead-session')).toEqual({})
+    expect(reopened('agy', 'agy-worker', '/work/alpha')).toEqual({})
+  })
+
   it('keeps older worker records without requested settings distinct from defaults on restart and resume', async () => {
     const context = await setup()
     const lead = await context.lead('alpha', 'lead-session')
