@@ -2231,6 +2231,67 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
     })
   })
 
+  it('resumes a worker with the requested settings its provider would lose', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha', 'lead-session')
+    const resumedWith = async (
+      provider: 'claude' | 'hatfield' | 'agy',
+      started: { model?: string; reasoning?: string },
+      resumed: { model?: string; reasoning?: string } = {}
+    ) => {
+      const answer = await context.ask(lead, {
+        type: 'start',
+        provider,
+        folder: 'docs',
+        prompt: 'Check docs.',
+        ...started
+      })
+      const launched = context.launches.at(-1)
+      if (!launched || typeof answer.worker !== 'string') throw new Error('Expected worker launch')
+      const name = answer.worker
+      await context.connect(launched.credential)
+      await context.snapshot(launched.credential, `${name}-session`, { provider })
+      expect(await context.ask(lead, { type: 'close', name })).toMatchObject({ ok: true })
+      expect(await context.ask(lead, { type: 'resume', name, ...resumed })).toMatchObject({
+        ok: true
+      })
+      const request = context.launches.at(-1)?.request
+      expect(request?.resume).toBe(`${name}-session`)
+      expect(await context.ask(lead, { type: 'close', name })).toMatchObject({ ok: true })
+      return { model: request?.model, reasoning: request?.reasoning }
+    }
+    const settings = { model: 'opus', reasoning: 'medium' }
+
+    expect(await resumedWith('claude', settings)).toEqual({
+      model: undefined,
+      reasoning: 'medium'
+    })
+    expect(await resumedWith('claude', settings, { reasoning: 'low' })).toEqual({
+      model: undefined,
+      reasoning: 'low'
+    })
+    expect(await resumedWith('claude', {})).toEqual({ model: undefined, reasoning: undefined })
+    expect(await resumedWith('hatfield', settings)).toEqual({
+      model: undefined,
+      reasoning: undefined
+    })
+    expect(await resumedWith('agy', settings)).toEqual({ model: 'opus', reasoning: 'medium' })
+    expect(await resumedWith('agy', settings, { reasoning: 'low' })).toEqual({
+      model: 'opus',
+      reasoning: 'low'
+    })
+    expect(await resumedWith('agy', settings, { model: 'sonnet' })).toEqual({
+      model: 'sonnet',
+      reasoning: undefined
+    })
+    expect(context.records()).toContainEqual(
+      expect.objectContaining({
+        provider: 'agy',
+        requested: { model: 'sonnet', reasoning: null }
+      })
+    )
+  })
+
   it('keeps older worker records without requested settings distinct from defaults on restart and resume', async () => {
     const context = await setup()
     const lead = await context.lead('alpha', 'lead-session')

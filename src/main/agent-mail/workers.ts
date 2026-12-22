@@ -523,7 +523,12 @@ export class Workers {
       const requested: WorkerRequestedSettings | null = record.requested
         ? {
             model: request.model ?? record.requested.model,
-            reasoning: request.reasoning ?? record.requested.reasoning
+            // AGY refuses an effort its model doesn't take, so a recorded one doesn't follow a new model.
+            reasoning:
+              request.reasoning ??
+              (record.provider === 'agy' && request.model !== undefined
+                ? null
+                : record.requested.reasoning)
           }
         : request.model !== undefined && request.reasoning !== undefined
           ? { model: request.model, reasoning: request.reasoning }
@@ -540,8 +545,12 @@ export class Workers {
           ...(request.prompt === undefined
             ? {}
             : { prompt: resumedWorkerPrompt(request.prompt, this.#mail.names.of(caller)) }),
-          // Without them the conversation keeps its own, which the user may have changed in its pane.
-          ...options(request)
+          ...options(request),
+          // A resumed Claude conversation loses its effort, an AGY one its model too; Hatfield keeps both and would save passed ones as the user's defaults.
+          ...(record.provider === 'agy' && requested?.model ? { model: requested.model } : {}),
+          ...(record.provider !== 'hatfield' && requested?.reasoning
+            ? { reasoning: requested.reasoning }
+            : {})
         },
         requested,
         record.sessionId
