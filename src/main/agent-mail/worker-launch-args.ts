@@ -1,6 +1,6 @@
 import { basename } from 'node:path'
 import type { AgentProfile, AgentProvider } from '../../shared/agent-api'
-import type { WorkerLaunch } from './worker-host'
+import type { WorkerLaunch, WorkerRequestedSettings } from './worker-host'
 
 /**
  * What a worker launch adds in the provider's syntax: `options` after the profile's own arguments,
@@ -45,6 +45,20 @@ export function workerLaunchArgs(
     // Claude takes the prompt as a bare argument: after `--` no option before it, the profile's included, can take it as a value.
     // The leading space keeps a tilde from expanding to the home folder.
     last: prompt === undefined ? [] : ['--', prompt.startsWith('~') ? ` ${prompt}` : prompt]
+  }
+}
+
+/**
+ * The requested settings a resumed worker's conversation would lose: Claude its effort, AGY its model too.
+ * Hatfield keeps both and would save passed ones as the user's defaults.
+ */
+export function settingsLostOnResume(
+  provider: AgentProvider,
+  requested: WorkerRequestedSettings | null | undefined
+): Pick<WorkerLaunch, 'model' | 'reasoning'> {
+  return {
+    ...(provider === 'agy' && requested?.model ? { model: requested.model } : {}),
+    ...(provider !== 'hatfield' && requested?.reasoning ? { reasoning: requested.reasoning } : {})
   }
 }
 

@@ -262,13 +262,17 @@ export function registerAgentIpc(): void {
         saved.agent.project,
         { ...size, cwd: directory },
         id,
+        // Worker records are loaded only once the launch is registered, so their settings are added here.
         (launchId) =>
-          workerConversationReopened(
-            launchId,
-            { provider, sessionId: id, cwd: directory },
-            [...ambiguous],
-            [...identities]
-          )
+          workerLaunchArgs(
+            provider,
+            workerConversationReopened(
+              launchId,
+              { provider, sessionId: id, cwd: directory },
+              [...ambiguous],
+              [...identities]
+            )
+          ).options
       )
     }
     if (isTerminalId(target.sourceTerminalId)) {

@@ -117,6 +117,8 @@ test('an agent starts a worker in a workspace folder, hears its reply, closes it
         await expect(tabs).toHaveCount(2)
         await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
         await expect(shown).toContainText('Restored worker:')
+        // Claude's conversation loses its effort on a resume, so the requested one is passed again.
+        await expect(shown).toContainText('Restored with: --effort low.')
         await tabs.first().click()
         await expect(shown).toContainText('Lead ready')
         await tell(page, 'workers')

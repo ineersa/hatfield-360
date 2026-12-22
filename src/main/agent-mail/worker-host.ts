@@ -49,14 +49,17 @@ export type WorkerHost = {
   stopTurn: (launchId: string) => Promise<void>
   /** Closes the launch's pane; false when it stays open because the user pinned it. */
   closePane: (launchId: string) => Promise<boolean>
-  /** Calls back, before the program starts, when the app reopens a conversation outside resume_worker. */
+  /**
+   * Calls back, before the program starts, when the app reopens a conversation outside resume_worker;
+   * answers the settings to pass when it is a worker's.
+   */
   onReopened: (
     listener: (
       launchId: string,
       conversation: { provider: MailProvider; sessionId: string; cwd: string },
       ambiguous?: string[],
       saved?: string[]
-    ) => void
+    ) => Pick<WorkerLaunch, 'model' | 'reasoning'>
   ) => void
   folders: () => Promise<WorkspaceFolder[]>
   /** Recent history, newest first, as the sidebar lists it; with a session ID, only that ID's conversations. */

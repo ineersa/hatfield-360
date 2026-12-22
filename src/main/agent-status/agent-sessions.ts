@@ -361,8 +361,8 @@ export function trackAgentSessions(
       assertWanted?: () => void
     },
     expectedSessionId?: string,
-    /** Called with the launch ID as soon as the launch is registered, before its program starts. */
-    registered?: (launchId: string) => void,
+    /** Called with the launch ID as soon as the launch is registered, before its program starts; may answer options to add. */
+    registered?: (launchId: string) => readonly string[] | void,
     /** Arguments that must end the command, after the channel's. */
     last: readonly string[] = [],
     initiallyMuted = false
@@ -407,9 +407,10 @@ export function trackAgentSessions(
       resumeBaseline: expectedSessionId !== undefined,
       ...(expectedSessionId === undefined ? {} : { expectedSessionId })
     }
+    let added: readonly string[] = []
     if (credential) {
       launches.set(credential.launchId, tracked)
-      registered?.(credential.launchId)
+      added = registered?.(credential.launchId) ?? []
     }
     const release = (reason?: string, error?: string) => {
       if (!credential) return
@@ -422,7 +423,7 @@ export function trackAgentSessions(
         id: terminalId,
         project,
         ...profile,
-        args: [...profile.args, ...(channel ? claudeChannelArgs() : []), ...last],
+        args: [...profile.args, ...added, ...(channel ? claudeChannelArgs() : []), ...last],
         ...(channel ? { confirm: CHANNEL_WARNING_OPTION } : {}),
         env: {
           ...profile.env,

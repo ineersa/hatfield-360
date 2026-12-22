@@ -26,6 +26,7 @@ import type {
   WorkerRecord,
   WorkerRequestedSettings
 } from './worker-host'
+import { settingsLostOnResume } from './worker-launch-args'
 import {
   resumedWorkerPrompt,
   workerClosedNotice,
@@ -546,11 +547,7 @@ export class Workers {
             ? {}
             : { prompt: resumedWorkerPrompt(request.prompt, this.#mail.names.of(caller)) }),
           ...options(request),
-          // A resumed Claude conversation loses its effort, an AGY one its model too; Hatfield keeps both and would save passed ones as the user's defaults.
-          ...(record.provider === 'agy' && requested?.model ? { model: requested.model } : {}),
-          ...(record.provider !== 'hatfield' && requested?.reasoning
-            ? { reasoning: requested.reasoning }
-            : {})
+          ...settingsLostOnResume(record.provider, requested)
         },
         requested,
         record.sessionId
@@ -942,9 +939,9 @@ export class Workers {
     { provider, sessionId, cwd }: { provider: MailProvider; sessionId: string; cwd: string },
     ambiguous: string[] = [],
     saved: string[] = []
-  ): void {
+  ): Pick<WorkerLaunch, 'model' | 'reasoning'> {
     const key = conversationKey({ provider, providerSessionId: sessionId, cwd })
-    if (!key) return
+    if (!key) return {}
     this.#mail.reopened(launchId, key)
     this.#trustedReopens.set(launchId, key)
     this.#ambiguous.clear()
@@ -985,6 +982,7 @@ export class Workers {
         'Saved worker panes are pending restoration. They are not offered for another resume until their identity is settled.'
       )
     this.#reconcile()
+    return settingsLostOnResume(provider, record?.requested)
   }
 
   #candidates(key: string, live: LaunchStatus[]): LaunchStatus[] {
