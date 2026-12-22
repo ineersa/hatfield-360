@@ -21,7 +21,7 @@ On Linux without a display or outside the Hatfield sandbox, use `xvfb-run -a pnp
 > [!IMPORTANT]
 > Run `pnpm verify` after your last edit and before every push (`pnpm check` alone while iterating). Never `--no-verify`, and never silence a lint rule with a disable comment.
 
-There is no PR CI: the task workflow's validate hook (`pnpm verify`) is the gate. `.github/workflows/release.yml` runs only for a published release or a manual dispatch; it runs `pnpm check`, packages the app on Linux and macOS, smoke-tests each packaged executable with the E2E spec and uploads the installers. Watch it with `gh run watch <run-id> --compact --exit-status`; don't poll.
+There is no PR CI: the task workflow's validate hook (`pnpm verify`) is the gate. `.github/workflows/release.yml` runs only for a published release or a manual dispatch; it runs `pnpm check`, packages the app on Linux and macOS, smoke-tests each packaged executable with the E2E spec and uploads the installers to the run. For a published release, once both systems pass, a separate job (the only one with write access, running no repository code) attaches them to it. Watch it with `gh run watch <run-id> --compact --exit-status`; don't poll.
 
 # Architecture
 

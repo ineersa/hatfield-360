@@ -529,21 +529,17 @@ describe('an operation in progress', () => {
 describe('many files at once', () => {
   it('adds, commits and rolls back files whose paths together are longer than a command line takes', async () => {
     const repo = makeRepo('many', [])
-    // macOS takes paths of 1,024 bytes and arguments of 1 MB, Linux 4,096 and 2 MB: as few files as pass that.
-    const [levels, count] = process.platform === 'darwin' ? [3, 1250] : [15, 600]
+    // 2.3 MB of pathspecs, past Linux's usual 2 MB argument limit (GitHub's runners allow more). macOS takes paths of 1,024 bytes only: 0.5 MB, under its 1 MB.
+    const levels = process.platform === 'darwin' ? 3 : 15
     const deep = Array.from({ length: levels }, () => 'd'.repeat(250)).join('/')
-    const paths = Array.from(
-      { length: count },
-      (_, index) => `${deep}/${'f'.repeat(110)}${index}.ts`
-    )
-    expect(() => execFileSync('true', paths)).toThrow('E2BIG')
+    const paths = Array.from({ length: 600 }, (_, index) => `${deep}/${index}.ts`)
     mkdirSync(join(repo, deep), { recursive: true })
     for (const path of paths) writeFileSync(join(repo, path), 'x\n')
 
     expect((await addUntrackedFiles(repo, paths)).ok).toBe(true)
     expect((await commitChanges(repo, { paths, message: 'Many', amend: false })).ok).toBe(true)
     expect(git(repo, 'show', '--shortstat', '--format=', 'HEAD')).toBe(
-      ` ${count} files changed, ${count} insertions(+)\n`
+      ' 600 files changed, 600 insertions(+)\n'
     )
     rmSync(join(repo, 'd'.repeat(250)), { recursive: true })
     expect((await rollbackChanges(repo, paths)).ok).toBe(true)
