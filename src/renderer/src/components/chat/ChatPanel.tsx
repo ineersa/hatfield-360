@@ -573,7 +573,7 @@ export function ChatPanel({ hidden }: { hidden: boolean }): React.JSX.Element {
     error,
     focusRequest,
     requestNewChat,
-    close,
+    hide,
     stop,
     generateMap,
     editMap
@@ -640,7 +640,7 @@ export function ChatPanel({ hidden }: { hidden: boolean }): React.JSX.Element {
           <IconButton label={newChatLabel} onClick={requestNewChat}>
             <Plus className="size-4.5" aria-hidden />
           </IconButton>
-          <IconButton label="Close Chat" onClick={close}>
+          <IconButton label="Close Chat" onClick={hide}>
             <X className="size-4.5" aria-hidden />
           </IconButton>
         </div>

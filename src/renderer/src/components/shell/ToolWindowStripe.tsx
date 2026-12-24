@@ -91,7 +91,7 @@ export function ToolWindowStripe(): React.JSX.Element {
         shortcut={chatShortcut}
         pressed={chatShown}
         onClick={() => {
-          // Hiding keeps the chat going; only its panel's Close Chat ends it.
+          // Hiding keeps the chat going; only New Chat replaces it.
           const chat = useChatStore.getState()
           if (chatShown) chat.hide()
           else chat.show()

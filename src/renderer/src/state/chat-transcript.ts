@@ -42,6 +42,9 @@ function appendText(items: ChatItem[], kind: 'assistant' | 'thought', text: stri
   return append(items, { kind, id: nextId(), text })
 }
 
+const cancelledIfWaiting = (item: ChatItem): ChatItem =>
+  item.kind === 'permission' && item.answer === null ? { ...item, answer: 'Cancelled' } : item
+
 const STOP_NOTICES: Partial<Record<string, string>> = {
   cancelled: 'Stopped.',
   max_tokens: 'The reply hit the length limit.',
@@ -88,8 +91,8 @@ export function applyChatEvent(items: ChatItem[], event: ChatEventBody, agent: s
       })
     case 'permission-settled':
       return items.map((item) =>
-        item.kind === 'permission' && item.requestId === event.requestId && item.answer === null
-          ? { ...item, answer: 'Cancelled' }
+        item.kind === 'permission' && item.requestId === event.requestId
+          ? cancelledIfWaiting(item)
           : item
       )
     case 'turn-end': {
@@ -111,7 +114,8 @@ export function applyChatEvent(items: ChatItem[], event: ChatEventBody, agent: s
     case 'error':
       return append(items, { kind: 'notice', id: nextId(), text: event.message, tone: 'error' })
     case 'ended':
-      return append(items, {
+      // Nobody is left to take an answer.
+      return append(items.map(cancelledIfWaiting), {
         kind: 'notice',
         id: nextId(),
         text: 'The chat ended. Start a new one to continue.',
