@@ -17,7 +17,7 @@ const isFile = (path: string): Promise<boolean> =>
     () => false
   )
 
-/** The one workspace chat: started from the panel, ended by New chat, closing the panel or quitting. */
+/** The one workspace chat: started from the panel, ended by New Chat, closing the window or quitting. */
 class ChatAgentHost {
   private current: { session: ChatAgentSession; cwd: string } | null = null
   /** Bumped by every start, so a start overtaken by a newer one ends its own session. */

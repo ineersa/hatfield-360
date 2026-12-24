@@ -32,6 +32,10 @@ async function newChatKey(page: Page): Promise<void> {
   await page.keyboard.press('ControlOrMeta+Alt+Shift+KeyL')
 }
 
+/** Switches the window to a workspace of its Recent list. */
+const openWorkspace = (page: Page, kind: 'default' | 'workspace', path: string) =>
+  page.evaluate((target) => globalThis.desktop.openRecent(target), { kind, path })
+
 /** A copy of the project the cassettes were recorded in, as the workspace's only folder. */
 async function recordedProject(): Promise<[string, string, () => Promise<void>]> {
   const [dir, cleanProject] = await makeTempDir('chat')
@@ -148,10 +152,98 @@ test('Ctrl/Cmd+Shift+L opens a chat on Haiku whose answer links to the code it f
         await expect(chat).toBeVisible()
         await expect(message).toHaveValue('kept')
 
-        // Close Chat ends it: the panel goes.
+        // Close Chat only hides it too: opened again, the same conversation and draft are there.
+        await message.fill(question)
+        await message.press('Enter')
+        await expect(reply).toContainText('src/main.js:3 prints it')
+        await expect(chat.getByRole('button', { name: 'Send (Enter)' })).toBeVisible()
+        await message.fill('still here')
         await chat.getByRole('button', { name: 'Close Chat' }).click()
-        await expect(chat).toHaveCount(0)
+        await expect(chat).toBeHidden()
         await expect(chatButton).toHaveAttribute('aria-pressed', 'false')
+        await chatButton.click()
+        await expect(reply).toContainText('src/main.js:3 prints it')
+        await expect(message).toHaveValue('still here')
+      },
+      { userDataDir: userData, env: replaying('answer') }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a chat that could not start is started again when the panel is reopened', async () => {
+  const [dir, cleanProject] = await makeTempDir('chat')
+  const repo = join(await realpath(dir), 'repo')
+  await cp(join(fixtures, 'repo'), repo, { recursive: true })
+  const [userData, cleanUserData] = await seedWorkspace([])
+  try {
+    await withApp(
+      async (app, page) => {
+        await expect(page.getByText('No folders in this workspace yet.')).toBeVisible()
+        await toggleChatKey(page)
+        const chat = panel(page)
+        await expect(chat.getByRole('alert')).toContainText('Add a folder to the workspace')
+        await chat.getByRole('button', { name: 'Close Chat' }).click()
+        await expect(chat).toBeHidden()
+
+        // The OS folder picker can't be driven by Playwright: answer it, as workspace.spec.ts does.
+        await app.evaluate(({ dialog }, folder) => {
+          dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [folder] })
+        }, repo)
+        await page.getByRole('button', { name: 'Open Folder', exact: true }).click()
+        await expect(page.getByText('No folders in this workspace yet.')).toHaveCount(0)
+        await toggleChatKey(page)
+        await expect(picker(chat, 'Model')).toHaveText('Haiku 5.5')
+        await expect(chat.getByRole('alert')).toHaveCount(0)
+        await expect(chat.getByRole('textbox', { name: 'Message' })).toBeFocused()
+      },
+      { userDataDir: userData, env: replaying('answer') }
+    )
+  } finally {
+    await cleanUserData()
+    await cleanProject()
+  }
+})
+
+test('a closed chat comes back in its own workspace, and another workspace starts a new one', async () => {
+  const [repo, userData, cleanup] = await recordedProject()
+  const second = join(userData, 'workspaces', 'second.hatfield-workspace')
+  const document = { version: 1, folders: [{ path: repo, kind: 'folder' }] }
+  await writeFile(second, JSON.stringify(document))
+  try {
+    await withApp(
+      async (_app, page) => {
+        await expect(page).toHaveTitle('Default Workspace — Hatfield 360')
+        await toggleChatKey(page)
+        const chat = panel(page)
+        const reply = chat.getByLabel("Claude's reply")
+        const message = chat.getByRole('textbox', { name: 'Message' })
+        await expect(picker(chat, 'Model')).toHaveText('Haiku 5.5')
+        await message.fill(question)
+        await message.press('Enter')
+        await expect(reply).toContainText('src/main.js:3 prints it')
+        await expect(chat.getByRole('button', { name: 'Send (Enter)' })).toBeVisible()
+        await chat.getByRole('button', { name: 'Close Chat' }).click()
+
+        await openWorkspace(page, 'workspace', second)
+        await expect(page).toHaveTitle('second — Hatfield 360')
+        await openWorkspace(
+          page,
+          'default',
+          join(userData, 'workspaces', 'default.hatfield-workspace')
+        )
+        await expect(page).toHaveTitle('Default Workspace — Hatfield 360')
+        await toggleChatKey(page)
+        await expect(reply).toContainText('src/main.js:3 prints it')
+        await chat.getByRole('button', { name: 'Close Chat' }).click()
+
+        await openWorkspace(page, 'workspace', second)
+        await expect(page).toHaveTitle('second — Hatfield 360')
+        await toggleChatKey(page)
+        await expect(picker(chat, 'Model')).toHaveText('Haiku 5.5')
+        await expect(message).toBeFocused()
+        await expect(reply).toHaveCount(0)
       },
       { userDataDir: userData, env: replaying('answer') }
     )
