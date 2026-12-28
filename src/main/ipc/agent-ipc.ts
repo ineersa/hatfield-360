@@ -172,6 +172,7 @@ export function registerAgentIpc(): void {
           request.resume,
           (launchId) => settle({ launchId }),
           added.last,
+          true,
           true
         )
         settle({

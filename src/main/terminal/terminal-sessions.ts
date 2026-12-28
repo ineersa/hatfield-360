@@ -10,18 +10,43 @@ import {
   type TerminalSession
 } from '../../shared/terminal-api'
 import { agentStatusServer } from '../agent-status/status-server'
+import {
+  closePinned,
+  observePinned,
+  pinDescendants,
+  pinProcess,
+  type PinnedProcess
+} from '../agent-status/linux-process-identity'
 import { agentShellCommand } from './agent-shell-command'
 import { defaultShell } from './default-shell'
 import { descendantPids, isProcessAlive } from './process-tree'
 import { StartupConfirmation } from './startup-confirmation'
 import { terminalEnvironment } from './terminal-environment'
+import {
+  addIdentities,
+  escalationSteps,
+  identityKey,
+  initialSteps,
+  rootTree,
+  terminationBudgetMs,
+  treeEvidence,
+  type IdentityState,
+  type ManagedTree,
+  type ProcessIdentity,
+  type TerminationMode,
+  type TerminationStep,
+  type TreeEvidence,
+  type TreeExit
+} from './terminal-shutdown'
 
 /** Output is sent in batches: a busy program writes thousands of small chunks a second. */
 const OUTPUT_FLUSH_MS = 5
 const OUTPUT_FLUSH_BYTES = 256 * 1024
-/** How long a shell and its jobs get to exit after SIGHUP before they are killed. */
-const KILL_GRACE_MS = 1500
 const EXIT_POLL_MS = 50
+/** How often a managed worker's tree is rescanned for late descendants. */
+const TREE_SCAN_MS = 250
+/** Bounded wait to observe forced-exit results after SIGKILL. */
+const ESCALATION_SETTLE_MS = 1500
 /**
  * Flow control: output the page hasn't drawn yet. Past the high mark the pty stops being read (the
  * program blocks on its writes) until xterm catches up to the low mark; without it a flood
@@ -42,6 +67,9 @@ type Session = {
   owner: WebContents
   cwd: string
   project: string | null
+  mode: TerminationMode
+  onTreeExit: ((tree: TreeExit) => void) | undefined
+  treeExitReported: boolean
   output: string[]
   outputBytes: number
   flushTimer: NodeJS.Timeout | null
@@ -114,6 +142,10 @@ class TerminalSessions {
       onExit?: (exitCode: number, signal: number | undefined) => string | undefined
       /** A startup prompt option the app chose for this launch: answered with Enter once it is drawn. */
       confirm?: string
+      /** Explicit managed Hatfield worker launch: only these get verified graceful termination. */
+      managedHatfieldWorker?: boolean
+      /** Called once with verified process-tree exit evidence for a managed worker. */
+      onTreeExit?: (tree: TreeExit) => void
     }
   ): Promise<TerminalSession> {
     this.helperChecked ??= ensureSpawnHelperExecutable()
@@ -160,6 +192,7 @@ class TerminalSessions {
         throw error
       }
     })()
+    const managedHatfieldWorker = command?.managedHatfieldWorker === true
     const session: Session = {
       id,
       ...(bootstrap ? { bootstrapToken: bootstrap.token } : {}),
@@ -167,6 +200,9 @@ class TerminalSessions {
       owner,
       cwd: request.cwd,
       project: command?.project ?? null,
+      mode: managedHatfieldWorker ? 'managed-hatfield' : 'generic',
+      onTreeExit: managedHatfieldWorker ? command?.onTreeExit : undefined,
+      treeExitReported: false,
       output: [],
       outputBytes: 0,
       flushTimer: null,
@@ -191,6 +227,8 @@ class TerminalSessions {
     pty.onExit(({ exitCode, signal }) => {
       this.flushOutput(session)
       this.sessions.delete(id)
+      if (session.mode === 'managed-hatfield' && !session.ending)
+        this.reportTreeExit(session, 'unknown')
       closeBootstrap()
       const error = command?.onExit?.(exitCode, signal)
       const exit: TerminalExit = {
@@ -254,11 +292,55 @@ class TerminalSessions {
     if (!session.ending) {
       session.onClosing?.()
       if (session.bootstrapToken) agentStatusServer.closeBootstrap(session.bootstrapToken)
-      const ending = this.terminate(session).finally(() => this.endings.delete(ending))
+      const ending = this.terminate(session)
+        .then((tree) => {
+          if (session.mode === 'managed-hatfield') this.reportTreeExit(session, tree ?? 'unknown')
+        })
+        .catch((error: unknown) => {
+          if (session.mode === 'managed-hatfield') this.reportTreeExit(session, 'unknown')
+          throw error
+        })
+        .finally(() => this.endings.delete(ending))
       this.endings.add(ending)
       session.ending = ending
     }
     return session.ending
+  }
+
+  private reportTreeExit(session: Session, tree: TreeExit): void {
+    if (session.treeExitReported) return
+    session.treeExitReported = true
+    try {
+      session.onTreeExit?.(tree)
+    } catch (error) {
+      console.error('Reporting terminal tree exit failed:', error)
+    }
+  }
+
+  private applyTerminationSteps(session: Session, steps: readonly TerminationStep[]): void {
+    for (const step of steps) {
+      if (step.kind === 'resume') {
+        // A paused pty would block a program on its writes instead of letting it shut down.
+        if (session.paused) {
+          session.paused = false
+          session.pty.resume()
+        }
+      } else if (step.kind === 'kill-pty') {
+        try {
+          session.pty.kill(step.signal)
+        } catch {
+          // Already gone.
+        }
+      } else {
+        sendSignal(step.pid, step.signal)
+      }
+    }
+  }
+
+  private async terminate(session: Session): Promise<TreeExit | undefined> {
+    if (session.mode === 'managed-hatfield') return this.terminateManaged(session)
+    await this.terminateGeneric(session)
+    return undefined
   }
 
   /**
@@ -266,36 +348,141 @@ class TerminalSessions {
    * for whatever still runs after the grace period. Jobs run in their own process groups and can
    * outlive the shell, so they are found up front and waited for even once the shell is gone.
    */
-  private async terminate(session: Session): Promise<void> {
+  private async terminateGeneric(session: Session): Promise<void> {
     const unix = process.platform !== 'win32'
-    const jobs = unix ? await descendantPids(session.pty.pid) : []
+    const rootPid = session.pty.pid
+    const jobs = unix ? await descendantPids(rootPid) : []
     const shell = { exited: false }
     void session.exited.then(() => (shell.exited = true))
-    // A paused pty would leave a program blocked on its writes instead of seeing the hangup.
-    if (session.paused) {
-      session.paused = false
-      session.pty.resume()
-    }
-    try {
-      session.pty.kill()
-    } catch {
-      // Already gone.
-    }
-    for (const pid of jobs) sendSignal(pid, 'SIGHUP')
-
+    this.applyTerminationSteps(
+      session,
+      initialSteps({
+        mode: 'generic',
+        rootPid,
+        jobs,
+        alive: new Set(jobs.filter(isProcessAlive))
+      })
+    )
     const lingering = () => jobs.filter(isProcessAlive)
-    const deadline = Date.now() + KILL_GRACE_MS
+    const deadline = Date.now() + terminationBudgetMs('generic')
     while (Date.now() < deadline && (!shell.exited || lingering().length > 0)) {
       await delay(EXIT_POLL_MS)
     }
-    if (unix) for (const pid of lingering()) sendSignal(pid, 'SIGKILL')
-    if (shell.exited) return
-    if (unix) sendSignal(-session.pty.pid, 'SIGKILL')
-    try {
-      session.pty.kill(unix ? 'SIGKILL' : undefined)
-    } catch {
-      // Already gone.
+    this.applyTerminationSteps(
+      session,
+      escalationSteps({
+        mode: 'generic',
+        rootPid,
+        jobs,
+        alive: new Set(lingering()),
+        rootExited: shell.exited,
+        unix
+      })
+    )
+  }
+
+  private async terminateManaged(session: Session): Promise<TreeExit> {
+    const rootPid = session.pty.pid
+    const root = await pinProcess(rootPid).catch(() => undefined)
+    if (!root) {
+      // Identity could not be verified: keep the existing hangup path and fail closed.
+      await this.terminateGeneric(session)
+      return 'unknown'
     }
+    const pinned: PinnedProcess[] = [root]
+    let tree = rootTree(identityOf(root))
+    try {
+      const initialScan = await pinDescendants(root, pinned)
+      if (initialScan) {
+        pinned.push(...initialScan)
+        tree = addIdentities(tree, initialScan.map(identityOf))
+      } else tree = addIdentities(tree, undefined)
+      const rootState = await observePinned(root)
+      this.applyTerminationSteps(
+        session,
+        initialSteps({
+          mode: 'managed-hatfield',
+          rootPid,
+          jobs: [],
+          alive: new Set(rootState === 'alive' ? [rootPid] : [])
+        })
+      )
+      if (rootState !== 'alive') tree = addIdentities(tree, undefined)
+      const scan = async (): Promise<void> => {
+        const scanned = await pinDescendants(root, pinned)
+        if (scanned) {
+          pinned.push(...scanned)
+          tree = addIdentities(tree, scanned.map(identityOf))
+        } else tree = addIdentities(tree, undefined)
+      }
+      const deadline = Date.now() + terminationBudgetMs('managed-hatfield')
+      let lastScan = Date.now()
+      let evidence = await this.observeManagedTree(tree, pinned)
+      while (Date.now() < deadline) {
+        if (evidence.exited || Date.now() - lastScan >= TREE_SCAN_MS) {
+          await scan()
+          lastScan = Date.now()
+          evidence = await this.observeManagedTree(tree, pinned)
+        }
+        if (evidence.exited) return 'exited'
+        await delay(EXIT_POLL_MS)
+        evidence = await this.observeManagedTree(tree, pinned)
+      }
+      await scan()
+      evidence = await this.observeManagedTree(tree, pinned)
+      if (evidence.exited) return 'exited'
+      const rootKey = identityKey(identityOf(root))
+      this.applyTerminationSteps(
+        session,
+        this.managedEscalation(rootPid, rootKey, tree, evidence.alive)
+      )
+      const settleDeadline = Date.now() + ESCALATION_SETTLE_MS
+      lastScan = Date.now()
+      while (Date.now() < settleDeadline) {
+        await delay(EXIT_POLL_MS)
+        if (evidence.exited || Date.now() - lastScan >= TREE_SCAN_MS) {
+          await scan()
+          lastScan = Date.now()
+          evidence = await this.observeManagedTree(tree, pinned)
+        } else evidence = await this.observeManagedTree(tree, pinned)
+        if (evidence.alive.length > 0)
+          this.applyTerminationSteps(
+            session,
+            this.managedEscalation(rootPid, rootKey, tree, evidence.alive)
+          )
+        if (evidence.exited) return 'exited'
+      }
+      return evidence.exited ? 'exited' : 'unknown'
+    } finally {
+      await closePinned(pinned)
+    }
+  }
+
+  private managedEscalation(
+    rootPid: number,
+    rootKey: string,
+    tree: ManagedTree,
+    alive: readonly ProcessIdentity[]
+  ): TerminationStep[] {
+    return escalationSteps({
+      mode: 'managed-hatfield',
+      rootPid,
+      jobs: tree.identities.map((each) => each.pid),
+      alive: new Set(alive.map((each) => each.pid)),
+      rootExited: !alive.some((each) => identityKey(each) === rootKey),
+      unix: true
+    })
+  }
+
+  private async observeManagedTree(
+    tree: ManagedTree,
+    pinned: readonly PinnedProcess[]
+  ): Promise<TreeEvidence> {
+    const states = new Map<string, IdentityState>()
+    for (const process of pinned) {
+      states.set(identityKey(identityOf(process)), await observePinned(process))
+    }
+    return treeEvidence(tree, states)
   }
 
   private owned(owner: WebContents, id: string): Session | null {
@@ -348,12 +535,17 @@ class TerminalSessions {
     if (session.detached || session.owner.isDestroyed()) return
     session.owner.send(TERMINAL_CHANNELS.data, session.id, data)
     session.unacked += data.length
-    if (!session.paused && session.unacked >= UNACKED_HIGH_BYTES) {
+    if (!session.paused && !session.ending && session.unacked >= UNACKED_HIGH_BYTES) {
       session.paused = true
       session.pty.pause()
     }
   }
 }
+
+const identityOf = ({ pid, startTicks }: PinnedProcess): ProcessIdentity => ({
+  pid,
+  startTicks
+})
 
 function sendSignal(pid: number, name: NodeJS.Signals): void {
   try {

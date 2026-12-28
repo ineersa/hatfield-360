@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { open, readFile, readlink, stat, type FileHandle } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
-import { descendantsInListing } from '../terminal/process-tree'
+import { descendantsOf, processEntriesInListing } from '../terminal/process-tree'
 
 export type OwnerIdentity = { pid: number; pidNamespace: string; startTicks: string }
 const ps = promisify(execFile)
@@ -13,14 +13,28 @@ export async function observeProcess(handle: FileHandle) {
   const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
   const text = buffer.toString('utf8', 0, bytesRead)
   const delimiter = text.lastIndexOf(') ')
-  const [state, parent, , , tty, ...fields] = text
+  const [state, parent, , session, tty, ...fields] = text
     .slice(delimiter + 2)
     .trim()
     .split(/\s+/)
   const startTicks = fields[14]
-  if (delimiter < 0 || !state || !parent || !tty || !startTicks || bytesRead === buffer.length)
+  if (
+    delimiter < 0 ||
+    !state ||
+    !parent ||
+    !session ||
+    !tty ||
+    !startTicks ||
+    bytesRead === buffer.length
+  )
     throw new Error('Invalid process observation')
-  return { alive: !['Z', 'X', 'x'].includes(state), parent: Number(parent), tty, startTicks }
+  return {
+    alive: !['Z', 'X', 'x'].includes(state),
+    parent: Number(parent),
+    session: Number(session),
+    tty,
+    startTicks
+  }
 }
 
 export async function pinProcess(pid: number) {
@@ -76,7 +90,7 @@ export async function findOwner(root: PinnedProcess, identity: OwnerIdentity, si
     timeout: 1000,
     maxBuffer: 256 * 1024
   })
-  const candidates = descendantsInListing(stdout, root.pid)
+  const candidates = descendantsOf(processEntriesInListing(stdout), root.pid)
   if (candidates.length > candidateLimit) return undefined
   let match: (PinnedProcess & { cwd: string | null }) | undefined
   let keep = false
@@ -120,5 +134,111 @@ export async function findOwner(root: PinnedProcess, identity: OwnerIdentity, si
     return match
   } finally {
     if (!keep) await match?.handle.close()
+  }
+}
+
+export type PinnedState = 'alive' | 'exited' | 'unknown'
+
+const gone = (error: unknown): boolean =>
+  error instanceof Error && 'code' in error && error.code === 'ESRCH'
+
+/** Whether a pinned process identity is still the same live process; unknown is never “gone”. */
+export async function observePinned(process: PinnedProcess): Promise<PinnedState> {
+  try {
+    const observation = await observeProcess(process.handle)
+    if (observation.startTicks !== process.startTicks) return 'unknown'
+    return observation.alive ? 'alive' : 'exited'
+  } catch (error) {
+    return gone(error) ? 'exited' : 'unknown'
+  }
+}
+
+export async function closePinned(processes: readonly PinnedProcess[]): Promise<void> {
+  await Promise.allSettled(processes.map((process) => process.handle.close()))
+}
+
+/**
+ * Pins descendants of `root` found by ancestry or by a tracked session, so a late child that is
+ * reparented when its parent exits is still found. Undefined means the tree could not be covered.
+ */
+export async function pinDescendants(
+  root: PinnedProcess,
+  known: readonly PinnedProcess[],
+  signal?: AbortSignal
+): Promise<PinnedProcess[] | undefined> {
+  const rootState = await observePinned(root)
+  if (rootState === 'unknown') return undefined
+  const sessions = new Set<number>()
+  if (root.session > 0) sessions.add(root.session)
+  for (const process of known) if (process.session > 0) sessions.add(process.session)
+  for (const session of sessions) {
+    const leader = session === root.pid ? root : known.find((process) => process.pid === session)
+    if (!leader || (await observePinned(leader)) === 'unknown') return undefined
+  }
+  const knownKeys = new Set(known.map((process) => `${process.pid}:${process.startTicks}`))
+  knownKeys.add(`${root.pid}:${root.startTicks}`)
+  let stdout: string
+  try {
+    const options = {
+      ...(signal === undefined ? {} : { signal }),
+      timeout: 1000,
+      maxBuffer: 256 * 1024
+    }
+    ;({ stdout } = await ps('ps', ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'sid='], options))
+  } catch {
+    return undefined
+  }
+  if (signal?.aborted) return undefined
+  const entries = processEntriesInListing(stdout)
+  const below = new Set(descendantsOf(entries, root.pid))
+  const candidates = entries.filter(
+    (entry) =>
+      entry.pid !== root.pid &&
+      (below.has(entry.pid) || (entry.session !== null && sessions.has(entry.session)))
+  )
+  if (candidates.length > candidateLimit) return undefined
+  const pinned: PinnedProcess[] = []
+  try {
+    for (const entry of candidates) {
+      if (signal?.aborted) {
+        await closePinned(pinned)
+        return undefined
+      }
+      let candidate: PinnedProcess
+      try {
+        candidate = await pinProcess(entry.pid)
+      } catch (error) {
+        if (gone(error)) continue
+        await closePinned(pinned)
+        return undefined
+      }
+      try {
+        if (knownKeys.has(`${candidate.pid}:${candidate.startTicks}`)) {
+          await candidate.handle.close()
+          continue
+        }
+        const state = await observePinned(candidate)
+        if (state === 'exited') {
+          await candidate.handle.close()
+          continue
+        }
+        if (state !== 'alive') throw new Error('Candidate identity unknown')
+        const belongs =
+          (candidate.session > 0 && sessions.has(candidate.session)) ||
+          (await remainsBelow(candidate.pid, root, signal ?? new AbortController().signal))
+        if (!belongs) throw new Error('Candidate is no longer below the root')
+        if ((await observePinned(candidate)) !== 'alive')
+          throw new Error('Candidate identity changed')
+        pinned.push(candidate)
+      } catch (error) {
+        await candidate.handle.close()
+        throw error
+      }
+    }
+    if ((await observePinned(root)) === 'unknown') throw new Error('Root identity unknown')
+    return pinned
+  } catch {
+    await closePinned(pinned)
+    return undefined
   }
 }
