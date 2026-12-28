@@ -120,6 +120,15 @@ describe('terminal shutdown', () => {
     )
     expect(unknown.exited).toBe(false)
     expect(unknown.tree.incomplete).toBe(true)
+    expect(
+      treeEvidence(
+        unknown.tree,
+        new Map([
+          [identityKey(ROOT), 'exited'],
+          [identityKey(CHILD), 'exited']
+        ])
+      ).exited
+    ).toBe(false)
     const reused = addIdentities(rootTree(ROOT), [{ pid: ROOT.pid, startTicks: '200' }])
     expect(reused.identities).toEqual([ROOT, { pid: ROOT.pid, startTicks: '200' }])
     expect(

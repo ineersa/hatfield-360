@@ -421,21 +421,26 @@ class TerminalSessions {
           tree = addIdentities(tree, scanned.map(identityOf))
         } else tree = addIdentities(tree, undefined)
       }
+      const observe = async (): Promise<TreeEvidence> => {
+        const observed = await this.observeManagedTree(tree, pinned)
+        tree = observed.tree
+        return observed
+      }
       const deadline = Date.now() + terminationBudgetMs('managed-hatfield')
       let lastScan = Date.now()
-      let evidence = await this.observeManagedTree(tree, pinned)
+      let evidence = await observe()
       while (Date.now() < deadline) {
         if (evidence.exited || Date.now() - lastScan >= TREE_SCAN_MS) {
           await scan()
           lastScan = Date.now()
-          evidence = await this.observeManagedTree(tree, pinned)
+          evidence = await observe()
         }
         if (evidence.exited) return 'exited'
         await delay(EXIT_POLL_MS)
-        evidence = await this.observeManagedTree(tree, pinned)
+        evidence = await observe()
       }
       await scan()
-      evidence = await this.observeManagedTree(tree, pinned)
+      evidence = await observe()
       if (evidence.exited) return 'exited'
       const rootKey = identityKey(identityOf(root))
       this.applyTerminationSteps(
@@ -450,7 +455,7 @@ class TerminalSessions {
           await scan()
           lastScan = Date.now()
         }
-        evidence = await this.observeManagedTree(tree, pinned)
+        evidence = await observe()
         if (evidence.alive.length > 0)
           this.applyTerminationSteps(
             session,
@@ -458,7 +463,7 @@ class TerminalSessions {
           )
         if (evidence.exited) {
           await scan()
-          evidence = await this.observeManagedTree(tree, pinned)
+          evidence = await observe()
           if (evidence.alive.length > 0)
             this.applyTerminationSteps(
               session,

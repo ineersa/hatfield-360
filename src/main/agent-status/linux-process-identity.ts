@@ -5,6 +5,10 @@ import { promisify } from 'node:util'
 import { descendantsOf, processEntriesInListing } from '../terminal/process-tree'
 
 export type OwnerIdentity = { pid: number; pidNamespace: string; startTicks: string }
+
+export class ProcessEnded extends Error {
+  readonly code = 'ESRCH'
+}
 const ps = promisify(execFile)
 const candidateLimit = 128
 
@@ -41,7 +45,7 @@ export async function pinProcess(pid: number) {
   const handle = await open(`/proc/${pid}/stat`, 'r')
   try {
     const observation = await observeProcess(handle)
-    if (!observation.alive) throw new Error('Process already ended')
+    if (!observation.alive) throw new ProcessEnded()
     return { handle, pid, ...observation }
   } catch (error) {
     await handle.close()
@@ -139,8 +143,9 @@ export async function findOwner(root: PinnedProcess, identity: OwnerIdentity, si
 
 export type PinnedState = 'alive' | 'exited' | 'unknown'
 
-const gone = (error: unknown): boolean =>
-  error instanceof Error && 'code' in error && error.code === 'ESRCH'
+/** Only positive disappearance counts as gone; every other read failure stays ambiguous. */
+export const isGoneProcessError = (error: unknown): boolean =>
+  error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ESRCH')
 
 /** Whether a pinned process identity is still the same live process; unknown is never “gone”. */
 export async function observePinned(process: PinnedProcess): Promise<PinnedState> {
@@ -149,7 +154,7 @@ export async function observePinned(process: PinnedProcess): Promise<PinnedState
     if (observation.startTicks !== process.startTicks) return 'unknown'
     return observation.alive ? 'alive' : 'exited'
   } catch (error) {
-    return gone(error) ? 'exited' : 'unknown'
+    return isGoneProcessError(error) ? 'exited' : 'unknown'
   }
 }
 
@@ -208,7 +213,7 @@ export async function pinDescendants(
       try {
         candidate = await pinProcess(entry.pid)
       } catch (error) {
-        if (gone(error)) continue
+        if (isGoneProcessError(error)) continue
         await closePinned(pinned)
         return undefined
       }
