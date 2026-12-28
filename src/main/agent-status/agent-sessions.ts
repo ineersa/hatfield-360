@@ -14,6 +14,7 @@ import { worktreeStore } from '../git/worktree-store'
 import { linkedWorktrees } from '../../shared/project-repositories'
 import { workspaceStore } from '../workspace/workspace-store'
 import { UnsupportedAgentShell } from '../terminal/agent-shell-command'
+import { isManagedHatfieldWorker } from '../terminal/terminal-shutdown'
 import { LaunchRefused } from '../terminal/launch-refused'
 import { terminalSessions } from '../terminal/terminal-sessions'
 import { AgentNotificationPolicy } from './agent-notifications'
@@ -365,7 +366,9 @@ export function trackAgentSessions(
     registered?: (launchId: string) => readonly string[] | void,
     /** Arguments that must end the command, after the channel's. */
     last: readonly string[] = [],
-    initiallyMuted = false
+    initiallyMuted = false,
+    /** The explicit worker launch path: only managed worker panes get verified graceful shutdown. */
+    managedWorker = false
   ) => {
     if (process.platform === 'win32' && /\.(cmd|bat|ps1)[. ]*$/i.test(profile.executable)) {
       throw new Error(
@@ -418,10 +421,17 @@ export function trackAgentSessions(
       agentStatusServer.markExited(credential.launchId, reason, error)
       agentStatusServer.revokeLaunch(credential.launchId)
     }
+    const managedHatfieldWorker = isManagedHatfieldWorker(
+      provider,
+      managedWorker,
+      request.sandbox !== undefined,
+      process.platform
+    )
     try {
       const terminal = await terminalSessions.spawn(owner, request, {
         id: terminalId,
         project,
+        managedHatfieldWorker,
         ...profile,
         args: [...profile.args, ...added, ...(channel ? claudeChannelArgs() : []), ...last],
         ...(channel ? { confirm: CHANNEL_WARNING_OPTION } : {}),
