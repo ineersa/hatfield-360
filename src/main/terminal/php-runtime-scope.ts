@@ -11,7 +11,7 @@ import {
   unlink,
   writeFile
 } from 'node:fs/promises'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 
 const SCOPE_PREFIX = 'hatfield-360-php-'
 const SCOPE_INI = 'zz-hatfield-360-scope.ini'
@@ -39,13 +39,6 @@ export type PhpRuntimeScopeExit =
   | { readonly verified: 'unknown' }
 
 const released = new WeakSet<PhpRuntimeScope>()
-
-/** Appends `iniDir` after the value the shell gives PHP, without replacing PHP's normal scan config. */
-export function composePhpIniScanDir(inherited: string | undefined, iniDir: string): string {
-  if (inherited === undefined) return `${delimiter}${iniDir}`
-  if (inherited === '') return iniDir
-  return `${inherited}${delimiter}${iniDir}`
-}
 
 /** Allocates a private, empty scope and writes the only ini PHP reads from it. */
 export async function allocatePhpRuntimeScope(baseDir: string): Promise<PhpRuntimeScope> {

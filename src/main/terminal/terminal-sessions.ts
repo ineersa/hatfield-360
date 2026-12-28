@@ -69,7 +69,7 @@ type Session = {
   cwd: string
   project: string | null
   mode: TerminationMode
-  onTreeExit: ((tree: TreeExit) => void) | undefined
+  onTreeExit: ((tree: TreeExit) => void | Promise<void>) | undefined
   treeExitReported: boolean
   output: string[]
   outputBytes: number
@@ -146,7 +146,9 @@ class TerminalSessions {
       /** Explicit managed Hatfield worker launch: only these get verified graceful termination. */
       managedHatfieldWorker?: boolean
       /** Called once with verified process-tree exit evidence for a managed worker. */
-      onTreeExit?: (tree: TreeExit) => void
+      onTreeExit?: (tree: TreeExit) => void | Promise<void>
+      /** Appended to PHP_INI_SCAN_DIR only for this program's exec. */
+      phpIniScanDir?: string
     }
   ): Promise<TerminalSession> {
     this.helperChecked ??= ensureSpawnHelperExecutable()
@@ -156,7 +158,12 @@ class TerminalSessions {
       appVersion: app.getVersion()
     })
     const shell = command
-      ? agentShellCommand(command, request.cwd)
+      ? agentShellCommand(
+          command,
+          request.cwd,
+          defaultShell(process.env, process.platform),
+          command.phpIniScanDir === undefined ? {} : { phpIniScanDir: command.phpIniScanDir }
+        )
       : defaultShell(process.env, process.platform)
     const id = command?.id ?? randomUUID()
     const bootstrap = command
@@ -229,7 +236,7 @@ class TerminalSessions {
       this.flushOutput(session)
       this.sessions.delete(id)
       if (session.mode === 'managed-hatfield' && !session.ending)
-        this.reportTreeExit(session, 'unknown')
+        void this.reportTreeExit(session, 'unknown')
       closeBootstrap()
       const error = command?.onExit?.(exitCode, signal)
       const exit: TerminalExit = {
@@ -294,11 +301,12 @@ class TerminalSessions {
       session.onClosing?.()
       if (session.bootstrapToken) agentStatusServer.closeBootstrap(session.bootstrapToken)
       const ending = this.terminate(session)
-        .then((tree) => {
-          if (session.mode === 'managed-hatfield') this.reportTreeExit(session, tree ?? 'unknown')
+        .then(async (tree) => {
+          if (session.mode === 'managed-hatfield')
+            await this.reportTreeExit(session, tree ?? 'unknown')
         })
-        .catch((error: unknown) => {
-          if (session.mode === 'managed-hatfield') this.reportTreeExit(session, 'unknown')
+        .catch(async (error: unknown) => {
+          if (session.mode === 'managed-hatfield') await this.reportTreeExit(session, 'unknown')
           throw error
         })
         .finally(() => this.endings.delete(ending))
@@ -308,13 +316,16 @@ class TerminalSessions {
     return session.ending
   }
 
-  private reportTreeExit(session: Session, tree: TreeExit): void {
-    if (session.treeExitReported) return
+  private reportTreeExit(session: Session, tree: TreeExit): Promise<void> {
+    if (session.treeExitReported) return Promise.resolve()
     session.treeExitReported = true
     try {
-      session.onTreeExit?.(tree)
+      return Promise.resolve(session.onTreeExit?.(tree)).catch((error: unknown) => {
+        console.error('Reporting terminal tree exit failed:', error)
+      })
     } catch (error) {
       console.error('Reporting terminal tree exit failed:', error)
+      return Promise.resolve()
     }
   }
 

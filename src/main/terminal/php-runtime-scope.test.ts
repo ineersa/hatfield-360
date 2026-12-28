@@ -17,7 +17,6 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   allocatePhpRuntimeScope,
-  composePhpIniScanDir,
   releasePhpRuntimeScope,
   type PhpRuntimeScope
 } from './php-runtime-scope'
@@ -49,16 +48,11 @@ describe('PHP runtime scopes', () => {
     return scope
   }
 
-  it('allocates a private scope with an ini appending PHP’s scan directories', async () => {
+  it('allocates a private scope with a single ini setting PHP’s temp folder', async () => {
     const scope = await allocate()
     expect((await stat(scope.root)).mode & 0o777).toBe(0o700)
     expect(await readFile(join(scope.iniDir, 'zz-hatfield-360-scope.ini'), 'utf8')).toBe(
       `sys_temp_dir="${scope.tempDir}"\n`
-    )
-    expect(composePhpIniScanDir(undefined, scope.iniDir)).toBe(`:${scope.iniDir}`)
-    expect(composePhpIniScanDir('', scope.iniDir)).toBe(scope.iniDir)
-    expect(composePhpIniScanDir('/custom/conf.d', scope.iniDir)).toBe(
-      `/custom/conf.d:${scope.iniDir}`
     )
   })
 

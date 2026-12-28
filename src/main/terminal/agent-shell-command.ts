@@ -23,6 +23,11 @@ type AgentShellOptions = {
    * hook that exports them again on `cd`.
    */
   unsetEnv?: readonly string[]
+  /**
+   * Appends this directory to PHP_INI_SCAN_DIR at the program's own exec, preserving the shell's
+   * effective value (unset, explicitly empty or custom) without changing the shell's own environment.
+   */
+  phpIniScanDir?: string
 }
 
 /**
@@ -65,12 +70,15 @@ function withoutVariables(names: readonly string[], executable: string): string 
   return `${ENV} ${names.map((name) => `-u ${name}`).join(' ')} -- ${executable.includes('=') ? LITERAL_EXEC : ''}`
 }
 
+/** Runs the program with PHP_INI_SCAN_DIR appended only for it and its descendants, after shell rc files. */
+const PHP_INI_SCAN_DIR_WRAPPER = `/bin/sh -c 'PHP_INI_SCAN_DIR="\${PHP_INI_SCAN_DIR-:}\${PHP_INI_SCAN_DIR:+:}$1"; export PHP_INI_SCAN_DIR; shift; exec "$@"' sh `
+
 /** The profile run through the user's interactive shell from `cwd`, so its startup files set PATH. */
 export function agentShellCommand(
   profile: Pick<AgentProfile, 'executable' | 'args'>,
   cwd: string,
   shell = defaultShell(process.env, process.platform),
-  { quietStartup = false, unsetEnv = [] }: AgentShellOptions = {}
+  { quietStartup = false, unsetEnv = [], phpIniScanDir }: AgentShellOptions = {}
 ): ShellCommand {
   const executable = expandHome(profile.executable)
   const args = profile.args.map((arg) => expandHome(arg))
@@ -79,8 +87,12 @@ export function agentShellCommand(
       !isAbsolute(executable) && /[\\/]/.test(executable) ? resolve(cwd, executable) : executable
     return { file, args }
   }
+  if (phpIniScanDir === '') throw new Error('A PHP ini scan directory cannot be empty.')
   const restore = quietStartup ? parkedStdio(shell).restore : ''
-  const without = withoutVariables(unsetEnv, executable)
+  const wrapped = phpIniScanDir !== undefined
+  const without = withoutVariables(unsetEnv, wrapped ? '/bin/sh' : executable)
+  const program = wrapped ? `${without}${PHP_INI_SCAN_DIR_WRAPPER}` : without
+  const extra = wrapped ? [phpIniScanDir] : []
   switch (basename(shell.file)) {
     case 'bash':
     case 'zsh':
@@ -89,9 +101,10 @@ export function agentShellCommand(
         args: [
           ...shell.args,
           '-ic',
-          `cd -- "$1" && shift && exec -- ${without}"$@"${restore}`,
+          `cd -- "$1" && shift && exec -- ${program}"$@"${restore}`,
           'hatfield-360',
           cwd,
+          ...extra,
           executable,
           ...args
         ]
@@ -102,9 +115,10 @@ export function agentShellCommand(
         args: [
           ...shell.args,
           '-ic',
-          `cd -- $argv[1]; and exec -- ${without}$argv[2..-1]${restore}`,
+          `cd -- $argv[1]; and exec -- ${program}$argv[2..-1]${restore}`,
           '--',
           cwd,
+          ...extra,
           executable,
           ...args
         ]

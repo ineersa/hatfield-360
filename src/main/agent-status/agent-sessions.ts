@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isPathInside } from '../files/path-containment'
-import type { WebContents } from 'electron'
+import { app, type WebContents } from 'electron'
 import type {
   AgentNotification,
   AgentSession,
@@ -17,6 +17,11 @@ import { UnsupportedAgentShell } from '../terminal/agent-shell-command'
 import { isManagedHatfieldWorker } from '../terminal/terminal-shutdown'
 import { LaunchRefused } from '../terminal/launch-refused'
 import { terminalSessions } from '../terminal/terminal-sessions'
+import {
+  allocatePhpRuntimeScope,
+  releasePhpRuntimeScope,
+  type PhpRuntimeScope
+} from '../terminal/php-runtime-scope'
 import { AgentNotificationPolicy } from './agent-notifications'
 import { agentStatusServer } from './status-server'
 import { agentMailServer } from '../agent-mail/agent-mail-server'
@@ -427,11 +432,34 @@ export function trackAgentSessions(
       request.sandbox !== undefined,
       process.platform
     )
+    let runtimeScope: PhpRuntimeScope | undefined
+    if (managedHatfieldWorker) {
+      try {
+        runtimeScope = await allocatePhpRuntimeScope(app.getPath('temp'))
+      } catch (error) {
+        release(
+          'launch failed',
+          error instanceof Error ? error.message : 'Could not allocate a PHP runtime scope.'
+        )
+        throw error
+      }
+    }
+    const scope = runtimeScope
+    let spawned = false
     try {
       const terminal = await terminalSessions.spawn(owner, request, {
         id: terminalId,
         project,
         managedHatfieldWorker,
+        ...(scope === undefined
+          ? {}
+          : {
+              phpIniScanDir: scope.iniDir,
+              onTreeExit: async (tree) => {
+                if (tree === 'exited')
+                  await releasePhpRuntimeScope(scope, { verified: 'tree-exited' })
+              }
+            }),
         ...profile,
         args: [...profile.args, ...added, ...(channel ? claudeChannelArgs() : []), ...last],
         ...(channel ? { confirm: CHANNEL_WARNING_OPTION } : {}),
@@ -457,12 +485,17 @@ export function trackAgentSessions(
           return tracked.restoreError
         }
       })
+      spawned = true
       if (session.process !== 'exited') {
         recordSession(owner, session)
         changed(owner)
       }
       return terminal
     } catch (error) {
+      if (scope && !spawned)
+        await releasePhpRuntimeScope(scope, { verified: 'not-spawned' }).catch((releaseError) => {
+          console.error('Releasing the unused PHP runtime scope failed:', releaseError)
+        })
       release('launch failed', error instanceof Error ? error.message : undefined)
       if (error instanceof UnsupportedAgentShell || error instanceof LaunchRefused) throw error
       throw new Error('Could not start the agent. Check the agent executable in Settings.', {
