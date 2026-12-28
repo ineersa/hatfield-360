@@ -69,8 +69,9 @@ type Session = {
   cwd: string
   project: string | null
   mode: TerminationMode
-  onTreeExit: ((tree: TreeExit) => void) | undefined
+  onTreeExit: ((tree: TreeExit) => void | Promise<void>) | undefined
   treeExitReported: boolean
+  rootPin: Promise<PinnedProcess | undefined> | undefined
   output: string[]
   outputBytes: number
   flushTimer: NodeJS.Timeout | null
@@ -146,7 +147,9 @@ class TerminalSessions {
       /** Explicit managed Hatfield worker launch: only these get verified graceful termination. */
       managedHatfieldWorker?: boolean
       /** Called once with verified process-tree exit evidence for a managed worker. */
-      onTreeExit?: (tree: TreeExit) => void
+      onTreeExit?: (tree: TreeExit) => void | Promise<void>
+      /** Appended to PHP_INI_SCAN_DIR only for this program's exec. */
+      phpIniScanDir?: string
     }
   ): Promise<TerminalSession> {
     this.helperChecked ??= ensureSpawnHelperExecutable()
@@ -156,7 +159,12 @@ class TerminalSessions {
       appVersion: app.getVersion()
     })
     const shell = command
-      ? agentShellCommand(command, request.cwd)
+      ? agentShellCommand(
+          command,
+          request.cwd,
+          defaultShell(process.env, process.platform),
+          command.phpIniScanDir === undefined ? {} : { phpIniScanDir: command.phpIniScanDir }
+        )
       : defaultShell(process.env, process.platform)
     const id = command?.id ?? randomUUID()
     const bootstrap = command
@@ -194,6 +202,7 @@ class TerminalSessions {
       }
     })()
     const managedHatfieldWorker = command?.managedHatfieldWorker === true
+    const rootPin = managedHatfieldWorker ? pinProcess(pty.pid).catch(() => undefined) : undefined
     const session: Session = {
       id,
       ...(bootstrap ? { bootstrapToken: bootstrap.token } : {}),
@@ -204,6 +213,7 @@ class TerminalSessions {
       mode: managedHatfieldWorker ? 'managed-hatfield' : 'generic',
       onTreeExit: managedHatfieldWorker ? command?.onTreeExit : undefined,
       treeExitReported: false,
+      rootPin,
       output: [],
       outputBytes: 0,
       flushTimer: null,
@@ -229,7 +239,7 @@ class TerminalSessions {
       this.flushOutput(session)
       this.sessions.delete(id)
       if (session.mode === 'managed-hatfield' && !session.ending)
-        this.reportTreeExit(session, 'unknown')
+        this.beginNaturalManagedExit(session)
       closeBootstrap()
       const error = command?.onExit?.(exitCode, signal)
       const exit: TerminalExit = {
@@ -294,11 +304,12 @@ class TerminalSessions {
       session.onClosing?.()
       if (session.bootstrapToken) agentStatusServer.closeBootstrap(session.bootstrapToken)
       const ending = this.terminate(session)
-        .then((tree) => {
-          if (session.mode === 'managed-hatfield') this.reportTreeExit(session, tree ?? 'unknown')
+        .then(async (tree) => {
+          if (session.mode === 'managed-hatfield')
+            await this.reportTreeExit(session, tree ?? 'unknown')
         })
-        .catch((error: unknown) => {
-          if (session.mode === 'managed-hatfield') this.reportTreeExit(session, 'unknown')
+        .catch(async (error: unknown) => {
+          if (session.mode === 'managed-hatfield') await this.reportTreeExit(session, 'unknown')
           throw error
         })
         .finally(() => this.endings.delete(ending))
@@ -308,13 +319,46 @@ class TerminalSessions {
     return session.ending
   }
 
-  private reportTreeExit(session: Session, tree: TreeExit): void {
-    if (session.treeExitReported) return
+  /** Natural PTY exit is only verified through the root pinned at launch, never a fresh PID pin. */
+  private beginNaturalManagedExit(session: Session): void {
+    const ending = this.verifyNaturalManagedExit(session)
+      .then((tree) => this.reportTreeExit(session, tree))
+      .catch((error: unknown) => {
+        console.error('Verifying terminal tree exit failed:', error)
+        return this.reportTreeExit(session, 'unknown')
+      })
+      .finally(() => this.endings.delete(ending))
+    this.endings.add(ending)
+    void ending
+  }
+
+  private async verifyNaturalManagedExit(session: Session): Promise<TreeExit> {
+    const root = await session.rootPin
+    if (!root) return 'unknown'
+    const pinned: PinnedProcess[] = [root]
+    let tree = rootTree(identityOf(root))
+    try {
+      const scanned = await pinDescendants(root, pinned)
+      if (!scanned) return 'unknown'
+      pinned.push(...scanned)
+      tree = addIdentities(tree, scanned.map(identityOf))
+      const evidence = await this.observeManagedTree(tree, pinned)
+      return evidence.exited ? 'exited' : 'unknown'
+    } finally {
+      await closePinned(pinned)
+    }
+  }
+
+  private reportTreeExit(session: Session, tree: TreeExit): Promise<void> {
+    if (session.treeExitReported) return Promise.resolve()
     session.treeExitReported = true
     try {
-      session.onTreeExit?.(tree)
+      return Promise.resolve(session.onTreeExit?.(tree)).catch((error: unknown) => {
+        console.error('Reporting terminal tree exit failed:', error)
+      })
     } catch (error) {
       console.error('Reporting terminal tree exit failed:', error)
+      return Promise.resolve()
     }
   }
 
@@ -384,7 +428,7 @@ class TerminalSessions {
 
   private async terminateManaged(session: Session): Promise<TreeExit> {
     const rootPid = session.pty.pid
-    const root = await pinProcess(rootPid).catch(() => undefined)
+    const root = await session.rootPin
     if (!root) {
       // Identity could not be verified: keep the existing hangup path and fail closed.
       await this.terminateGeneric(session)
