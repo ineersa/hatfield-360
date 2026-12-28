@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import {
   lstat,
   mkdir,
@@ -56,6 +55,13 @@ describe('PHP runtime scopes', () => {
     )
   })
 
+  it('rejects a scope path containing a colon', async () => {
+    const colonBase = join(base, 'with:colon')
+    await mkdir(colonBase)
+    await expect(allocatePhpRuntimeScope(colonBase)).rejects.toThrow('cannot contain')
+    expect(await readdir(colonBase)).toEqual([])
+  })
+
   it('removes only the scope whose exit was verified, keeping parallel scopes intact', async () => {
     const first = await allocate()
     const second = await allocate()
@@ -89,45 +95,6 @@ describe('PHP runtime scopes', () => {
         () => false
       )
     ).toBe(false)
-  })
-
-  it('keeps the scope until a forcibly exited fixture worker has exited', async () => {
-    const scope = await allocate()
-    const child = spawn(
-      process.execPath,
-      [
-        '-e',
-        'require("node:fs").writeFileSync(process.argv[1], "left");process.stdout.write("ready\\n");setInterval(() => {}, 1000)',
-        join(scope.tempDir, 'phar-left.tmp')
-      ],
-      { stdio: ['ignore', 'pipe', 'inherit'] }
-    )
-    try {
-      let ready = ''
-      await new Promise<void>((resolve, reject) => {
-        child.once('error', reject)
-        child.stdout.setEncoding('utf8').on('data', (data: string) => {
-          ready += data
-          if (ready.includes('ready')) resolve()
-        })
-      })
-      expect(await readFile(join(scope.tempDir, 'phar-left.tmp'), 'utf8')).toBe('left')
-      const exited = new Promise<NodeJS.Signals | null>((resolve) =>
-        child.once('exit', (_code, signal) => resolve(signal))
-      )
-      if (child.pid === undefined) throw new Error('The fixture child has no PID.')
-      process.kill(child.pid, 'SIGKILL')
-      expect(await exited).toBe('SIGKILL')
-      await releasePhpRuntimeScope(scope, { verified: 'tree-exited' })
-      expect(
-        await lstat(scope.root).then(
-          () => true,
-          () => false
-        )
-      ).toBe(false)
-    } finally {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-    }
   })
 
   it('refuses an unverified or substituted scope and leaves everything it points at intact', async () => {

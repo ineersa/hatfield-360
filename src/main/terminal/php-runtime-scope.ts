@@ -48,8 +48,10 @@ export async function allocatePhpRuntimeScope(baseDir: string): Promise<PhpRunti
   try {
     await chmod(created, PRIVATE_MODE)
     root = await realpath(created)
-    if (/[\\"\r\n\0]/.test(root))
-      throw new PhpRuntimeScopeError('The scope path cannot be written in PHP configuration.')
+    if (/[:\\"\r\n\0]/.test(root))
+      throw new PhpRuntimeScopeError(
+        'The scope path cannot contain ":" or PHP configuration characters.'
+      )
     const tempDir = join(root, 'tmp')
     const iniDir = join(root, 'ini')
     await mkdir(tempDir, { mode: PRIVATE_MODE })

@@ -70,8 +70,8 @@ function withoutVariables(names: readonly string[], executable: string): string 
   return `${ENV} ${names.map((name) => `-u ${name}`).join(' ')} -- ${executable.includes('=') ? LITERAL_EXEC : ''}`
 }
 
-/** Runs the program with PHP_INI_SCAN_DIR appended only for it and its descendants, after shell rc files. */
-const PHP_INI_SCAN_DIR_WRAPPER = `/bin/sh -c 'PHP_INI_SCAN_DIR="\${PHP_INI_SCAN_DIR-:}\${PHP_INI_SCAN_DIR:+:}$1"; export PHP_INI_SCAN_DIR; shift; exec "$@"' sh `
+/** Runs the program with the PHP ini scope appended only for it and its descendants, after shell rc files. */
+const PHP_INI_SCAN_DIR_WRAPPER = `/bin/sh -c 'PHP_INI_SCAN_DIR="\${PHP_INI_SCAN_DIR-:}\${PHP_INI_SCAN_DIR:+:}$1"; H360_PHP_SCOPE_INI_DIR="$1"; export PHP_INI_SCAN_DIR H360_PHP_SCOPE_INI_DIR; shift; exec "$@"' sh `
 
 /** The profile run through the user's interactive shell from `cwd`, so its startup files set PATH. */
 export function agentShellCommand(
@@ -88,6 +88,7 @@ export function agentShellCommand(
     return { file, args }
   }
   if (phpIniScanDir === '') throw new Error('A PHP ini scan directory cannot be empty.')
+  if (phpIniScanDir?.includes(':')) throw new Error('A PHP ini scan directory cannot contain ":".')
   const restore = quietStartup ? parkedStdio(shell).restore : ''
   const wrapped = phpIniScanDir !== undefined
   const without = withoutVariables(unsetEnv, wrapped ? '/bin/sh' : executable)
