@@ -5,6 +5,7 @@ import {
   identityKey,
   initialSteps,
   isManagedHatfieldWorker,
+  needsGenericRootHangup,
   rootTree,
   terminationBudgetMs,
   treeEvidence
@@ -58,6 +59,9 @@ describe('terminal shutdown', () => {
       { kind: 'signal', pid: CHILD.pid, signal: 'SIGHUP' }
     ])
     expect(terminationBudgetMs('generic')).toBe(1500)
+    expect(needsGenericRootHangup('exited')).toBe(false)
+    expect(needsGenericRootHangup('alive')).toBe(true)
+    expect(needsGenericRootHangup('unknown')).toBe(true)
   })
 
   it('certifies exit only after a complete scan and every pinned identity exited', () => {
@@ -99,7 +103,7 @@ describe('terminal shutdown', () => {
     const incomplete = addIdentities(late, undefined)
     expect(
       treeEvidence(
-        incomplete,
+        addIdentities(incomplete, []),
         new Map([
           [identityKey(ROOT), 'exited'],
           [identityKey(CHILD), 'exited'],

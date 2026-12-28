@@ -72,6 +72,9 @@ export function escalationSteps({
 
 export const identityKey = ({ pid, startTicks }: ProcessIdentity): string => `${pid}:${startTicks}`
 
+/** A root not verified exited still needs the existing hangup so the terminal is released. */
+export const needsGenericRootHangup = (state: IdentityState): boolean => state !== 'exited'
+
 export type ManagedTree = {
   identities: readonly ProcessIdentity[]
   /** Once any scan or observation was incomplete, the tree can never be certified exited. */

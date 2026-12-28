@@ -27,6 +27,7 @@ import {
   escalationSteps,
   identityKey,
   initialSteps,
+  needsGenericRootHangup,
   rootTree,
   terminationBudgetMs,
   treeEvidence,
@@ -398,6 +399,11 @@ class TerminalSessions {
         tree = addIdentities(tree, initialScan.map(identityOf))
       } else tree = addIdentities(tree, undefined)
       const rootState = await observePinned(root)
+      if (rootState === 'unknown') {
+        // Identity became unverifiable: release via the existing hangup and fail closed.
+        await this.terminateGeneric(session)
+        return 'unknown'
+      }
       this.applyTerminationSteps(
         session,
         initialSteps({
@@ -440,19 +446,29 @@ class TerminalSessions {
       lastScan = Date.now()
       while (Date.now() < settleDeadline) {
         await delay(EXIT_POLL_MS)
-        if (evidence.exited || Date.now() - lastScan >= TREE_SCAN_MS) {
+        if (Date.now() - lastScan >= TREE_SCAN_MS) {
           await scan()
           lastScan = Date.now()
-          evidence = await this.observeManagedTree(tree, pinned)
-        } else evidence = await this.observeManagedTree(tree, pinned)
+        }
+        evidence = await this.observeManagedTree(tree, pinned)
         if (evidence.alive.length > 0)
           this.applyTerminationSteps(
             session,
             this.managedEscalation(rootPid, rootKey, tree, evidence.alive)
           )
-        if (evidence.exited) return 'exited'
+        if (evidence.exited) {
+          await scan()
+          evidence = await this.observeManagedTree(tree, pinned)
+          if (evidence.alive.length > 0)
+            this.applyTerminationSteps(
+              session,
+              this.managedEscalation(rootPid, rootKey, tree, evidence.alive)
+            )
+          if (evidence.exited) return 'exited'
+        }
       }
-      return evidence.exited ? 'exited' : 'unknown'
+      if (needsGenericRootHangup(await observePinned(root))) await this.terminateGeneric(session)
+      return 'unknown'
     } finally {
       await closePinned(pinned)
     }
