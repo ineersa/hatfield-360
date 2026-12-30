@@ -23,7 +23,7 @@ export type MailAgent = {
   project: string | null
   cwd: string
   title: string | null
-  state: 'starting' | 'working' | 'idle' | 'needs-input'
+  state: 'starting' | 'unknown' | 'working' | 'idle' | 'needs-input'
   /** Whether a channel is connected, so mail reaches it now rather than when it connects. */
   receiving: boolean
   you: boolean
@@ -351,7 +351,7 @@ const isMessage = (value: unknown): value is MailMessage =>
   optional(value, 'to', (to) => typeof to === 'string') &&
   optional(value, 'cc', (cc) => typeof cc === 'string')
 
-const AGENT_STATES: readonly unknown[] = ['starting', 'working', 'idle', 'needs-input']
+const AGENT_STATES: readonly unknown[] = ['starting', 'unknown', 'working', 'idle', 'needs-input']
 const isAgent = (value: unknown): value is MailAgent =>
   isRecord(value) &&
   typeof value.name === 'string' &&

@@ -27,6 +27,21 @@ function parseStatusReading(answer: Line): Line {
   return { ...parsed }
 }
 
+function findPeer(answer: Line, name: string): Record<string, unknown> | undefined {
+  if (!Array.isArray(answer.agents)) return undefined
+  for (const entry of answer.agents as unknown[]) {
+    if (
+      typeof entry === 'object' &&
+      entry !== null &&
+      !Array.isArray(entry) &&
+      'name' in entry &&
+      entry.name === name
+    )
+      return { ...entry }
+  }
+  return undefined
+}
+
 async function connectClient(path: string) {
   const socket = createConnection(path)
   await once(socket, 'connect')
@@ -134,7 +149,7 @@ describe.skipIf(process.platform === 'win32')('agent mail socket', () => {
           project: 'alpha',
           cwd: '/work/alpha',
           title: null,
-          state: 'starting',
+          state: 'unknown',
           receiving: true,
           you: true,
           worker: false,
@@ -147,7 +162,7 @@ describe.skipIf(process.platform === 'win32')('agent mail socket', () => {
           project: 'beta',
           cwd: '/work/beta',
           title: null,
-          state: 'starting',
+          state: 'unknown',
           receiving: true,
           you: false,
           worker: false,
@@ -2547,6 +2562,9 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       background: { subagents: null, scripts: null, schedules: null }
     })
     expect(unknownStatus.unavailable).toContain('pendingWork')
+    const listed = await context.ask(lead, { type: 'agents' })
+    expect(listed).toMatchObject({ ok: true })
+    expect(findPeer(listed, worker.name)).toMatchObject({ name: worker.name, state: 'unknown' })
 
     // Later zero-background snapshot updates status to idle with NO second notice.
     await context.snapshot(worker.credential, 'worker-session', {
@@ -2586,5 +2604,138 @@ describe.skipIf(process.platform === 'win32')('agent mail workers', () => {
       exitReason: null,
       lastError: { text: 'Test failed', totalLength: 11, truncated: false }
     })
+  })
+
+  it('distinguishes startup from running without activity telemetry across newly launched and restored AGY workers', async () => {
+    const context = await setup()
+    const lead = await context.lead('alpha', 'lead-session')
+
+    const readWorkerState = async (caller: Client, name: string) => {
+      const answer = await context.ask(caller, { type: 'read', name, view: 'status' })
+      expect(answer).toMatchObject({ ok: true })
+      return parseStatusReading(answer)
+    }
+    const peerState = async (caller: Client, name: string) => {
+      const answer = await context.ask(caller, { type: 'agents' })
+      expect(answer).toMatchObject({ ok: true })
+      return findPeer(answer, name)
+    }
+
+    // 1. Newly launched AGY worker before its channel connects or reports telemetry is starting.
+    const started = await context.ask(lead, {
+      type: 'start',
+      provider: 'agy',
+      folder: 'docs',
+      prompt: 'Check docs.'
+    })
+    expect(started).toMatchObject({ ok: true, provider: 'agy' })
+    const name = String(started.worker)
+    const launched = context.launches.at(-1)
+    expect(launched).toBeDefined()
+    if (!launched) throw new Error('Expected launched AGY worker')
+
+    expect(await peerState(lead, name)).toMatchObject({
+      name,
+      provider: 'agy',
+      state: 'starting',
+      receiving: false
+    })
+    expect(await readWorkerState(lead, name)).toMatchObject({
+      provider: 'agy',
+      state: 'starting'
+    })
+
+    // 2. Once its mail channel connects without an activity snapshot, both tools report unknown (not starting or idle).
+    const connected = await context.connect(launched.credential)
+    expect(await peerState(lead, name)).toMatchObject({
+      name,
+      provider: 'agy',
+      state: 'unknown',
+      receiving: true
+    })
+    expect(await readWorkerState(lead, name)).toMatchObject({
+      provider: 'agy',
+      state: 'unknown',
+      running: null
+    })
+
+    // Disconnecting the mail socket without exiting does not regress a running worker back to starting.
+    connected.socket.destroy()
+    await once(connected.socket, 'close')
+    expect(await peerState(lead, name)).toMatchObject({
+      name,
+      state: 'unknown',
+      receiving: false
+    })
+    expect(await readWorkerState(lead, name)).toMatchObject({ state: 'unknown' })
+
+    // 3. Telemetry transitions both tools cleanly through idle, working and needs-input.
+    const sessionId = '91c1d305-e454-47f4-9c4c-b53bf412b202'
+    await context.snapshot(launched.credential, sessionId, { provider: 'agy', turn: null })
+    expect(await peerState(lead, name)).toMatchObject({ name, state: 'idle' })
+    expect(await readWorkerState(lead, name)).toMatchObject({ state: 'idle' })
+
+    await context.snapshot(launched.credential, sessionId, {
+      provider: 'agy',
+      turn: { id: 't1', status: 'working' },
+      tool: 'read_file'
+    })
+    expect(await peerState(lead, name)).toMatchObject({ name, state: 'working' })
+    expect(await readWorkerState(lead, name)).toMatchObject({
+      state: 'working',
+      running: 'read_file'
+    })
+
+    await context.snapshot(launched.credential, sessionId, {
+      provider: 'agy',
+      turn: { id: 't1', status: 'working' },
+      attention: { id: 'q1', reason: 'question' }
+    })
+    expect(await peerState(lead, name)).toMatchObject({ name, state: 'needs-input' })
+    expect(await readWorkerState(lead, name)).toMatchObject({ state: 'needs-input' })
+
+    // 4. After restart, a restored AGY worker without a snapshot starts as starting, then unknown once connected.
+    await context.restartMail(true)
+    const restoredLead = await context.restore('alpha', 'lead-session')
+    const restoredCred = context.status.registerLaunch({
+      terminalId: 'restored-agy-docs',
+      cwd: '/work/docs',
+      agent: { provider: 'agy', project: 'docs' }
+    })
+    context.reopened(restoredCred.launchId, {
+      provider: 'agy',
+      sessionId,
+      cwd: '/work/docs'
+    })
+
+    expect(await peerState(restoredLead, name)).toMatchObject({
+      name,
+      provider: 'agy',
+      state: 'starting',
+      receiving: false
+    })
+    expect(await readWorkerState(restoredLead, name)).toMatchObject({
+      provider: 'agy',
+      state: 'starting'
+    })
+
+    const restoredWorker = await context.connect(restoredCred)
+    expect(restoredWorker.name).toBe(name)
+    expect(restoredWorker.worker).toBe(true)
+    expect(await peerState(restoredLead, name)).toMatchObject({
+      name,
+      provider: 'agy',
+      state: 'unknown',
+      receiving: true
+    })
+    expect(await readWorkerState(restoredLead, name)).toMatchObject({
+      provider: 'agy',
+      state: 'unknown'
+    })
+
+    // 5. When the restored AGY worker later reports an activity snapshot, both tools agree on idle/working.
+    await context.snapshot(restoredCred, sessionId, { provider: 'agy', turn: null })
+    expect(await peerState(restoredLead, name)).toMatchObject({ name, state: 'idle' })
+    expect(await readWorkerState(restoredLead, name)).toMatchObject({ state: 'idle' })
   })
 })

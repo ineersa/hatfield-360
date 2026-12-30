@@ -162,4 +162,34 @@ describe('worker observability protocol', () => {
       })
     ).toBeNull()
   })
+
+  it('accepts unknown peer state on roster replies and rejects unrecognized states', () => {
+    const agent = {
+      name: 'otter-217',
+      provider: 'agy',
+      project: 'docs',
+      cwd: '/work/docs',
+      title: null,
+      state: 'unknown',
+      receiving: true,
+      you: false,
+      worker: true,
+      lead: 'heron-482',
+      yours: true
+    }
+    expect(parseMailReply({ type: 'result', id: 8, ok: true, agents: [agent] })).toEqual({
+      type: 'result',
+      id: 8,
+      ok: true,
+      agents: [agent]
+    })
+    expect(
+      parseMailReply({
+        type: 'result',
+        id: 9,
+        ok: true,
+        agents: [{ ...agent, state: 'bogus' }]
+      })
+    ).toBeNull()
+  })
 })

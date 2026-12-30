@@ -38,7 +38,7 @@ const PEER_TOOLS = [
   {
     name: 'list_peers',
     description:
-      'List your peers: the other assistants open in Hatfield 360 panes that you can message, with name, provider, project, conversation title and state (working, idle, needs-input, starting). The entry with "you": true is you; workers show their lead, and your own workers are marked "yours". show "closed" or "all" also lists your closed workers that resume_worker can reopen, and a lead also gets the folders start_worker accepts. show "recent" lists instead the saved conversations of the last 14 days in those folders that start_worker can open by session: session ID, provider, folder, title and last activity.',
+      'List your peers: the other assistants open in Hatfield 360 panes that you can message, with name, provider, project, conversation title and state (working, idle, needs-input, unknown, starting). The entry with "you": true is you; workers show their lead, and your own workers are marked "yours". show "closed" or "all" also lists your closed workers that resume_worker can reopen, and a lead also gets the folders start_worker accepts. show "recent" lists instead the saved conversations of the last 14 days in those folders that start_worker can open by session: session ID, provider, folder, title and last activity.',
     inputSchema: {
       type: 'object' as const,
       properties: {
