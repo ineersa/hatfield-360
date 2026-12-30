@@ -386,7 +386,7 @@ export class Workers {
 
   observedState(launchId: string): MailAgent['state'] | undefined {
     const observation = this.#open.get(launchId)?.observation
-    return observation?.state
+    return observation?.statusState
   }
 
   /** Keeps a closed worker resumable and tells its lead, unless the lead closed it. */

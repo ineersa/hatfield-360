@@ -66,6 +66,8 @@ export class AgentMailServer {
   readonly #sockets = new Set<Socket>()
   /** Each launch's authenticated connections, receiving or send-only, closed together when it closes. */
   readonly #launchSockets = new Map<string, Set<Socket>>()
+  /** Launches that have authenticated on the mail socket, proving the agent process is running even without status telemetry. */
+  readonly #connected = new Set<string>()
   readonly #pending = new Map<string, Pending[]>()
   readonly #delivered = new Map<string, DeliveredPrompt[]>()
   readonly #history = new MailboxHistory()
@@ -259,11 +261,15 @@ export class AgentMailServer {
     const observed = this.#workers.observedState(launch.launchId)
     if (observed) return observed
     const live = launch.session?.telemetry
-    if (!live) return 'starting'
+    if (!live)
+      return this.#connected.has(launch.launchId) || launch.session !== undefined
+        ? 'unknown'
+        : 'starting'
     if (live.attention) return 'needs-input'
     if (live.turn?.status === 'working')
       return this.#workers.stopped(launch.launchId, live.turn.id) ? 'idle' : 'working'
-    return (live.activeSubagents ?? 0) > 0 || (live.backgroundScripts ?? 0) > 0 ? 'working' : 'idle'
+    if ((live.activeSubagents ?? 0) > 0 || (live.backgroundScripts ?? 0) > 0) return 'working'
+    return live.turn?.status === 'unknown' ? 'unknown' : 'idle'
   }
 
   #describe(launch: LaunchStatus, caller: string | undefined, live: LaunchStatus[]): MailAgent {
@@ -290,6 +296,7 @@ export class AgentMailServer {
     const name = this.#names.known(launchId)
     for (const socket of this.#launchSockets.get(launchId) ?? []) socket.destroy()
     this.#launchSockets.delete(launchId)
+    this.#connected.delete(launchId)
     this.#receivers.delete(launchId)
     const queue = this.#pending.get(launchId) ?? []
     this.#pending.delete(launchId)
@@ -451,6 +458,7 @@ export class AgentMailServer {
       const sockets = this.#launchSockets.get(request.launchId) ?? new Set<Socket>()
       sockets.add(socket)
       this.#launchSockets.set(request.launchId, sockets)
+      this.#connected.add(request.launchId)
       reply({
         type: 'hello',
         ok: true,

@@ -258,8 +258,8 @@ export class WorkerObservation {
   #backgroundKinds = new Set<'subagents' | 'scripts' | 'schedules'>()
   #suppressed: { turn: string; background: boolean; inferred: boolean } | null = null
 
-  /** State for read_worker status: unknown background work after a finished turn is not reported as idle. */
-  get statusState(): MailAgent['state'] | 'unknown' | undefined {
+  /** State for status views: unknown background work after a finished turn is not reported as idle. */
+  get statusState(): MailAgent['state'] | undefined {
     if (this.state === 'idle' && this.#terminal !== null && this.pendingWork === null)
       return 'unknown'
     return this.state
@@ -526,7 +526,7 @@ export class WorkerObservation {
             this.input || this.inputOverflow
               ? 'needs-input'
               : this.#turn === null
-                ? 'starting'
+                ? 'unknown'
                 : this.#terminal === this.#turn && this.pendingWork !== true
                   ? 'idle'
                   : 'working'
